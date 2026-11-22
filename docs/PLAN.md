@@ -1,0 +1,297 @@
+# Churn for Apple TV: plan
+
+Status: **draft for review, 2026-11-22.** Nothing is built yet.
+
+A native tvOS app that brings Churn to the Apple TV 4K: browse the library, find and request
+new things (Recommended, Discover, Learn), and play with Apple's own player. Admin work
+(services, release picking, people, the TMDB key) stays on the web dashboard.
+
+Research for this plan was done on 2026-11-22 against Apple's current documentation and
+release notes. Anything the research could not confirm from a primary source is marked
+**(unverified)** and is something to check on a real device before relying on it.
+
+---
+
+## 1. Why native, and what that commits us to
+
+- **tvOS has no web view.** Unlike Fire TV, where the maintainer's plan wraps the existing
+  React dashboard, an Apple TV app cannot show web pages. Every screen is rebuilt in SwiftUI.
+- **The win is the couch.** Jellyfin apps (Infuse, Swiftfin) already play the library well.
+  Only a Churn app can show Recommended for you, Learn, More like this, cast pages, and
+  request a title with one press. That is the reason to build this.
+- **Playback should feel like Apple's own apps.** Use `AVPlayerViewController`, not a custom
+  player. Plex was criticised in 2025 for replacing the native player, and Swiftfin switched
+  its default to AVPlayer in November 2026 (1.7.0) for HDR, Dolby Vision, PiP and power use.
+- **It depends on Churn's API**, which today is internal, unversioned and browser-shaped.
+  Section 7 lists the server changes this needs, proposed upstream as small PRs.
+
+## 2. Platform baseline (checked 2026-11-22)
+
+| | |
+| --- | --- |
+| Current tvOS | 27.2.1 (released Nov 13, 2026); tvOS 27.0 shipped Sep 14, 2026 |
+| Minimum target | **tvOS 26.** Gives the Liquid Glass design and every API below. tvOS 27 runs on Apple TV 4K 2nd generation and later; the Liquid Glass design is not on the 1st generation. |
+| Toolchain | **Xcode 27.2 (installed on the Air), Swift 6.4, tvOS 27 SDK.** App Store/TestFlight currently require building with Xcode 26 or later; a tvOS 27 SDK requirement is likely by spring 2027. |
+| Life cycle | SwiftUI `App` (the tvOS 27 SDK refuses to launch apps without the scene life cycle). |
+| To install | The tvOS simulator runtime (`xcodebuild -downloadPlatform tvOS`, several GB). |
+
+**Check before starting:** which Apple TV 4K generation is at home. A 1st-generation box
+gets tvOS 26 without the new design and no tvOS 27 at all.
+
+## 3. Experience
+
+### Principles
+
+1. **Watching first.** The first screen answers "what do I want to keep watching?" in one click.
+2. **Finding is the reason this app exists.** Recommended, Discover and Learn are full
+   destinations, not afterthoughts.
+3. **No typing.** Sign in by pairing with a phone; pick, don't type; search by dictation.
+4. **Native everywhere.** System focus, Liquid Glass, the system player, system profile
+   switching. No custom chrome where Apple has a standard.
+5. **Ten feet away.** Body text 29 pt, nothing under 23 pt, everything reachable by focus,
+   content inside the safe area (60 pt top and bottom, 80 pt left and right).
+
+### First launch
+
+1. **Find Churn.** The app looks for Churn on the home network (Bonjour, server PR 9). If it
+   finds none, it asks for the address with a short list of likely ones. Over Tailscale, the
+   person types the `…ts.net` address once.
+2. **Pair.** The TV shows a short code and a QR code. Scanning it opens Churn on the phone,
+   where the person is already signed in (with a passkey); they press **Approve on Apple TV**.
+   The TV receives its own device token. No passwords on the TV. (Server PR 3.)
+3. **Who's watching.** Pick a Churn profile. With the tvOS user-management entitlement, the
+   app remembers the choice per Apple TV user and skips the picker next time
+   (`TVUserManager.shouldStorePreferencesForCurrentUser`).
+
+### Navigation
+
+`TabView` with `.tabViewStyle(.sidebarAdaptable)` (tvOS 18+), the same sidebar the Apple TV
+app uses. Menu/Back returns to the sidebar.
+
+| Sidebar | Purpose |
+| --- | --- |
+| **Home** | Continue watching and what's new |
+| **Movies**, **Shows** | The library as a grid |
+| **Discover** | Find something new: Recommended for you, Trending, Popular, Radarr lists |
+| **Learn** | The Learn page: a shelf per interest, Popular, Acclaimed, Outside your usual, subjects |
+| **Search** | Library first, then things to request |
+| *(bottom)* profile, **Settings** | Switch profile; server, playback and subtitle defaults, sign out |
+
+### Screens
+
+**Home**
+- A hero at the top: the most recent thing in progress, with its backdrop, title, a line of
+  overview and **Resume** focused by default. With nothing in progress, the hero is the newest
+  arrival.
+- Rows, in order:
+  1. **Continue watching**: 16:9 stills with a progress bar.
+  2. **Up next**: the next episode of shows in progress.
+  3. **On the way**: requested titles still downloading, with live progress (server PR 7).
+  4. **Recently added**.
+  5. **Recommended for you**.
+- Rows follow Apple's media-catalog sample: `ScrollView(.horizontal) { LazyHStack }`,
+  `.scrollClipDisabled()` so the focus lift isn't clipped, `.buttonStyle(.borderless)` for
+  poster lockups (Liquid Glass lift and parallax on focus), and `containerRelativeFrame` to
+  size posters to Apple's grid (6 across: 260 pt wide, 40 pt gaps).
+
+**Movies / Shows**
+- A 6-column poster grid with sort (recently added, title, year) and a filter for unwatched.
+- Focus remembers its position when you come back.
+
+**Title page (movie or show)**
+- A full-bleed backdrop with title, year, runtime, rating and the overview (a long overview
+  opens in a `fullScreenCover`).
+- Actions: **Play/Resume** (default focus), **Play from beginning**, and **More** (mark
+  watched, cancel a download).
+- For a show, season tabs and an episode row with stills, progress and what's downloaded.
+- Below the episodes:
+  - **Cast & crew**: round portraits; selecting one opens the person page.
+  - **Part of the … Collection**.
+  - **More like this**, with a Request button on titles you don't have.
+
+**Person page**
+- Portrait, name, birth facts and a short bio.
+- **In your library**, then **More from them** (needs the TMDB key on the server).
+
+**Discover and Learn**
+- The web pages' rows, with subject chips on Learn as a focusable row at the top.
+- **Requesting:** select a title you don't have to open a small sheet with **Request**
+  (default focus). It uses the household's default quality, as the web does. The card
+  then shows Requested → Downloading 42% → Ready to play.
+- **Not interested** and **favourite** sit in the card's context menu (press and hold),
+  not on the poster.
+
+**Search**
+- `.searchable` with `.searchSuggestions` and dictation. Results list library matches first,
+  then requestable titles.
+
+**Player**
+- `AVPlayerViewController`, wrapped for SwiftUI. Liquid Glass controls come with the system.
+- **Skip Intro / Skip Recap**: `contextualActions` button, shown while inside the segment Churn
+  already returns (IntroDB, plus Jellyfin media segments).
+- **Next episode**: `contextualActions` during the credits, and `AVContentProposal` for an Up
+  Next card near the end.
+- **Episodes** tab: `customInfoViewControllers`.
+- **Audio, subtitles, quality**: `transportBarCustomMenuItems`.
+- **Title and artwork**: `externalMetadata`.
+- **Display matching**: `appliesPreferredDisplayCriteriaAutomatically`, so the TV switches
+  to Dolby Vision and the film's frame rate (needs Match Content on in tvOS Settings).
+- **Now Playing**: `MPNowPlayingSession` (or WWDC26's new Now Playing framework, if it
+  back-deploys to tvOS 26; unverified).
+- Picture in picture.
+- Generated English subtitles come free on tvOS 27.
+- **Progress reporting**: every 10 seconds; immediately on pause, seek and track change; and
+  "stopped" on finish, dismiss or the app leaving the foreground, so Continue watching is
+  right everywhere.
+
+**Top Shelf**
+- A `TVTopShelfContentProvider` extension with two sectioned rows: Continue watching (16:9) and
+  Recently added (posters). Selecting an item deep-links into the title or straight into
+  playback.
+
+**Siri**
+- `PlayVideoIntent` (tvOS 17.2+), so "Play *The Bear* in Churn" works. Optional, after the MVP.
+
+### Not in the app
+
+The release picker, services and VPN status, managing people, the TMDB key, and the
+interests text. These are admin or typing-heavy; they stay on the web, reachable from the
+phone during pairing.
+
+## 4. Playback: what will and won't play natively
+
+AVPlayer can't open MKV, can't decode DTS or TrueHD, and can't show PGS or ASS subtitles. On
+tvOS it accepts only WebVTT subtitles. So Churn has to ask Jellyfin for a stream the Apple TV
+can take, through a tvOS device profile (server PR 4):
+
+| Source | What happens | Cost on linux |
+| --- | --- | --- |
+| MP4/MOV, H.264/HEVC, AAC/AC3/E-AC-3 | Direct play | None |
+| MKV with HEVC/H.264 | Remux to HLS fMP4, video copied | Low |
+| DTS or TrueHD audio | Audio transcoded to E-AC-3 5.1 (Atmos height channels lost) | Low |
+| HDR10, Dolby Vision 5 / 8.1 / 8.4 | Kept, signalled in HLS (`VIDEO-RANGE`, `SUPPLEMENTAL-CODECS`) | None to low |
+| Dolby Vision 7 (UHD Blu-ray remux), HDR10+ | Plays as HDR10 | Low |
+| SRT / text subtitles | Sent as WebVTT alongside | None |
+| PGS / ASS subtitles | Burned in: a full video transcode | **High** (AMD iGPU) |
+
+Known risks, from Swiftfin's November 2026 switch to AVPlayer:
+- Server-side HLS subtitles drifting about 10 seconds; mitigate with `copyTimestamps` and
+  `addVttTimeMap`, and test with lots of seeking.
+- No scrubbing thumbnails unless Jellyfin's HLS includes I-frame playlists (unverified).
+- Jellyfin's HLS routes are hidden from its OpenAPI spec, so always use the `TranscodingUrl`
+  Jellyfin returns rather than building URLs.
+
+**HDR, Dolby Vision and Atmos can only be checked on the real Apple TV**, not in the
+simulator.
+
+## 5. Architecture
+
+- **App:** SwiftUI, Observation (`@Observable`), Swift 6.4 strict concurrency.
+- **Packages:**
+  - `ChurnAPI`: the client, generated from Churn's OpenAPI with `swift-openapi-generator` once
+    server PR 1 lands; until then a small hand-written, versioned client.
+  - `ChurnUI`: shelves, cards, focus helpers.
+  - `ChurnPlayer`: AVPlayer wrapper, progress reporting, skip and next-episode logic.
+- **Targets:** the app and a Top Shelf extension, sharing an App Group for the token and cache.
+- **Auth storage:** the device token in the Keychain with `kSecUseUserIndependentKeychain`, so
+  the household pairs once. Profiles per Apple TV user via the
+  `com.apple.developer.user-management` entitlement
+  (`runs-as-current-user-with-user-independent-keychain`).
+- **Images:** `AsyncImage` with tvOS 27's HTTP caching (`.asyncImageURLSession`), asking the
+  server for the size actually drawn (server PR 5). Prefetch the next row.
+- **Networking:**
+  - On the home network, plain HTTP to Churn and Jellyfin is allowed with
+    `NSAllowsLocalNetworking`. tvOS shows no local-network prompt.
+  - Over Tailscale, HTTPS to `…ts.net`. The Tailscale tvOS app is a system VPN, so other
+    apps can use it, but the Apple TV can drop off when it sleeps.
+  - Prefer the home network for 4K: Jellyfin over Tailscale currently goes through a
+    user-space proxy on linux.
+- **Deep links:** `churn://title/…`, `churn://play/…` for Top Shelf and Siri.
+- **Tests** follow the cross-project rule: parallel and random order from the first test, no
+  real network, no shared state. Fakes for the API, clock and player. UI flows are checked by
+  driving the Siri Remote in the simulator (Xcode 27 agents can do this).
+
+## 6. Distribution
+
+- **TestFlight, internal testing:** works while away from home and needs no App Review.
+  - Builds expire after 90 days, so re-upload at least quarterly. A scheduled job can do this.
+  - Requires an App Store Connect app record. Creating one is the one step that needs Micah's
+    web sign-in (or a one-time `fastlane spaceauth`).
+  - The Apple TV needs the TestFlight app and Micah's Apple Account.
+- **Xcode direct install:** only on the same network (Settings → Remotes and Devices). Good
+  for fast iteration at home.
+- **App Store:** not planned. If ever, it needs a demo server for review and the usual 4.2 /
+  5.2.3 care.
+
+## 7. Churn server PRs (an API both web and tvOS can rely on)
+
+Today's API was built for one client that ships with the server:
+- **No contract.** No route declares the shape of what it accepts or returns, and there is no
+  OpenAPI description.
+- **Types copied by hand.** The web app keeps its own copy of the server's types, and the two
+  have already drifted: 68 type definitions on the server, 86 in the web copy.
+- **Browser-only sign-in.** It relies on a cookie.
+- **Browser-shaped playback.** Formats are chosen for a browser.
+- **Updates by polling.** The web app re-asks the server in 12 places to keep views current,
+  and there's no caching support.
+
+A second client turns each of these into a maintenance cost.
+
+**How:** open one upstream issue first ("A native Apple TV client, and an API contract to
+support it"), linking the maintainer's own TV tickets (`churn-6nfv` pairing, `churn-drxi` TV
+mode, `churn-dina` companion keyboard). Then small, independent PRs. Our fork runs them on
+linux in the meantime, as it does today.
+
+| # | PR | What it does | Why the tvOS app needs it | Also helps the web |
+| --- | --- | --- | --- | --- |
+| 1 | **API contract** | Route schemas (TypeBox or Zod with Fastify's type providers), validated requests and responses, `/api/openapi.json` generated from them. Web types generated from it (`openapi-typescript`) instead of copied. | The Swift client is generated, not hand-kept. | Ends the type drift; invalid input rejected consistently. |
+| 2 | **Versioning and `/api/meta`** | A `/api/v1` prefix (today's `/api` stays as an alias for the web during the move). Policy: additive changes any time; breaking changes only in a new version, with the old one kept for at least one release. `/api/meta` returns server version, API versions, and features (`tmdb`, `learn`, `pairing`, `events`). | The app checks compatibility at launch and hides what the server lacks. | Clear rules for anyone adding endpoints. |
+| 3 | **Device pairing and tokens** | `POST /api/v1/devices/pair` → a code; an approve page in the web app; the device gets a bearer token. Tokens are listed and revocable in Settings, scoped to non-admin use. | Sign in without typing. | The same flow serves Fire TV (`churn-6nfv`). |
+| 4 | **Client playback profiles** | The playback route takes a client profile (`web`, `tvos`, later `firetv`). Churn builds the matching Jellyfin device profile and returns the stream URL, the play method, audio and subtitle tracks as WebVTT where possible, segments and next episode. Jellyfin details stay behind Churn. | Correct direct play, remux and transcode decisions for Apple TV. | Keeps the web's browser logic in one tested place. |
+| 5 | **Image variants** | Every title carries poster, backdrop and 16:9 still URLs with a size parameter; `Cache-Control` and `ETag` on image routes. | Hero backdrops and Top Shelf need backdrops and stills the web never asked for; right-sized images keep rows fast. | Smaller images on phones. |
+| 6 | **Pagination and conditional requests** | Cursor pagination on the library and list routes; `ETag` / `If-None-Match` on lists. | Large libraries scroll smoothly; revisits are free. | Same. |
+| 7 | **Server-sent events** | `/api/v1/events` streams download progress, request status and library changes. | Live "Downloading 42%" without polling. | Replaces the 12 polling loops. |
+| 8 | **Canonical title ids** | One id per title (for example `movie:tmdb:603`, `series:tvdb:81189`) accepted everywhere, beside today's `jellyfin`/`radarr`/`sonarr` source ids. | Stable deep links, Top Shelf items and Siri entities. | Simpler links between pages. |
+| 9 | **Discovery** | Advertise `_churn._tcp` over Bonjour (needs host networking or an mDNS helper beside Docker). | Find the server without typing. | Phones, Fire TV. |
+
+Order: **3 and 4 first**, since the app can't sign in or play without them, then 2, 1 and 5,
+then 7, 6, 8 and 9. Each ships with tests in the existing suites and keeps the web working.
+Pinning: until PR 1 lands, the app targets one exact server version, and the fork pins it.
+
+## 8. Phases
+
+| Phase | Goal | Done when |
+| --- | --- | --- |
+| **0. Spike** (2–3 days) | Prove the two risky parts. | In the simulator: an Xcode project; Jellyfin PlaybackInfo with a tvOS device profile; AVPlayer playing an MKV/HEVC remux and an SRT track; a skip button driven by segments. Pairing mocked. Not yet checked: HDR, Dolby Vision and Atmos, which need the real TV. |
+| **1. Server** | PRs 3 and 4 on the fork, issue opened upstream. | Pairing works from a phone; `client=tvos` returns correct streams for a test corpus. |
+| **2. MVP** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
+| **3. Finding** | Discover, Learn, person pages, requesting with live progress. | Couch discovery matches the web. |
+| **4. Polish** | Top Shelf, Up Next proposals, Siri, accessibility pass, PRs 1, 2, 5–8. | A week of real use without reaching for the phone. |
+
+**Away from home:** phases 0 and 1 need only the simulator and the Tailscale address. HDR,
+Dolby Vision, Atmos and Top Shelf checks wait for TestFlight on the real box.
+
+## 9. Open questions
+
+1. Which Apple TV 4K generation is at home?
+2. Is Match Content (range and frame rate) on in tvOS Settings?
+3. Does the library have PGS subtitles or Dolby Vision 7 remuxes? (Those need full transcodes
+   or fall back to HDR10.)
+4. Repository: a private `malpern/churn-tvos`, or public from the start?
+5. App name and icon: a 2–5 layer parallax icon at 800×480 px (Icon Composer doesn't cover
+   tvOS).
+
+## Sources
+
+- tvOS 26 and 27 release notes, Xcode 27 release notes, Apple developer release feed.
+- Apple's sample "Creating a tvOS media catalog app in SwiftUI".
+- AVKit: Customizing the tvOS playback experience, AVPlayerViewController reference.
+- HLS Authoring Specification for Apple devices.
+- HIG: Layout, Typography, Focus and selection, Tab bars, App icons, Top Shelf, Remotes, Text
+  fields, Managing accounts.
+- TVServices `TVUserManager`, and the user-management entitlement.
+- TN3179 Local network privacy; Tailscale's Apple TV docs.
+- TestFlight overview, provisioning profile updates, App Review Guidelines.
+- Jellyfin API and codec docs; `DynamicHlsController.cs`.
+- Swiftfin 1.7.0 release notes, PR #2046 and `Documentation/players.md`.
+- WWDC26 sessions 256 (subtitles) and 312 (Now Playing); WWDC25 302.
