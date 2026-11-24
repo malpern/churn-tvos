@@ -206,6 +206,11 @@ simulator.
     apps can use it, but the Apple TV can drop off when it sleeps.
   - Prefer the home network for 4K: Jellyfin over Tailscale currently goes through a
     user-space proxy on linux.
+- **Video goes through Churn (since upstream v0.2.14).** Churn proxies playlists, segments and
+  direct-play files from Jellyfin, so the Apple TV never talks to Jellyfin directly, and every
+  media request needs the device token. AVPlayer can't reliably set an `Authorization` header,
+  so the app also stores the token as the `churn_session` cookie for Churn's host, which Churn
+  already accepts in place of the header.
 - **Deep links:** `churn://title/…`, `churn://play/…` for Top Shelf and Siri.
 - **Tests** follow the cross-project rule: parallel and random order from the first test, no
   real network, no shared state. Fakes for the API, clock and player. UI flows are checked by
