@@ -30,6 +30,8 @@ targets:
       path: Churn/Info.plist
       properties:
         CFBundleDisplayName: Churn
+        # From the build setting, so Scripts/testflight.sh <n> sets the build number.
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Only standard HTTPS, so TestFlight needs no export-compliance answer.
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
