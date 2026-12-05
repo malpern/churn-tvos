@@ -62,6 +62,9 @@ public struct LibraryItem: Decodable, Sendable, Hashable, Identifiable {
     public let officialRating: String?
     public let runtimeMinutes: Int?
     public let imageUrl: String?
+    /// What Radarr (movies) and Sonarr (shows) know it by, for matching Discover's titles.
+    public let tmdbId: Int?
+    public let tvdbId: Int?
 }
 
 public struct LibraryResponse: Decodable, Sendable {
@@ -252,6 +255,7 @@ public struct SearchResult: Decodable, Sendable, Hashable, Identifiable {
     /// What Radarr (movies) or Sonarr (shows) needs to add it.
     public let tmdbId: Int?
     public let tvdbId: Int?
+    public let genres: [String]?
     public var id: String { key }
 
     /// A title nobody has asked for yet, which Churn can add.

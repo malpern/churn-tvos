@@ -3,8 +3,6 @@ import SwiftUI
 
 /// A tab bar across the top. Not the sidebar Apple's TV app uses: on tvOS 26
 /// it holds the focus at launch and Resume can't get it (PLAN.md, Navigation).
-/// Discover, Learn and Search come in later
-/// phases (PLAN.md, section 8).
 struct MainView: View {
     @Environment(AppModel.self) private var model
 
@@ -14,6 +12,7 @@ struct MainView: View {
             Tab("Home", systemImage: "house", value: .home) { stack { HomeView() } }
             Tab("Movies", systemImage: "film", value: .movies) { stack { LibraryGrid(kind: .movie) } }
             Tab("Shows", systemImage: "tv", value: .shows) { stack { LibraryGrid(kind: .series) } }
+            Tab("Discover", systemImage: "sparkles", value: .discover) { stack { DiscoverView() } }
             Tab(value: .search, role: .search) { stack { SearchView() } }
             Tab(value: AppTab.people) { PeopleView() } label: {
                 Label {
@@ -22,14 +21,25 @@ struct MainView: View {
                     Image(systemName: "person.crop.circle")
                 }
             }
-            Tab("Settings", systemImage: "gear", value: .settings) { stack { SettingsView() } }
+            // An icon, like Search, so seven tabs fit across the screen.
+            Tab(value: AppTab.settings) { stack { SettingsView() } } label: {
+                Image(systemName: "gear").accessibilityLabel(Text("Settings"))
+            }
         }
         .tabViewStyle(.tabBarOnly)
     }
 
     private func stack(@ViewBuilder _ content: () -> some View) -> some View {
         NavigationStack {
-            content().navigationDestination(for: LibraryItem.self) { TitleView(item: $0) }
+            content()
+                .navigationDestination(for: LibraryItem.self) { TitleView(item: $0) }
+                .navigationDestination(for: Route.self) { route in
+                    switch route {
+                    case .person(let id, let name): PersonView(id: id, name: name)
+                    case .learn: LearnView()
+                    case .subject(let subject): LearnSubjectView(subject: subject)
+                    }
+                }
         }
     }
 }

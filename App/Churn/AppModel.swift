@@ -239,6 +239,9 @@ final class AppModel {
         libraryProblem = nil
         playing = nil
         requests = [:]
+        downloads = Downloads()
+        hidden = []
+        favourites = []
     }
 
     // MARK: Library
@@ -287,9 +290,35 @@ final class AppModel {
         do {
             _ = try await client.requestTitle(result)
             requests[result.key] = .done
+            await refreshDownloads()
         } catch {
             requests[result.key] = .failed(error.localizedDescription)
         }
+    }
+
+    /// What Churn is downloading, so cards can show their progress.
+    private(set) var downloads = Downloads()
+
+    func refreshDownloads() async {
+        guard let client, let latest = try? await client.downloads() else { return }
+        if latest != downloads { downloads = latest }
+    }
+
+    /// Movies marked Not interested on this visit, hidden from every row at once.
+    private(set) var hidden: Set<String> = []
+    /// Movies favourited on this visit.
+    private(set) var favourites: Set<String> = []
+
+    func hide(_ movie: SearchResult) async {
+        guard let client else { return }
+        hidden.insert(movie.key)
+        do { try await client.hide(movie) } catch { hidden.remove(movie.key) }
+    }
+
+    func favourite(_ movie: SearchResult) async {
+        guard let client else { return }
+        favourites.insert(movie.key)
+        do { try await client.favourite(movie) } catch { favourites.remove(movie.key) }
     }
 
     func imageURL(_ itemId: String, _ kind: ChurnClient.ImageKind = .primary, width: Int) -> URL? {
@@ -300,4 +329,11 @@ final class AppModel {
 /// SwiftUI has its own `LibraryItem` (for Xcode's library); in this app the name means Churn's.
 typealias LibraryItem = ChurnAPI.LibraryItem
 
-enum AppTab: Hashable { case home, movies, shows, search, people, settings }
+enum AppTab: Hashable { case home, movies, shows, discover, search, people, settings }
+
+/// Pages reached from a card, besides a library title's own page.
+enum Route: Hashable {
+    case person(id: String, name: String)
+    case learn
+    case subject(LearnSubject)
+}

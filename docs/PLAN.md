@@ -126,7 +126,14 @@ have the focus at launch. With the top tab bar it does, every time.
 - **In your library**, then **More from them** (needs the TMDB key on the server).
 
 **Discover and Learn**
-- The web pages' rows, with subject chips on Learn as a focusable row at the top.
+- The web pages' rows. Learn is reached from a banner at the top of Discover rather than a
+  tab of its own, so the tab bar stays at seven.
+- **Learn** opens with "Explore a subject": two scrolling rows of large tiles, one per Churn
+  subject (Science, Space, History…), each in its own colours with an SF Symbol, lifting on
+  focus. A subject opens a page with a banner in the same colours, then Churn's shelves.
+  The person's interests from the web show as chips under the title. The tiles always show;
+  Churn lists only subjects that have titles, and without a TMDB key it lists none and its
+  subject pages are empty, so **the TMDB key in Churn's settings is what fills Learn**.
 - **Requesting:** select a title you don't have to open a small sheet with **Request**
   (default focus). It uses the household's default quality, as the web does. The card
   then shows Requested → Downloading 42% → Ready to play.
@@ -138,7 +145,8 @@ have the focus at launch. With the top tab bar it does, every time.
   then requestable titles.
 - Built 2026-12-05: pressing a title nobody has asked for confirms, then `POST /api/requests`
   (Churn's default quality and folder, in the watcher's name). The card shows Requesting… →
-  Requested. Download progress on the card comes with Discover in phase 3.
+  Requested. Since phase 3 the card follows the download: Waiting → Downloading 42% →
+  Adding to the library, polling `/api/activity` every 10 seconds while a page is open.
 
 **Player**
 - `AVPlayerViewController`, wrapped for SwiftUI. Liquid Glass controls come with the system.
@@ -297,7 +305,7 @@ Pinning: until PR 1 lands, the app targets one exact server version, and the for
 | **0. Spike** (2–3 days) — **playback, pairing, seeking, resume, reporting and skip buttons proven 2026-12-04, see [SPIKE-RESULTS](SPIKE-RESULTS.md)** | Prove the two risky parts. | In the simulator: an Xcode project; Jellyfin PlaybackInfo with a tvOS device profile; AVPlayer playing an MKV/HEVC remux and an SRT track; a skip button driven by segments. Pairing mocked. Not yet checked: HDR, Dolby Vision and Atmos, which need the real TV, and PGS subtitles (none in the test library). |
 | **1. Server** — **done on the fork 2026-12-04; upstream issue [#10](https://github.com/Git-Monke/churn/issues/10), PRs [#11](https://github.com/Git-Monke/churn/pull/11)–[#14](https://github.com/Git-Monke/churn/pull/14) open** | PRs 3 and 4 on the fork, issue opened upstream. | Pairing works from a phone; `client=tvos` returns correct streams for a test corpus. |
 | **2. MVP** — **built 2026-12-05; build 1 uploaded to TestFlight** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
-| **3. Finding** | Discover, Learn, person pages, requesting with live progress. | Couch discovery matches the web. |
+| **3. Finding** — **built 2026-12-05 (simulator); not yet on TestFlight** | Discover, Learn, person pages, requesting with live progress. | Couch discovery matches the web. |
 | **4. Polish** | Top Shelf, Up Next proposals, Siri, accessibility pass, PRs 1, 2, 5–8. | A week of real use without reaching for the phone. |
 
 **Away from home:** phases 0 and 1 need only the simulator and the Tailscale address. HDR,

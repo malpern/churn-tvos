@@ -17,13 +17,28 @@
         }
       }
     },
+    "Add a TMDB key in Churn's settings on the web for more." : {
+
+    },
     "Add someone" : {
+
+    },
+    "Adding to the library" : {
+
+    },
+    "Art & design" : {
+
+    },
+    "Born %@" : {
 
     },
     "Can't play %@" : {
 
     },
     "Cancel" : {
+
+    },
+    "Cast & crew" : {
 
     },
     "Churn" : {
@@ -36,6 +51,15 @@
 
     },
     "Churn can't read the library (%@)." : {
+
+    },
+    "Churn couldn't reach Radarr (%@)." : {
+
+    },
+    "Churn found no documentaries for this subject." : {
+
+    },
+    "Churn's TMDB key was refused. Check it in Churn's settings on the web." : {
 
     },
     "Close" : {
@@ -53,7 +77,25 @@
     "Couldn't request. Press to try again." : {
 
     },
+    "Crime & justice" : {
+
+    },
+    "Discover" : {
+
+    },
+    "Documentaries and docuseries worth an evening. Pick a subject to explore." : {
+
+    },
+    "Documentaries on science, space, history, music and more" : {
+
+    },
+    "Download needs attention in Churn" : {
+
+    },
     "Downloaded, on its way to the library" : {
+
+    },
+    "Downloading %@" : {
 
     },
     "Enter the address you use for Churn in a browser." : {
@@ -62,10 +104,37 @@
     "Episodes" : {
 
     },
+    "Explore a subject" : {
+
+    },
+    "Favourite" : {
+
+    },
+    "Food" : {
+
+    },
+    "Health & mind" : {
+
+    },
+    "History" : {
+
+    },
     "Home" : {
 
     },
     "In your library" : {
+
+    },
+    "Learn something" : {
+
+    },
+    "Money & business" : {
+
+    },
+    "More from %@" : {
+
+    },
+    "More like this" : {
 
     },
     "Movies" : {
@@ -74,16 +143,28 @@
     "Movies and shows" : {
 
     },
+    "Music" : {
+
+    },
+    "Nature & wildlife" : {
+
+    },
     "Not downloaded" : {
 
     },
     "Not in your library" : {
 
     },
+    "Not interested" : {
+
+    },
     "Not requested" : {
 
     },
     "Nothing here yet" : {
+
+    },
+    "Places & cultures" : {
 
     },
     "Play" : {
@@ -99,6 +180,9 @@
 
     },
     "QR code that opens the approval page" : {
+
+    },
+    "Recommended for you" : {
 
     },
     "Remove %@ from this Apple TV" : {
@@ -136,6 +220,9 @@
     "Scan the code with your phone, or open Churn and approve this code:" : {
 
     },
+    "Science" : {
+
+    },
     "Server" : {
 
     },
@@ -145,7 +232,19 @@
     "Shows" : {
 
     },
+    "Society & politics" : {
+
+    },
     "Someone new pairs this Apple TV from their phone, signed in to Churn as themselves." : {
+
+    },
+    "Space" : {
+
+    },
+    "Sport" : {
+
+    },
+    "Technology" : {
 
     },
     "This Apple TV was unpaired. Pair it again." : {
@@ -166,6 +265,9 @@
     "Waiting for approval…" : {
 
     },
+    "Waiting to download" : {
+
+    },
     "Watched" : {
 
     },
@@ -179,6 +281,9 @@
 
     },
     "Who's watching?" : {
+
+    },
+    "Your interests:" : {
 
     },
     "churn.example.ts.net" : {

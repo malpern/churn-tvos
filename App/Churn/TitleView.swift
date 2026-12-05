@@ -45,6 +45,7 @@ struct MoviePage: View {
     var body: some View {
         let resume = model.resumeItem(for: item.id)
         ScrollView {
+          VStack(alignment: .leading, spacing: 56) {
             TitleHeader(itemId: item.id, title: item.name,
                         facts: Format.facts(year: item.year, runtimeMinutes: item.runtimeMinutes, rating: item.officialRating),
                         overview: item.overview) {
@@ -65,8 +66,12 @@ struct MoviePage: View {
                     .focused($playFocused)
                 }
             }
+            CreditsShelf(itemId: item.id)
+            if let tmdbId = item.tmdbId { MovieExtras(tmdbId: tmdbId) }
+          }
         }
         .defaultFocus($playFocused, true)
+        .watchesDownloads()
     }
 }
 
@@ -114,6 +119,7 @@ struct ShowPage: View {
                     // Its own view, so choosing a season redraws only the seasons and episodes.
                     SeasonBrowser(seasons: seasons, episodes: detail.episodes, initialSeason: firstSeason)
                 }
+                CreditsShelf(itemId: item.id)
             }
         }
         .defaultFocus($playFocused, true)
