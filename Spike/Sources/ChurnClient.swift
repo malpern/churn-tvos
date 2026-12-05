@@ -77,6 +77,17 @@ struct ChurnClient {
         return try await get(path)
     }
 
+    /// Reports playback to churn, which passes it to Jellyfin as this person's
+    /// watch state. `kind` is start, progress or stop. Returns the HTTP status.
+    func report(itemId: String, kind: String, _ body: PlaybackReport) async -> Int {
+        var request = URLRequest(url: url("/api/playback/items/\(itemId)/\(kind)"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(body)
+        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return 0 }
+        return (response as? HTTPURLResponse)?.statusCode ?? 0
+    }
+
     /// Cookies for Churn's host, to hand to AVURLAsset.
     var cookies: [HTTPCookie] { HTTPCookieStorage.shared.cookies(for: baseURL) ?? [] }
 }
@@ -128,9 +139,26 @@ struct PlaybackSubtitle: Decodable, Hashable {
     let url: String
 }
 
-struct Segment: Decodable, Hashable {
-    let start: Double?
-    let end: Double?
+/// One IntroDB range, in seconds from the start of the file.
+struct SegmentRange: Decodable, Hashable {
+    let startSec: Double
+    let endSec: Double
+    func contains(_ t: Double) -> Bool { t >= startSec && t < endSec }
+}
+
+struct Segments: Decodable, Hashable {
+    let intro: SegmentRange?
+    let recap: SegmentRange?
+    let outro: SegmentRange?
+}
+
+/// Body of POST /api/playback/items/:id/{start,progress,stop}.
+struct PlaybackReport: Encodable {
+    let positionTicks: Int
+    let playSessionId: String?
+    let mediaSourceId: String?
+    let isPaused: Bool
+    let playbackMethod: String
 }
 
 struct PlaybackItem: Decodable {
@@ -144,6 +172,9 @@ struct PlaybackItem: Decodable {
     let runtimeTicks: Int?
     let subtitles: [PlaybackSubtitle]
     let client: String?
+    let playSessionId: String?
+    let mediaSourceId: String?
+    let segments: Segments?
 }
 
 struct PlaybackItemResponse: Decodable {

@@ -29,12 +29,47 @@ quality. When a lower quality would not save anything, churn serves the original
 With `client=tvos`, subtitles come inside the HLS manifest, so AVPlayer lists them in its
 own subtitle menu (all 33 for the 2001 film).
 
+## Seeking, resume, reporting and skip buttons
+
+A second set of runs drove the player through scripted scenarios (launch arguments below).
+
+**Seeking.** Time from asking for a new position to playing again:
+
+| Stream | Seek | Back to playing |
+| --- | --- | --- |
+| TV episode, max · tvos (HLS, HEVC copied) | to 15:00 | 0.7 s |
+| TV episode, max · web (HLS, H.264 transcode) | to 15:00 | 3.8 s |
+| 2001 film, max · tvos (HLS, 4K HEVC copied) | to 1:23:20 | 1.8 s |
+| 1987 film, direct play MP4 | to 1:06:40 | no pause at all |
+| 2001 film, max · web (4K H.264 transcode) | to 1:23:20 | never became ready in two runs |
+
+The 4K web transcode first played in 6.8 s in the first set, but in both seek runs the player
+item stayed "loading" for 150 s while churn kept serving segments. That path is the one the
+tvOS profile avoids, so it was not chased further.
+
+**Resume.** Starting the TV episode at its saved position (3:18.5) landed at 3:18.0. Two
+lessons for the app: seek to the resume point before calling `play()` (otherwise the player
+starts at 0 and the jump counts as a stall), and send the "start" report after that seek lands
+(the spike sent it at 0).
+
+**Progress reporting.** `start`, three `progress` reports 10 s apart and `stop` were each
+accepted (HTTP 204), and churn's resume position moved to where playback stopped. Reports carry
+the `playSessionId` and `mediaSourceId` from the playback item.
+
+**Skip buttons.** The playback item's `segments` (from IntroDB) drive a "Skip intro" or "Skip
+credits" button while playback is inside a segment. On the TV episode the intro skip jumped from
+0:01 to 0:28.8 and was playing again 1.2 s later; the credits skip jumped from 21:38 to 22:14.5,
+playing 0.4 s later, and the episode then ended. With a 0.5 s seek tolerance the player lands up
+to half a second before the segment end, which is fine.
+
+**Long session.** The whole TV episode (22:15, max · tvos, HLS with HEVC copied) played start to end with no stalls. The simulator shares the Mac's network, so this says the server keeps up, not how a Wi-Fi Apple TV behaves.
+
 ## What this did not check
 
 - HDR, Dolby Vision, Atmos and frame-rate matching: these need the real Apple TV.
-- MKV with image (PGS) subtitles, and skip buttons driven by intro and credit segments.
-- Seeking, resume position and playback reporting back to churn.
-- Long sessions and network changes: each probe stopped at the first frame.
+- Image (PGS) subtitles: every subtitle track in the test library is text (SubRip), so there was
+  nothing to test.
+- Network changes: the simulator shares the Mac's connection.
 
 ## How to rerun it
 
@@ -45,8 +80,15 @@ xcrun simctl launch --terminate-running-process booted com.malpern.churnspike \
   -autoplay <jellyfinItemId> -autoquality max -autoclient tvos
 ```
 
+Scenario arguments, all optional: `-autoresume YES` (start at the saved position),
+`-autoseek <seconds>` (3 s after the first frame), `-autoskip YES` (press skip in every
+segment), `-autoreport YES` (send start/progress/stop to churn; this changes the saved
+position), `-autostopafter <seconds>`. A scenario run writes a second record with
+`"kind":"scenario"`: what happened when, stalls and their total length, and each report's status.
+
 Each run appends one JSON record to `Documents/results.jsonl` in the app's data container
 (`xcrun simctl get_app_container booted com.malpern.churnspike data`). The record says
 whether playback started, how long it took, the method churn chose, the bitrate and the
-error if it failed. Wait for the record before the next launch: relaunching too soon kills
+error if it failed. Keep the simulator on the app: if tvOS goes back to the home screen the
+player never starts and no record is written. Wait for the record before the next launch: relaunching too soon kills
 the app before it writes.

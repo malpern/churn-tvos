@@ -8,7 +8,8 @@ struct ChurnSpikeApp: App {
         WindowGroup {
             NavigationStack {
                 if model.signedIn, let auto = AutoPlay.fromLaunchArguments() {
-                    PlayerScreen(target: PlayTarget(id: auto.itemId, title: auto.itemId), quality: auto.quality, askTvos: auto.tvos)
+                    PlayerScreen(target: PlayTarget(id: auto.itemId, title: auto.itemId), quality: auto.quality, askTvos: auto.tvos,
+                                 scenario: Scenario.fromLaunchArguments())
                 } else if model.signedIn {
                     LibraryView()
                 } else {
