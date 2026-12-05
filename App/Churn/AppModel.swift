@@ -17,6 +17,8 @@ final class AppModel {
         case launching
         case connect
         case pairing(code: String, approveURL: URL?)
+        /// Several people are paired and nobody is chosen yet.
+        case choosing
         case ready
     }
 
@@ -58,22 +60,37 @@ final class AppModel {
 
     // MARK: Signing in
 
+    /// Everyone paired on this Apple TV. Nil until someone pairs.
+    private(set) var household: Household?
+    /// The tab showing. Choosing someone else to watch goes back to Home.
+    var tab: AppTab = .home
+
+    /// Who is watching, if anyone is chosen.
+    var watching: PairedPerson? { household?.current }
+
     func start() async {
-        guard let saved = store.load() else {
+        guard let saved = store.load(), !saved.people.isEmpty else {
             phase = .connect
             return
         }
-        let client = ChurnClient(baseURL: saved.baseURL, token: saved.token)
-        do {
-            let session = try await client.session()
-            guard session.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
-            await signIn(client, user: session.user)
-        } catch let error as ChurnError where error.isUnauthorized {
-            forget(saying: String(localized: "This Apple TV was unpaired. Pair it again."))
-        } catch {
-            // Offline or the server is down: keep the pairing and try the library anyway.
-            await signIn(client, user: nil)
+        household = saved
+        guard let person = saved.current else {
+            phase = .choosing
+            return
         }
+        await signIn(as: person)
+    }
+
+    /// Who's watching: sign in as someone already paired on this Apple TV.
+    func choose(_ person: PairedPerson) async {
+        guard var household else { return }
+        household.choose(person.id)
+        self.household = household
+        try? store.save(household)
+        clearSession()
+        tab = .home
+        phase = .launching
+        await signIn(as: person)
     }
 
     /// Checks the address is a Churn this app can use, then shows a code to approve.
@@ -84,6 +101,37 @@ final class AppModel {
             return
         }
         UserDefaults.standard.set(address, forKey: "serverAddress")
+        startPairing(baseURL)
+    }
+
+    /// Someone else pairs this Apple TV from their own phone, as themselves.
+    func addPerson() {
+        guard let household else { return }
+        message = nil
+        startPairing(household.baseURL)
+    }
+
+    func cancelPairing() {
+        pairingTask?.cancel()
+        pairingTask = nil
+        pairingQR = nil
+        phase = restingPhase
+    }
+
+    /// Takes whoever is watching off this Apple TV.
+    func signOut() {
+        guard let person = watching else { return forgetEveryone(saying: nil) }
+        unpair(person.id, saying: nil)
+    }
+
+    /// Where to go when pairing stops: back to Churn if someone is signed in,
+    /// to Who's watching if people are paired, else to the address.
+    private var restingPhase: Phase {
+        if client != nil { return .ready }
+        return household?.people.isEmpty == false ? .choosing : .connect
+    }
+
+    private func startPairing(_ baseURL: URL) {
         pairingTask?.cancel()
         pairingTask = Task {
             let client = ChurnClient(baseURL: baseURL)
@@ -95,43 +143,92 @@ final class AppModel {
                 phase = .pairing(code: start.code, approveURL: approveURL)
                 let approved = try await client.waitForApproval(start)
                 let signedIn = client.signedIn(with: approved.token)
-                try store.save(Credential(baseURL: baseURL, token: approved.token))
-                await signIn(signedIn, user: approved.user)
+                var user = approved.user
+                if user == nil { user = try await signedIn.session().user }
+                var home = household.flatMap { $0.baseURL == baseURL ? $0 : nil } ?? Household(baseURL: baseURL)
+                home.add(PairedPerson(userId: user?.id ?? UUID().uuidString, name: user?.name ?? "", token: approved.token))
+                try store.save(home)
+                household = home
+                clearSession()
+                tab = .home
+                await open(signedIn, user: user)
             } catch is CancellationError {
                 return
             } catch {
                 pairingQR = nil
-                phase = .connect
+                phase = restingPhase
                 message = error.localizedDescription
             }
         }
     }
 
-    func cancelPairing() {
-        pairingTask?.cancel()
-        pairingTask = nil
-        pairingQR = nil
-        phase = .connect
+    private func signIn(as person: PairedPerson) async {
+        guard let household else { return }
+        let client = ChurnClient(baseURL: household.baseURL, token: person.token)
+        do {
+            let session = try await client.session()
+            guard session.authenticated, let user = session.user else {
+                throw ChurnError.http(status: 401, code: nil, message: nil)
+            }
+            if user.id != person.userId || user.name != person.name {
+                self.household?.identify(token: person.token, as: user)
+                if let updated = self.household { try? store.save(updated) }
+            }
+            await open(client, user: user)
+        } catch let error as ChurnError where error.isUnauthorized {
+            unpair(person.id, saying: Self.unpairedMessage(person.name))
+        } catch {
+            // Offline or the server is down: keep the pairing and try the library anyway.
+            await open(client, user: nil)
+        }
     }
 
-    func signOut() {
-        forget(saying: nil)
-    }
-
-    private func signIn(_ client: ChurnClient, user: AuthUser?) async {
+    private func open(_ client: ChurnClient, user: AuthUser?) async {
         pairingQR = nil
         self.client = client
         self.user = user
+        launchFocusGiven = false
         // AVPlayer can't send an Authorization header, so media requests are
-        // signed in with Churn's session cookie instead.
+        // signed in with Churn's session cookie instead. One cookie at a time:
+        // it replaces the last person's.
         if let cookie = client.sessionCookie { HTTPCookieStorage.shared.setCookie(cookie) }
         // Load before showing Home, so Resume is there to take the focus.
         await refresh()
         if self.client != nil { phase = .ready }
     }
 
-    private func forget(saying text: String?) {
+    private static func unpairedMessage(_ name: String) -> String {
+        name.isEmpty ? String(localized: "This Apple TV was unpaired. Pair it again.")
+            : String(localized: "\(name) was unpaired from this Apple TV. Pair again from their phone.")
+    }
+
+    /// Removes someone from this Apple TV. Their token stays on Churn's list
+    /// of paired devices until it is removed there.
+    private func unpair(_ id: String, saying text: String?) {
+        guard var household else { return forgetEveryone(saying: text) }
+        household.remove(id)
+        guard !household.people.isEmpty else { return forgetEveryone(saying: text) }
+        self.household = household
+        try? store.save(household)
+        clearSession()
+        message = text
+        if let next = household.current {
+            phase = .launching
+            Task { await signIn(as: next) }
+        } else {
+            phase = .choosing
+        }
+    }
+
+    private func forgetEveryone(saying text: String?) {
         store.delete()
+        clearSession()
+        household = nil
+        message = text
+        phase = .connect
+    }
+
+    private func clearSession() {
         if let client, let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) {
             cookies.filter { $0.name == "churn_session" }.forEach(HTTPCookieStorage.shared.deleteCookie)
         }
@@ -139,9 +236,8 @@ final class AppModel {
         user = nil
         library = []
         continueWatching = []
+        libraryProblem = nil
         playing = nil
-        message = text
-        phase = .connect
     }
 
     // MARK: Library
@@ -157,7 +253,8 @@ final class AppModel {
             libraryProblem = lib.state == .ok ? nil
                 : (lib.detail ?? String(localized: "Churn can't read the library (\(lib.state.rawValue))."))
         } catch let error as ChurnError where error.isUnauthorized {
-            forget(saying: String(localized: "This Apple TV was unpaired. Pair it again."))
+            if let person = watching { unpair(person.id, saying: Self.unpairedMessage(person.name)) }
+            else { forgetEveryone(saying: Self.unpairedMessage("")) }
         } catch {
             libraryProblem = error.localizedDescription
         }
@@ -182,3 +279,5 @@ final class AppModel {
 
 /// SwiftUI has its own `LibraryItem` (for Xcode's library); in this app the name means Churn's.
 typealias LibraryItem = ChurnAPI.LibraryItem
+
+enum AppTab: Hashable { case home, movies, shows, search, people, settings }

@@ -1,6 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ didn't answer, so some titles may be missing." : {
+
+    },
+    "%@ was unpaired from this Apple TV. Pair again from their phone." : {
+
+    },
     "%lld. %@" : {
       "localizations" : {
         "en" : {
@@ -10,6 +16,9 @@
           }
         }
       }
+    },
+    "Add someone" : {
+
     },
     "Can't play %@" : {
 
@@ -35,6 +44,9 @@
     "Continue watching" : {
 
     },
+    "Downloaded, on its way to the library" : {
+
+    },
     "Enter the address you use for Churn in a browser." : {
 
     },
@@ -44,10 +56,22 @@
     "Home" : {
 
     },
+    "In your library" : {
+
+    },
     "Movies" : {
 
     },
+    "Movies and shows" : {
+
+    },
     "Not downloaded" : {
+
+    },
+    "Not in your library" : {
+
+    },
+    "Not requested" : {
 
     },
     "Nothing here yet" : {
@@ -63,6 +87,12 @@
 
     },
     "QR code that opens the approval page" : {
+
+    },
+    "Remove %@ from this Apple TV" : {
+
+    },
+    "Requested" : {
 
     },
     "Resume %@" : {
@@ -94,7 +124,7 @@
     "Shows" : {
 
     },
-    "Signed in as" : {
+    "Someone new pairs this Apple TV from their phone, signed in to Churn as themselves." : {
 
     },
     "This Apple TV was unpaired. Pair it again." : {
@@ -116,6 +146,18 @@
 
     },
     "Watched" : {
+
+    },
+    "Watching as" : {
+
+    },
+    "Watching now" : {
+
+    },
+    "Who's watching" : {
+
+    },
+    "Who's watching?" : {
 
     },
     "churn.example.ts.net" : {

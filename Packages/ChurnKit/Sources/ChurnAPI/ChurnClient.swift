@@ -193,6 +193,15 @@ public struct ChurnClient: Sendable, Equatable {
         try await send(request(url("library/shows/jellyfin/\(jellyfinId)")))
     }
 
+    /// Titles Sonarr and Radarr know about. Churn wants 2 to 120 characters.
+    public func search(_ query: String) async throws -> SearchResponse {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (2...120).contains(trimmed.count) else {
+            return SearchResponse(query: trimmed, results: [], services: [])
+        }
+        return try await send(request(url("search", query: [URLQueryItem(name: "q", value: trimmed)])))
+    }
+
     /// How to play an item, with Apple TV formats (`client=tvos`).
     public func playback(itemId: String, quality: PlaybackQuality = .max) async throws -> PlaybackItem {
         let response: PlaybackItemResponse = try await send(request(url("playback/items/\(itemId)", query: [

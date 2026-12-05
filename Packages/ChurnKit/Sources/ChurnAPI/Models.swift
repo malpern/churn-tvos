@@ -233,3 +233,124 @@ public struct PlaybackReport: Encodable, Sendable, Equatable {
         self.playbackMethod = playbackMethod
     }
 }
+
+// MARK: Search
+
+/// A title Sonarr or Radarr knows about, from `GET /api/v1/search`.
+public struct SearchResult: Decodable, Sendable, Hashable, Identifiable {
+    public enum Kind: String, Decodable, Sendable { case movie, series }
+    public let key: String
+    public let kind: Kind
+    public let title: String
+    public let year: Int?
+    public let overview: String?
+    public let imageUrl: String?
+    /// Sonarr or Radarr has it (requested); nil when that couldn't be checked.
+    public let inLibrary: Bool?
+    /// The movie file, or every episode, is downloaded.
+    public let available: Bool?
+    public var id: String { key }
+}
+
+public struct SearchResponse: Decodable, Sendable {
+    public struct Service: Decodable, Sendable {
+        public let id: String
+        /// `ok` when the service answered; otherwise why not.
+        public let state: String
+        public let detail: String?
+    }
+    public let query: String
+    public let results: [SearchResult]
+    public let services: [Service]
+
+    public init(query: String, results: [SearchResult], services: [Service]) {
+        self.query = query
+        self.results = results
+        self.services = services
+    }
+}
+
+/// What Search shows: titles in the library first, which play, then the rest.
+public struct SearchMatches: Sendable, Equatable {
+    public let inLibrary: [LibraryItem]
+    public let elsewhere: [SearchResult]
+
+    /// Library titles whose name contains the query, then Churn's results that
+    /// aren't one of them (same title and year, ignoring case and accents).
+    public init(query: String, library: [LibraryItem], results: [SearchResult]) {
+        let needle = Self.fold(query)
+        let mine = needle.isEmpty ? [] : library.filter { Self.fold($0.name).contains(needle) }
+        let owned = Set(library.map { Self.identity($0.name, $0.year) })
+        inLibrary = mine
+        elsewhere = results.filter { !owned.contains(Self.identity($0.title, $0.year)) }
+    }
+
+    static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    static func identity(_ title: String, _ year: Int?) -> String { "\(fold(title))|\(year ?? 0)" }
+}
+
+// MARK: People on this Apple TV
+
+/// Someone who paired this Apple TV from their own phone, with their device token.
+public struct PairedPerson: Codable, Sendable, Hashable, Identifiable {
+    public let userId: String
+    public var name: String
+    public let token: String
+    public var id: String { userId }
+
+    public init(userId: String, name: String, token: String) {
+        self.userId = userId
+        self.name = name
+        self.token = token
+    }
+}
+
+/// Everyone paired on this Apple TV, all with the same Churn, and who is watching.
+public struct Household: Codable, Sendable, Equatable {
+    public let baseURL: URL
+    public private(set) var people: [PairedPerson]
+    public private(set) var currentId: String?
+
+    public init(baseURL: URL, people: [PairedPerson] = [], currentId: String? = nil) {
+        self.baseURL = baseURL
+        self.people = people
+        self.currentId = currentId
+    }
+
+    /// Who is watching: the chosen person, or the only one. Nil means ask.
+    public var current: PairedPerson? {
+        people.first { $0.id == currentId } ?? (people.count == 1 ? people.first : nil)
+    }
+
+    /// A new pairing. Pairing again as the same person replaces their old token.
+    public mutating func add(_ person: PairedPerson) {
+        people.removeAll { $0.userId == person.userId }
+        people.append(person)
+        currentId = person.userId
+    }
+
+    public mutating func choose(_ id: String) {
+        guard people.contains(where: { $0.id == id }) else { return }
+        currentId = id
+    }
+
+    /// Unpaired (here or from the web). Nobody is chosen afterwards unless one person is left.
+    public mutating func remove(_ id: String) {
+        people.removeAll { $0.id == id }
+        if currentId == id { currentId = nil }
+    }
+
+    /// Fills in who a token belongs to, for a pairing saved before names were kept.
+    public mutating func identify(token: String, as user: AuthUser) {
+        guard let index = people.firstIndex(where: { $0.token == token }) else { return }
+        let wasCurrent = currentId == people[index].userId
+        people[index] = PairedPerson(userId: user.id, name: user.name, token: token)
+        // An older pairing of the same person goes.
+        people.removeAll { $0.userId == user.id && $0.token != token }
+        if wasCurrent { currentId = user.id }
+    }
+}

@@ -61,9 +61,13 @@ gets tvOS 26 without the new design and no tvOS 27 at all.
 2. **Pair.** The TV shows a short code and a QR code. Scanning it opens Churn on the phone,
    where the person is already signed in (with a passkey); they press **Approve on Apple TV**.
    The TV receives its own device token. No passwords on the TV. (Server PR 3.)
-3. **Who's watching.** Pick a Churn profile. With the tvOS user-management entitlement, the
-   app remembers the choice per Apple TV user and skips the picker next time
-   (`TVUserManager.shouldStorePreferencesForCurrentUser`).
+3. **Who's watching.** Each person pairs the TV once, from their own phone, signed in to
+   Churn as themselves, so the TV holds one device token per person (built 2026-12-05; no
+   server change, since a device token already belongs to whoever approved it). Later
+   launches go straight to the last person; the people tab switches or adds someone.
+   Not yet built: with the tvOS user-management entitlement, the app would remember the
+   choice per Apple TV user (`TVUserManager.shouldStorePreferencesForCurrentUser`); today
+   it is remembered per device.
 
 ### Navigation
 
@@ -202,8 +206,10 @@ simulator.
   - `ChurnUI`: shelves, cards, focus helpers.
   - `ChurnPlayer`: AVPlayer wrapper, progress reporting, skip and next-episode logic.
 - **Targets:** the app and a Top Shelf extension, sharing an App Group for the token and cache.
-- **Auth storage:** the device token in the Keychain with `kSecUseUserIndependentKeychain`, so
-  the household pairs once. Profiles per Apple TV user via the
+- **Auth storage:** the household (server address, one token per paired person, who is
+  watching) as one Keychain item, `AfterFirstUnlockThisDeviceOnly`. A pairing saved by the
+  spike (one token, no name) is read and named from the session on first use. Later:
+  `kSecUseUserIndependentKeychain` and per-Apple-TV-user choice via the
   `com.apple.developer.user-management` entitlement
   (`runs-as-current-user-with-user-independent-keychain`).
 - **Images:** `AsyncImage` with tvOS 27's HTTP caching (`.asyncImageURLSession`), asking the
@@ -278,7 +284,7 @@ Pinning: until PR 1 lands, the app targets one exact server version, and the for
 | --- | --- | --- |
 | **0. Spike** (2–3 days) — **playback, pairing, seeking, resume, reporting and skip buttons proven 2026-12-04, see [SPIKE-RESULTS](SPIKE-RESULTS.md)** | Prove the two risky parts. | In the simulator: an Xcode project; Jellyfin PlaybackInfo with a tvOS device profile; AVPlayer playing an MKV/HEVC remux and an SRT track; a skip button driven by segments. Pairing mocked. Not yet checked: HDR, Dolby Vision and Atmos, which need the real TV, and PGS subtitles (none in the test library). |
 | **1. Server** — **done on the fork 2026-12-04; upstream issue [#10](https://github.com/Git-Monke/churn/issues/10), PRs [#11](https://github.com/Git-Monke/churn/pull/11)–[#14](https://github.com/Git-Monke/churn/pull/14) open** | PRs 3 and 4 on the fork, issue opened upstream. | Pairing works from a phone; `client=tvos` returns correct streams for a test corpus. |
-| **2. MVP** — **started 2026-12-05** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
+| **2. MVP** — **built in the simulator 2026-12-05; TestFlight waits for the App Store Connect app record** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
 | **3. Finding** | Discover, Learn, person pages, requesting with live progress. | Couch discovery matches the web. |
 | **4. Polish** | Top Shelf, Up Next proposals, Siri, accessibility pass, PRs 1, 2, 5–8. | A week of real use without reaching for the phone. |
 

@@ -6,12 +6,23 @@ import SwiftUI
 /// Discover, Learn and Search come in later
 /// phases (PLAN.md, section 8).
 struct MainView: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
-        TabView {
-            Tab("Home", systemImage: "house") { stack { HomeView() } }
-            Tab("Movies", systemImage: "film") { stack { LibraryGrid(kind: .movie) } }
-            Tab("Shows", systemImage: "tv") { stack { LibraryGrid(kind: .series) } }
-            Tab("Settings", systemImage: "gear") { stack { SettingsView() } }
+        @Bindable var model = model
+        TabView(selection: $model.tab) {
+            Tab("Home", systemImage: "house", value: .home) { stack { HomeView() } }
+            Tab("Movies", systemImage: "film", value: .movies) { stack { LibraryGrid(kind: .movie) } }
+            Tab("Shows", systemImage: "tv", value: .shows) { stack { LibraryGrid(kind: .series) } }
+            Tab(value: .search, role: .search) { stack { SearchView() } }
+            Tab(value: AppTab.people) { PeopleView() } label: {
+                Label {
+                    if let name = model.watching?.name, !name.isEmpty { Text(verbatim: name) } else { Text("Who's watching") }
+                } icon: {
+                    Image(systemName: "person.crop.circle")
+                }
+            }
+            Tab("Settings", systemImage: "gear", value: .settings) { stack { SettingsView() } }
         }
         .tabViewStyle(.tabBarOnly)
     }
@@ -30,10 +41,16 @@ struct SettingsView: View {
         Form {
             Section("Churn") {
                 LabeledContent("Server", value: model.client?.baseURL.absoluteString ?? "–")
-                LabeledContent("Signed in as", value: model.user?.name ?? "–")
+                LabeledContent("Watching as", value: model.watching?.name ?? "–")
             }
             Section {
-                Button("Unpair this Apple TV", role: .destructive) { model.signOut() }
+                Button(role: .destructive) { model.signOut() } label: {
+                    if let name = model.watching?.name, !name.isEmpty {
+                        Text("Remove \(name) from this Apple TV")
+                    } else {
+                        Text("Unpair this Apple TV")
+                    }
+                }
             } footer: {
                 Text("To revoke it for good, remove it under Paired devices in Churn on the web.")
             }

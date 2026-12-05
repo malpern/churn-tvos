@@ -12,6 +12,8 @@ struct ChurnApp: App {
                     ProgressView()
                 case .connect, .pairing:
                     ConnectView()
+                case .choosing:
+                    PeopleView()
                 case .ready:
                     MainView()
                 }
