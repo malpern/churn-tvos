@@ -1,0 +1,122 @@
+import ChurnAPI
+import Foundation
+
+/// Where playback starts. Lessons from the spike: seek to the resume point
+/// *before* `play()`, or the player starts at 0 and the jump counts as a stall.
+public enum StartPosition {
+    /// Positions this close to either end start from the beginning instead:
+    /// a few seconds in is not worth resuming, and the last stretch is credits.
+    public static let minimumResume = 30.0
+    public static let endMargin = 0.95
+
+    /// `requested` nil means "resume if there is somewhere to resume";
+    /// 0 means "play from the beginning".
+    public static func seconds(requested: Double?, saved positionTicks: Int?, runtimeTicks: Int?) -> Double {
+        if let requested { return max(0, requested) }
+        guard let positionTicks, positionTicks > 0 else { return 0 }
+        let position = Ticks.seconds(positionTicks)
+        guard position >= minimumResume else { return 0 }
+        if let runtimeTicks, runtimeTicks > 0, position >= Ticks.seconds(runtimeTicks) * endMargin { return 0 }
+        return position
+    }
+}
+
+/// The skip button to show at a moment of playback, if any.
+public struct SkipAction: Equatable, Sendable {
+    public enum Kind: Sendable { case intro, recap, credits }
+    public let kind: Kind
+    /// Where the button jumps to, in seconds.
+    public let target: Double
+
+    public var title: String {
+        switch kind {
+        case .intro: "Skip Intro"
+        case .recap: "Skip Recap"
+        case .credits: "Skip Credits"
+        }
+    }
+
+    public static func at(_ seconds: Double, in segments: Segments?) -> SkipAction? {
+        guard let segments else { return nil }
+        let candidates: [(Kind, SegmentRange?)] = [(.recap, segments.recap), (.intro, segments.intro), (.credits, segments.outro)]
+        for (kind, range) in candidates {
+            // Hide the button in the last half second, where the jump would do nothing.
+            if let range, range.contains(seconds), range.endSec - seconds > 0.5 {
+                return SkipAction(kind: kind, target: range.endSec)
+            }
+        }
+        return nil
+    }
+}
+
+/// Sends a playback report to Churn. The app passes `ChurnClient.report`.
+public typealias ReportSender = @Sendable (PlaybackReport.Kind, PlaybackReport) async throws -> Void
+
+/// Decides when to tell Churn about playback, so Continue watching is right on
+/// every device: "start" once the resume seek has landed, "progress" every
+/// 10 seconds and at once on pause and seek, and "stop" exactly once.
+///
+/// It is told what happened and the current time; it never reads a clock, so
+/// tests drive it directly.
+public actor PlaybackReporter {
+    public static let interval = 10.0
+
+    private let send: ReportSender
+    private let playSessionId: String?
+    private let mediaSourceId: String?
+    private let playbackMethod: String
+    private var started = false
+    private var stopped = false
+    private var lastSent: Double?
+
+    public init(item: PlaybackItem, send: @escaping ReportSender) {
+        self.send = send
+        playSessionId = item.playSessionId
+        mediaSourceId = item.mediaSourceId
+        playbackMethod = item.playbackMethod.rawValue
+    }
+
+    init(playSessionId: String?, mediaSourceId: String?, playbackMethod: String, send: @escaping ReportSender) {
+        self.send = send
+        self.playSessionId = playSessionId
+        self.mediaSourceId = mediaSourceId
+        self.playbackMethod = playbackMethod
+    }
+
+    /// Playback is under way at its starting position.
+    public func start(position: Double, now: Double) async {
+        guard !started, !stopped else { return }
+        started = true
+        await deliver(.start, position: position, paused: false, now: now)
+    }
+
+    /// Called often (every second or so) while playing; sends at most one
+    /// progress report per interval.
+    public func tick(position: Double, paused: Bool, now: Double) async {
+        guard started, !stopped else { return }
+        if let lastSent, now - lastSent < Self.interval { return }
+        await deliver(.progress, position: position, paused: paused, now: now)
+    }
+
+    /// Something the server should know about at once: a pause, resume or seek.
+    public func changed(position: Double, paused: Bool, now: Double) async {
+        guard started, !stopped else { return }
+        await deliver(.progress, position: position, paused: paused, now: now)
+    }
+
+    /// The viewer left the player, it reached the end, or the app went away.
+    public func stop(position: Double, now: Double) async {
+        guard started, !stopped else { return }
+        stopped = true
+        await deliver(.stop, position: position, paused: true, now: now)
+    }
+
+    private func deliver(_ kind: PlaybackReport.Kind, position: Double, paused: Bool, now: Double) async {
+        lastSent = now
+        let report = PlaybackReport(positionTicks: Ticks.ticks(max(0, position)), playSessionId: playSessionId,
+                                    mediaSourceId: mediaSourceId, isPaused: paused, playbackMethod: playbackMethod)
+        // A lost report is not worth interrupting playback for; the next one
+        // carries the position anyway.
+        try? await send(kind, report)
+    }
+}

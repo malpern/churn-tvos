@@ -1,0 +1,115 @@
+import ChurnAPI
+import SwiftUI
+
+/// Watching first: what's in progress, at the top, with Resume focused.
+struct HomeView: View {
+    @Environment(AppModel.self) private var model
+
+    private var inProgress: [ContinueWatchingItem] { model.continueWatching.filter { $0.upNext != true } }
+    private var upNext: [ContinueWatchingItem] { model.continueWatching.filter { $0.upNext == true } }
+
+    var body: some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 56) {
+                if let hero = model.continueWatching.first {
+                    Hero(item: hero)
+                }
+                if let problem = model.libraryProblem {
+                    Text(problem).foregroundStyle(.red)
+                }
+                if !inProgress.isEmpty {
+                    Shelf("Continue watching") { ForEach(inProgress) { ContinueCard(item: $0) } }
+                }
+                if !upNext.isEmpty {
+                    Shelf("Up next") { ForEach(upNext) { ContinueCard(item: $0) } }
+                }
+                if !model.movies.isEmpty {
+                    Shelf("Movies") { ForEach(model.movies) { PosterCard(item: $0) } }
+                }
+                if !model.shows.isEmpty {
+                    Shelf("Shows") { ForEach(model.shows) { PosterCard(item: $0) } }
+                }
+                if model.library.isEmpty && model.libraryProblem == nil {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .refreshable { await model.refresh() }
+        .task { await model.refresh() }
+    }
+}
+
+/// The most recent thing in progress, over its backdrop.
+struct Hero: View {
+    @Environment(AppModel.self) private var model
+    let item: ContinueWatchingItem
+    @FocusState private var resumeFocused: Bool
+
+    private var backdropId: String { item.seriesId ?? item.id }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Spacer(minLength: 280)
+            Text(item.title).font(.system(size: 64, weight: .bold)).lineLimit(1)
+            if let episode = item.episodeTitle {
+                Text([Format.episode(item.seasonNumber, item.episodeNumber), episode].compactMap { $0 }.joined(separator: " · "))
+                    .font(.title3)
+            }
+            Button {
+                model.play(PlayRequest(itemId: item.id, title: item.episodeTitle ?? item.title))
+            } label: {
+                Label(item.positionTicks > 0 ? "Resume from \(Format.clock(Ticks.seconds(item.positionTicks)))" : "Play",
+                      systemImage: "play.fill")
+            }
+            .focused($resumeFocused)
+            .padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity, minHeight: 640, alignment: .bottomLeading)
+        .background(alignment: .top) {
+            Backdrop(url: model.imageURL(backdropId, .backdrop, width: 1920))
+        }
+        .defaultFocus($resumeFocused, true)
+    }
+}
+
+/// A full-bleed backdrop that fades into the page.
+struct Backdrop: View {
+    let url: URL?
+
+    var body: some View {
+        AsyncImage(url: url) { image in
+            image.resizable().aspectRatio(contentMode: .fill)
+        } placeholder: {
+            Color.black.opacity(0.3)
+        }
+        .frame(height: 760)
+        .clipped()
+        .overlay {
+            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
+        }
+        .padding(.horizontal, -80)
+        .padding(.top, -60)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A titled horizontal row, laid out as in Apple's media-catalog sample.
+struct Shelf<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text(title).font(.title3).fontWeight(.semibold)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 40) { content }
+            }
+            .scrollClipDisabled()
+        }
+    }
+}

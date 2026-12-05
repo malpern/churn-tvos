@@ -1,0 +1,104 @@
+import ChurnAPI
+import SwiftUI
+
+/// Poster sizes on Apple's grid: six across, 260 pt wide with 40 pt gaps.
+enum CardSize {
+    static let posterWidth: CGFloat = 260
+    static let posterHeight: CGFloat = 390
+    static let stillWidth: CGFloat = 400
+    static let stillHeight: CGFloat = 225
+}
+
+/// A poster that opens the title page.
+struct PosterCard: View {
+    @Environment(AppModel.self) private var model
+    let item: LibraryItem
+
+    var body: some View {
+        NavigationLink(value: item) {
+            VStack(alignment: .leading, spacing: 12) {
+                Artwork(url: model.imageURL(item.id, width: 520), symbol: item.type == .movie ? "film" : "tv")
+                    .frame(width: CardSize.posterWidth, height: CardSize.posterHeight)
+                Text(item.name).font(.caption).lineLimit(1)
+                    .frame(width: CardSize.posterWidth, alignment: .leading)
+            }
+        }
+        .buttonStyle(.borderless)
+    }
+}
+
+/// A 16:9 still with a progress bar; plays straight away.
+struct ContinueCard: View {
+    @Environment(AppModel.self) private var model
+    let item: ContinueWatchingItem
+
+    var body: some View {
+        Button {
+            model.play(PlayRequest(itemId: item.id, title: item.episodeTitle ?? item.title))
+        } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                Artwork(url: model.imageURL(item.id, width: 800), symbol: "play.rectangle")
+                    .frame(width: CardSize.stillWidth, height: CardSize.stillHeight)
+                    .overlay(alignment: .bottom) {
+                        if item.playedPercentage > 0 {
+                            ProgressView(value: min(item.playedPercentage, 100), total: 100)
+                                .padding(16)
+                        }
+                    }
+                Text(item.title).font(.caption).lineLimit(1)
+                if let line = [Format.episode(item.seasonNumber, item.episodeNumber), item.episodeTitle]
+                    .compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
+                    Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(width: CardSize.stillWidth, alignment: .leading)
+        }
+        .buttonStyle(.borderless)
+    }
+}
+
+/// Remote artwork with a quiet placeholder while it loads or when there is none.
+struct Artwork: View {
+    let url: URL?
+    var symbol = "photo"
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            if let image = phase.image {
+                image.resizable().aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Rectangle().fill(.quaternary)
+                    Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .clipShape(.rect(cornerRadius: 12))
+    }
+}
+
+/// The grid behind Movies and Shows.
+struct LibraryGrid: View {
+    let title: String
+    let items: [LibraryItem]
+
+    private let columns = Array(repeating: GridItem(.fixed(CardSize.posterWidth), spacing: 40), count: 6)
+
+    var body: some View {
+        ScrollView {
+            if items.isEmpty {
+                ContentUnavailableView("Nothing here yet", systemImage: "film.stack",
+                                       description: Text("Titles appear once Churn has them in Jellyfin."))
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 60) {
+                    ForEach(items) { PosterCard(item: $0) }
+                }
+            }
+        }
+        .navigationTitle(title)
+    }
+}
+
+extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}

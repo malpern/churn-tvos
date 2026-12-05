@@ -1,6 +1,8 @@
 # Churn for Apple TV: plan
 
-Status: **draft for review, 2026-11-22.** Nothing is built yet.
+Status: **phase 2 (the app) under way, 2026-12-05.** The spike (phase 0) proved pairing and
+playback on 2026-12-04, and the server changes the app needs (phase 1) run on our fork while
+they wait upstream. The plan itself was written on 2026-11-22 and has not been reviewed.
 
 A native tvOS app that brings Churn to the Apple TV 4K: browse the library, find and request
 new things (Recommended, Discover, Learn), and play with Apple's own player. Admin work
@@ -269,8 +271,8 @@ Pinning: until PR 1 lands, the app targets one exact server version, and the for
 | Phase | Goal | Done when |
 | --- | --- | --- |
 | **0. Spike** (2–3 days) — **playback, pairing, seeking, resume, reporting and skip buttons proven 2026-12-04, see [SPIKE-RESULTS](SPIKE-RESULTS.md)** | Prove the two risky parts. | In the simulator: an Xcode project; Jellyfin PlaybackInfo with a tvOS device profile; AVPlayer playing an MKV/HEVC remux and an SRT track; a skip button driven by segments. Pairing mocked. Not yet checked: HDR, Dolby Vision and Atmos, which need the real TV, and PGS subtitles (none in the test library). |
-| **1. Server** | PRs 3 and 4 on the fork, issue opened upstream. | Pairing works from a phone; `client=tvos` returns correct streams for a test corpus. |
-| **2. MVP** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
+| **1. Server** — **done on the fork 2026-12-04; upstream issue [#10](https://github.com/Git-Monke/churn/issues/10), PRs [#11](https://github.com/Git-Monke/churn/pull/11)–[#14](https://github.com/Git-Monke/churn/pull/14) open** | PRs 3 and 4 on the fork, issue opened upstream. | Pairing works from a phone; `client=tvos` returns correct streams for a test corpus. |
+| **2. MVP** — **started 2026-12-05** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
 | **3. Finding** | Discover, Learn, person pages, requesting with live progress. | Couch discovery matches the web. |
 | **4. Polish** | Top Shelf, Up Next proposals, Siri, accessibility pass, PRs 1, 2, 5–8. | A week of real use without reaching for the phone. |
 
@@ -283,7 +285,7 @@ Dolby Vision, Atmos and Top Shelf checks wait for TestFlight on the real box.
 2. Is Match Content (range and frame rate) on in tvOS Settings?
 3. Does the library have PGS subtitles or Dolby Vision 7 remuxes? (Those need full transcodes
    or fall back to HDR10.)
-4. Repository: a private `malpern/churn-tvos`, or public from the start?
+4. ~~Repository: private or public?~~ Public from the start, under MIT (decided 2026-12-04).
 5. App name and icon: a 2–5 layer parallax icon at 800×480 px (Icon Composer doesn't cover
    tvOS).
 

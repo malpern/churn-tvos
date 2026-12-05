@@ -2,3 +2,7 @@ Spike/build/
 xcuserdata/
 .DS_Store
 *.xcresult
+App/Churn.xcodeproj/
+App/build/
+Packages/ChurnKit/.build/
+Packages/ChurnKit/.swiftpm/

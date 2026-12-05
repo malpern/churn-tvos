@@ -1,0 +1,229 @@
+import AVKit
+import ChurnAPI
+import ChurnPlayback
+import SwiftUI
+
+/// Full-screen playback with the system player.
+struct PlayerScreen: View {
+    @Environment(AppModel.self) private var model
+    let request: PlayRequest
+    @State private var session: PlayerSession
+
+    init(request: PlayRequest) {
+        self.request = request
+        _session = State(initialValue: PlayerSession(request: request))
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let problem = session.problem {
+                VStack(spacing: 24) {
+                    Text("Can't play \(request.title)").font(.title2)
+                    Text(problem).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button("Close") { model.playing = nil }
+                }
+                .frame(maxWidth: 1100)
+            } else if session.player != nil {
+                PlayerControllerView(session: session)
+            } else {
+                ProgressView()
+            }
+        }
+        .ignoresSafeArea()
+        .task {
+            guard let client = model.client else { return }
+            await session.load(client: client)
+        }
+        .onChange(of: session.finished) { _, finished in
+            if finished { model.playing = nil }
+        }
+        .onDisappear {
+            session.close()
+            Task { await model.refresh() }
+        }
+    }
+}
+
+struct PlayerControllerView: UIViewControllerRepresentable {
+    let session: PlayerSession
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let controller = AVPlayerViewController()
+        controller.player = session.player
+        controller.appliesPreferredDisplayCriteriaAutomatically = true
+        session.controller = controller
+        return controller
+    }
+
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        if controller.player !== session.player { controller.player = session.player }
+    }
+}
+
+/// Loads an item, starts it at the right place, keeps Churn told where
+/// playback is, and offers the skip button inside intro and credit segments.
+@MainActor @Observable
+final class PlayerSession {
+    let request: PlayRequest
+    private(set) var player: AVPlayer?
+    private(set) var problem: String?
+    private(set) var finished = false
+    @ObservationIgnored weak var controller: AVPlayerViewController?
+
+    @ObservationIgnored private var item: PlaybackItem?
+    @ObservationIgnored private var reporter: PlaybackReporter?
+    @ObservationIgnored private var shownSkip: SkipAction?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var notificationTokens: [any NSObjectProtocol] = []
+    @ObservationIgnored private var rateObservation: NSKeyValueObservation?
+    @ObservationIgnored private var closed = false
+
+    init(request: PlayRequest) { self.request = request }
+
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+    private var position: Double {
+        let seconds = player?.currentTime().seconds ?? 0
+        return seconds.isFinite ? seconds : 0
+    }
+
+    func load(client: ChurnClient) async {
+        do {
+            let item = try await client.playback(itemId: request.itemId)
+            guard let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
+            let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
+            let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
+            let playerItem = AVPlayerItem(asset: asset)
+            playerItem.externalMetadata = Self.metadata(for: item)
+            let player = AVPlayer(playerItem: playerItem)
+            self.item = item
+            self.player = player
+            let itemId = item.id
+            reporter = PlaybackReporter(item: item) { kind, report in
+                try await client.report(itemId: itemId, kind, report)
+            }
+
+            try await Self.waitUntilReady(playerItem)
+            guard !closed else { return }
+            // Seek before play(), so playback starts at the resume point.
+            let start = StartPosition.seconds(requested: request.startSeconds, saved: item.positionTicks,
+                                              runtimeTicks: item.runtimeTicks)
+            if start > 0 {
+                let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
+                await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
+                                  toleranceBefore: tolerance, toleranceAfter: tolerance)
+            }
+            guard !closed else { return }
+            observe(player, playerItem)
+            player.play()
+            // "start" once the resume seek has landed.
+            await reporter?.start(position: position, now: now)
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    /// The viewer left the player: tell Churn where they stopped.
+    func close() {
+        guard !closed else { return }
+        closed = true
+        let (reporter, position, now) = (reporter, position, now)
+        player?.pause()
+        if let timeObserver { player?.removeTimeObserver(timeObserver) }
+        notificationTokens.forEach(NotificationCenter.default.removeObserver)
+        rateObservation?.invalidate()
+        Task { await reporter?.stop(position: position, now: now) }
+    }
+
+    private func observe(_ player: AVPlayer, _ playerItem: AVPlayerItem) {
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600),
+                                                      queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        rateObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.playStateChanged() }
+        }
+        let center = NotificationCenter.default
+        notificationTokens = [
+            center.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: playerItem, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reportNow() }
+            },
+            center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.finished = true }
+            },
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.player?.pause()
+                    self?.reportNow()
+                }
+            },
+        ]
+    }
+
+    private var paused: Bool { player?.timeControlStatus == .paused }
+    private var lastPaused: Bool?
+
+    private func tick() {
+        updateSkipButton()
+        let (reporter, position, paused, now) = (reporter, position, paused, now)
+        Task { await reporter?.tick(position: position, paused: paused, now: now) }
+    }
+
+    private func playStateChanged() {
+        // Buffering (waitingToPlay) is neither a pause nor a resume.
+        guard player?.timeControlStatus != .waitingToPlayAtSpecifiedRate, paused != lastPaused else { return }
+        lastPaused = paused
+        reportNow()
+    }
+
+    private func reportNow() {
+        let (reporter, position, paused, now) = (reporter, position, paused, now)
+        Task { await reporter?.changed(position: position, paused: paused, now: now) }
+    }
+
+    private func updateSkipButton() {
+        let skip = SkipAction.at(position, in: item?.segments)
+        guard skip != shownSkip else { return }
+        shownSkip = skip
+        guard let skip else {
+            controller?.contextualActions = []
+            return
+        }
+        controller?.contextualActions = [
+            UIAction(title: skip.title, image: UIImage(systemName: "forward.end.fill")) { [weak self] _ in
+                self?.player?.seek(to: CMTime(seconds: skip.target, preferredTimescale: 600),
+                                   toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.5, preferredTimescale: 600))
+            },
+        ]
+    }
+
+    private static func waitUntilReady(_ item: AVPlayerItem) async throws {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < deadline {
+            switch item.status {
+            case .readyToPlay: return
+            case .failed: throw item.error ?? ChurnError.http(status: 0, code: nil, message: "The video didn't load.")
+            default: try await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        throw ChurnError.http(status: 0, code: "timeout", message: "The video took more than a minute to start.")
+    }
+
+    private static func metadata(for item: PlaybackItem) -> [AVMetadataItem] {
+        func entry(_ identifier: AVMetadataIdentifier, _ value: String?) -> AVMetadataItem? {
+            guard let value, !value.isEmpty else { return nil }
+            let metadata = AVMutableMetadataItem()
+            metadata.identifier = identifier
+            metadata.value = value as NSString
+            metadata.extendedLanguageTag = "und"
+            return metadata.copy() as? AVMetadataItem
+        }
+        let subtitle = [item.seriesName, Format.episode(item.seasonNumber, item.episodeNumber)]
+            .compactMap { $0 }.joined(separator: " · ")
+        return [
+            entry(.commonIdentifierTitle, item.name),
+            entry(.iTunesMetadataTrackSubTitle, subtitle),
+            entry(.commonIdentifierDescription, item.overview),
+        ].compactMap { $0 }
+    }
+}

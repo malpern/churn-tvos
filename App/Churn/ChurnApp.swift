@@ -1,0 +1,27 @@
+import SwiftUI
+
+@main
+struct ChurnApp: App {
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                switch model.phase {
+                case .launching:
+                    ProgressView()
+                case .connect, .pairing:
+                    ConnectView()
+                case .ready:
+                    MainView()
+                }
+            }
+            .environment(model)
+            .task { await model.start() }
+            .fullScreenCover(item: $model.playing) { request in
+                PlayerScreen(request: request)
+                    .environment(model)
+            }
+        }
+    }
+}

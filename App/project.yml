@@ -1,0 +1,37 @@
+# Generate the Xcode project with `xcodegen` in this folder (the .xcodeproj is not committed).
+name: Churn
+options:
+  bundleIdPrefix: com.malpern
+  deploymentTarget:
+    tvOS: "26.0"
+packages:
+  ChurnKit:
+    path: ../Packages/ChurnKit
+targets:
+  Churn:
+    type: application
+    platform: tvOS
+    sources: [Churn]
+    dependencies:
+      - package: ChurnKit
+        product: ChurnAPI
+      - package: ChurnKit
+        product: ChurnPlayback
+    info:
+      path: Churn/Info.plist
+      properties:
+        CFBundleDisplayName: Churn
+        UILaunchScreen: {}
+        # Churn on the home network is often plain http://192.168.x.x:4000.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        # Ad-hoc signing in the simulator, so the Keychain works. TestFlight
+        # builds sign with the team (DEVELOPMENT_TEAM X2RKZ5TG99) instead.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
