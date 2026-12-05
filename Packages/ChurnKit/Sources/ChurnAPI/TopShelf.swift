@@ -1,0 +1,166 @@
+import Foundation
+
+// The Top Shelf: what the Apple TV home screen shows above the dock when
+// Churn's icon is highlighted. The extension that draws it can't sign in to
+// Churn, so the app saves what to show, and the artwork, where both can read it.
+
+/// A `churn://` link the Top Shelf opens the app with.
+public enum DeepLink: Hashable, Sendable {
+    /// Play a movie or episode, resuming where it was left.
+    case play(itemId: String)
+    /// Open a movie's or show's page.
+    case title(itemId: String)
+
+    public static let scheme = "churn"
+
+    public var url: URL {
+        var parts = URLComponents()
+        parts.scheme = Self.scheme
+        switch self {
+        case .play(let id): parts.host = "play"; parts.path = "/" + id
+        case .title(let id): parts.host = "title"; parts.path = "/" + id
+        }
+        return parts.url!
+    }
+
+    public init?(url: URL) {
+        guard url.scheme == Self.scheme else { return nil }
+        let id = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !id.isEmpty, !id.contains("/") else { return nil }
+        switch url.host {
+        case "play": self = .play(itemId: id)
+        case "title": self = .title(itemId: id)
+        default: return nil
+        }
+    }
+}
+
+/// What the Top Shelf shows, saved by the app for the person watching.
+public struct TopShelfSnapshot: Codable, Sendable, Equatable {
+    public struct Entry: Codable, Sendable, Equatable, Identifiable {
+        /// The movie or episode to play.
+        public let id: String
+        public let title: String
+        /// "S2, E5 · The Episode", for an episode.
+        public let subtitle: String?
+        /// How far through, 0 to 1; nil for an episode not started.
+        public let progress: Double?
+        /// The page selecting it opens: the movie, or the episode's show.
+        public let pageId: String
+        /// The Jellyfin item whose wide image to show.
+        public let imageItemId: String
+        public let imageKind: String
+
+        public init(id: String, title: String, subtitle: String?, progress: Double?,
+                    pageId: String, imageItemId: String, imageKind: String) {
+            self.id = id
+            self.title = title
+            self.subtitle = subtitle
+            self.progress = progress
+            self.pageId = pageId
+            self.imageItemId = imageItemId
+            self.imageKind = imageKind
+        }
+    }
+
+    public let inProgress: [Entry]
+    public let upNext: [Entry]
+
+    public var isEmpty: Bool { inProgress.isEmpty && upNext.isEmpty }
+
+    public static let empty = TopShelfSnapshot(inProgress: [], upNext: [])
+
+    public init(inProgress: [Entry], upNext: [Entry]) {
+        self.inProgress = inProgress
+        self.upNext = upNext
+    }
+
+    /// The most the Top Shelf shows in a row.
+    public static let rowLimit = 10
+
+    /// Built from Continue watching, as Home splits it.
+    /// - Parameter episodeLabel: "S2, E5", in the viewer's language.
+    public init(_ items: [ContinueWatchingItem], episodeLabel: (Int, Int) -> String) {
+        func entry(_ item: ContinueWatchingItem) -> Entry {
+            var subtitle: String?
+            if item.kind == .episode {
+                let number = zip(item.seasonNumber, item.episodeNumber).map(episodeLabel)
+                subtitle = [number, item.episodeTitle].compactMap { $0 }.joined(separator: " · ")
+                if subtitle?.isEmpty == true { subtitle = nil }
+            }
+            let started = item.upNext != true && item.positionTicks > 0
+            let progress = started ? min(max(item.playedPercentage / 100, 0), 1) : nil
+            // An episode's own still is the wide picture of it; a movie's is its backdrop.
+            return Entry(id: item.id, title: item.title, subtitle: subtitle, progress: progress,
+                         pageId: item.kind == .episode ? (item.seriesId ?? item.id) : item.id,
+                         imageItemId: item.id,
+                         imageKind: item.kind == .episode ? ChurnClient.ImageKind.primary.rawValue
+                                                          : ChurnClient.ImageKind.backdrop.rawValue)
+        }
+        inProgress = items.filter { $0.upNext != true }.prefix(Self.rowLimit).map(entry)
+        upNext = items.filter { $0.upNext == true }.prefix(Self.rowLimit).map(entry)
+    }
+
+    public var entries: [Entry] { inProgress + upNext }
+}
+
+private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? {
+    guard let a, let b else { return nil }
+    return (a, b)
+}
+
+/// Where the snapshot and its artwork live: a folder both the app and the
+/// Top Shelf extension can read (their shared App Group).
+public struct TopShelfStore: Sendable {
+    public static let appGroup = "group.com.malpern.churn"
+
+    public let folder: URL
+
+    public init(folder: URL) { self.folder = folder }
+
+    /// The shared folder, or nil if this build lacks the App Group.
+    public static func shared() -> TopShelfStore? {
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+        else { return nil }
+        return TopShelfStore(folder: container.appending(path: "TopShelf", directoryHint: .isDirectory))
+    }
+
+    private var snapshotFile: URL { folder.appending(path: "snapshot.json") }
+
+    /// The artwork file for an entry, whether or not it has been saved yet.
+    public func imageFile(for entry: TopShelfSnapshot.Entry) -> URL {
+        let safe = entry.imageItemId.filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        return folder.appending(path: "\(safe)-\(entry.imageKind).jpg")
+    }
+
+    public func load() -> TopShelfSnapshot {
+        guard let data = try? Data(contentsOf: snapshotFile),
+              let snapshot = try? JSONDecoder().decode(TopShelfSnapshot.self, from: data) else { return .empty }
+        return snapshot
+    }
+
+    /// Saves the snapshot, and deletes artwork no entry uses any more.
+    public func save(_ snapshot: TopShelfSnapshot) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(snapshot).write(to: snapshotFile, options: .atomic)
+        let keep = Set(snapshot.entries.map { imageFile(for: $0).lastPathComponent })
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.pathExtension == "jpg" && !keep.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    public func saveImage(_ data: Data, for entry: TopShelfSnapshot.Entry) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try data.write(to: imageFile(for: entry), options: .atomic)
+    }
+
+    public func hasImage(for entry: TopShelfSnapshot.Entry) -> Bool {
+        FileManager.default.fileExists(atPath: imageFile(for: entry).path)
+    }
+
+    /// Empties the Top Shelf, as when the person watching signs out.
+    public func clear() {
+        try? FileManager.default.removeItem(at: folder)
+    }
+}

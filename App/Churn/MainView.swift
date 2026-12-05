@@ -9,7 +9,7 @@ struct MainView: View {
     var body: some View {
         @Bindable var model = model
         TabView(selection: $model.tab) {
-            Tab("Home", systemImage: "house", value: .home) { stack { HomeView() } }
+            Tab("Home", systemImage: "house", value: .home) { stack(path: $model.homePath) { HomeView() } }
             Tab("Movies", systemImage: "film", value: .movies) { stack { LibraryGrid(kind: .movie) } }
             Tab("Shows", systemImage: "tv", value: .shows) { stack { LibraryGrid(kind: .series) } }
             Tab("Discover", systemImage: "sparkles", value: .discover) { stack { DiscoverView() } }
@@ -29,18 +29,26 @@ struct MainView: View {
         .tabViewStyle(.tabBarOnly)
     }
 
-    private func stack(@ViewBuilder _ content: () -> some View) -> some View {
-        NavigationStack {
-            content()
-                .navigationDestination(for: LibraryItem.self) { TitleView(item: $0) }
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .person(let id, let name): PersonView(id: id, name: name)
-                    case .learn: LearnView()
-                    case .subject(let subject): LearnSubjectView(subject: subject)
-                    }
-                }
+    /// A tab's pages. Home's are in the model, so a Top Shelf link can open one.
+    @ViewBuilder
+    private func stack(path: Binding<NavigationPath>? = nil, @ViewBuilder _ content: () -> some View) -> some View {
+        if let path {
+            NavigationStack(path: path) { pages(content()) }
+        } else {
+            NavigationStack { pages(content()) }
         }
+    }
+
+    private func pages(_ root: some View) -> some View {
+        root
+            .navigationDestination(for: LibraryItem.self) { TitleView(item: $0) }
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .person(let id, let name): PersonView(id: id, name: name)
+                case .learn: LearnView()
+                case .subject(let subject): LearnSubjectView(subject: subject)
+                }
+            }
     }
 }
 

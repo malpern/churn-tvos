@@ -44,6 +44,13 @@ mkdir -p "$OUT/export/Payload" && cp -R "$APP" "$OUT/export/Payload/"
 codesign --verify --strict --deep "$OUT/export/Payload/Churn.app"
 codesign -d --entitlements :- "$OUT/export/Payload/Churn.app" 2>/dev/null | grep -q "user-management" \
   || { echo "the app is missing the user-management entitlement" >&2; exit 1; }
+# The Top Shelf reads what the app saves through their shared App Group.
+SHELF="$OUT/export/Payload/Churn.app/PlugIns/ChurnTopShelf.appex"
+[ -d "$SHELF" ] || { echo "the Top Shelf extension is missing" >&2; exit 1; }
+for target in "$OUT/export/Payload/Churn.app" "$SHELF"; do
+  codesign -d --entitlements :- "$target" 2>/dev/null | grep -q "group.com.malpern.churn" \
+    || { echo "$(basename "$target") is missing the App Group" >&2; exit 1; }
+done
 (cd "$OUT/export" && zip -qr Churn.ipa Payload)
 [ "${2:-}" = "--archive" ] && { echo "packaged: $OUT/export/Churn.ipa"; exit 0; }
 echo "uploading $(du -h "$OUT/export/Churn.ipa" | cut -f1)…"

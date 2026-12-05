@@ -1,6 +1,8 @@
 import ChurnAPI
 import Foundation
 import Observation
+import SwiftUI
+import TVServices
 import UIKit
 
 /// What to play, and from where: `startSeconds` nil resumes, 0 starts over.
@@ -194,7 +196,13 @@ final class AppModel {
         if let cookie = client.sessionCookie { HTTPCookieStorage.shared.setCookie(cookie) }
         // Load before showing Home, so Resume is there to take the focus.
         await refresh()
-        if self.client != nil { phase = .ready }
+        if self.client != nil {
+            phase = .ready
+            if let link = pendingLink {
+                pendingLink = nil
+                open(link)
+            }
+        }
     }
 
     private static func unpairedMessage(_ name: String) -> String {
@@ -222,6 +230,8 @@ final class AppModel {
 
     private func forgetEveryone(saying text: String?) {
         store.delete()
+        TopShelfStore.shared()?.clear()
+        TVTopShelfContentProvider.topShelfContentDidChange()
         clearSession()
         household = nil
         message = text
@@ -242,6 +252,7 @@ final class AppModel {
         downloads = Downloads()
         hidden = []
         favourites = []
+        homePath = NavigationPath()
     }
 
     // MARK: Library
@@ -254,6 +265,7 @@ final class AppModel {
             let (lib, resume) = try await (libraryResponse, resumeResponse)
             library = lib.items
             continueWatching = resume.items
+            updateTopShelf(resume.items)
             libraryProblem = lib.state == .ok ? nil
                 : (lib.detail ?? String(localized: "Churn can't read the library (\(lib.state.rawValue))."))
         } catch let error as ChurnError where error.isUnauthorized {
@@ -275,6 +287,58 @@ final class AppModel {
     }
 
     func play(_ request: PlayRequest) { playing = request }
+
+    // MARK: Top Shelf and links
+
+    /// The Home tab's pages, so a link from the Top Shelf can open one.
+    var homePath = NavigationPath()
+    /// A link that arrived before anyone was signed in; opened once someone is.
+    @ObservationIgnored private var pendingLink: DeepLink?
+    @ObservationIgnored private var topShelfTask: Task<Void, Never>?
+
+    /// A `churn://` link from the Top Shelf.
+    func open(_ link: DeepLink) {
+        guard phase == .ready else {
+            pendingLink = link
+            return
+        }
+        switch link {
+        case .play(let id):
+            let title = continueWatching.first { $0.id == id }?.episodeTitle
+                ?? continueWatching.first { $0.id == id }?.title
+                ?? library.first { $0.id == id }?.name ?? ""
+            play(PlayRequest(itemId: id, title: title))
+        case .title(let id):
+            guard let item = library.first(where: { $0.id == id }) else { return }
+            playing = nil
+            tab = .home
+            homePath = NavigationPath([item])
+        }
+    }
+
+    /// Saves Continue watching for the Top Shelf, with its artwork, then asks
+    /// the system to redraw it.
+    private func updateTopShelf(_ items: [ContinueWatchingItem]) {
+        guard let shelf = TopShelfStore.shared(), let client else { return }
+        let snapshot = TopShelfSnapshot(items) { season, episode in
+            String(localized: "S\(season), E\(episode)", comment: "Season and episode number, e.g. S29, E4")
+        }
+        topShelfTask?.cancel()
+        topShelfTask = Task {
+            // Artwork first, so the shelf never points at a file that isn't there yet.
+            for entry in snapshot.entries where !shelf.hasImage(for: entry) {
+                let kind = ChurnClient.ImageKind(rawValue: entry.imageKind) ?? .primary
+                let url = client.imageURL(itemId: entry.imageItemId, kind: kind, maxWidth: 1000)
+                guard let (data, response) = try? await URLSession.shared.data(from: url),
+                      (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
+                try? shelf.saveImage(data, for: entry)
+            }
+            guard !Task.isCancelled else { return }
+            if (try? shelf.save(snapshot)) != nil {
+                TVTopShelfContentProvider.topShelfContentDidChange()
+            }
+        }
+    }
 
     // MARK: Requesting
 

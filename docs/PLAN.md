@@ -243,6 +243,23 @@ simulator.
   real network, no shared state. Fakes for the API, clock and player. UI flows are checked by
   driving the Siri Remote in the simulator (Xcode 27 agents can do this).
 
+### Top Shelf (built 2026-12-05)
+
+When Churn's icon is in the top row and highlighted, the home screen shows **Continue
+watching** and **Up next** for the person watching: episode stills and movie backdrops,
+with a progress bar. Selecting a tile opens the movie's or show's page; Play resumes it.
+
+- The extension (`ChurnTopShelf`, `com.malpern.churn.TopShelf`) can't sign in to Churn, so
+  the app saves a snapshot (`TopShelfSnapshot`) and the artwork into the App Group
+  `group.com.malpern.churn` each time it loads Home, then calls
+  `topShelfContentDidChange()`. Signing everyone out clears it.
+- Tiles open the app with `churn://title/<id>` and `churn://play/<id>` (`DeepLink`). A link
+  that arrives before anyone is signed in is opened once someone is.
+- The extension runs as the current Apple TV user, like the app, so each person sees their own.
+- **For TestFlight it needs portal work the API key can't do:** register the extension's
+  bundle id, create the App Group and enable it on both ids, then make an App Store profile
+  for the extension ("Churn Top Shelf App Store") and regenerate the app's profile.
+
 ## 6. Distribution
 
 - **TestFlight, internal testing:** works while away from home and needs no App Review.
@@ -306,7 +323,7 @@ Pinning: until PR 1 lands, the app targets one exact server version, and the for
 | **1. Server** — **done on the fork 2026-12-04; upstream issue [#10](https://github.com/Git-Monke/churn/issues/10), PRs [#11](https://github.com/Git-Monke/churn/pull/11)–[#14](https://github.com/Git-Monke/churn/pull/14) open** | PRs 3 and 4 on the fork, issue opened upstream. | Pairing works from a phone; `client=tvos` returns correct streams for a test corpus. |
 | **2. MVP** — **built 2026-12-05; build 1 uploaded to TestFlight** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
 | **3. Finding** — **built 2026-12-05 (simulator); not yet on TestFlight** | Discover, Learn, person pages, requesting with live progress. | Couch discovery matches the web. |
-| **4. Polish** | Top Shelf, Up Next proposals, Siri, accessibility pass, PRs 1, 2, 5–8. | A week of real use without reaching for the phone. |
+| **4. Polish** — **Top Shelf built 2026-12-05 (simulator)** | Top Shelf, Up Next proposals, Siri, accessibility pass, PRs 1, 2, 5–8. | A week of real use without reaching for the phone. |
 
 **Away from home:** phases 0 and 1 need only the simulator and the Tailscale address. HDR,
 Dolby Vision, Atmos and Top Shelf checks wait for TestFlight on the real box.

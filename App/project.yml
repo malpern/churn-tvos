@@ -18,9 +18,13 @@ targets:
         product: ChurnAPI
       - package: ChurnKit
         product: ChurnPlayback
+      - target: ChurnTopShelf
     entitlements:
       path: Churn/Churn.entitlements
       properties:
+        # Shared with the Top Shelf extension, which reads what the app saves.
+        com.apple.security.application-groups:
+          - group.com.malpern.churn
         # Runs as the current Apple TV user, so who's watching is remembered
         # per user, while the household's pairings stay in the
         # user-independent Keychain (PLAN.md, section 5).
@@ -35,6 +39,10 @@ targets:
         # Only standard HTTPS, so TestFlight needs no export-compliance answer.
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        # churn://play/<id> and churn://title/<id>, from the Top Shelf.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.malpern.churn
+            CFBundleURLSchemes: [churn]
         # Churn on the home network is often plain http://192.168.x.x:4000.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -58,3 +66,42 @@ targets:
           DEVELOPMENT_TEAM: X2RKZ5TG99
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn tvOS App Store"
+
+  # The Top Shelf: Continue watching and Up next above the dock.
+  ChurnTopShelf:
+    type: app-extension
+    platform: tvOS
+    sources: [TopShelf]
+    dependencies:
+      - package: ChurnKit
+        product: ChurnAPI
+      - sdk: TVServices.framework
+    entitlements:
+      path: TopShelf/TopShelf.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.malpern.churn
+        # Same user as the app, so it sees that user's Continue watching.
+        com.apple.developer.user-management:
+          - runs-as-current-user
+    info:
+      path: TopShelf/Info.plist
+      properties:
+        CFBundleDisplayName: Churn
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.tv-top-shelf
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ContentProvider
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.TopShelf
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+      configs:
+        Release:
+          DEVELOPMENT_TEAM: X2RKZ5TG99
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "Churn Top Shelf App Store"
