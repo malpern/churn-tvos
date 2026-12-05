@@ -260,6 +260,20 @@ with a progress bar. Selecting a tile opens the movie's or show's page; Play res
   bundle id, create the App Group and enable it on both ids, then make an App Store profile
   for the extension ("Churn Top Shelf App Store") and regenerate the app's profile.
 
+### Next episode and Play/Pause (built 2026-12-05)
+
+- As an episode's credits start (Churn's marked outro, or 20 s before the end), the player
+  shrinks the video into the corner and offers the next episode: its still, name, a
+  10-second countdown, **Play Now** and **Keep Watching**. It uses the player's own content
+  proposals; the countdown is the app's, since the player's runs from the end of the
+  episode. Keep Watching lets the episode end and return to its page. Skip Credits hides
+  while the offer shows.
+- Play/Pause on a highlighted poster plays it: a movie from where it was left, a show from
+  its episode in progress or up next. The same on Continue watching cards.
+- To try the offer in the simulator without touching anyone's watch history, launch a
+  Debug build with `CHURN_REHEARSE_NEXT_EPISODE=<seconds>` (e.g. `SIMCTL_CHILD_…` with
+  `simctl launch`): playback starts that long before the offer and reports nothing to Churn.
+
 ## 6. Distribution
 
 - **TestFlight, internal testing:** works while away from home and needs no App Review.

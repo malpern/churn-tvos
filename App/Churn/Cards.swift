@@ -24,6 +24,18 @@ struct PosterCard: View {
             }
         }
         .buttonStyle(.borderless)
+        // Play/Pause on the remote plays it without opening its page: a movie
+        // from where it was left, a show from the episode in progress or up next.
+        .onPlayPauseCommand {
+            switch item.type {
+            case .movie:
+                model.play(PlayRequest(itemId: item.id, title: item.name))
+            case .series:
+                if let episode = model.resumeItem(forSeries: item.id) {
+                    model.play(PlayRequest(itemId: episode.id, title: episode.episodeTitle ?? episode.title))
+                }
+            }
+        }
     }
 }
 
@@ -32,10 +44,10 @@ struct ContinueCard: View {
     @Environment(AppModel.self) private var model
     let item: ContinueWatchingItem
 
+    private func play() { model.play(PlayRequest(itemId: item.id, title: item.episodeTitle ?? item.title)) }
+
     var body: some View {
-        Button {
-            model.play(PlayRequest(itemId: item.id, title: item.episodeTitle ?? item.title))
-        } label: {
+        Button(action: play) {
             VStack(alignment: .leading, spacing: 12) {
                 Artwork(url: model.imageURL(item.id, width: 800), symbol: "play.rectangle",
                         width: CardSize.stillWidth, height: CardSize.stillHeight)
@@ -54,6 +66,7 @@ struct ContinueCard: View {
             .frame(width: CardSize.stillWidth, alignment: .leading)
         }
         .buttonStyle(.borderless)
+        .onPlayPauseCommand(perform: play)
     }
 }
 

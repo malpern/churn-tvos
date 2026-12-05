@@ -49,6 +49,27 @@ public struct SkipAction: Equatable, Sendable {
     }
 }
 
+/// When to offer the next episode: as the credits start, if Churn marked
+/// them, otherwise shortly before the end. Nothing for a movie, the last
+/// episode, or anything too short to have credits.
+public enum NextUp {
+    /// How long the offer counts down before the next episode starts.
+    public static let countdown = 10.0
+    /// Without marked credits, how long before the end to offer it.
+    public static let beforeEnd = 20.0
+
+    public static func offerAt(runtimeTicks: Int?, segments: Segments?, next: NextEpisode?) -> Double? {
+        guard next != nil, let runtimeTicks else { return nil }
+        let runtime = Ticks.seconds(runtimeTicks)
+        guard runtime > 120 else { return nil }
+        // Credits marked in the first half are a mistake; ones at the very end leave no time.
+        if let outro = segments?.outro, outro.startSec >= runtime / 2, outro.startSec < runtime - 1 {
+            return outro.startSec
+        }
+        return runtime - beforeEnd
+    }
+}
+
 /// Sends a playback report to Churn. The app passes `ChurnClient.report`.
 public typealias ReportSender = @Sendable (PlaybackReport.Kind, PlaybackReport) async throws -> Void
 

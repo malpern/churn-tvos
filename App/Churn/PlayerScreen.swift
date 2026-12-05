@@ -33,10 +33,15 @@ struct PlayerScreen: View {
         .ignoresSafeArea()
         .task {
             guard let client = model.client else { return }
-            await session.load(client: client)
+            await session.load(client: client) { model.imageURL($0, width: 1120) }
         }
         .onChange(of: session.finished) { _, finished in
             if finished { model.playing = nil }
+        }
+        .onChange(of: session.nextUp) { _, next in
+            // A new request gives the player a new identity, so this session
+            // closes (telling Churn where it stopped) and the next one loads.
+            if let next { model.play(PlayRequest(itemId: next.id, title: next.name)) }
         }
         .onDisappear {
             session.close()
@@ -52,6 +57,7 @@ struct PlayerControllerView: UIViewControllerRepresentable {
         let controller = AVPlayerViewController()
         controller.player = session.player
         controller.appliesPreferredDisplayCriteriaAutomatically = true
+        controller.delegate = session.nextEpisodeDelegate
         session.controller = controller
         return controller
     }
@@ -69,6 +75,12 @@ final class PlayerSession {
     private(set) var player: AVPlayer?
     private(set) var problem: String?
     private(set) var finished = false
+    /// The episode to go on to: the viewer took the offer, or let it count down.
+    private(set) var nextUp: NextEpisode?
+    @ObservationIgnored let nextEpisodeDelegate = NextEpisodeDelegate()
+    @ObservationIgnored private var declinedNext = false
+    /// While the offer shows, Skip Credits would only compete with it.
+    @ObservationIgnored private var offerShowing = false
     @ObservationIgnored weak var controller: AVPlayerViewController?
 
     @ObservationIgnored private var item: PlaybackItem?
@@ -89,7 +101,8 @@ final class PlayerSession {
         return seconds.isFinite ? seconds : 0
     }
 
-    func load(client: ChurnClient) async {
+    /// - Parameter stillURL: where to fetch an episode's still, for the next-episode offer.
+    func load(client: ChurnClient, stillURL: @escaping (String) -> URL?) async {
         do {
             let item = try await client.playback(itemId: request.itemId)
             guard let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
@@ -104,12 +117,24 @@ final class PlayerSession {
             reporter = PlaybackReporter(item: item) { kind, report in
                 try await client.report(itemId: itemId, kind, report)
             }
+            #if DEBUG
+            // For trying the next-episode offer in the simulator without touching
+            // anyone's watch history: start shortly before it, and report nothing.
+            let rehearsal = ProcessInfo.processInfo.environment["CHURN_REHEARSE_NEXT_EPISODE"].flatMap(Double.init)
+            if rehearsal != nil { reporter = nil }
+            #endif
 
             try await Self.waitUntilReady(playerItem)
             guard !closed else { return }
             // Seek before play(), so playback starts at the resume point.
-            let start = StartPosition.seconds(requested: request.startSeconds, saved: item.positionTicks,
+            var start = StartPosition.seconds(requested: request.startSeconds, saved: item.positionTicks,
                                               runtimeTicks: item.runtimeTicks)
+            #if DEBUG
+            if let rehearsal, let at = NextUp.offerAt(runtimeTicks: item.runtimeTicks, segments: item.segments,
+                                                      next: item.nextEpisode) {
+                start = max(0, at - rehearsal)
+            }
+            #endif
             if start > 0 {
                 let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
                 await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
@@ -117,6 +142,7 @@ final class PlayerSession {
             }
             guard !closed else { return }
             observe(player, playerItem)
+            offerNextEpisode(item, on: playerItem, stillURL: stillURL)
             player.play()
             // "start" once the resume seek has landed.
             await reporter?.start(position: position, now: now)
@@ -151,7 +177,7 @@ final class PlayerSession {
                 MainActor.assumeIsolated { self?.reportNow() }
             },
             center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.finished = true }
+                MainActor.assumeIsolated { self?.reachedEnd() }
             },
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -160,6 +186,50 @@ final class PlayerSession {
                 }
             },
         ]
+    }
+
+    /// Arms the player's offer of the next episode, to appear as the credits start.
+    private func offerNextEpisode(_ item: PlaybackItem, on playerItem: AVPlayerItem, stillURL: (String) -> URL?) {
+        guard let next = item.nextEpisode,
+              let at = NextUp.offerAt(runtimeTicks: item.runtimeTicks, segments: item.segments, next: next)
+        else { return }
+        nextEpisodeDelegate.episodeLine = Format.episode(next.seasonNumber, next.episodeNumber)
+        nextEpisodeDelegate.presented = { [weak self] in
+            self?.offerShowing = true
+            self?.updateSkipButton()
+        }
+        nextEpisodeDelegate.accepted = { [weak self] in
+            self?.offerShowing = false
+            self?.nextUp = next
+        }
+        nextEpisodeDelegate.rejected = { [weak self] in
+            self?.offerShowing = false
+            self?.declinedNext = true
+            self?.updateSkipButton()
+        }
+        func propose(_ image: UIImage?) {
+            let proposal = AVContentProposal(contentTimeForTransition: CMTime(seconds: at, preferredTimescale: 600),
+                                             title: next.name, previewImage: image)
+            playerItem.nextContentProposal = proposal
+        }
+        propose(nil)
+        // The still arrives well before the credits; until then the offer has none.
+        guard let url = stillURL(next.id) else { return }
+        Task { [weak self] in
+            guard let (data, _) = try? await ImageCache.session.data(from: url),
+                  let image = UIImage(data: data), self?.closed == false else { return }
+            propose(image)
+        }
+    }
+
+    /// The end: go on to the next episode unless the viewer said to keep watching.
+    private func reachedEnd() {
+        if let next = item?.nextEpisode, !declinedNext,
+           NextUp.offerAt(runtimeTicks: item?.runtimeTicks, segments: item?.segments, next: next) != nil {
+            nextUp = next
+        } else {
+            finished = true
+        }
     }
 
     private var paused: Bool { player?.timeControlStatus == .paused }
@@ -184,7 +254,8 @@ final class PlayerSession {
     }
 
     private func updateSkipButton() {
-        let skip = SkipAction.at(position, in: item?.segments)
+        var skip = SkipAction.at(position, in: item?.segments)
+        if offerShowing, skip?.kind == .credits { skip = nil }
         guard skip != shownSkip else { return }
         shownSkip = skip
         guard let skip else {

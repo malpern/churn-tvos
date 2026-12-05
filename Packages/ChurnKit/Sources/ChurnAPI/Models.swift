@@ -189,6 +189,13 @@ public struct NextEpisode: Decodable, Sendable, Hashable {
     public let name: String
     public let seasonNumber: Int
     public let episodeNumber: Int
+
+    public init(id: String, name: String, seasonNumber: Int, episodeNumber: Int) {
+        self.id = id
+        self.name = name
+        self.seasonNumber = seasonNumber
+        self.episodeNumber = episodeNumber
+    }
 }
 
 public struct PlaybackItem: Decodable, Sendable {

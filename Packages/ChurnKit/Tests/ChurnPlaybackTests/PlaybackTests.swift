@@ -95,3 +95,29 @@ final class SentReports: Sendable {
         #expect(count.withLock { $0 } == 2)
     }
 }
+
+@Suite struct NextEpisodeOffer {
+    let next = NextEpisode(id: "e2", name: "Half Loop", seasonNumber: 1, episodeNumber: 2)
+    let runtime = Ticks.ticks(1335)
+
+    @Test func atTheCreditsWhenChurnMarkedThem() {
+        let segments = Segments(outro: SegmentRange(startSec: 1298, endSec: 1335))
+        #expect(NextUp.offerAt(runtimeTicks: runtime, segments: segments, next: next) == 1298)
+    }
+
+    @Test func shortlyBeforeTheEndOtherwise() {
+        #expect(NextUp.offerAt(runtimeTicks: runtime, segments: nil, next: next) == 1315)
+    }
+
+    @Test(arguments: [100.0, 1334.5])
+    func creditsInTheWrongPlaceAreIgnored(_ start: Double) {
+        let segments = Segments(outro: SegmentRange(startSec: start, endSec: 1335))
+        #expect(NextUp.offerAt(runtimeTicks: runtime, segments: segments, next: next) == 1315)
+    }
+
+    @Test func nothingWithoutANextEpisodeOrARuntime() {
+        #expect(NextUp.offerAt(runtimeTicks: runtime, segments: nil, next: nil) == nil)
+        #expect(NextUp.offerAt(runtimeTicks: nil, segments: nil, next: next) == nil)
+        #expect(NextUp.offerAt(runtimeTicks: Ticks.ticks(90), segments: nil, next: next) == nil)
+    }
+}

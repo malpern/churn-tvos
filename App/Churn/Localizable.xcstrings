@@ -125,6 +125,9 @@
     "In your library" : {
 
     },
+    "Keep Watching" : {
+
+    },
     "Learn something" : {
 
     },
@@ -171,6 +174,9 @@
 
     },
     "Play %@" : {
+
+    },
+    "Play Now" : {
 
     },
     "Play from Beginning" : {
@@ -244,6 +250,28 @@
     "Sport" : {
 
     },
+    "Starts in %lld seconds" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "Starts in %lld second"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "new",
+                  "value" : "Starts in %lld seconds"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Technology" : {
 
     },
@@ -257,6 +285,9 @@
 
     },
     "Unpair this Apple TV" : {
+
+    },
+    "Up Next" : {
 
     },
     "Up next" : {
