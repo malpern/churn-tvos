@@ -6,13 +6,11 @@ import SwiftUI
 /// Discover, Learn and Search come in later
 /// phases (PLAN.md, section 8).
 struct MainView: View {
-    @Environment(AppModel.self) private var model
-
     var body: some View {
         TabView {
             Tab("Home", systemImage: "house") { stack { HomeView() } }
-            Tab("Movies", systemImage: "film") { stack { LibraryGrid(title: "Movies", items: model.movies) } }
-            Tab("Shows", systemImage: "tv") { stack { LibraryGrid(title: "Shows", items: model.shows) } }
+            Tab("Movies", systemImage: "film") { stack { LibraryGrid(kind: .movie) } }
+            Tab("Shows", systemImage: "tv") { stack { LibraryGrid(kind: .series) } }
             Tab("Settings", systemImage: "gear") { stack { SettingsView() } }
         }
         .tabViewStyle(.tabBarOnly)

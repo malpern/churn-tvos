@@ -79,6 +79,8 @@ final class PlayerSession {
     @ObservationIgnored private var rateObservation: NSKeyValueObservation?
     @ObservationIgnored private var closed = false
 
+    /// Keep this cheap and free of side effects: SwiftUI can make and drop a
+    /// PlayerSession each time PlayerScreen is re-created. Work starts in load().
     init(request: PlayRequest) { self.request = request }
 
     private var now: Double { ProcessInfo.processInfo.systemUptime }

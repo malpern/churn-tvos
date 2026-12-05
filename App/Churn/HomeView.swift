@@ -5,9 +5,6 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
 
-    private var inProgress: [ContinueWatchingItem] { model.continueWatching.filter { $0.upNext != true } }
-    private var upNext: [ContinueWatchingItem] { model.continueWatching.filter { $0.upNext == true } }
-
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 56) {
@@ -17,11 +14,11 @@ struct HomeView: View {
                 if let problem = model.libraryProblem {
                     Text(problem).foregroundStyle(.red)
                 }
-                if !inProgress.isEmpty {
-                    Shelf("Continue watching") { ForEach(inProgress) { ContinueCard(item: $0) } }
+                if !model.inProgress.isEmpty {
+                    Shelf("Continue watching") { ForEach(model.inProgress) { ContinueCard(item: $0) } }
                 }
-                if !upNext.isEmpty {
-                    Shelf("Up next") { ForEach(upNext) { ContinueCard(item: $0) } }
+                if !model.upNext.isEmpty {
+                    Shelf("Up next") { ForEach(model.upNext) { ContinueCard(item: $0) } }
                 }
                 if !model.movies.isEmpty {
                     Shelf("Movies") { ForEach(model.movies) { PosterCard(item: $0) } }

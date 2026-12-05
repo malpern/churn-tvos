@@ -26,8 +26,27 @@ final class AppModel {
     private(set) var client: ChurnClient?
     private(set) var user: AuthUser?
 
-    var library: [LibraryItem] = []
-    var continueWatching: [ContinueWatchingItem] = []
+    // The filtered lists are stored, not computed, so views that show them
+    // don't refilter the library each time they redraw.
+    var library: [LibraryItem] = [] {
+        didSet {
+            movies = library.filter { $0.type == .movie }
+            shows = library.filter { $0.type == .series }
+        }
+    }
+    private(set) var movies: [LibraryItem] = []
+    private(set) var shows: [LibraryItem] = []
+
+    var continueWatching: [ContinueWatchingItem] = [] {
+        didSet {
+            inProgress = continueWatching.filter { $0.upNext != true }
+            upNext = continueWatching.filter { $0.upNext == true }
+        }
+    }
+    private(set) var inProgress: [ContinueWatchingItem] = []
+    private(set) var upNext: [ContinueWatchingItem] = []
+    /// The QR code for the approval page, made once when pairing starts.
+    private(set) var pairingQR: UIImage?
     var libraryProblem: String?
     var playing: PlayRequest?
     /// Home's Resume takes focus once, at launch; later visits to Home leave
@@ -36,9 +55,6 @@ final class AppModel {
 
     private let store = CredentialStore()
     private var pairingTask: Task<Void, Never>?
-
-    var movies: [LibraryItem] { library.filter { $0.type == .movie } }
-    var shows: [LibraryItem] { library.filter { $0.type == .series } }
 
     // MARK: Signing in
 
@@ -74,7 +90,9 @@ final class AppModel {
             do {
                 try Compatibility.check(try await client.meta())
                 let start = try await client.startPairing(deviceName: UIDevice.current.name)
-                phase = .pairing(code: start.code, approveURL: client.approveURL(start))
+                let approveURL = client.approveURL(start)
+                pairingQR = approveURL.flatMap { QRCode.image(for: $0.absoluteString) }
+                phase = .pairing(code: start.code, approveURL: approveURL)
                 let approved = try await client.waitForApproval(start)
                 let signedIn = client.signedIn(with: approved.token)
                 try store.save(Credential(baseURL: baseURL, token: approved.token))
@@ -82,6 +100,7 @@ final class AppModel {
             } catch is CancellationError {
                 return
             } catch {
+                pairingQR = nil
                 phase = .connect
                 message = error.localizedDescription
             }
@@ -91,6 +110,7 @@ final class AppModel {
     func cancelPairing() {
         pairingTask?.cancel()
         pairingTask = nil
+        pairingQR = nil
         phase = .connect
     }
 
@@ -99,6 +119,7 @@ final class AppModel {
     }
 
     private func signIn(_ client: ChurnClient, user: AuthUser?) async {
+        pairingQR = nil
         self.client = client
         self.user = user
         // AVPlayer can't send an Authorization header, so media requests are

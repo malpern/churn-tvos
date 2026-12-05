@@ -67,10 +67,16 @@ public enum Compatibility {
 /// Churn's API, version 1. Requests carry the device token as a Bearer header;
 /// media requests made by AVPlayer use the `churn_session` cookie instead
 /// (see `sessionCookie`), which Churn accepts in its place.
-public struct ChurnClient: Sendable {
+public struct ChurnClient: Sendable, Equatable {
     public let baseURL: URL
     public let token: String?
     let transport: any HTTPTransport
+
+    /// Two clients are the same if they reach the same Churn as the same
+    /// device. The transport isn't compared: it is how requests are sent, not who sends them.
+    public static func == (lhs: ChurnClient, rhs: ChurnClient) -> Bool {
+        lhs.baseURL == rhs.baseURL && lhs.token == rhs.token
+    }
 
     public init(baseURL: URL, token: String? = nil, transport: any HTTPTransport = URLSessionTransport()) {
         self.baseURL = baseURL

@@ -74,20 +74,11 @@ struct ShowPage: View {
     @Environment(AppModel.self) private var model
     let item: LibraryItem
     @State private var detail: ShowDetail?
-    @State private var season: Int?
+    /// Seasons with something to watch (all of them if none has), worked out once on load.
+    @State private var seasons: [ShowSeason] = []
+    @State private var firstSeason: Int?
     @State private var problem: String?
     @FocusState private var playFocused: Bool
-
-    /// Seasons with something to watch; all of them if none has.
-    private var seasons: [ShowSeason] {
-        let all = detail?.seasons ?? []
-        let watchable = all.filter { $0.availableCount > 0 }
-        return watchable.isEmpty ? all : watchable
-    }
-
-    private var episodes: [ShowEpisode] {
-        (detail?.episodes ?? []).filter { $0.seasonNumber == season }
-    }
 
     /// What Play does: the episode in progress or up next, else the first one available.
     private var next: (request: PlayRequest, label: String)? {
@@ -118,23 +109,9 @@ struct ShowPage: View {
                     }
                 }
                 if let problem { Text(problem).foregroundStyle(.red) }
-                if seasons.count > 1 {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 20) {
-                            ForEach(seasons) { s in
-                                Button(s.name) { season = s.seasonNumber }
-                                    .buttonStyle(.bordered)
-                                    .tint(s.seasonNumber == season ? .accentColor : nil)
-                            }
-                        }
-                    }
-                    .scrollClipDisabled()
-                    .focusSection()
-                }
-                if !episodes.isEmpty {
-                    Shelf(seasons.first { $0.seasonNumber == season }?.name ?? "Episodes") {
-                        ForEach(episodes) { EpisodeCard(episode: $0) }
-                    }
+                if let detail {
+                    // Its own view, so choosing a season redraws only the seasons and episodes.
+                    SeasonBrowser(seasons: seasons, episodes: detail.episodes, initialSeason: firstSeason)
                 }
             }
         }
@@ -146,12 +123,60 @@ struct ShowPage: View {
         guard let client = model.client else { return }
         do {
             let detail = try await client.show(jellyfinId: item.id)
-            self.detail = detail
+            let watchable = detail.seasons.filter { $0.availableCount > 0 }
+            seasons = watchable.isEmpty ? detail.seasons : watchable
             let resumeSeason = model.resumeItem(forSeries: item.id)?.seasonNumber
-            season = resumeSeason ?? detail.defaultSeason ?? seasons.last?.seasonNumber
+            firstSeason = resumeSeason ?? detail.defaultSeason ?? seasons.last?.seasonNumber
+            self.detail = detail
         } catch {
             problem = error.localizedDescription
         }
+    }
+}
+
+/// The season buttons and the chosen season's episodes.
+struct SeasonBrowser: View {
+    let seasons: [ShowSeason]
+    let episodes: [ShowEpisode]
+    @State private var season: Int?
+
+    init(seasons: [ShowSeason], episodes: [ShowEpisode], initialSeason: Int?) {
+        self.seasons = seasons
+        self.episodes = episodes
+        _season = State(initialValue: initialSeason)
+    }
+
+    var body: some View {
+        let shown = episodes.filter { $0.seasonNumber == season }
+        VStack(alignment: .leading, spacing: 48) {
+            if seasons.count > 1 {
+                SeasonPicker(seasons: seasons, selection: $season)
+            }
+            if !shown.isEmpty {
+                Shelf(seasons.first { $0.seasonNumber == season }?.name ?? "Episodes") {
+                    ForEach(shown) { EpisodeCard(episode: $0) }
+                }
+            }
+        }
+    }
+}
+
+struct SeasonPicker: View {
+    let seasons: [ShowSeason]
+    @Binding var selection: Int?
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 20) {
+                ForEach(seasons) { s in
+                    Button(s.name) { selection = s.seasonNumber }
+                        .buttonStyle(.bordered)
+                        .tint(s.seasonNumber == selection ? .accentColor : nil)
+                }
+            }
+        }
+        .scrollClipDisabled()
+        .focusSection()
     }
 }
 

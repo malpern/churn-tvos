@@ -17,6 +17,7 @@ struct ChurnApp: App {
                 }
             }
             .environment(model)
+            .imageCache()
             .task { await model.start() }
             .fullScreenCover(item: $model.playing) { request in
                 PlayerScreen(request: request)

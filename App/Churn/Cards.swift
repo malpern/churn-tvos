@@ -83,8 +83,11 @@ struct Artwork: View {
 
 /// The grid behind Movies and Shows.
 struct LibraryGrid: View {
-    let title: String
-    let items: [LibraryItem]
+    @Environment(AppModel.self) private var model
+    let kind: LibraryItem.Kind
+
+    private var title: String { kind == .movie ? "Movies" : "Shows" }
+    private var items: [LibraryItem] { kind == .movie ? model.movies : model.shows }
 
     private let columns = Array(repeating: GridItem(.fixed(CardSize.posterWidth), spacing: 40), count: 6)
 

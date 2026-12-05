@@ -12,7 +12,7 @@ struct ConnectView: View {
                 Text("Churn").font(.system(size: 96, weight: .bold))
                 switch model.phase {
                 case let .pairing(code, approveURL):
-                    pairing(code: code, approveURL: approveURL)
+                    PairingPanel(code: code, approveURL: approveURL)
                 default:
                     Text("Enter the address you use for Churn in a browser.")
                         .font(.title3)
@@ -31,7 +31,7 @@ struct ConnectView: View {
                 }
             }
             .frame(maxWidth: 900, alignment: .leading)
-            if case let .pairing(_, approveURL?) = model.phase, let qr = QRCode.image(for: approveURL.absoluteString) {
+            if case .pairing = model.phase, let qr = model.pairingQR {
                 Image(uiImage: qr)
                     .interpolation(.none)
                     .resizable()
@@ -44,33 +44,44 @@ struct ConnectView: View {
         .padding(.horizontal, 80)
         .padding(.vertical, 60)
     }
+}
 
-    @ViewBuilder
-    private func pairing(code: String, approveURL: URL?) -> some View {
-        Text("Scan the code with your phone, or open Churn and approve this code:")
-            .font(.title3)
-            .foregroundStyle(.secondary)
-        Text(code)
-            .font(.system(size: 120, weight: .bold, design: .monospaced))
-            .accessibilityLabel(code.map(String.init).joined(separator: " "))
-        if let approveURL {
-            Text(approveURL.absoluteString).font(.callout).foregroundStyle(.secondary)
+/// The code to approve, while the app waits for approval.
+struct PairingPanel: View {
+    @Environment(AppModel.self) private var model
+    let code: String
+    let approveURL: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 32) {
+            Text("Scan the code with your phone, or open Churn and approve this code:")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+            Text(code)
+                .font(.system(size: 120, weight: .bold, design: .monospaced))
+                .accessibilityLabel(code.map(String.init).joined(separator: " "))
+            if let approveURL {
+                Text(approveURL.absoluteString).font(.callout).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 24) {
+                ProgressView()
+                Text("Waiting for approval…").foregroundStyle(.secondary)
+            }
+            Button("Cancel") { model.cancelPairing() }
         }
-        HStack(spacing: 24) {
-            ProgressView()
-            Text("Waiting for approval…").foregroundStyle(.secondary)
-        }
-        Button("Cancel") { model.cancelPairing() }
     }
 }
 
 enum QRCode {
+    /// One context for the app: making a CIContext is expensive.
+    private static let context = CIContext()
+
     static func image(for text: String) -> UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage,
-              let cgImage = CIContext().createCGImage(output, from: output.extent) else { return nil }
+              let cgImage = context.createCGImage(output, from: output.extent) else { return nil }
         return UIImage(cgImage: cgImage)
     }
 }
