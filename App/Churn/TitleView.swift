@@ -129,6 +129,7 @@ struct ShowPage: View {
                         }
                     }
                     .scrollClipDisabled()
+                    .focusSection()
                 }
                 if !episodes.isEmpty {
                     Shelf(seasons.first { $0.seasonNumber == season }?.name ?? "Episodes") {
@@ -178,8 +179,9 @@ struct EpisodeCard: View {
             }
             .frame(width: CardSize.stillWidth, alignment: .leading)
         }
+        // Not .disabled: a disabled card can't take focus, which stops the
+        // row scrolling past it. Pressing one we don't have does nothing.
         .buttonStyle(.borderless)
-        .disabled(playable == nil)
     }
 
     private var status: String {

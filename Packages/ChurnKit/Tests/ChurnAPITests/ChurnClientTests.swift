@@ -119,22 +119,24 @@ let base = URL(string: "https://churn.example.net")!
 }
 
 @Suite struct CompatibilityCheck {
-    func meta(_ versions: [Int], _ features: [String]) -> Meta {
+    func meta(_ versions: [Int], _ features: [String]) throws -> Meta {
         let json: [String: Any] = ["api": ["versions": versions, "current": versions.last ?? 0], "features": features]
-        return try! JSONDecoder().decode(Meta.self, from: JSONSerialization.data(withJSONObject: json))
+        return try JSONDecoder().decode(Meta.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
     @Test func acceptsAServerWithEverything() throws {
-        try Compatibility.check(meta([1], ["device-pairing", "playback-client-tvos", "stats"]))
+        try Compatibility.check(try meta([1], ["device-pairing", "playback-client-tvos", "stats"]))
     }
 
-    @Test func refusesAnotherVersion() {
-        #expect(throws: ChurnError.self) { try Compatibility.check(meta([2], Compatibility.requiredFeatures)) }
+    @Test func refusesAnotherVersion() throws {
+        let other = try meta([2], Compatibility.requiredFeatures)
+        #expect(throws: ChurnError.self) { try Compatibility.check(other) }
     }
 
-    @Test func namesTheMissingFeature() {
+    @Test func namesTheMissingFeature() throws {
+        let partial = try meta([1], ["device-pairing"])
         #expect(throws: ChurnError.incompatible("This Churn is missing playback-client-tvos. Update Churn and try again.")) {
-            try Compatibility.check(meta([1], ["device-pairing"]))
+            try Compatibility.check(partial)
         }
     }
 }

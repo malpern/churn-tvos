@@ -81,7 +81,7 @@ final class SentReports: Sendable {
         await r.tick(position: 4, paused: true, now: 10)
         await r.tick(position: 4, paused: true, now: 14)
         #expect(sent.kinds == [.start, .progress, .progress])
-        #expect(sent.all[1].1.isPaused)
+        #expect(sent.all.dropFirst().first?.1.isPaused == true)
     }
 
     @Test func aFailedSendDoesNotStopLaterReports() async {

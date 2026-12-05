@@ -34,8 +34,7 @@ struct HomeView: View {
                 }
             }
         }
-        .refreshable { await model.refresh() }
-        .task { await model.refresh() }
+                .task { await model.refresh() }
     }
 }
 
@@ -68,8 +67,11 @@ struct Hero: View {
                 // says; move focus to Resume once, as soon as it will take it.
                 guard !model.launchFocusGiven else { return }
                 model.launchFocusGiven = true
-                for _ in 0..<12 where !resumeFocused {
+                // Stop the moment it lands, so a later try can't pull focus
+                // back from a viewer who has already moved on.
+                for _ in 0..<12 {
                     try? await Task.sleep(for: .milliseconds(250))
+                    if resumeFocused { break }
                     resumeFocused = true
                 }
             }
@@ -78,6 +80,7 @@ struct Hero: View {
         .background(alignment: .top) {
             Backdrop(url: model.imageURL(backdropId, .backdrop, width: 1920))
         }
+        .focusSection()
         .defaultFocus($resumeFocused, true)
     }
 }
