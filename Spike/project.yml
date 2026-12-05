@@ -1,0 +1,20 @@
+name: ChurnSpike
+options:
+  bundleIdPrefix: com.malpern
+  deploymentTarget:
+    tvOS: "26.0"
+targets:
+  ChurnSpike:
+    type: application
+    platform: tvOS
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churnspike
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Churn Spike
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: NO
