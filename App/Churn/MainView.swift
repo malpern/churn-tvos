@@ -1,7 +1,9 @@
 import ChurnAPI
 import SwiftUI
 
-/// The sidebar, as in Apple's TV app. Discover, Learn and Search come in later
+/// A tab bar across the top. Not the sidebar Apple's TV app uses: on tvOS 26
+/// it holds the focus at launch and Resume can't get it (PLAN.md, Navigation).
+/// Discover, Learn and Search come in later
 /// phases (PLAN.md, section 8).
 struct MainView: View {
     @Environment(AppModel.self) private var model
@@ -13,7 +15,7 @@ struct MainView: View {
             Tab("Shows", systemImage: "tv") { stack { LibraryGrid(title: "Shows", items: model.shows) } }
             Tab("Settings", systemImage: "gear") { stack { SettingsView() } }
         }
-        .tabViewStyle(.sidebarAdaptable)
+        .tabViewStyle(.tabBarOnly)
     }
 
     private func stack(@ViewBuilder _ content: () -> some View) -> some View {

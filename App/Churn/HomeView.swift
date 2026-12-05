@@ -63,6 +63,16 @@ struct Hero: View {
             }
             .focused($resumeFocused)
             .padding(.top, 8)
+            .task {
+                // tvOS focuses the tab bar at launch whatever the default
+                // says; move focus to Resume once, as soon as it will take it.
+                guard !model.launchFocusGiven else { return }
+                model.launchFocusGiven = true
+                for _ in 0..<12 where !resumeFocused {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    resumeFocused = true
+                }
+            }
         }
         .frame(maxWidth: .infinity, minHeight: 640, alignment: .bottomLeading)
         .background(alignment: .top) {
@@ -83,7 +93,7 @@ struct Backdrop: View {
             Color.black.opacity(0.3)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 820)
+        .frame(height: 870)
         .clipped()
         // Text sits bottom-left: darken from the left so white text stays
         // readable on a bright backdrop, then fade the bottom out into the
@@ -96,7 +106,7 @@ struct Backdrop: View {
             LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom)
         }
         .padding(.horizontal, -80)
-        .padding(.top, -120)
+        .padding(.top, -170)
         .accessibilityHidden(true)
     }
 }

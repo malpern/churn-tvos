@@ -67,10 +67,16 @@ gets tvOS 26 without the new design and no tvOS 27 at all.
 
 ### Navigation
 
-`TabView` with `.tabViewStyle(.sidebarAdaptable)` (tvOS 18+), the same sidebar the Apple TV
-app uses. Menu/Back returns to the sidebar.
+`TabView` with a tab bar across the top (`.tabViewStyle(.tabBarOnly)`). Menu/Back returns to
+the tab bar.
 
-| Sidebar | Purpose |
+The plan was the sidebar the Apple TV app uses (`.sidebarAdaptable`), and the app was built
+with it first. On tvOS 26 that sidebar opens at launch with focus in it, and while it is open
+no focus request from the content is honoured (SwiftUI `defaultFocus`, `@FocusState`,
+`resetFocus` and UIKit's `UIFocusSystem` were all tried, 2026-12-05). So Resume could not
+have the focus at launch. With the top tab bar it does, every time.
+
+| Tab | Purpose |
 | --- | --- |
 | **Home** | Continue watching and what's new |
 | **Movies**, **Shows** | The library as a grid |

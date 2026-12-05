@@ -30,6 +30,9 @@ final class AppModel {
     var continueWatching: [ContinueWatchingItem] = []
     var libraryProblem: String?
     var playing: PlayRequest?
+    /// Home's Resume takes focus once, at launch; later visits to Home leave
+    /// focus where the viewer put it.
+    @ObservationIgnored var launchFocusGiven = false
 
     private let store = CredentialStore()
     private var pairingTask: Task<Void, Never>?
@@ -101,8 +104,7 @@ final class AppModel {
         // AVPlayer can't send an Authorization header, so media requests are
         // signed in with Churn's session cookie instead.
         if let cookie = client.sessionCookie { HTTPCookieStorage.shared.setCookie(cookie) }
-        // Load before showing Home: with nothing focusable on screen yet, tvOS
-        // gives focus to the sidebar and Home's Resume never gets it.
+        // Load before showing Home, so Resume is there to take the focus.
         await refresh()
         if self.client != nil { phase = .ready }
     }
