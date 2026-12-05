@@ -245,6 +245,10 @@ simulator.
     on the web, signed in as Micah. Uploads then need only the key, from the mini, which
     holds the Apple Distribution certificate.
   - The app icon and Top Shelf images are drawn by `App/Tools/make-icons.swift`.
+  - Set up 2026-12-05: App ID `com.malpern.churn` with User Management, profile "Churn tvOS
+    App Store", and the App Store Connect record **Churn Home** ("Churn" was taken; the
+    home-screen name is still Churn). `Scripts/testflight.sh <build>` archives, signs and
+    uploads; build 1 was uploaded that day.
   - The Apple TV needs the TestFlight app and Micah's Apple Account.
 - **Xcode direct install:** only on the same network (Settings → Remotes and Devices). Good
   for fast iteration at home.
@@ -292,7 +296,7 @@ Pinning: until PR 1 lands, the app targets one exact server version, and the for
 | --- | --- | --- |
 | **0. Spike** (2–3 days) — **playback, pairing, seeking, resume, reporting and skip buttons proven 2026-12-04, see [SPIKE-RESULTS](SPIKE-RESULTS.md)** | Prove the two risky parts. | In the simulator: an Xcode project; Jellyfin PlaybackInfo with a tvOS device profile; AVPlayer playing an MKV/HEVC remux and an SRT track; a skip button driven by segments. Pairing mocked. Not yet checked: HDR, Dolby Vision and Atmos, which need the real TV, and PGS subtitles (none in the test library). |
 | **1. Server** — **done on the fork 2026-12-04; upstream issue [#10](https://github.com/Git-Monke/churn/issues/10), PRs [#11](https://github.com/Git-Monke/churn/pull/11)–[#14](https://github.com/Git-Monke/churn/pull/14) open** | PRs 3 and 4 on the fork, issue opened upstream. | Pairing works from a phone; `client=tvos` returns correct streams for a test corpus. |
-| **2. MVP** — **built in the simulator 2026-12-05; TestFlight waits for the App Store Connect app record** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
+| **2. MVP** — **built 2026-12-05; build 1 uploaded to TestFlight** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
 | **3. Finding** | Discover, Learn, person pages, requesting with live progress. | Couch discovery matches the web. |
 | **4. Polish** | Top Shelf, Up Next proposals, Siri, accessibility pass, PRs 1, 2, 5–8. | A week of real use without reaching for the phone. |
 

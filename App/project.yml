@@ -30,6 +30,8 @@ targets:
       path: Churn/Info.plist
       properties:
         CFBundleDisplayName: Churn
+        # Only standard HTTPS, so TestFlight needs no export-compliance answer.
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         # Churn on the home network is often plain http://192.168.x.x:4000.
         NSAppTransportSecurity:
@@ -44,7 +46,13 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
         SWIFT_EMIT_LOC_STRINGS: YES
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
-        # Ad-hoc signing in the simulator, so the Keychain works. TestFlight
-        # builds sign with the team (DEVELOPMENT_TEAM X2RKZ5TG99) instead.
+        # Ad-hoc signing in the simulator, so the Keychain works.
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
+      configs:
+        # TestFlight: archived on the mini, which holds the distribution
+        # certificate (Scripts/testflight.sh).
+        Release:
+          DEVELOPMENT_TEAM: X2RKZ5TG99
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "Churn tvOS App Store"

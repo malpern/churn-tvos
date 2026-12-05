@@ -6,3 +6,4 @@ App/Churn.xcodeproj/
 App/build/
 Packages/ChurnKit/.build/
 Packages/ChurnKit/.swiftpm/
+build-tf/
