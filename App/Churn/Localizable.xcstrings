@@ -1,0 +1,129 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%lld. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld. %2$@"
+          }
+        }
+      }
+    },
+    "Can't play %@" : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Churn" : {
+
+    },
+    "Churn can't read the library (%@)." : {
+
+    },
+    "Close" : {
+
+    },
+    "Coming soon" : {
+
+    },
+    "Continue" : {
+
+    },
+    "Continue watching" : {
+
+    },
+    "Enter the address you use for Churn in a browser." : {
+
+    },
+    "Episodes" : {
+
+    },
+    "Home" : {
+
+    },
+    "Movies" : {
+
+    },
+    "Not downloaded" : {
+
+    },
+    "Nothing here yet" : {
+
+    },
+    "Play" : {
+
+    },
+    "Play %@" : {
+
+    },
+    "Play from Beginning" : {
+
+    },
+    "QR code that opens the approval page" : {
+
+    },
+    "Resume %@" : {
+
+    },
+    "Resume from %@" : {
+
+    },
+    "S%lld, E%lld" : {
+      "comment" : "Season and episode number, e.g. S29, E4",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "S%1$lld, E%2$lld"
+          }
+        }
+      }
+    },
+    "Scan the code with your phone, or open Churn and approve this code:" : {
+
+    },
+    "Server" : {
+
+    },
+    "Settings" : {
+
+    },
+    "Shows" : {
+
+    },
+    "Signed in as" : {
+
+    },
+    "This Apple TV was unpaired. Pair it again." : {
+
+    },
+    "Titles appear once Churn has them in Jellyfin." : {
+
+    },
+    "To revoke it for good, remove it under Paired devices in Churn on the web." : {
+
+    },
+    "Unpair this Apple TV" : {
+
+    },
+    "Up next" : {
+
+    },
+    "Waiting for approval…" : {
+
+    },
+    "Watched" : {
+
+    },
+    "churn.example.ts.net" : {
+
+    },
+    "next episode" : {
+
+    }
+  },
+  "version" : "1.0"
+}

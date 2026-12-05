@@ -69,7 +69,7 @@ final class AppModel {
             guard session.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
             await signIn(client, user: session.user)
         } catch let error as ChurnError where error.isUnauthorized {
-            forget(saying: "This Apple TV was unpaired. Pair it again.")
+            forget(saying: String(localized: "This Apple TV was unpaired. Pair it again."))
         } catch {
             // Offline or the server is down: keep the pairing and try the library anyway.
             await signIn(client, user: nil)
@@ -154,9 +154,10 @@ final class AppModel {
             let (lib, resume) = try await (libraryResponse, resumeResponse)
             library = lib.items
             continueWatching = resume.items
-            libraryProblem = lib.state == .ok ? nil : (lib.detail ?? "Churn can't read the library (\(lib.state.rawValue)).")
+            libraryProblem = lib.state == .ok ? nil
+                : (lib.detail ?? String(localized: "Churn can't read the library (\(lib.state.rawValue))."))
         } catch let error as ChurnError where error.isUnauthorized {
-            forget(saying: "This Apple TV was unpaired. Pair it again.")
+            forget(saying: String(localized: "This Apple TV was unpaired. Pair it again."))
         } catch {
             libraryProblem = error.localizedDescription
         }

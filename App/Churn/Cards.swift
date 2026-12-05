@@ -86,7 +86,7 @@ struct LibraryGrid: View {
     @Environment(AppModel.self) private var model
     let kind: LibraryItem.Kind
 
-    private var title: String { kind == .movie ? "Movies" : "Shows" }
+    private var title: LocalizedStringResource { kind == .movie ? "Movies" : "Shows" }
     private var items: [LibraryItem] { kind == .movie ? model.movies : model.shows }
 
     private let columns = Array(repeating: GridItem(.fixed(CardSize.posterWidth), spacing: 40), count: 6)
@@ -102,7 +102,7 @@ struct LibraryGrid: View {
                 }
             }
         }
-        .navigationTitle(title)
+        .navigationTitle(Text(title))
     }
 }
 

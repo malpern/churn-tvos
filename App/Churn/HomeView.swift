@@ -113,17 +113,23 @@ struct Backdrop: View {
 
 /// A titled horizontal row, laid out as in Apple's media-catalog sample.
 struct Shelf<Content: View>: View {
-    let title: String
+    let title: Text
     @ViewBuilder let content: Content
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    /// A title in the app's own words, which is translated.
+    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.init(title: Text(title), content: content)
+    }
+
+    /// A title as given, such as a season name from Churn.
+    init(title: Text, @ViewBuilder content: () -> Content) {
         self.title = title
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text(title).font(.title3).fontWeight(.semibold)
+            title.font(.title3).fontWeight(.semibold)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 40) { content }
             }

@@ -30,9 +30,9 @@ public struct SkipAction: Equatable, Sendable {
 
     public var title: String {
         switch kind {
-        case .intro: "Skip Intro"
-        case .recap: "Skip Recap"
-        case .credits: "Skip Credits"
+        case .intro: String(localized: "Skip Intro", bundle: .module)
+        case .recap: String(localized: "Skip Recap", bundle: .module)
+        case .credits: String(localized: "Skip Credits", bundle: .module)
         }
     }
 

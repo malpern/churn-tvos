@@ -2,6 +2,7 @@
 name: Churn
 options:
   bundleIdPrefix: com.malpern
+  developmentLanguage: en
   deploymentTarget:
     tvOS: "26.0"
 packages:
@@ -31,6 +32,9 @@ targets:
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
+        # Text in the code goes to Localizable.xcstrings when Xcode builds.
+        SWIFT_EMIT_LOC_STRINGS: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         # Ad-hoc signing in the simulator, so the Keychain works. TestFlight
         # builds sign with the team (DEVELOPMENT_TEAM X2RKZ5TG99) instead.
         CODE_SIGN_STYLE: Manual

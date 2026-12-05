@@ -29,12 +29,12 @@ public enum ChurnError: Error, Equatable, Sendable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case let .http(status, _, message): message ?? "The server answered HTTP \(status)."
+        case let .http(status, _, message): message ?? String(localized: "The server answered HTTP \(status).", bundle: .module)
         case let .incompatible(reason): reason
-        case .invalidAddress: "That isn't a web address."
-        case .notHTTP: "The server didn't answer over HTTP."
-        case .pairingDenied: "Pairing was refused."
-        case .pairingExpired: "The code expired. Start again for a new one."
+        case .invalidAddress: String(localized: "That isn't a web address.", bundle: .module)
+        case .notHTTP: String(localized: "The server didn't answer over HTTP.", bundle: .module)
+        case .pairingDenied: String(localized: "Pairing was refused.", bundle: .module)
+        case .pairingExpired: String(localized: "The code expired. Start again for a new one.", bundle: .module)
         }
     }
 
@@ -53,13 +53,16 @@ public enum Compatibility {
 
     public static func check(_ meta: Meta) throws {
         guard meta.api.versions.contains(apiVersion) else {
-            throw ChurnError.incompatible(
-                "This Churn speaks API versions \(meta.api.versions), but the app needs version \(apiVersion).")
+            let versions = meta.api.versions.map(String.init).formatted(.list(type: .and))
+            throw ChurnError.incompatible(String(
+                localized: "This Churn speaks API versions \(versions), but the app needs version \(apiVersion).",
+                bundle: .module))
         }
         let missing = requiredFeatures.filter { !meta.features.contains($0) }
         guard missing.isEmpty else {
-            throw ChurnError.incompatible(
-                "This Churn is missing \(missing.joined(separator: " and ")). Update Churn and try again.")
+            throw ChurnError.incompatible(String(
+                localized: "This Churn is missing \(missing.formatted(.list(type: .and))). Update Churn and try again.",
+                bundle: .module))
         }
     }
 }
@@ -197,7 +200,7 @@ public struct ChurnClient: Sendable, Equatable {
             URLQueryItem(name: "client", value: "tvos"),
         ])))
         guard let item = response.item else {
-            throw ChurnError.http(status: 200, code: response.state, message: response.detail ?? "Churn can't play this.")
+            throw ChurnError.http(status: 200, code: response.state, message: response.detail ?? String(localized: "Churn can't play this.", bundle: .module))
         }
         return item
     }

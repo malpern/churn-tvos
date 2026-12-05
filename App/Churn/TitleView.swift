@@ -81,11 +81,12 @@ struct ShowPage: View {
     @FocusState private var playFocused: Bool
 
     /// What Play does: the episode in progress or up next, else the first one available.
-    private var next: (request: PlayRequest, label: String)? {
+    private var next: (request: PlayRequest, label: LocalizedStringResource)? {
         if let resume = model.resumeItem(forSeries: item.id) {
-            let which = Format.episode(resume.seasonNumber, resume.episodeNumber) ?? "next episode"
-            let verb = resume.upNext == true || resume.positionTicks == 0 ? "Play" : "Resume"
-            return (PlayRequest(itemId: resume.id, title: resume.episodeTitle ?? item.name), "\(verb) \(which)")
+            let which = Format.episode(resume.seasonNumber, resume.episodeNumber) ?? String(localized: "next episode")
+            let label: LocalizedStringResource = resume.upNext == true || resume.positionTicks == 0
+                ? "Play \(which)" : "Resume \(which)"
+            return (PlayRequest(itemId: resume.id, title: resume.episodeTitle ?? item.name), label)
         }
         let first = (detail?.episodes ?? []).first { $0.availability == .jellyfin && $0.jellyfinId != nil && $0.seasonNumber > 0 }
         guard let first, let id = first.jellyfinId else { return nil }
@@ -103,7 +104,7 @@ struct ShowPage: View {
                         Button {
                             model.play(next.request)
                         } label: {
-                            Label(next.label, systemImage: "play.fill")
+                            Label { Text(next.label) } icon: { Image(systemName: "play.fill") }
                         }
                         .focused($playFocused)
                     }
@@ -153,7 +154,7 @@ struct SeasonBrowser: View {
                 SeasonPicker(seasons: seasons, selection: $season)
             }
             if !shown.isEmpty {
-                Shelf(seasons.first { $0.seasonNumber == season }?.name ?? "Episodes") {
+                Shelf(title: seasons.first { $0.seasonNumber == season }.map { Text(verbatim: $0.name) } ?? Text("Episodes")) {
                     ForEach(shown) { EpisodeCard(episode: $0) }
                 }
             }
@@ -200,7 +201,7 @@ struct EpisodeCard: View {
                         }
                     }
                 Text("\(episode.episodeNumber). \(episode.title)").font(.caption).lineLimit(1)
-                Text(status).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                status.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: CardSize.stillWidth, alignment: .leading)
         }
@@ -209,11 +210,13 @@ struct EpisodeCard: View {
         .buttonStyle(.borderless)
     }
 
-    private var status: String {
+    private var status: Text {
         switch episode.availability {
-        case .jellyfin: episode.played == true ? "Watched" : (episode.runtimeMinutes.map { "\($0) min" } ?? "")
-        case .missing: "Not downloaded"
-        case .upcoming: "Coming soon"
+        case .jellyfin:
+            if episode.played == true { Text("Watched") }
+            else { Text(verbatim: episode.runtimeMinutes.map(Format.duration(minutes:)) ?? "") }
+        case .missing: Text("Not downloaded")
+        case .upcoming: Text("Coming soon")
         }
     }
 }

@@ -45,24 +45,26 @@ struct SettingsView: View {
 // MARK: Formatting
 
 enum Format {
-    /// 198.5 → "3:18", 4000 → "1:06:40".
+    /// 198.5 → "3:18", 4000 → "1:06:40", in the viewer's locale.
     static func clock(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        let total = Duration.seconds(Int(seconds))
+        return total.formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+    }
+
+    /// 22 → "22 min", 106 → "1 hr, 46 min", in the viewer's locale.
+    static func duration(minutes: Int) -> String {
+        Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
     }
 
     static func episode(_ season: Int?, _ episode: Int?) -> String? {
         guard let season, let episode else { return nil }
-        return "S\(season), E\(episode)"
+        return String(localized: "S\(season), E\(episode)", comment: "Season and episode number, e.g. S29, E4")
     }
 
     static func facts(year: Int?, runtimeMinutes: Int?, rating: String? = nil) -> String {
         var parts: [String] = []
         if let year { parts.append(String(year)) }
-        if let runtimeMinutes, runtimeMinutes > 0 {
-            parts.append(runtimeMinutes >= 60 ? "\(runtimeMinutes / 60) hr \(runtimeMinutes % 60) min" : "\(runtimeMinutes) min")
-        }
+        if let runtimeMinutes, runtimeMinutes > 0 { parts.append(duration(minutes: runtimeMinutes)) }
         if let rating { parts.append(rating) }
         return parts.joined(separator: " · ")
     }
