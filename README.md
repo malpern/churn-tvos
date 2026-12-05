@@ -18,7 +18,7 @@ features (Git-Monke/churn PRs #11–#14).
 ```bash
 cd Packages/ChurnKit && swift test --parallel
 cd App && xcodegen && xcodebuild -project Churn.xcodeproj -scheme Churn \
-  -destination 'platform=tvOS Simulator,name=Apple TV 4K (3rd generation)' build
+  -destination 'platform=tvOS Simulator,name=Apple TV 4K (4th generation)' build
 ```
 
 ## Status (phase 2, started 2026-12-05)
