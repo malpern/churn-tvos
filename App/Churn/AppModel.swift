@@ -48,12 +48,12 @@ final class AppModel {
         do {
             let session = try await client.session()
             guard session.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
-            signIn(client, user: session.user)
+            await signIn(client, user: session.user)
         } catch let error as ChurnError where error.isUnauthorized {
             forget(saying: "This Apple TV was unpaired. Pair it again.")
         } catch {
             // Offline or the server is down: keep the pairing and try the library anyway.
-            signIn(client, user: nil)
+            await signIn(client, user: nil)
         }
     }
 
@@ -75,7 +75,7 @@ final class AppModel {
                 let approved = try await client.waitForApproval(start)
                 let signedIn = client.signedIn(with: approved.token)
                 try store.save(Credential(baseURL: baseURL, token: approved.token))
-                signIn(signedIn, user: approved.user)
+                await signIn(signedIn, user: approved.user)
             } catch is CancellationError {
                 return
             } catch {
@@ -95,14 +95,16 @@ final class AppModel {
         forget(saying: nil)
     }
 
-    private func signIn(_ client: ChurnClient, user: AuthUser?) {
+    private func signIn(_ client: ChurnClient, user: AuthUser?) async {
         self.client = client
         self.user = user
         // AVPlayer can't send an Authorization header, so media requests are
         // signed in with Churn's session cookie instead.
         if let cookie = client.sessionCookie { HTTPCookieStorage.shared.setCookie(cookie) }
-        phase = .ready
-        Task { await refresh() }
+        // Load before showing Home: with nothing focusable on screen yet, tvOS
+        // gives focus to the sidebar and Home's Resume never gets it.
+        await refresh()
+        if self.client != nil { phase = .ready }
     }
 
     private func forget(saying text: String?) {

@@ -165,8 +165,8 @@ struct EpisodeCard: View {
             if let id = playable { model.play(PlayRequest(itemId: id, title: episode.title)) }
         } label: {
             VStack(alignment: .leading, spacing: 10) {
-                Artwork(url: playable.flatMap { model.imageURL($0, width: 800) }, symbol: "tv")
-                    .frame(width: CardSize.stillWidth, height: CardSize.stillHeight)
+                Artwork(url: playable.flatMap { model.imageURL($0, width: 800) }, symbol: "tv",
+                        width: CardSize.stillWidth, height: CardSize.stillHeight)
                     .opacity(playable == nil ? 0.4 : 1)
                     .overlay(alignment: .bottom) {
                         if let percent = episode.progressPercent, percent > 0, episode.played != true {

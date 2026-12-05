@@ -82,13 +82,21 @@ struct Backdrop: View {
         } placeholder: {
             Color.black.opacity(0.3)
         }
-        .frame(height: 760)
+        .frame(maxWidth: .infinity)
+        .frame(height: 820)
         .clipped()
+        // Text sits bottom-left: darken from the left so white text stays
+        // readable on a bright backdrop, then fade the bottom out into the
+        // page (to transparent, so there is no seam against its background).
         .overlay {
-            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
+            LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.4), .clear],
+                           startPoint: .leading, endPoint: .trailing)
+        }
+        .mask {
+            LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom)
         }
         .padding(.horizontal, -80)
-        .padding(.top, -60)
+        .padding(.top, -120)
         .accessibilityHidden(true)
     }
 }

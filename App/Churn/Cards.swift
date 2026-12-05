@@ -17,8 +17,8 @@ struct PosterCard: View {
     var body: some View {
         NavigationLink(value: item) {
             VStack(alignment: .leading, spacing: 12) {
-                Artwork(url: model.imageURL(item.id, width: 520), symbol: item.type == .movie ? "film" : "tv")
-                    .frame(width: CardSize.posterWidth, height: CardSize.posterHeight)
+                Artwork(url: model.imageURL(item.id, width: 520), symbol: item.type == .movie ? "film" : "tv",
+                        width: CardSize.posterWidth, height: CardSize.posterHeight)
                 Text(item.name).font(.caption).lineLimit(1)
                     .frame(width: CardSize.posterWidth, alignment: .leading)
             }
@@ -37,8 +37,8 @@ struct ContinueCard: View {
             model.play(PlayRequest(itemId: item.id, title: item.episodeTitle ?? item.title))
         } label: {
             VStack(alignment: .leading, spacing: 12) {
-                Artwork(url: model.imageURL(item.id, width: 800), symbol: "play.rectangle")
-                    .frame(width: CardSize.stillWidth, height: CardSize.stillHeight)
+                Artwork(url: model.imageURL(item.id, width: 800), symbol: "play.rectangle",
+                        width: CardSize.stillWidth, height: CardSize.stillHeight)
                     .overlay(alignment: .bottom) {
                         if item.playedPercentage > 0 {
                             ProgressView(value: min(item.playedPercentage, 100), total: 100)
@@ -58,22 +58,26 @@ struct ContinueCard: View {
 }
 
 /// Remote artwork with a quiet placeholder while it loads or when there is none.
+/// Inside a borderless button, tvOS gives the image its rounded corners and the
+/// focus lift; clipping it here would trap that lift inside the clip.
 struct Artwork: View {
     let url: URL?
     var symbol = "photo"
+    let width: CGFloat
+    let height: CGFloat
 
     var body: some View {
         AsyncImage(url: url) { phase in
             if let image = phase.image {
                 image.resizable().aspectRatio(contentMode: .fill)
+                    .frame(width: width, height: height)
             } else {
-                ZStack {
-                    Rectangle().fill(.quaternary)
-                    Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
-                }
+                Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
+                    .frame(width: width, height: height)
+                    .background(.quaternary, in: .rect(cornerRadius: 12))
             }
         }
-        .clipShape(.rect(cornerRadius: 12))
+        .frame(width: width, height: height)
     }
 }
 
