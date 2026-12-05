@@ -1,0 +1,77 @@
+import AppKit
+
+// Usage: make <outdir>. Draws Churn's tvOS icon layers and Top Shelf images.
+let out = URL(fileURLWithPath: CommandLine.arguments[1])
+let peach = NSColor(srgbRed: 1.0, green: 0.878, blue: 0.761, alpha: 1)
+
+func png(_ w: Int, _ h: Int, _ name: String, opaque: Bool, _ draw: (CGRect) -> Void) {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8,
+                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    let rect = CGRect(x: 0, y: 0, width: w, height: h)
+    if !opaque { NSColor.clear.set(); rect.fill() }
+    draw(rect)
+    NSGraphicsContext.restoreGraphicsState()
+    let data = rep.representation(using: .png, properties: [:])!
+    let url = out.appending(path: name)
+    try! FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try! data.write(to: url)
+}
+
+func background(_ r: CGRect) {
+    NSGradient(colors: [NSColor(srgbRed: 0.16, green: 0.13, blue: 0.10, alpha: 1),
+                        NSColor(srgbRed: 0.067, green: 0.067, blue: 0.067, alpha: 1)])!
+        .draw(in: r, angle: -90)
+    // A warm glow behind where the word sits.
+    let glow = NSGradient(colors: [peach.withAlphaComponent(0.18), peach.withAlphaComponent(0)])!
+    glow.draw(fromCenter: CGPoint(x: r.midX, y: r.midY), radius: 0,
+              toCenter: CGPoint(x: r.midX, y: r.midY), radius: r.width * 0.45, options: [])
+}
+
+/// The wordmark, its height a share of the canvas height, centred at x.
+func word(_ r: CGRect, height share: CGFloat, centerX: CGFloat? = nil) {
+    var size = r.height * share
+    let font = { (s: CGFloat) in
+        NSFont.systemFont(ofSize: s, weight: .heavy).withDesign(.rounded)
+    }
+    var attrs: [NSAttributedString.Key: Any] = [.font: font(size), .foregroundColor: peach, .kern: -size * 0.02]
+    var text = NSAttributedString(string: "Churn", attributes: attrs)
+    // Keep it within 70% of the width.
+    if text.size().width > r.width * 0.7 {
+        size *= r.width * 0.7 / text.size().width
+        attrs[.font] = font(size); attrs[.kern] = -size * 0.02
+        text = NSAttributedString(string: "Churn", attributes: attrs)
+    }
+    let s = text.size()
+    text.draw(at: CGPoint(x: (centerX ?? r.midX) - s.width / 2, y: r.midY - s.height / 2))
+}
+
+extension NSFont {
+    func withDesign(_ d: NSFontDescriptor.SystemDesign) -> NSFont {
+        fontDescriptor.withDesign(d).flatMap { NSFont(descriptor: $0, size: pointSize) } ?? self
+    }
+}
+
+// Home screen icon (400x240 @1x and @2x) and the App Store one (1280x768).
+for (dir, w, h, scales) in [("App Icon.imagestack", 400, 240, [1, 2]),
+                            ("App Icon - App Store.imagestack", 1280, 768, [1])] {
+    for scale in scales {
+        let suffix = scale == 1 ? "" : "@\(scale)x"
+        png(w * scale, h * scale, "\(dir)/Back.imagestacklayer/Content.imageset/back\(suffix).png", opaque: true, background)
+        png(w * scale, h * scale, "\(dir)/Front.imagestacklayer/Content.imageset/front\(suffix).png", opaque: false) {
+            word($0, height: 0.42)
+        }
+    }
+}
+// Top Shelf: the word on the left third, as Apple's apps do.
+for (dir, w, h) in [("Top Shelf Image.imageset", 1920, 720), ("Top Shelf Image Wide.imageset", 2320, 720)] {
+    for scale in [1, 2] {
+        let suffix = scale == 1 ? "" : "@\(scale)x"
+        png(w * scale, h * scale, "\(dir)/topshelf\(suffix).png", opaque: true) { r in
+            background(r)
+            word(r, height: 0.3)
+        }
+    }
+}

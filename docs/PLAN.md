@@ -65,9 +65,9 @@ gets tvOS 26 without the new design and no tvOS 27 at all.
    Churn as themselves, so the TV holds one device token per person (built 2026-12-05; no
    server change, since a device token already belongs to whoever approved it). Later
    launches go straight to the last person; the people tab switches or adds someone.
-   Not yet built: with the tvOS user-management entitlement, the app would remember the
-   choice per Apple TV user (`TVUserManager.shouldStorePreferencesForCurrentUser`); today
-   it is remembered per device.
+   With the user-management entitlement the app runs as the current Apple TV user and keeps
+   the choice in that user's preferences when `TVUserManager.shouldStorePreferencesForCurrentUser`
+   allows; on a shared default user it asks at each launch, as Apple advises.
 
 ### Navigation
 
@@ -136,6 +136,9 @@ have the focus at launch. With the top tab bar it does, every time.
 **Search**
 - `.searchable` with `.searchSuggestions` and dictation. Results list library matches first,
   then requestable titles.
+- Built 2026-12-05: pressing a title nobody has asked for confirms, then `POST /api/requests`
+  (Churn's default quality and folder, in the watcher's name). The card shows Requesting… →
+  Requested. Download progress on the card comes with Discover in phase 3.
 
 **Player**
 - `AVPlayerViewController`, wrapped for SwiftUI. Liquid Glass controls come with the system.
@@ -206,12 +209,13 @@ simulator.
   - `ChurnUI`: shelves, cards, focus helpers.
   - `ChurnPlayer`: AVPlayer wrapper, progress reporting, skip and next-episode logic.
 - **Targets:** the app and a Top Shelf extension, sharing an App Group for the token and cache.
-- **Auth storage:** the household (server address, one token per paired person, who is
-  watching) as one Keychain item, `AfterFirstUnlockThisDeviceOnly`. A pairing saved by the
-  spike (one token, no name) is read and named from the session on first use. Later:
-  `kSecUseUserIndependentKeychain` and per-Apple-TV-user choice via the
-  `com.apple.developer.user-management` entitlement
-  (`runs-as-current-user-with-user-independent-keychain`).
+- **Auth storage:** the household (server address, one token per paired person) as one item
+  in the user-independent Keychain (`kSecUseUserIndependentKeychain`,
+  `AfterFirstUnlockThisDeviceOnly`), so it pairs once for every Apple TV user. Who is watching
+  is kept per user (`WatchingMemory`). Entitlement: `com.apple.developer.user-management` =
+  `runs-as-current-user-with-user-independent-keychain`, an ordinary capability that needs no
+  request to Apple. Older items (the spike's single token, or one in the user's own Keychain)
+  are moved on first launch.
 - **Images:** `AsyncImage` with tvOS 27's HTTP caching (`.asyncImageURLSession`), asking the
   server for the size actually drawn (server PR 5). Prefetch the next row.
 - **Networking:**
@@ -235,8 +239,12 @@ simulator.
 
 - **TestFlight, internal testing:** works while away from home and needs no App Review.
   - Builds expire after 90 days, so re-upload at least quarterly. A scheduled job can do this.
-  - Requires an App Store Connect app record. Creating one is the one step that needs Micah's
-    web sign-in (or a one-time `fastlane spaceauth`).
+  - Requires the App ID (with the User Management capability), a tvOS App Store
+    provisioning profile and an App Store Connect app record. The team's API key has the
+    Developer role, which can list these but not create them (403), so they are made once
+    on the web, signed in as Micah. Uploads then need only the key, from the mini, which
+    holds the Apple Distribution certificate.
+  - The app icon and Top Shelf images are drawn by `App/Tools/make-icons.swift`.
   - The Apple TV needs the TestFlight app and Micah's Apple Account.
 - **Xcode direct install:** only on the same network (Settings → Remotes and Devices). Good
   for fast iteration at home.

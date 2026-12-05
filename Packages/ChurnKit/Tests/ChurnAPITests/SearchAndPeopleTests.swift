@@ -113,3 +113,39 @@ private func results(_ items: [(String, Int?)]) throws -> [SearchResult] {
         #expect(copy == home)
     }
 }
+
+@Suite struct Requesting {
+    let base = URL(string: "https://churn.example.net")!
+
+    @Test func aMovieIsAskedForByItsTMDBId() async throws {
+        let movie: SearchResult = try decode(#"{"key":"m","kind":"movie","title":"Heat","tmdbId":949,"inLibrary":false}"#)
+        #expect(movie.canRequest)
+        let fake = FakeTransport([ok(#"{"status":"added","service":"radarr","title":"Heat","searching":true}"#)])
+        let result = try await ChurnClient(baseURL: base, token: "t", transport: fake).requestTitle(movie)
+        #expect(result.status == .added)
+        let sent = try #require(fake.requests.first)
+        #expect(sent.httpMethod == "POST")
+        #expect(sent.url?.absoluteString == "https://churn.example.net/api/v1/requests")
+        let body = try #require(sent.httpBody)
+        #expect(try JSONSerialization.jsonObject(with: body) as? [String: AnyHashable] == ["kind": "movie", "tmdbId": 949])
+    }
+
+    @Test func aShowIsAskedForByItsTVDBId() async throws {
+        let show: SearchResult = try decode(#"{"key":"s","kind":"series","title":"Bluey","tvdbId":353546,"inLibrary":false}"#)
+        let fake = FakeTransport([ok(#"{"status":"already_exists","service":"sonarr","title":"Bluey"}"#)])
+        let result = try await ChurnClient(baseURL: base, token: "t", transport: fake).requestTitle(show)
+        #expect(result.status == .alreadyExists)
+        let body = try #require(fake.requests.first?.httpBody)
+        #expect(try JSONSerialization.jsonObject(with: body) as? [String: AnyHashable] == ["kind": "series", "tvdbId": 353546])
+    }
+
+    @Test(arguments: [
+        #"{"key":"a","kind":"movie","title":"x","tmdbId":1,"inLibrary":true}"#,   // already asked for
+        #"{"key":"b","kind":"movie","title":"x","tmdbId":1,"inLibrary":null}"#,   // couldn't check
+        #"{"key":"c","kind":"movie","title":"x","tvdbId":1,"inLibrary":false}"#,  // movie without a TMDB id
+        #"{"key":"d","kind":"series","title":"x","tmdbId":1,"inLibrary":false}"#, // show without a TVDB id
+    ])
+    func onlyNewTitlesWithTheRightIdCanBeRequested(_ json: String) throws {
+        #expect(try decode(json, as: SearchResult.self).canRequest == false)
+    }
+}

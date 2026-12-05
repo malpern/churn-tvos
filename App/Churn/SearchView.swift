@@ -68,29 +68,60 @@ struct SearchView: View {
     }
 }
 
-/// A title Churn could get. Requesting it comes with Discover (PLAN.md, phase 3).
+/// A title Churn could get. Pressing one that nobody has asked for offers
+/// to request it, which adds it to Radarr or Sonarr in this person's name.
 struct SearchResultCard: View {
     @Environment(AppModel.self) private var model
     let result: SearchResult
+    @State private var confirming = false
+
+    private var request: AppModel.TitleRequest? { model.requests[result.key] }
 
     private var status: LocalizedStringResource {
+        switch request {
+        case .sending: return "Requesting…"
+        case .done: return "Requested"
+        case .failed: return "Couldn't request. Press to try again."
+        case nil: break
+        }
         if result.available == true { return "Downloaded, on its way to the library" }
         if result.inLibrary == true { return "Requested" }
-        return "Not requested"
+        return result.canRequest ? "Press to request" : "Not requested"
+    }
+
+    private var canAsk: Bool {
+        guard result.canRequest else { return false }
+        switch request {
+        case nil, .failed: return true
+        case .sending, .done: return false
+        }
+    }
+
+    private var name: String {
+        [result.title, result.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
-        Button {} label: {
+        Button {
+            if canAsk { confirming = true }
+        } label: {
             VStack(alignment: .leading, spacing: 12) {
                 Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) },
                         symbol: result.kind == .movie ? "film" : "tv",
                         width: CardSize.posterWidth, height: CardSize.posterHeight)
-                Text(verbatim: [result.title, result.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).lineLimit(1)
-                Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(verbatim: name).font(.caption).lineLimit(1)
+                Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             .frame(width: CardSize.posterWidth, alignment: .leading)
         }
         .buttonStyle(.borderless)
+        .confirmationDialog(Text("Request \(name)?"), isPresented: $confirming, titleVisibility: .visible) {
+            Button("Request") { Task { await model.requestTitle(result) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(result.kind == .movie
+                 ? "Churn adds the movie and starts looking for it. It appears in the library once it has downloaded."
+                 : "Churn adds the show and starts looking for its episodes. They appear in the library as they download.")
+        }
     }
 }

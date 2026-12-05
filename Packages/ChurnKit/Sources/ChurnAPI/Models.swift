@@ -249,7 +249,22 @@ public struct SearchResult: Decodable, Sendable, Hashable, Identifiable {
     public let inLibrary: Bool?
     /// The movie file, or every episode, is downloaded.
     public let available: Bool?
+    /// What Radarr (movies) or Sonarr (shows) needs to add it.
+    public let tmdbId: Int?
+    public let tvdbId: Int?
     public var id: String { key }
+
+    /// A title nobody has asked for yet, which Churn can add.
+    public var canRequest: Bool {
+        inLibrary == false && (kind == .movie ? tmdbId != nil : tvdbId != nil)
+    }
+}
+
+/// What Churn did with a request: added it, or found it already there.
+public struct RequestResult: Decodable, Sendable, Equatable {
+    public enum Status: String, Decodable, Sendable { case added, alreadyExists = "already_exists" }
+    public let status: Status
+    public let title: String
 }
 
 public struct SearchResponse: Decodable, Sendable {
@@ -353,4 +368,44 @@ public struct Household: Codable, Sendable, Equatable {
         people.removeAll { $0.userId == user.id && $0.token != token }
         if wasCurrent { currentId = user.id }
     }
+}
+
+/// Who's watching, remembered for each Apple TV user rather than in the
+/// household's shared Keychain item.
+///
+/// tvOS says whether a choice may be kept (`TVUserManager`): when the person
+/// at the TV has their own Apple TV user, their app preferences are theirs, so
+/// the choice is saved there and the picker is skipped next time. On a shared
+/// default user it is not saved, and the picker asks at each launch.
+public struct WatchingMemory {
+    public static let key = "watchingPersonId"
+    let defaults: UserDefaults
+    let remembers: Bool
+
+    public init(defaults: UserDefaults, remembers: Bool) {
+        self.defaults = defaults
+        self.remembers = remembers
+    }
+
+    /// The household as loaded, with this Apple TV user's choice, if any.
+    /// A choice kept in the household itself (before choices moved here) counts.
+    public func restore(_ household: Household) -> Household {
+        let id = remembers ? defaults.string(forKey: Self.key) ?? household.currentId : nil
+        var restored = Household(baseURL: household.baseURL, people: household.people)
+        if let id { restored.choose(id) }
+        return restored
+    }
+
+    /// Keeps the choice for this Apple TV user, and returns what is shared:
+    /// the household without anyone's choice.
+    public func remember(_ household: Household) -> Household {
+        if remembers, let id = household.current?.id, household.people.count > 1 {
+            defaults.set(id, forKey: Self.key)
+        } else {
+            defaults.removeObject(forKey: Self.key)
+        }
+        return Household(baseURL: household.baseURL, people: household.people)
+    }
+
+    public func forget() { defaults.removeObject(forKey: Self.key) }
 }

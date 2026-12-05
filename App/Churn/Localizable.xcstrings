@@ -29,6 +29,12 @@
     "Churn" : {
 
     },
+    "Churn adds the movie and starts looking for it. It appears in the library once it has downloaded." : {
+
+    },
+    "Churn adds the show and starts looking for its episodes. They appear in the library as they download." : {
+
+    },
     "Churn can't read the library (%@)." : {
 
     },
@@ -42,6 +48,9 @@
 
     },
     "Continue watching" : {
+
+    },
+    "Couldn't request. Press to try again." : {
 
     },
     "Downloaded, on its way to the library" : {
@@ -86,13 +95,25 @@
     "Play from Beginning" : {
 
     },
+    "Press to request" : {
+
+    },
     "QR code that opens the approval page" : {
 
     },
     "Remove %@ from this Apple TV" : {
 
     },
+    "Request" : {
+
+    },
+    "Request %@?" : {
+
+    },
     "Requested" : {
+
+    },
+    "Requesting…" : {
 
     },
     "Resume %@" : {

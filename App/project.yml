@@ -18,6 +18,14 @@ targets:
         product: ChurnAPI
       - package: ChurnKit
         product: ChurnPlayback
+    entitlements:
+      path: Churn/Churn.entitlements
+      properties:
+        # Runs as the current Apple TV user, so who's watching is remembered
+        # per user, while the household's pairings stay in the
+        # user-independent Keychain (PLAN.md, section 5).
+        com.apple.developer.user-management:
+          - runs-as-current-user-with-user-independent-keychain
     info:
       path: Churn/Info.plist
       properties:
@@ -33,6 +41,7 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
         # Text in the code goes to Localizable.xcstrings when Xcode builds.
+        ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
         SWIFT_EMIT_LOC_STRINGS: YES
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         # Ad-hoc signing in the simulator, so the Keychain works. TestFlight

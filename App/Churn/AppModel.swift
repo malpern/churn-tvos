@@ -238,6 +238,7 @@ final class AppModel {
         continueWatching = []
         libraryProblem = nil
         playing = nil
+        requests = [:]
     }
 
     // MARK: Library
@@ -271,6 +272,25 @@ final class AppModel {
     }
 
     func play(_ request: PlayRequest) { playing = request }
+
+    // MARK: Requesting
+
+    enum TitleRequest: Equatable { case sending, done, failed(String) }
+
+    /// Titles asked for from search on this visit, by search key. A new
+    /// search shows them as requested before Churn's own answer catches up.
+    private(set) var requests: [String: TitleRequest] = [:]
+
+    func requestTitle(_ result: SearchResult) async {
+        guard let client, result.canRequest else { return }
+        requests[result.key] = .sending
+        do {
+            _ = try await client.requestTitle(result)
+            requests[result.key] = .done
+        } catch {
+            requests[result.key] = .failed(error.localizedDescription)
+        }
+    }
 
     func imageURL(_ itemId: String, _ kind: ChurnClient.ImageKind = .primary, width: Int) -> URL? {
         client?.imageURL(itemId: itemId, kind: kind, maxWidth: width)

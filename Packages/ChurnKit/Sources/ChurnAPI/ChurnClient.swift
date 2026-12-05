@@ -202,6 +202,16 @@ public struct ChurnClient: Sendable, Equatable {
         return try await send(request(url("search", query: [URLQueryItem(name: "q", value: trimmed)])))
     }
 
+    /// Asks Radarr or Sonarr for a title from search, with Churn's default
+    /// quality and folder. Churn records who asked.
+    public func requestTitle(_ result: SearchResult) async throws -> RequestResult {
+        struct Body: Encodable { let kind: String; let tmdbId: Int?; let tvdbId: Int? }
+        let body = result.kind == .movie
+            ? Body(kind: "movie", tmdbId: result.tmdbId, tvdbId: nil)
+            : Body(kind: "series", tmdbId: nil, tvdbId: result.tvdbId)
+        return try await send(request(url("requests"), method: "POST", body: body))
+    }
+
     /// How to play an item, with Apple TV formats (`client=tvos`).
     public func playback(itemId: String, quality: PlaybackQuality = .max) async throws -> PlaybackItem {
         let response: PlaybackItemResponse = try await send(request(url("playback/items/\(itemId)", query: [
