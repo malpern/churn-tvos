@@ -43,6 +43,30 @@ struct ChurnClient {
         try await post("/api/auth/login", body: ["username": username, "password": password])
     }
 
+    /// Starts pairing: churn returns a code for a person to approve.
+    func startPairing(deviceName: String) async throws -> PairingStart {
+        try await post("/api/tv/pair/start", body: ["deviceName": deviceName])
+    }
+
+    /// Polls a pairing; `approved` carries the device token, exactly once.
+    func pairingStatus(code: String, pollToken: String) async throws -> PairingStatus {
+        var request = URLRequest(url: url("/api/tv/pair/\(code)"))
+        request.setValue(pollToken, forHTTPHeaderField: "x-churn-pair-token")
+        return try await send(request)
+    }
+
+    /// Stores the device token as churn's session cookie, so every request,
+    /// AVPlayer's included, is signed in without an Authorization header.
+    func useDeviceToken(_ token: String) {
+        guard let host = baseURL.host else { return }
+        var properties: [HTTPCookiePropertyKey: Any] = [
+            .name: "churn_session", .value: token, .domain: host, .path: "/",
+            .expires: Date().addingTimeInterval(180 * 86_400),
+        ]
+        if baseURL.scheme == "https" { properties[.secure] = "TRUE" }
+        if let cookie = HTTPCookie(properties: properties) { HTTPCookieStorage.shared.setCookie(cookie) }
+    }
+
     func library() async throws -> LibraryResponse { try await get("/api/library") }
 
     func resume() async throws -> ResumeResponse { try await get("/api/library/resume") }
@@ -55,6 +79,18 @@ struct ChurnClient {
 
     /// Cookies for Churn's host, to hand to AVURLAsset.
     var cookies: [HTTPCookie] { HTTPCookieStorage.shared.cookies(for: baseURL) ?? [] }
+}
+
+struct PairingStart: Decodable {
+    let code: String
+    let pollToken: String
+    let approvePath: String
+    let pollIntervalSeconds: Double
+}
+
+struct PairingStatus: Decodable {
+    let status: String
+    let token: String?
 }
 
 struct SessionResponse: Decodable {

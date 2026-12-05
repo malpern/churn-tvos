@@ -267,7 +267,7 @@ Pinning: until PR 1 lands, the app targets one exact server version, and the for
 
 | Phase | Goal | Done when |
 | --- | --- | --- |
-| **0. Spike** (2–3 days) | Prove the two risky parts. | In the simulator: an Xcode project; Jellyfin PlaybackInfo with a tvOS device profile; AVPlayer playing an MKV/HEVC remux and an SRT track; a skip button driven by segments. Pairing mocked. Not yet checked: HDR, Dolby Vision and Atmos, which need the real TV. |
+| **0. Spike** (2–3 days) — **playback and pairing proven 2026-12-04, see [SPIKE-RESULTS](SPIKE-RESULTS.md)** | Prove the two risky parts. | In the simulator: an Xcode project; Jellyfin PlaybackInfo with a tvOS device profile; AVPlayer playing an MKV/HEVC remux and an SRT track; a skip button driven by segments. Pairing mocked. Not yet checked: HDR, Dolby Vision and Atmos, which need the real TV. |
 | **1. Server** | PRs 3 and 4 on the fork, issue opened upstream. | Pairing works from a phone; `client=tvos` returns correct streams for a test corpus. |
 | **2. MVP** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
 | **3. Finding** | Discover, Learn, person pages, requesting with live progress. | Couch discovery matches the web. |

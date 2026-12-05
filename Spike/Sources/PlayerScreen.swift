@@ -8,8 +8,14 @@ struct PlayerScreen: View {
     @Environment(AppModel.self) private var model
     let target: PlayTarget
     @State private var probe = PlaybackProbe()
-    @State private var quality = "max"
-    @State private var askTvos = false
+    @State private var quality: String
+    @State private var askTvos: Bool
+
+    init(target: PlayTarget, quality: String = "max", askTvos: Bool = false) {
+        self.target = target
+        _quality = State(initialValue: quality)
+        _askTvos = State(initialValue: askTvos)
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 40) {
@@ -40,7 +46,7 @@ struct PlayerScreen: View {
         }
         .padding(40)
         .navigationTitle(target.title)
-        .task { await probe.start(client: model.client, target: target, quality: quality, clientParam: nil) }
+        .task { await probe.start(client: model.client, target: target, quality: quality, clientParam: askTvos ? "tvos" : nil) }
         .onDisappear { probe.stop() }
     }
 }
