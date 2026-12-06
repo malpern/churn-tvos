@@ -283,6 +283,25 @@ with a progress bar. Selecting a tile opens the movie's or show's page; Play res
 - Cards opt in with `.showsArtWhenFocused(url)`; a view that already has its own `.focused`
   binding (the hero's Resume button) calls `FocusedArt.show` from its `onChange` instead.
 
+### Chapters, show page, accessibility, fast launch (built 2026-12-05)
+
+- **Chapters:** the player's info panel lists opening, recap, intro, the episode or movie,
+  and credits, made from Churn's segments (`ChapterMark`). A file played directly gets a
+  still for each from the video; an HLS transcode cannot give stills, so there they have none.
+- **Scrub previews are not done.** The system player shows them only for HLS with an
+  I-frame playlist, which Jellyfin's transcodes lack, and it takes no pictures from the app.
+  Real chapters (names and images from Jellyfin) need Churn's playback API to pass them on.
+- **Show page:** season tabs that change the season as focus moves along them; the episode
+  row opens at the episode in progress or the next unwatched one (`ShowEpisode.start`), and
+  moving down lands there. Tabs show only when more than one season has episodes to play.
+  Play/Pause on an episode card plays it.
+- **Accessibility:** cards are read by title, "Season 29, Episode 4" rather than "S29, E4",
+  progress as "40 percent watched" or "Up next"; decorative artwork is silent; posters have
+  a Play action; the season tabs don't grow under Reduce Motion. Not yet tried with VoiceOver.
+- **Launch:** each person's library and Continue watching are saved (`HomeCache`, in
+  Caches) after every refresh. At launch Home shows them at once and refreshes behind them.
+  In the simulator Home was ready about 10 ms after sign-in began, against about 160 ms.
+
 ## 6. Distribution
 
 - **TestFlight, internal testing:** works while away from home and needs no App Review.
