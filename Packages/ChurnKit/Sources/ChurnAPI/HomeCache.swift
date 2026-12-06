@@ -44,8 +44,16 @@ public struct HomeCache: Sendable {
 
     public func save(_ snapshot: HomeSnapshot, for personId: String) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try JSONEncoder().encode(snapshot).write(to: file(for: personId), options: [.atomic, .completeFileProtection])
+        try JSONEncoder().encode(snapshot).write(to: file(for: personId), options: Self.writeOptions)
     }
+
+    /// macOS refuses file protection on an ordinary volume (EPERM), which only
+    /// matters for running the tests on a Mac; the app runs on tvOS.
+    #if os(macOS)
+    static let writeOptions: Data.WritingOptions = [.atomic]
+    #else
+    static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtection]
+    #endif
 
     /// Someone was unpaired from this Apple TV.
     public func remove(for personId: String) {
