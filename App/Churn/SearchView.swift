@@ -4,11 +4,10 @@ import SwiftUI
 /// Search: titles in the library first, which play, then titles Churn could get.
 struct SearchView: View {
     @Environment(AppModel.self) private var model
-    @State private var query = ""
     @State private var response: SearchResponse?
     @State private var problem: String?
 
-    private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmed: String { model.searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var matches: SearchMatches {
         // Churn's answer for an older query isn't shown against a newer one.
@@ -17,6 +16,7 @@ struct SearchView: View {
     }
 
     var body: some View {
+        @Bindable var model = model
         let matches = matches
         ScrollView {
             VStack(alignment: .leading, spacing: 56) {
@@ -35,7 +35,7 @@ struct SearchView: View {
                 }
             }
         }
-        .searchable(text: $query, prompt: Text("Movies and shows"))
+        .searchable(text: $model.searchText, prompt: Text("Movies and shows"))
         .searchSuggestions {
             ForEach(matches.inLibrary.prefix(5)) { item in
                 Text(verbatim: item.name).searchCompletion(item.name)

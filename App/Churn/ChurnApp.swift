@@ -1,9 +1,23 @@
+import AppIntents
 import ChurnAPI
 import SwiftUI
 
 @main
 struct ChurnApp: App {
-    @State private var model = AppModel()
+    @State private var model: AppModel
+
+    init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        // Siri's PlayInChurnIntent runs in the app and acts on the same model.
+        AppDependencyManager.shared.add(dependency: model)
+        #if DEBUG
+        // Siri isn't in the simulator: launch with CHURN_SPOKEN=<title> to try the same path.
+        if let term = ProcessInfo.processInfo.environment["CHURN_SPOKEN"], !term.isEmpty {
+            model.playSpoken(term)
+        }
+        #endif
+    }
 
     var body: some Scene {
         WindowGroup {

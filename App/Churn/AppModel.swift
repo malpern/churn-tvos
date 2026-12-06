@@ -219,6 +219,10 @@ final class AppModel {
                 pendingLink = nil
                 open(link)
             }
+            if let spoken = pendingSpoken {
+                pendingSpoken = nil
+                playSpoken(spoken.term, kind: spoken.kind)
+            }
         }
     }
 
@@ -272,6 +276,7 @@ final class AppModel {
         hidden = []
         favourites = []
         homePath = NavigationPath()
+        searchText = ""
     }
 
     // MARK: Library
@@ -332,9 +337,46 @@ final class AppModel {
             play(PlayRequest(itemId: id, title: title))
         case .title(let id):
             guard let item = library.first(where: { $0.id == id }) else { return }
+            showPage(item)
+        }
+    }
+
+    private func showPage(_ item: LibraryItem) {
+        playing = nil
+        tab = .home
+        homePath = NavigationPath([item])
+    }
+
+    // MARK: Siri
+
+    /// What Search shows; Siri fills it in when it can't find what was asked for.
+    var searchText = ""
+    /// A Siri request that arrived before anyone was signed in.
+    @ObservationIgnored private var pendingSpoken: (term: String, kind: LibraryItem.Kind?)?
+
+    /// "Play South Park in Churn": a movie plays from where it was left, a show
+    /// from its episode in progress or up next, or opens its page when there
+    /// is none. Nothing in the library by that name opens Search with it.
+    func playSpoken(_ term: String, kind: LibraryItem.Kind? = nil) {
+        guard phase == .ready else {
+            pendingSpoken = (term, kind)
+            return
+        }
+        guard let item = SpokenTitle.match(term, in: library, kind: kind) else {
             playing = nil
-            tab = .home
-            homePath = NavigationPath([item])
+            searchText = term
+            tab = .search
+            return
+        }
+        switch item.type {
+        case .movie:
+            play(PlayRequest(itemId: item.id, title: item.name))
+        case .series:
+            if let episode = resumeItem(forSeries: item.id) {
+                play(PlayRequest(itemId: episode.id, title: episode.episodeTitle ?? episode.title))
+            } else {
+                showPage(item)
+            }
         }
     }
 
