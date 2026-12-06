@@ -225,11 +225,13 @@ final class PlayerSession {
     }
 
     /// Chapter marks in the info panel (swipe down while playing): opening,
-    /// recap, intro, the episode itself, credits. A file played directly gives
+    /// recap, intro, the episode itself, credits; or, with no segments, the
+    /// file's own chapters as Jellyfin read them. A file played directly gives
     /// each a picture from the video once playback is under way; an HLS
     /// transcode can't give stills, so there the marks go without.
     private func addChapters(_ item: PlaybackItem, asset: AVURLAsset, to playerItem: AVPlayerItem) {
-        let marks = ChapterMark.marks(segments: item.segments, runtimeTicks: item.runtimeTicks, name: item.name)
+        let marks = ChapterMark.marks(segments: item.segments, chapters: item.chapters,
+                                      runtimeTicks: item.runtimeTicks, name: item.name)
         guard !marks.isEmpty else { return }
         func publish(_ pictures: [Data?]) {
             let groups = zip(marks, pictures).map { mark, picture in

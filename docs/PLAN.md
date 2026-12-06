@@ -290,7 +290,9 @@ with a progress bar. Selecting a tile opens the movie's or show's page; Play res
   still for each from the video; an HLS transcode cannot give stills, so there they have none.
 - **Scrub previews are not done.** The system player shows them only for HLS with an
   I-frame playlist, which Jellyfin's transcodes lack, and it takes no pictures from the app.
-  Real chapters (names and images from Jellyfin) need Churn's playback API to pass them on.
+  With no segments (most movies), the file's own chapters from Jellyfin are listed instead,
+  untitled or generic ones numbered "Chapter N" (2026-12-06; Churn's playback API passes
+  them on as `chapters`).
 - **Show page:** season tabs that change the season as focus moves along them; the episode
   row opens at the episode in progress or the next unwatched one (`ShowEpisode.start`), and
   moving down lands there. Tabs show only when more than one season has episodes to play.

@@ -142,17 +142,21 @@ public actor PlaybackReporter {
     }
 }
 
-/// A chapter mark in the player's info panel, made from the segments Churn
-/// knows about: cold open, recap, intro, the episode or movie, credits.
+/// A chapter mark in the player's info panel. Made from the segments Churn
+/// knows about (cold open, recap, intro, the episode or movie, credits) or,
+/// when there are none, from the file's own chapters.
 public struct ChapterMark: Equatable, Sendable {
-    public enum Kind: Sendable { case opening, recap, intro, main, credits }
+    public enum Kind: Sendable { case opening, recap, intro, main, credits, chapter }
     public let kind: Kind
     /// Seconds from the start.
     public let start: Double
     /// Seconds from the start; the next mark's start, or the end.
     public let end: Double
-    /// For `.main`, the episode's or movie's name; otherwise nil.
+    /// For `.main`, the episode's or movie's name; for `.chapter`, the
+    /// chapter's own title, if it has a real one; otherwise nil.
     public let name: String?
+    /// For `.chapter`, its position, counting from 1.
+    public let number: Int?
 
     public var title: String {
         switch kind {
@@ -161,7 +165,45 @@ public struct ChapterMark: Equatable, Sendable {
         case .intro: String(localized: "Intro", bundle: .module)
         case .main: name ?? String(localized: "Main Feature", bundle: .module)
         case .credits: String(localized: "Credits", bundle: .module)
+        case .chapter: name ?? String(localized: "Chapter \(number ?? 1)", bundle: .module)
         }
+    }
+
+    /// Segment marks when there are any (they say what each part is), else the
+    /// file's chapters. None when neither gives at least two marks: a single
+    /// chapter spanning the whole thing tells the viewer nothing.
+    public static func marks(segments: Segments?, chapters: [PlaybackChapter]?,
+                             runtimeTicks: Int?, name: String?) -> [ChapterMark] {
+        let fromSegments = marks(segments: segments, runtimeTicks: runtimeTicks, name: name)
+        return fromSegments.isEmpty ? marks(chapters: chapters, runtimeTicks: runtimeTicks) : fromSegments
+    }
+
+    /// The file's chapters, in order, a second or more apart and inside the
+    /// runtime. The first starts at 0 when it is within a second of it.
+    /// Generic titles ("Chapter 3", "Chapter 03") are replaced by our own
+    /// numbering, which matches the order shown.
+    public static func marks(chapters: [PlaybackChapter]?, runtimeTicks: Int?) -> [ChapterMark] {
+        guard let chapters, let runtimeTicks, runtimeTicks > 0 else { return [] }
+        let runtime = Ticks.seconds(runtimeTicks)
+        var kept: [(start: Double, name: String?)] = []
+        for chapter in chapters.sorted(by: { $0.startTicks < $1.startTicks }) {
+            let start = Ticks.seconds(chapter.startTicks)
+            guard start >= 0, start < runtime - 1 else { continue }
+            if let last = kept.last, start - last.start < 1 { continue }
+            kept.append((start, realTitle(chapter.name)))
+        }
+        guard kept.count >= 2 else { return [] }
+        if kept[0].start < 1 { kept[0].start = 0 }
+        return kept.enumerated().map { index, chapter in
+            let end = index + 1 < kept.count ? kept[index + 1].start : runtime
+            return ChapterMark(kind: .chapter, start: chapter.start, end: end, name: chapter.name, number: index + 1)
+        }
+    }
+
+    private static func realTitle(_ name: String?) -> String? {
+        guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        let generic = name.range(of: #"^chapter\s*\d+$"#, options: [.regularExpression, .caseInsensitive]) != nil
+        return generic ? nil : name
     }
 
     /// Marks in order, or none when there are no segments: a single chapter
@@ -195,7 +237,8 @@ public struct ChapterMark: Equatable, Sendable {
         }
         return kept.enumerated().map { index, point in
             let end = index + 1 < kept.count ? kept[index + 1].0 : runtime
-            return ChapterMark(kind: point.1, start: point.0, end: end, name: point.1 == .main ? name : nil)
+            return ChapterMark(kind: point.1, start: point.0, end: end, name: point.1 == .main ? name : nil,
+                               number: nil)
         }
     }
 }

@@ -215,8 +215,21 @@ public struct PlaybackItem: Decodable, Sendable {
     public let playSessionId: String?
     public let mediaSourceId: String?
     public let segments: Segments?
+    /// Chapter marks from the file, as Jellyfin read them; nil from older servers.
+    public let chapters: [PlaybackChapter]?
     public let nextEpisode: NextEpisode?
     public let subtitles: [PlaybackSubtitle]
+}
+
+public struct PlaybackChapter: Decodable, Sendable, Hashable {
+    public let startTicks: Int
+    /// The chapter's own title; nil when the file leaves it blank.
+    public let name: String?
+
+    public init(startTicks: Int, name: String? = nil) {
+        self.startTicks = startTicks
+        self.name = name
+    }
 }
 
 public struct PlaybackItemResponse: Decodable, Sendable {
