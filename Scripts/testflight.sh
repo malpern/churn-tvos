@@ -9,6 +9,8 @@
 # Optional: SIGN_KEYCHAIN and SIGN_KEYCHAIN_PASSWORD_FILE name a keychain that holds
 # the distribution identity. Signing from an ssh session can't answer the login
 # keychain's prompts, so a separate keychain unlocked from a file keeps it unattended.
+# CHURN_SERVER, if set, is built in as the address setup tries first, so a
+# household's own copy finds its Churn without typing (ServerDiscovery.swift).
 # Each upload needs a build number higher than the last.
 set -euo pipefail
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:$PATH"
@@ -35,7 +37,7 @@ echo "archiving build ${BUILD}…"
 # package's resource bundles take none.
 xcodebuild -project "$ROOT/App/Churn.xcodeproj" -scheme Churn -configuration Release \
   -destination "generic/platform=tvOS" -archivePath "$OUT/Churn.xcarchive" -derivedDataPath "$OUT/dd" \
-  CURRENT_PROJECT_VERSION="$BUILD" "${SIGN_FLAGS[@]}" archive 2>&1 \
+  CURRENT_PROJECT_VERSION="$BUILD" CHURN_SERVER="${CHURN_SERVER:-}" "${SIGN_FLAGS[@]}" archive 2>&1 \
   | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)"
 # The archive is already signed for the App Store, so the .ipa is just the app
 # under Payload/ (an export would re-sign through the login keychain).

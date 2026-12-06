@@ -1,6 +1,6 @@
 # Churn for Apple TV: plan
 
-Status: **phases 2 to 4 built and on TestFlight (build 6, 2026-12-06); waiting on real-TV
+Status: **phases 2 to 4 built and on TestFlight (build 8, 2026-12-06); waiting on real-TV
 checks.** The spike (phase 0) proved pairing and playback on 2026-12-04, and the server changes
 the app needs (phase 1) run on our fork while they wait upstream. The plan itself was written on 2026-11-22 and has not been reviewed.
 
@@ -55,9 +55,16 @@ gets tvOS 26 without the new design and no tvOS 27 at all.
 
 ### First launch
 
-1. **Find Churn.** The app looks for Churn on the home network (Bonjour, server PR 9). If it
-   finds none, it asks for the address with a short list of likely ones. Over Tailscale, the
-   person types the `…ts.net` address once.
+0. **Intro (built 2026-12-06).** The first time, warm light stirs and settles and the letters
+   of Churn rise into place, then the wordmark becomes the setup screen's title (about 3.5
+   s; any button skips; Reduce Motion fades instead). `Intro.swift`.
+1. **Find Churn (built 2026-12-06).** While the intro plays the app tries, in order: the
+   address it used before; one built into the app (`ChurnServer` in Info.plist, set by
+   `CHURN_SERVER` at build time, empty in this repo); and `http://churn`, which on a tailnet
+   reaches Churn's own node and redirects to its HTTPS address. A candidate counts only if
+   `/api/v1/meta` says it is a Churn this app can use. Found, it goes straight to the code;
+   otherwise it asks for the address, where a bare `churn` also works
+   (`ServerDiscovery.swift`). Bonjour on the home network (server PR 9) is still to come.
 2. **Pair.** The TV shows a short code and a QR code. Scanning it opens Churn on the phone,
    where the person is already signed in (with a passkey); they press **Approve on Apple TV**.
    The TV receives its own device token. No passwords on the TV. (Server PR 3.)

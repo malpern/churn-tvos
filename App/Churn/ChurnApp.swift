@@ -22,15 +22,19 @@ struct ChurnApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                switch model.phase {
-                case .launching:
-                    ProgressView()
-                case .connect, .pairing:
+                if IntroPlayer.preview {
                     ConnectView()
-                case .choosing:
-                    PeopleView()
-                case .ready:
-                    MainView()
+                } else {
+                    switch model.phase {
+                    case .launching:
+                        ProgressView()
+                    case .connect, .pairing:
+                        ConnectView()
+                    case .choosing:
+                        PeopleView()
+                    case .ready:
+                        MainView()
+                    }
                 }
             }
             .environment(model)

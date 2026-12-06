@@ -27,6 +27,8 @@ final class AppModel {
     var phase: Phase = .launching
     var address = UserDefaults.standard.string(forKey: "serverAddress") ?? ""
     var message: String?
+    /// Looking for Churn on its own, before anyone types an address.
+    private(set) var discovering = false
     private(set) var client: ChurnClient?
     private(set) var user: AuthUser?
 
@@ -60,6 +62,7 @@ final class AppModel {
     private let store = CredentialStore()
     private let homeCache = HomeCache.shared()
     private var pairingTask: Task<Void, Never>?
+    private var discoveryTask: Task<Void, Never>?
 
     // MARK: Signing in
 
@@ -74,6 +77,7 @@ final class AppModel {
     func start() async {
         guard let saved = store.load(), !saved.people.isEmpty else {
             phase = .connect
+            discover()
             return
         }
         household = saved
@@ -96,15 +100,59 @@ final class AppModel {
         await signIn(as: person)
     }
 
-    /// Checks the address is a Churn this app can use, then shows a code to approve.
+    /// The address built into this copy of the app, if any (Info.plist
+    /// `ChurnServer`, set by the build; empty in the public repo).
+    private static var builtInAddress: String? {
+        (Bundle.main.object(forInfoDictionaryKey: "ChurnServer") as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Finds Churn without typing: the address used before, the one built
+    /// in, then `churn` on the tailnet. Found, it goes straight to the code.
+    private func discover() {
+        let candidates = ServerDiscovery.candidates(saved: UserDefaults.standard.string(forKey: "serverAddress"),
+                                                    builtIn: Self.builtInAddress)
+        search(candidates, quietly: true)
+    }
+
+    /// Stops looking, so the address can be typed.
+    func stopDiscovering() {
+        discoveryTask?.cancel()
+        discoveryTask = nil
+        discovering = false
+    }
+
+    /// Checks the address is a Churn this app can use, then shows a code to
+    /// approve. A bare name such as `churn` is tried over https and http.
     func connect() {
         message = nil
-        guard let baseURL = ChurnClient.parseAddress(address) else {
+        let candidates = ServerDiscovery.typed(address)
+        guard !candidates.isEmpty else {
             message = ChurnError.invalidAddress.localizedDescription
             return
         }
-        UserDefaults.standard.set(address, forKey: "serverAddress")
-        startPairing(baseURL)
+        search(candidates, quietly: false)
+    }
+
+    private func search(_ candidates: [URL], quietly: Bool) {
+        discoveryTask?.cancel()
+        discovering = true
+        discoveryTask = Task {
+            let found = await ServerDiscovery().find(candidates)
+            guard !Task.isCancelled else { return }
+            discovering = false
+            guard let found else {
+                // Typed: pair with it anyway, so the error says what went wrong.
+                if !quietly, let first = candidates.first { startPairing(first) }
+                return
+            }
+            address = found.absoluteString
+            UserDefaults.standard.set(address, forKey: "serverAddress")
+            #if DEBUG
+            // The intro preview shows what it found and pairs nothing.
+            if IntroPlayer.preview { return }
+            #endif
+            startPairing(found)
+        }
     }
 
     /// Someone else pairs this Apple TV from their own phone, as themselves.
