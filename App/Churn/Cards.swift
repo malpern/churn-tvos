@@ -24,6 +24,7 @@ struct PosterCard: View {
             }
         }
         .buttonStyle(.borderless)
+        .showsArtWhenFocused(model.imageURL(item.id, .backdrop, width: 1920))
         // Play/Pause on the remote plays it without opening its page: a movie
         // from where it was left, a show from the episode in progress or up next.
         .onPlayPauseCommand {
@@ -66,6 +67,7 @@ struct ContinueCard: View {
             .frame(width: CardSize.stillWidth, alignment: .leading)
         }
         .buttonStyle(.borderless)
+        .showsArtWhenFocused(model.imageURL(item.seriesId ?? item.id, .backdrop, width: 1920))
         .onPlayPauseCommand(perform: play)
     }
 }

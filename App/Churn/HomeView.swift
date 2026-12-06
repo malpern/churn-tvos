@@ -4,8 +4,24 @@ import SwiftUI
 /// Watching first: what's in progress, at the top, with Resume focused.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    /// The picture behind the page, which follows focus.
+    @State private var art = FocusedArt()
 
     var body: some View {
+        ZStack {
+            PageBackdrop(art: art)
+            page
+        }
+        .environment(art)
+        .task(id: model.continueWatching.first?.id) {
+            // Until anything is focused, the hero's picture.
+            if art.url == nil, let hero = model.continueWatching.first {
+                art.show(model.imageURL(hero.seriesId ?? hero.id, .backdrop, width: 1920), dimmed: false)
+            }
+        }
+    }
+
+    private var page: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 56) {
                 if let hero = model.continueWatching.first {
@@ -38,6 +54,7 @@ struct HomeView: View {
 /// The most recent thing in progress, over its backdrop.
 struct Hero: View {
     @Environment(AppModel.self) private var model
+    @Environment(FocusedArt.self) private var art
     let item: ContinueWatchingItem
     @FocusState private var resumeFocused: Bool
 
@@ -58,6 +75,9 @@ struct Hero: View {
                       systemImage: "play.fill")
             }
             .focused($resumeFocused)
+            .onChange(of: resumeFocused) { _, focused in
+                if focused { art.show(model.imageURL(backdropId, .backdrop, width: 1920), dimmed: false) }
+            }
             .padding(.top, 8)
             .task {
                 // tvOS focuses the tab bar at launch whatever the default
@@ -73,10 +93,8 @@ struct Hero: View {
                 }
             }
         }
+        // The picture is the page's, behind everything (PageBackdrop).
         .frame(maxWidth: .infinity, minHeight: 640, alignment: .bottomLeading)
-        .background(alignment: .top) {
-            Backdrop(url: model.imageURL(backdropId, .backdrop, width: 1920))
-        }
         .focusSection()
         .defaultFocus($resumeFocused, true)
     }
