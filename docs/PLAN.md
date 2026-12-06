@@ -274,6 +274,15 @@ with a progress bar. Selecting a tile opens the movie's or show's page; Play res
   Debug build with `CHURN_REHEARSE_NEXT_EPISODE=<seconds>` (e.g. `SIMCTL_CHILD_…` with
   `simctl launch`): playback starts that long before the offer and reports nothing to Churn.
 
+### Background art that follows focus (built 2026-12-05)
+
+- Home's backdrop is one full-screen picture behind the whole page (`FocusedArt.swift`).
+  On the hero it is the hero's own backdrop, undimmed. Moving down to a card swaps it, after
+  350 ms of rest, for that title's backdrop (a show's for an episode), dimmed behind the rows.
+  The old picture stays until the new one has loaded, then crossfades, so it never flashes black.
+- Cards opt in with `.showsArtWhenFocused(url)`; a view that already has its own `.focused`
+  binding (the hero's Resume button) calls `FocusedArt.show` from its `onChange` instead.
+
 ## 6. Distribution
 
 - **TestFlight, internal testing:** works while away from home and needs no App Review.
