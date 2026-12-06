@@ -261,7 +261,7 @@ public struct PlaybackReport: Encodable, Sendable, Equatable {
 
 /// A title Sonarr or Radarr knows about, from `GET /api/v1/search`.
 public struct SearchResult: Decodable, Sendable, Hashable, Identifiable {
-    public enum Kind: String, Decodable, Sendable { case movie, series }
+    public enum Kind: String, Codable, Sendable { case movie, series }
     public let key: String
     public let kind: Kind
     public let title: String
@@ -289,6 +289,8 @@ public struct RequestResult: Decodable, Sendable, Equatable {
     public enum Status: String, Decodable, Sendable { case added, alreadyExists = "already_exists" }
     public let status: Status
     public let title: String
+    /// Radarr's or Sonarr's id for it, added or already there.
+    public let id: Int?
 }
 
 public struct SearchResponse: Decodable, Sendable {

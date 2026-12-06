@@ -2,7 +2,7 @@ import ChurnAPI
 import Foundation
 import TVServices
 
-/// Churn's Top Shelf: Continue watching and Up next, from the snapshot the app
+/// Churn's Top Shelf: Ready to watch, Continue watching and Up next, from the snapshot the app
 /// saves. Selecting a tile opens its page; Play resumes it.
 final class ContentProvider: TVTopShelfContentProvider {
     // The completion form: the async one returns a non-Sendable value, which
@@ -38,6 +38,7 @@ final class ContentProvider: TVTopShelfContentProvider {
         }
 
         let sections = [
+            section(String(localized: "Ready to watch"), snapshot.ready),
             section(String(localized: "Continue watching"), snapshot.inProgress),
             section(String(localized: "Up next"), snapshot.upNext),
         ].compactMap { $0 }

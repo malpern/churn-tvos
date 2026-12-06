@@ -128,7 +128,10 @@ struct ShowPage: View {
             }
         }
         .defaultFocus($playFocused, true)
-        .task(id: item.id) { await load() }
+        .task(id: item.id) {
+            model.markSeen(item)
+            await load()
+        }
     }
 
     private func load() async {

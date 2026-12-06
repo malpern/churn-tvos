@@ -65,14 +65,33 @@ public struct TopShelfSnapshot: Codable, Sendable, Equatable {
 
     public let inProgress: [Entry]
     public let upNext: [Entry]
+    /// Asked for on this Apple TV, arrived, and not watched yet.
+    public var ready: [Entry] = []
 
-    public var isEmpty: Bool { inProgress.isEmpty && upNext.isEmpty }
+    public var isEmpty: Bool { inProgress.isEmpty && upNext.isEmpty && ready.isEmpty }
 
     public static let empty = TopShelfSnapshot(inProgress: [], upNext: [])
 
-    public init(inProgress: [Entry], upNext: [Entry]) {
+    public init(inProgress: [Entry], upNext: [Entry], ready: [Entry] = []) {
         self.inProgress = inProgress
         self.upNext = upNext
+        self.ready = ready
+    }
+
+    private enum CodingKeys: String, CodingKey { case inProgress, upNext, ready }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        inProgress = try c.decode([Entry].self, forKey: .inProgress)
+        upNext = try c.decode([Entry].self, forKey: .upNext)
+        // Saved before builds that had it.
+        ready = try c.decodeIfPresent([Entry].self, forKey: .ready) ?? []
+    }
+
+    /// A library title that has just arrived, as a Top Shelf tile.
+    public static func readyEntry(_ item: LibraryItem) -> Entry {
+        Entry(id: item.id, title: item.name, subtitle: nil, progress: nil, pageId: item.id,
+              imageItemId: item.id, imageKind: ChurnClient.ImageKind.backdrop.rawValue)
     }
 
     /// The most the Top Shelf shows in a row.
@@ -101,7 +120,7 @@ public struct TopShelfSnapshot: Codable, Sendable, Equatable {
         upNext = items.filter { $0.upNext == true }.prefix(Self.rowLimit).map(entry)
     }
 
-    public var entries: [Entry] { inProgress + upNext }
+    public var entries: [Entry] { ready + inProgress + upNext }
 }
 
 private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? {

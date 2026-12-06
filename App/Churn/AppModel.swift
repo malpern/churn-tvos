@@ -260,7 +260,8 @@ final class AppModel {
         // signed in with Churn's session cookie instead. One cookie at a time:
         // it replaces the last person's.
         if let cookie = client.sessionCookie { HTTPCookieStorage.shared.setCookie(cookie) }
-        if refreshing { await refresh() }
+        loadArrivals()
+        if refreshing { await refresh() } else { checkArrivals() }
         if self.client != nil {
             phase = .ready
             if let link = pendingLink {
@@ -319,7 +320,9 @@ final class AppModel {
         continueWatching = []
         libraryProblem = nil
         playing = nil
-        requests = [:]
+        arrivals = ArrivalList()
+        fetchSteps = [:]
+        justArrived = nil
         downloads = Downloads()
         hidden = []
         favourites = []
@@ -337,6 +340,7 @@ final class AppModel {
             let (lib, resume) = try await (libraryResponse, resumeResponse)
             library = lib.items
             continueWatching = resume.items
+            if demoArrivals { seedDemoArrivals() } else { checkArrivals() }
             updateTopShelf(resume.items)
             if lib.state == .ok, let person = watching {
                 try? homeCache.save(HomeSnapshot(library: lib.items, continueWatching: resume.items), for: person.userId)
@@ -361,7 +365,10 @@ final class AppModel {
         continueWatching.first { $0.seriesId == seriesId }
     }
 
-    func play(_ request: PlayRequest) { playing = request }
+    func play(_ request: PlayRequest) {
+        playing = request
+        if let item = library.first(where: { $0.id == request.itemId }) { markSeen(item) }
+    }
 
     // MARK: Top Shelf and links
 
@@ -379,6 +386,7 @@ final class AppModel {
         }
         switch link {
         case .play(let id):
+            if let show = library.first(where: { $0.id == id && $0.type == .series }) { return showPage(show) }
             let title = continueWatching.first { $0.id == id }?.episodeTitle
                 ?? continueWatching.first { $0.id == id }?.title
                 ?? library.first { $0.id == id }?.name ?? ""
@@ -432,9 +440,11 @@ final class AppModel {
     /// the system to redraw it.
     private func updateTopShelf(_ items: [ContinueWatchingItem]) {
         guard let shelf = TopShelfStore.shared(), let client else { return }
-        let snapshot = TopShelfSnapshot(items) { season, episode in
+        var snapshot = TopShelfSnapshot(items) { season, episode in
             String(localized: "S\(season), E\(episode)", comment: "Season and episode number, e.g. S29, E4")
         }
+        snapshot.ready = arrivals.unseenReady.compactMap { library.item(for: $0) }
+            .prefix(TopShelfSnapshot.rowLimit).map(TopShelfSnapshot.readyEntry)
         topShelfTask?.cancel()
         topShelfTask = Task {
             // Artwork first, so the shelf never points at a file that isn't there yet.
@@ -452,32 +462,157 @@ final class AppModel {
         }
     }
 
-    // MARK: Requesting
+    // MARK: Getting titles
 
-    enum TitleRequest: Equatable { case sending, done, failed(String) }
+    /// What the person watching asked for on this Apple TV, until they watch
+    /// it (the On its way row on Home).
+    private(set) var arrivals = ArrivalList()
+    /// What the app is doing for a title right now, by search key.
+    private(set) var fetchSteps: [String: FetchStep] = [:]
+    /// Something that has just become ready to play, for the banner.
+    var justArrived: Arrival?
+    @ObservationIgnored private var lastArrivalCheck = Date.distantPast
 
-    /// Titles asked for from search on this visit, by search key. A new
-    /// search shows them as requested before Churn's own answer catches up.
-    private(set) var requests: [String: TitleRequest] = [:]
+    private var arrivalsKey: String? { watching.map { "arrivals.\($0.userId)" } }
 
-    func requestTitle(_ result: SearchResult) async {
-        guard let client, result.canRequest else { return }
-        requests[result.key] = .sending
-        do {
-            _ = try await client.requestTitle(result)
-            requests[result.key] = .done
-            await refreshDownloads()
-        } catch {
-            requests[result.key] = .failed(error.localizedDescription)
+    private func loadArrivals() {
+        guard let key = arrivalsKey, let data = UserDefaults.standard.data(forKey: key),
+              let saved = try? JSONDecoder().decode(ArrivalList.self, from: data) else {
+            arrivals = ArrivalList()
+            return
         }
+        arrivals = saved
+    }
+
+    private func saveArrivals() {
+        guard !demoArrivals, let key = arrivalsKey, let data = try? JSONEncoder().encode(arrivals) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+
+    /// Where something asked for has got to.
+    func status(of arrival: Arrival) -> Arrival.Status {
+        arrival.status(step: fetchSteps[arrival.key], download: downloads.download(for: arrival),
+                       inLibrary: library.item(for: arrival) != nil)
+    }
+
+    /// The On its way entry for a search result, if this person asked for it here.
+    func arrival(for result: SearchResult) -> Arrival? { arrivals[result.key] }
+
+    /// One press. A movie is added to Churn and its download started, with
+    /// the release the web's Download button would pick; a show is added, and
+    /// its seasons are picked on the web.
+    func get(_ result: SearchResult) async {
+        guard let client, fetchSteps[result.key] == nil else { return }
+        let key = result.key
+        arrivals.add(result, at: .now)
+        saveArrivals()
+        fetchSteps[key] = .requesting
+        do {
+            if result.kind == .series {
+                _ = try await client.requestTitle(result)
+            } else {
+                let outcome = try await MovieFetcher(client: client, screen4K: Self.screen4K).fetch(result) { step in
+                    await self.setStep(step, for: key)
+                }
+                if case let .noCopy(_, detail) = outcome {
+                    arrivals.update(key) { $0.problem = .noCopy(detail) }
+                }
+            }
+        } catch {
+            arrivals.update(key) { $0.problem = .failed(error.localizedDescription) }
+        }
+        fetchSteps[key] = nil
+        saveArrivals()
+        await refreshDownloads()
+    }
+
+    private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
+
+    /// The Apple TV is sending 4K to the TV, so a 4K download is worth its
+    /// size. Set to 1080p, it isn't.
+    private static var screen4K: Bool {
+        let screens = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }
+        return (screens.map(\.nativeBounds.width).max() ?? 0) >= 3840
+    }
+
+    /// Debug builds launched with CHURN_DEMO_ARRIVALS=1 fill On its way with
+    /// made-up entries in every state, from the library's own posters, and
+    /// save, request and download nothing.
+    @ObservationIgnored private lazy var demoArrivals: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["CHURN_DEMO_ARRIVALS"] == "1"
+        #else
+        false
+        #endif
+    }()
+
+    private func seedDemoArrivals() {
+        let movies = library.filter { $0.type == .movie && $0.tmdbId != nil }
+        guard demoArrivals, !movies.isEmpty else { return }
+        func decode<T: Decodable>(_ value: [String: Any?]) -> T {
+            try! JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: value.compactMapValues { $0 }))
+        }
+        func result(_ item: LibraryItem, id: Int) -> SearchResult {
+            decode(["key": "movie:\(id)", "kind": "movie", "title": item.name, "year": item.year,
+                    "imageUrl": item.imageUrl, "inLibrary": true, "tmdbId": id])
+        }
+        func download(_ id: Int, _ status: String, _ progress: Double, _ left: String?) -> Download {
+            decode(["key": "d\(id)", "kind": "movie", "title": "", "tmdbId": id, "status": status,
+                    "progress": progress, "timeLeft": left])
+        }
+        var list = ArrivalList()
+        list.add(result(movies[0], id: movies[0].tmdbId!), at: .now)  // in the library: ready
+        for i in 0..<5 { list.add(result(movies[(i + 1) % movies.count], id: 900_000 + i), at: .now) }
+        list.update("movie:900004") { $0.problem = .noCopy(nil) }
+        arrivals = list
+        fetchSteps = ["movie:900003": .finding]
+        downloads = Downloads([download(900_002, "downloading", 42, "00:12:30"),
+                               download(900_001, "importing", 100, nil)])
+        checkArrivals()
+    }
+
+    /// Opened or played: off the On its way row.
+    func markSeen(_ item: LibraryItem) {
+        guard let arrival = arrivals.items.first(where: { library.item(for: $0)?.id == item.id }),
+              !arrival.seen else { return }
+        arrivals.update(arrival.key) { $0.seen = true }
+        if justArrived?.key == arrival.key { justArrived = nil }
+        arrivals.prune(at: .now)
+        saveArrivals()
+        updateTopShelf(continueWatching)
+    }
+
+    /// Marks what the library now has as ready, and says so.
+    private func checkArrivals() {
+        let before = arrivals
+        let new = arrivals.arrived({ library.item(for: $0) != nil }, at: .now)
+        arrivals.prune(at: .now)
+        if let first = new.first {
+            justArrived = first
+            AccessibilityNotification.Announcement(String(localized: "\(first.title) is ready to watch.")).post()
+        }
+        if arrivals != before { saveArrivals() }
     }
 
     /// What Churn is downloading, so cards can show their progress.
     private(set) var downloads = Downloads()
 
     func refreshDownloads() async {
-        guard let client, let latest = try? await client.downloads() else { return }
+        guard !demoArrivals, let client, let latest = try? await client.downloads() else { return }
+        let waiting = arrivals.items.filter { $0.readyAt == nil }
+        // A download that finished, or is being moved into the library, may
+        // have arrived: look at the library, at most every 20 seconds, and
+        // every two minutes while anything is on its way.
+        let finishing = waiting.contains { arrival in
+            let now = latest.download(for: arrival)
+            return now?.status == .importing || (now == nil && downloads.download(for: arrival) != nil)
+        }
         if latest != downloads { downloads = latest }
+        let since = Date.now.timeIntervalSince(lastArrivalCheck)
+        if !waiting.isEmpty, (finishing && since > 20) || since > 120 {
+            lastArrivalCheck = .now
+            await refresh()
+        }
     }
 
     /// Movies marked Not interested on this visit, hidden from every row at once.

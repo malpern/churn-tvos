@@ -37,6 +37,7 @@ struct ChurnApp: App {
                     }
                 }
             }
+            .overlay { if model.phase == .ready { ArrivalBanner() } }
             .environment(model)
             .imageCache()
             .task { await model.start() }

@@ -18,44 +18,38 @@ struct TitleCard: View {
     }
 }
 
-/// A title the household doesn't have. Pressing one nobody has asked for
-/// offers to request it, in this person's name; press and hold a movie for
-/// Not interested and Favourite.
+/// A title the household doesn't have. Pressing it gets it: a movie
+/// downloads, a show is added to Churn. Press and hold a movie for Not
+/// interested and Favourite. Once asked for, it shows how far it has got,
+/// here and in On its way on Home, until it is in the library.
 struct RequestCard: View {
     @Environment(AppModel.self) private var model
     let result: SearchResult
     @State private var confirming = false
 
-    private var request: AppModel.TitleRequest? { model.requests[result.key] }
+    private var arrival: Arrival? { model.arrival(for: result) }
     private var download: Download? { model.downloads.download(for: result) }
 
-    private var status: LocalizedStringResource {
-        if let download {
-            let percent = (download.progress / 100).formatted(.percent.precision(.fractionLength(0)))
-            switch download.status {
-            case .downloading: return "Downloading \(percent)"
-            case .queued: return "Waiting to download"
-            case .importing: return "Adding to the library"
-            case .warning: return "Download needs attention in Churn"
-            }
-        }
-        switch request {
-        case .sending: return "Requesting…"
-        case .done: return "Requested"
-        case .failed: return "Couldn't request. Press to try again."
-        case nil: break
-        }
-        if result.available == true { return "Downloaded, on its way to the library" }
-        if result.inLibrary == true { return "Requested" }
-        return result.canRequest ? "Press to request" : "Not requested"
+    /// Asked for on this Apple TV: what the app knows. Otherwise what Churn says.
+    private var status: Arrival.Status? {
+        if let arrival { return model.status(of: arrival) }
+        guard let download else { return nil }
+        return Arrival(result, at: .now).status(step: nil, download: download, inLibrary: false)
     }
 
-    private var canAsk: Bool {
-        guard result.canRequest, download == nil else { return false }
-        switch request {
-        case nil, .failed: return true
-        case .sending, .done: return false
-        }
+    /// Nobody has asked for it, or a movie was asked for (perhaps on the web)
+    /// and never downloaded, or the last try here didn't work.
+    private var canGet: Bool {
+        if let status { return status.canRetry }
+        if result.canRequest { return true }
+        return result.kind == .movie && result.inLibrary == true && result.available != true && result.tmdbId != nil
+    }
+
+    private var line: Text {
+        if let status { return status.text }
+        if result.available == true { return Text("Downloaded, on its way to the library") }
+        if canGet { return Text(result.kind == .movie ? "Press to download" : "Press to request") }
+        return Text(result.inLibrary == true ? "Requested" : "Not available")
     }
 
     private var name: String {
@@ -64,17 +58,13 @@ struct RequestCard: View {
 
     var body: some View {
         Button {
-            if canAsk { confirming = true }
+            if canGet { confirming = true }
         } label: {
             VStack(alignment: .leading, spacing: 12) {
                 Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) },
                         symbol: result.kind == .movie ? "film" : "tv",
                         width: CardSize.posterWidth, height: CardSize.posterHeight)
-                    .overlay(alignment: .bottom) {
-                        if let download, download.status == .downloading {
-                            ProgressView(value: min(download.progress, 100), total: 100).padding(16)
-                        }
-                    }
+                    .overlay(alignment: .bottom) { ArrivalProgress(status: status) }
                     .overlay(alignment: .topTrailing) {
                         if model.favourites.contains(result.key) {
                             Image(systemName: "heart.fill").padding(14).foregroundStyle(.pink)
@@ -82,7 +72,7 @@ struct RequestCard: View {
                         }
                     }
                 Text(verbatim: name).font(.caption).lineLimit(1)
-                Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                line.font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             .frame(width: CardSize.posterWidth, alignment: .leading)
         }
@@ -95,13 +85,14 @@ struct RequestCard: View {
                 Button("Not interested", systemImage: "hand.thumbsdown") { Task { await model.hide(result) } }
             }
         }
-        .confirmationDialog(Text("Request \(name)?"), isPresented: $confirming, titleVisibility: .visible) {
-            Button("Request") { Task { await model.requestTitle(result) } }
+        .confirmationDialog(Text(result.kind == .movie ? "Download \(name)?" : "Request \(name)?"),
+                            isPresented: $confirming, titleVisibility: .visible) {
+            Button(result.kind == .movie ? "Download" : "Request") { Task { await model.get(result) } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(result.kind == .movie
-                 ? "Churn adds the movie and starts looking for it. It appears in the library once it has downloaded."
-                 : "Churn adds the show and starts looking for its episodes. They appear in the library as they download.")
+                 ? "Churn finds the best copy and downloads it. Follow it in On its way on Home; it moves to your library when it's ready."
+                 : "Churn adds the show. Choose which seasons to download in Churn on the web.")
         }
     }
 }

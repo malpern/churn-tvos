@@ -190,6 +190,32 @@ have the focus at launch. With the top tab bar it does, every time.
 - Siri isn't in the simulator: a Debug build launched with `CHURN_SPOKEN=<title>` runs the
   same path. **Not yet tried with Siri on the real TV.**
 
+**Getting something, and On its way** (built 2026-12-06)
+- Pressing a movie the household doesn't have downloads it. Churn's `POST /api/requests`
+  only adds a movie to Radarr, without searching; nothing downloads until someone picks a
+  release. So the TV then waits for Churn's own search and starts the release that will
+  look best and play directly on Apple TV (`AppleTVPick`): 4K (when the Apple TV is
+  sending 4K) if a release plays directly, has 10+ seeders, isn't a disc remux and is at
+  most 40 GB; else 1080p, then 720p, on the same terms; then any video with 5+ seeders;
+  then anything Churn can send. "Plays directly" reads the release name as Churn's
+  `release-compat.ts` does: H.264 or HEVC; DTS or TrueHD audio is fine (the media worker
+  converts it), but plain audio comes first; never AV1, Xvid, MPEG-2, VC-1, 10-bit H.264
+  or a Dolby Vision disc remux unless nothing else exists. A search older than six hours
+  that found nothing is run again. A movie requested earlier and never downloaded can be
+  pressed again. A show is only added; its seasons are picked on the web.
+- **On its way**, a row on Home, keeps what each person asked for on this TV (saved per
+  person) from the press until they watch it: requesting, finding a copy, starting,
+  42 % · 12 min left, waiting, adding to the library, ready. No copy found, or an error,
+  can be pressed to try again. Churn's suggestion rows drop a title once it is requested,
+  which is why it used to vanish.
+- When something arrives while the app is open, a banner says so (and VoiceOver announces
+  it), and it moves to the front of the row and onto the Top Shelf as **Ready to watch**.
+  tvOS apps can't show notification banners (only a badge number), and the app doesn't
+  run in the background, so nothing tells you while Churn is closed. That needs Churn to
+  send a push, a server change.
+- A Debug build launched with `CHURN_DEMO_ARRIVALS=1` fills the row with made-up entries
+  in every state and requests nothing.
+
 ### Not in the app
 
 The release picker, services and VPN status, managing people, the TMDB key, and the

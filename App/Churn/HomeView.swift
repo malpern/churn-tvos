@@ -27,6 +27,7 @@ struct HomeView: View {
                 if let hero = model.continueWatching.first {
                     Hero(item: hero)
                 }
+                OnItsWayShelf()
                 if let problem = model.libraryProblem {
                     Text(problem).foregroundStyle(.red)
                 }
