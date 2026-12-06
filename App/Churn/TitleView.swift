@@ -117,7 +117,8 @@ struct ShowPage: View {
                 if let problem { Text(problem).foregroundStyle(.red) }
                 if let detail {
                     // Its own view, so choosing a season redraws only the seasons and episodes.
-                    SeasonBrowser(seasons: seasons, episodes: detail.episodes, initialSeason: firstSeason)
+                    SeasonBrowser(seasons: seasons, episodes: detail.episodes, initialSeason: firstSeason,
+                                  resumeId: model.resumeItem(forSeries: item.id)?.id)
                 }
                 CreditsShelf(itemId: item.id)
             }
@@ -141,49 +142,105 @@ struct ShowPage: View {
     }
 }
 
-/// The season buttons and the chosen season's episodes.
+/// Season tabs and the chosen season's episodes, opened at the episode to
+/// watch next: moving down onto the row lands on it.
 struct SeasonBrowser: View {
     let seasons: [ShowSeason]
     let episodes: [ShowEpisode]
+    /// The show's episode in progress or up next.
+    let resumeId: String?
     @State private var season: Int?
+    @FocusState private var focusedEpisode: String?
 
-    init(seasons: [ShowSeason], episodes: [ShowEpisode], initialSeason: Int?) {
+    init(seasons: [ShowSeason], episodes: [ShowEpisode], initialSeason: Int?, resumeId: String?) {
         self.seasons = seasons
         self.episodes = episodes
+        self.resumeId = resumeId
         _season = State(initialValue: initialSeason)
     }
 
+    private func shown(_ season: Int?) -> [ShowEpisode] { episodes.filter { $0.seasonNumber == season } }
+    private func start(_ season: Int?) -> ShowEpisode? { ShowEpisode.start(in: shown(season), resumeId: resumeId) }
+
     var body: some View {
-        let shown = episodes.filter { $0.seasonNumber == season }
-        VStack(alignment: .leading, spacing: 48) {
+        VStack(alignment: .leading, spacing: 28) {
             if seasons.count > 1 {
-                SeasonPicker(seasons: seasons, selection: $season)
+                SeasonTabs(seasons: seasons, selection: $season)
+            } else if let only = seasons.first {
+                Text(verbatim: only.name).font(.title3).fontWeight(.semibold)
             }
-            if !shown.isEmpty {
-                Shelf(title: seasons.first { $0.seasonNumber == season }.map { Text(verbatim: $0.name) } ?? Text("Episodes")) {
-                    ForEach(shown) { EpisodeCard(episode: $0) }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 40) {
+                        ForEach(shown(season)) { episode in
+                            EpisodeCard(episode: episode).focused($focusedEpisode, equals: episode.id)
+                        }
+                    }
                 }
+                .scrollClipDisabled()
+                .focusSection()
+                .defaultFocus($focusedEpisode, start(season)?.id, priority: .userInitiated)
+                .onAppear { scroll(proxy) }
+                .onChange(of: season) { scroll(proxy) }
             }
         }
     }
+
+    private func scroll(_ proxy: ScrollViewProxy) {
+        guard let id = start(season)?.id else { return }
+        proxy.scrollTo(id, anchor: .leading)
+    }
 }
 
-struct SeasonPicker: View {
+/// A row of season names above the episodes. As in Apple's TV app, moving
+/// along it changes the season; there's nothing to press.
+struct SeasonTabs: View {
     let seasons: [ShowSeason]
     @Binding var selection: Int?
+    @FocusState private var focused: Int?
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 20) {
+            HStack(spacing: 8) {
                 ForEach(seasons) { s in
-                    Button(s.name) { selection = s.seasonNumber }
-                        .buttonStyle(.bordered)
-                        .tint(s.seasonNumber == selection ? .accentColor : nil)
+                    Button { selection = s.seasonNumber } label: { Text(verbatim: s.name) }
+                        .buttonStyle(SeasonTabStyle(selected: s.seasonNumber == selection))
+                        .focused($focused, equals: s.seasonNumber)
+                        .accessibilityAddTraits(s.seasonNumber == selection ? .isSelected : [])
                 }
             }
         }
         .scrollClipDisabled()
         .focusSection()
+        .defaultFocus($focused, selection, priority: .userInitiated)
+        .onChange(of: focused) { _, season in
+            if let season { selection = season }
+        }
+    }
+}
+
+struct SeasonTabStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Tab(label: configuration.label, selected: selected)
+    }
+
+    private struct Tab: View {
+        @Environment(\.isFocused) private var focused
+        let label: ButtonStyleConfiguration.Label
+        let selected: Bool
+
+        var body: some View {
+            label
+                .font(.headline)
+                .foregroundStyle(focused ? AnyShapeStyle(.black) : selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .padding(.horizontal, 28)
+                .padding(.vertical, 12)
+                .background(Capsule().fill(focused ? AnyShapeStyle(.white) : selected ? AnyShapeStyle(.white.opacity(0.18)) : AnyShapeStyle(.clear)))
+                .scaleEffect(focused ? 1.06 : 1)
+                .animation(.easeOut(duration: 0.15), value: focused)
+        }
     }
 }
 
@@ -191,12 +248,14 @@ struct EpisodeCard: View {
     @Environment(AppModel.self) private var model
     let episode: ShowEpisode
 
-    private var playable: String? { episode.availability == .jellyfin ? episode.jellyfinId : nil }
+    private var playable: String? { episode.playable ? episode.jellyfinId : nil }
+
+    private func play() {
+        if let id = playable { model.play(PlayRequest(itemId: id, title: episode.title)) }
+    }
 
     var body: some View {
-        Button {
-            if let id = playable { model.play(PlayRequest(itemId: id, title: episode.title)) }
-        } label: {
+        Button(action: play) {
             VStack(alignment: .leading, spacing: 10) {
                 Artwork(url: playable.flatMap { model.imageURL($0, width: 800) }, symbol: "tv",
                         width: CardSize.stillWidth, height: CardSize.stillHeight)
@@ -214,6 +273,7 @@ struct EpisodeCard: View {
         // Not .disabled: a disabled card can't take focus, which stops the
         // row scrolling past it. Pressing one we don't have does nothing.
         .buttonStyle(.borderless)
+        .onPlayPauseCommand(perform: play)
     }
 
     private var status: Text {
