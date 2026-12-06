@@ -52,6 +52,7 @@ struct PersonLabel: View {
                 }
             }
             .frame(width: 220, height: 220)
+            .accessibilityHidden(true)
             Text(verbatim: name.isEmpty ? "–" : name).font(.headline)
             if current {
                 Text("Watching now").font(.callout).foregroundStyle(.secondary)

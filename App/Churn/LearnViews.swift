@@ -104,6 +104,7 @@ struct LearnBanner: View {
                 }
                 .foregroundStyle(.white.opacity(0.22))
                 .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityHidden(true)
                 .padding(.trailing, 60)
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Learn something", systemImage: "graduationcap.fill")
@@ -247,10 +248,11 @@ struct LearnSubjectView: View {
             Image(systemName: topic.symbol)
                 .font(.system(size: 320))
                 .foregroundStyle(.white.opacity(0.14))
+                .accessibilityHidden(true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 .padding(.trailing, 80)
             VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: topic.symbol).font(.system(size: 64, weight: .semibold))
+                Image(systemName: topic.symbol).font(.system(size: 64, weight: .semibold)).accessibilityHidden(true)
                 Text(verbatim: topic.label).font(.system(size: 72, weight: .bold))
             }
             .foregroundStyle(.white)

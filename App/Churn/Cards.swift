@@ -25,16 +25,19 @@ struct PosterCard: View {
         }
         .buttonStyle(.borderless)
         .showsArtWhenFocused(model.imageURL(item.id, .backdrop, width: 1920))
+        .accessibilityAction(named: Text("Play"), play)
         // Play/Pause on the remote plays it without opening its page: a movie
         // from where it was left, a show from the episode in progress or up next.
-        .onPlayPauseCommand {
-            switch item.type {
-            case .movie:
-                model.play(PlayRequest(itemId: item.id, title: item.name))
-            case .series:
-                if let episode = model.resumeItem(forSeries: item.id) {
-                    model.play(PlayRequest(itemId: episode.id, title: episode.episodeTitle ?? episode.title))
-                }
+        .onPlayPauseCommand(perform: play)
+    }
+
+    private func play() {
+        switch item.type {
+        case .movie:
+            model.play(PlayRequest(itemId: item.id, title: item.name))
+        case .series:
+            if let episode = model.resumeItem(forSeries: item.id) {
+                model.play(PlayRequest(itemId: episode.id, title: episode.episodeTitle ?? episode.title))
             }
         }
     }
@@ -56,6 +59,7 @@ struct ContinueCard: View {
                         if item.playedPercentage > 0 {
                             ProgressView(value: min(item.playedPercentage, 100), total: 100)
                                 .padding(16)
+                                .accessibilityHidden(true)
                         }
                     }
                 Text(item.title).font(.caption).lineLimit(1)
@@ -69,6 +73,10 @@ struct ContinueCard: View {
         .buttonStyle(.borderless)
         .showsArtWhenFocused(model.imageURL(item.seriesId ?? item.id, .backdrop, width: 1920))
         .onPlayPauseCommand(perform: play)
+        .accessibilityLabel(Text(verbatim: [item.title, Format.spokenEpisode(item.seasonNumber, item.episodeNumber), item.episodeTitle]
+            .compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityValue(item.upNext == true || item.playedPercentage <= 0
+            ? Text("Up next") : Text(verbatim: Format.watched(percent: item.playedPercentage)))
     }
 }
 
@@ -93,6 +101,8 @@ struct Artwork: View {
             }
         }
         .frame(width: width, height: height)
+        // Every card names its title in text; the picture adds nothing spoken.
+        .accessibilityHidden(true)
     }
 }
 

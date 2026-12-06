@@ -195,6 +195,7 @@ final class PlayerSession {
               let at = NextUp.offerAt(runtimeTicks: item.runtimeTicks, segments: item.segments, next: next)
         else { return }
         nextEpisodeDelegate.episodeLine = Format.episode(next.seasonNumber, next.episodeNumber)
+        nextEpisodeDelegate.spokenEpisodeLine = Format.spokenEpisode(next.seasonNumber, next.episodeNumber)
         nextEpisodeDelegate.presented = { [weak self] in
             self?.offerShowing = true
             self?.updateSkipButton()

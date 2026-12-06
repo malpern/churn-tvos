@@ -96,6 +96,17 @@ enum Format {
         return String(localized: "S\(season), E\(episode)", comment: "Season and episode number, e.g. S29, E4")
     }
 
+    /// What VoiceOver says for `episode`: "Season 29, Episode 4", not "S twenty-nine, E four".
+    static func spokenEpisode(_ season: Int?, _ episode: Int?) -> String? {
+        guard let season, let episode else { return nil }
+        return String(localized: "Season \(season), Episode \(episode)", comment: "Spoken season and episode number")
+    }
+
+    /// What VoiceOver says for a progress bar.
+    static func watched(percent: Double) -> String {
+        String(localized: "\(Int(min(max(percent, 0), 100).rounded())) percent watched")
+    }
+
     static func facts(year: Int?, runtimeMinutes: Int?, rating: String? = nil) -> String {
         var parts: [String] = []
         if let year { parts.append(String(year)) }

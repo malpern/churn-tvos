@@ -86,17 +86,20 @@ struct ShowPage: View {
     @FocusState private var playFocused: Bool
 
     /// What Play does: the episode in progress or up next, else the first one available.
-    private var next: (request: PlayRequest, label: LocalizedStringResource)? {
+    private var next: (request: PlayRequest, label: LocalizedStringResource, spoken: LocalizedStringResource)? {
         if let resume = model.resumeItem(forSeries: item.id) {
             let which = Format.episode(resume.seasonNumber, resume.episodeNumber) ?? String(localized: "next episode")
-            let label: LocalizedStringResource = resume.upNext == true || resume.positionTicks == 0
-                ? "Play \(which)" : "Resume \(which)"
-            return (PlayRequest(itemId: resume.id, title: resume.episodeTitle ?? item.name), label)
+            let spoken = Format.spokenEpisode(resume.seasonNumber, resume.episodeNumber) ?? which
+            let starting = resume.upNext == true || resume.positionTicks == 0
+            return (PlayRequest(itemId: resume.id, title: resume.episodeTitle ?? item.name),
+                    starting ? "Play \(which)" : "Resume \(which)",
+                    starting ? "Play \(spoken)" : "Resume \(spoken)")
         }
-        let first = (detail?.episodes ?? []).first { $0.availability == .jellyfin && $0.jellyfinId != nil && $0.seasonNumber > 0 }
+        let first = (detail?.episodes ?? []).first { $0.playable && $0.seasonNumber > 0 }
         guard let first, let id = first.jellyfinId else { return nil }
         return (PlayRequest(itemId: id, title: first.title, startSeconds: 0),
-                "Play \(Format.episode(first.seasonNumber, first.episodeNumber) ?? "")")
+                "Play \(Format.episode(first.seasonNumber, first.episodeNumber) ?? "")",
+                "Play \(Format.spokenEpisode(first.seasonNumber, first.episodeNumber) ?? "")")
     }
 
     var body: some View {
@@ -111,6 +114,7 @@ struct ShowPage: View {
                         } label: {
                             Label { Text(next.label) } icon: { Image(systemName: "play.fill") }
                         }
+                        .accessibilityLabel(Text(next.spoken))
                         .focused($playFocused)
                     }
                 }
@@ -228,6 +232,7 @@ struct SeasonTabStyle: ButtonStyle {
 
     private struct Tab: View {
         @Environment(\.isFocused) private var focused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         let label: ButtonStyleConfiguration.Label
         let selected: Bool
 
@@ -238,7 +243,7 @@ struct SeasonTabStyle: ButtonStyle {
                 .padding(.horizontal, 28)
                 .padding(.vertical, 12)
                 .background(Capsule().fill(focused ? AnyShapeStyle(.white) : selected ? AnyShapeStyle(.white.opacity(0.18)) : AnyShapeStyle(.clear)))
-                .scaleEffect(focused ? 1.06 : 1)
+                .scaleEffect(focused && !reduceMotion ? 1.06 : 1)
                 .animation(.easeOut(duration: 0.15), value: focused)
         }
     }
@@ -262,7 +267,7 @@ struct EpisodeCard: View {
                     .opacity(playable == nil ? 0.4 : 1)
                     .overlay(alignment: .bottom) {
                         if let percent = episode.progressPercent, percent > 0, episode.played != true {
-                            ProgressView(value: min(percent, 100), total: 100).padding(16)
+                            ProgressView(value: min(percent, 100), total: 100).padding(16).accessibilityHidden(true)
                         }
                     }
                 Text("\(episode.episodeNumber). \(episode.title)").font(.caption).lineLimit(1)
@@ -274,6 +279,15 @@ struct EpisodeCard: View {
         // row scrolling past it. Pressing one we don't have does nothing.
         .buttonStyle(.borderless)
         .onPlayPauseCommand(perform: play)
+        .accessibilityLabel(Text("Episode \(episode.episodeNumber), \(episode.title)"))
+        .accessibilityValue(spokenStatus)
+    }
+
+    private var spokenStatus: Text {
+        if episode.playable, episode.played != true, let percent = episode.progressPercent, percent > 0 {
+            return Text(verbatim: Format.watched(percent: percent))
+        }
+        return status
     }
 
     private var status: Text {

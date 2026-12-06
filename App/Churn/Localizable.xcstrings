@@ -7,6 +7,28 @@
     "%@ was unpaired from this Apple TV. Pair again from their phone." : {
 
     },
+    "%lld percent watched" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld percent watched"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld percent watched"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld. %@" : {
       "localizations" : {
         "en" : {
@@ -99,6 +121,9 @@
 
     },
     "Enter the address you use for Churn in a browser." : {
+
+    },
+    "Episode %lld, %@" : {
 
     },
     "Episodes" : {
@@ -228,6 +253,9 @@
     },
     "Science" : {
 
+    },
+    "Season %lld, Episode %lld" : {
+      "comment" : "Spoken season and episode number"
     },
     "Server" : {
 

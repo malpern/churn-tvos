@@ -12,6 +12,7 @@ import SwiftUI
 @MainActor
 final class NextEpisodeDelegate: NSObject, @MainActor AVPlayerViewControllerDelegate {
     var episodeLine: String?
+    var spokenEpisodeLine: String?
     var presented: () -> Void = {}
     var accepted: () -> Void = {}
     var rejected: () -> Void = {}
@@ -20,6 +21,7 @@ final class NextEpisodeDelegate: NSObject, @MainActor AVPlayerViewControllerDele
                               shouldPresent proposal: AVContentProposal) -> Bool {
         let offer = NextEpisodeOfferController()
         offer.episodeLine = episodeLine
+        offer.spokenEpisodeLine = spokenEpisodeLine
         controller.contentProposalViewController = offer
         presented()
         return true
@@ -39,6 +41,7 @@ final class NextEpisodeDelegate: NSObject, @MainActor AVPlayerViewControllerDele
 /// would wait far longer than the ten seconds the offer promises.
 final class NextEpisodeOfferController: AVContentProposalViewController {
     var episodeLine: String?
+    var spokenEpisodeLine: String?
     private var hosting: UIHostingController<NextEpisodeOffer>?
     private var countdown: Task<Void, Never>?
 
@@ -58,7 +61,8 @@ final class NextEpisodeOfferController: AVContentProposalViewController {
         view.backgroundColor = .clear
         let startsAt = Date.now.addingTimeInterval(NextUp.countdown)
         let offer = NextEpisodeOffer(
-            title: proposal.title, episodeLine: episodeLine, image: proposal.previewImage,
+            title: proposal.title, episodeLine: episodeLine, spokenEpisodeLine: spokenEpisodeLine,
+            image: proposal.previewImage,
             startsAt: startsAt,
             playNow: { [weak self] in self?.dismissContentProposal(for: .accept, animated: true) },
             keepWatching: { [weak self] in self?.dismissContentProposal(for: .reject, animated: true) })
@@ -91,6 +95,7 @@ final class NextEpisodeOfferController: AVContentProposalViewController {
 struct NextEpisodeOffer: View {
     let title: String
     let episodeLine: String?
+    let spokenEpisodeLine: String?
     let image: UIImage?
     let startsAt: Date?
     let playNow: () -> Void
@@ -103,9 +108,11 @@ struct NextEpisodeOffer: View {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
                     .frame(width: 560, height: 315)
                     .clipShape(.rect(cornerRadius: 16))
+                    .accessibilityHidden(true)
             }
             if let episodeLine {
                 Text(verbatim: episodeLine).font(.callout).foregroundStyle(.secondary)
+                    .accessibilityLabel(Text(verbatim: spokenEpisodeLine ?? episodeLine))
             }
             Text(verbatim: title).font(.title2).fontWeight(.semibold).lineLimit(2)
             if let startsAt {

@@ -78,6 +78,7 @@ struct RequestCard: View {
                     .overlay(alignment: .topTrailing) {
                         if model.favourites.contains(result.key) {
                             Image(systemName: "heart.fill").padding(14).foregroundStyle(.pink)
+                                .accessibilityLabel(Text("Favourite"))
                         }
                     }
                 Text(verbatim: name).font(.caption).lineLimit(1)

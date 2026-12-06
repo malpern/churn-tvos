@@ -67,6 +67,8 @@ struct Hero: View {
             if let episode = item.episodeTitle {
                 Text([Format.episode(item.seasonNumber, item.episodeNumber), episode].compactMap { $0 }.joined(separator: " · "))
                     .font(.title3)
+                    .accessibilityLabel(Text(verbatim: [Format.spokenEpisode(item.seasonNumber, item.episodeNumber), episode]
+                        .compactMap { $0 }.joined(separator: ", ")))
             }
             Button {
                 model.play(PlayRequest(itemId: item.id, title: item.episodeTitle ?? item.title))
