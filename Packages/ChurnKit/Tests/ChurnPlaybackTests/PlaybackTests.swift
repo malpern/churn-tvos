@@ -121,3 +121,49 @@ final class SentReports: Sendable {
         #expect(NextUp.offerAt(runtimeTicks: Ticks.ticks(90), segments: nil, next: next) == nil)
     }
 }
+
+@Suite struct Chapters {
+    let runtime = Ticks.ticks(1320)   // 22 minutes
+
+    func kinds(_ marks: [ChapterMark]) -> [ChapterMark.Kind] { marks.map(\.kind) }
+
+    @Test func noSegmentsNoChapters() {
+        #expect(ChapterMark.marks(segments: nil, runtimeTicks: runtime, name: "E").isEmpty)
+        #expect(ChapterMark.marks(segments: Segments(), runtimeTicks: runtime, name: "E").isEmpty)
+        #expect(ChapterMark.marks(segments: Segments(intro: .init(startSec: 0, endSec: 30)),
+                                  runtimeTicks: nil, name: "E").isEmpty)
+    }
+
+    @Test func coldOpenIntroEpisodeCredits() {
+        let segments = Segments(intro: .init(startSec: 95, endSec: 125), outro: .init(startSec: 1270, endSec: 1320))
+        let marks = ChapterMark.marks(segments: segments, runtimeTicks: runtime, name: "Guinea Pig on a Stick")
+        #expect(kinds(marks) == [.opening, .intro, .main, .credits])
+        #expect(marks.map(\.start) == [0, 95, 125, 1270])
+        #expect(marks.map(\.end) == [95, 125, 1270, 1320])
+        #expect(marks[2].title == "Guinea Pig on a Stick")
+    }
+
+    @Test func introAtTheVeryStartHasNoOpening() {
+        let segments = Segments(intro: .init(startSec: 0.4, endSec: 40))
+        #expect(kinds(ChapterMark.marks(segments: segments, runtimeTicks: runtime, name: nil)) == [.intro, .main])
+    }
+
+    @Test func recapThenIntro() {
+        let segments = Segments(intro: .init(startSec: 60, endSec: 90), recap: .init(startSec: 0, endSec: 60))
+        let marks = ChapterMark.marks(segments: segments, runtimeTicks: runtime, name: nil)
+        #expect(kinds(marks) == [.recap, .intro, .main])
+        #expect(marks.last?.title == "Main Feature")
+    }
+
+    @Test func creditsOnly() {
+        let segments = Segments(outro: .init(startSec: 1200, endSec: 1320))
+        #expect(kinds(ChapterMark.marks(segments: segments, runtimeTicks: runtime, name: "M")) == [.main, .credits])
+    }
+
+    @Test func nonsenseIsIgnored() {
+        // Credits in the first half, an intro past the end, a backwards recap.
+        let segments = Segments(intro: .init(startSec: 2000, endSec: 2030), recap: .init(startSec: 50, endSec: 10),
+                                outro: .init(startSec: 100, endSec: 200))
+        #expect(ChapterMark.marks(segments: segments, runtimeTicks: runtime, name: nil).isEmpty)
+    }
+}

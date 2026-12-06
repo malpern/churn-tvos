@@ -141,3 +141,61 @@ public actor PlaybackReporter {
         try? await send(kind, report)
     }
 }
+
+/// A chapter mark in the player's info panel, made from the segments Churn
+/// knows about: cold open, recap, intro, the episode or movie, credits.
+public struct ChapterMark: Equatable, Sendable {
+    public enum Kind: Sendable { case opening, recap, intro, main, credits }
+    public let kind: Kind
+    /// Seconds from the start.
+    public let start: Double
+    /// Seconds from the start; the next mark's start, or the end.
+    public let end: Double
+    /// For `.main`, the episode's or movie's name; otherwise nil.
+    public let name: String?
+
+    public var title: String {
+        switch kind {
+        case .opening: String(localized: "Opening", bundle: .module)
+        case .recap: String(localized: "Recap", bundle: .module)
+        case .intro: String(localized: "Intro", bundle: .module)
+        case .main: name ?? String(localized: "Main Feature", bundle: .module)
+        case .credits: String(localized: "Credits", bundle: .module)
+        }
+    }
+
+    /// Marks in order, or none when there are no segments: a single chapter
+    /// spanning the whole thing tells the viewer nothing.
+    public static func marks(segments: Segments?, runtimeTicks: Int?, name: String?) -> [ChapterMark] {
+        guard let segments, let runtimeTicks, runtimeTicks > 0 else { return [] }
+        let runtime = Ticks.seconds(runtimeTicks)
+        // Ignore anything out of range or backwards, as the skip button does.
+        func usable(_ range: SegmentRange?) -> SegmentRange? {
+            guard let range, range.startSec >= 0, range.endSec > range.startSec, range.startSec < runtime else { return nil }
+            return SegmentRange(startSec: range.startSec, endSec: min(range.endSec, runtime))
+        }
+        var points: [(Double, Kind)] = []
+        let recap = usable(segments.recap), intro = usable(segments.intro)
+        // Credits in the first half are a mistake, as for the next-episode offer.
+        let outro = usable(segments.outro).flatMap { $0.startSec >= runtime / 2 ? $0 : nil }
+        if let recap { points.append((recap.startSec, .recap)) }
+        if let intro { points.append((intro.startSec, .intro)) }
+        let lead = [recap, intro].compactMap { $0 }
+        if let afterLead = lead.map(\.endSec).max() { points.append((afterLead, .main)) }
+        if let outro { points.append((outro.startSec, .credits)) }
+        guard !points.isEmpty else { return [] }
+        let first = points.map(\.0).min() ?? 0
+        if first >= 1 { points.append((0, lead.isEmpty ? .main : .opening)) }
+        if !points.contains(where: { $0.1 == .main }) { points.append((0, .main)) }
+        // Sorted, and nothing shorter than a second (two marks at the same moment).
+        points.sort { $0.0 < $1.0 }
+        var kept: [(Double, Kind)] = []
+        for point in points where point.0 < runtime - 1 {
+            if let last = kept.last, point.0 - last.0 < 1 { kept[kept.count - 1] = point } else { kept.append(point) }
+        }
+        return kept.enumerated().map { index, point in
+            let end = index + 1 < kept.count ? kept[index + 1].0 : runtime
+            return ChapterMark(kind: point.1, start: point.0, end: end, name: point.1 == .main ? name : nil)
+        }
+    }
+}

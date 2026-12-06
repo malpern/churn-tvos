@@ -143,6 +143,7 @@ final class PlayerSession {
             guard !closed else { return }
             observe(player, playerItem)
             offerNextEpisode(item, on: playerItem, stillURL: stillURL)
+            addChapters(item, asset: asset, to: playerItem)
             player.play()
             // "start" once the resume seek has landed.
             await reporter?.start(position: position, now: now)
@@ -220,6 +221,61 @@ final class PlayerSession {
                   let image = UIImage(data: data), self?.closed == false else { return }
             propose(image)
         }
+    }
+
+    /// Chapter marks in the info panel (swipe down while playing): opening,
+    /// recap, intro, the episode itself, credits. A file played directly gives
+    /// each a picture from the video once playback is under way; an HLS
+    /// transcode can't give stills, so there the marks go without.
+    private func addChapters(_ item: PlaybackItem, asset: AVURLAsset, to playerItem: AVPlayerItem) {
+        let marks = ChapterMark.marks(segments: item.segments, runtimeTicks: item.runtimeTicks, name: item.name)
+        guard !marks.isEmpty else { return }
+        func publish(_ pictures: [Data?]) {
+            let groups = zip(marks, pictures).map { mark, picture in
+                AVTimedMetadataGroup(items: Self.chapterMetadata(title: mark.title, picture: picture),
+                                     timeRange: CMTimeRange(start: CMTime(seconds: mark.start, preferredTimescale: 600),
+                                                            end: CMTime(seconds: mark.end, preferredTimescale: 600)))
+            }
+            playerItem.navigationMarkerGroups = [AVNavigationMarkersGroup(title: nil, timedNavigationMarkers: groups)]
+        }
+        publish(marks.map { _ in nil })
+        guard item.playbackMethod == .direct else { return }
+        Task { [weak self] in
+            // Let the video start first: the pictures share its connection.
+            try? await Task.sleep(for: .seconds(5))
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 640, height: 360)
+            generator.requestedTimeToleranceBefore = CMTime(seconds: 2, preferredTimescale: 600)
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 2, preferredTimescale: 600)
+            var pictures: [Data?] = []
+            for mark in marks {
+                guard self?.closed == false else { return }
+                // A moment in, past any fade from black.
+                let at = mark.start + min(5, (mark.end - mark.start) / 2)
+                let picture = try? await generator.image(at: CMTime(seconds: at, preferredTimescale: 600)).image
+                pictures.append(picture.flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.7) })
+            }
+            guard self?.closed == false, pictures.contains(where: { $0 != nil }) else { return }
+            publish(pictures)
+        }
+    }
+
+    private static func chapterMetadata(title: String, picture: Data?) -> [AVMetadataItem] {
+        let name = AVMutableMetadataItem()
+        name.identifier = .commonIdentifierTitle
+        name.value = title as NSString
+        name.extendedLanguageTag = "und"
+        var items = [name]
+        if let picture {
+            let artwork = AVMutableMetadataItem()
+            artwork.identifier = .commonIdentifierArtwork
+            artwork.value = picture as NSData
+            artwork.dataType = kCMMetadataBaseDataType_JPEG as String
+            artwork.extendedLanguageTag = "und"
+            items.append(artwork)
+        }
+        return items.compactMap { $0.copy() as? AVMetadataItem }
     }
 
     /// The end: go on to the next episode unless the viewer said to keep watching.
