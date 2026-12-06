@@ -169,6 +169,22 @@ public struct ChapterMark: Equatable, Sendable {
         }
     }
 
+    /// Moments to take this mark's picture at, best first. A file chapter
+    /// often opens on a fade or a black scene change, so its picture comes from
+    /// a third of the way in, then the middle, then two thirds; the caller
+    /// moves on when a picture is nearly black. Segments are short and named,
+    /// so theirs comes from a moment in, past any fade from black.
+    public var stillTimes: [Double] {
+        let length = end - start
+        guard length > 0 else { return [start] }
+        switch kind {
+        case .chapter:
+            return [1.0 / 3, 1.0 / 2, 2.0 / 3].map { start + length * $0 }
+        default:
+            return [start + min(5, length / 2)]
+        }
+    }
+
     /// Segment marks when there are any (they say what each part is), else the
     /// file's chapters. None when neither gives at least two marks: a single
     /// chapter spanning the whole thing tells the viewer nothing.

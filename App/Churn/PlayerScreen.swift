@@ -254,14 +254,33 @@ final class PlayerSession {
             var pictures: [Data?] = []
             for mark in marks {
                 guard self?.closed == false else { return }
-                // A moment in, past any fade from black.
-                let at = mark.start + min(5, (mark.end - mark.start) / 2)
-                let picture = try? await generator.image(at: CMTime(seconds: at, preferredTimescale: 600)).image
+                var picture: CGImage?
+                for at in mark.stillTimes {
+                    guard let image = try? await generator.image(at: CMTime(seconds: at, preferredTimescale: 600)).image
+                    else { continue }
+                    // Keep the first picture that shows something; a dark one only if all are.
+                    if !Self.isNearlyBlack(image) { picture = image; break }
+                    if picture == nil { picture = image }
+                }
                 pictures.append(picture.flatMap { UIImage(cgImage: $0).jpegData(compressionQuality: 0.7) })
             }
             guard self?.closed == false, pictures.contains(where: { $0 != nil }) else { return }
             publish(pictures)
         }
+    }
+
+    /// True when the picture's average brightness is under about 6%: a fade,
+    /// a black scene change or the gap between scenes.
+    private static func isNearlyBlack(_ image: CGImage) -> Bool {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return false }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let brightness = (Int(pixel[0]) * 299 + Int(pixel[1]) * 587 + Int(pixel[2]) * 114) / 1000
+        return brightness < 16
     }
 
     private static func chapterMetadata(title: String, picture: Data?) -> [AVMetadataItem] {

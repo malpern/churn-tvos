@@ -1,5 +1,5 @@
 import ChurnAPI
-import ChurnPlayback
+@testable import ChurnPlayback
 import Foundation
 import Testing
 
@@ -18,6 +18,21 @@ import Testing
         #expect(marks.map(\.start) == [0, 82.25, 540.3])
         #expect(marks.map(\.end) == [82.25, 540.3, 8112])
         #expect(marks.map(\.title) == ["Chapter 1", "Chapter 2", "Chapter 3"])
+    }
+
+    @Test func chapterPicturesComeFromInsideTheChapter() {
+        // Chapter 1 opens on the studio logo's fade; 5 s in was black.
+        let marks = ChapterMark.marks(chapters: [chapter(0), chapter(90)], runtimeTicks: runtime)
+        #expect(marks[0].stillTimes == [30, 45, 60])
+        let third: Double = 90 + 8022.0 / 3
+        #expect(marks[1].stillTimes.first == third)
+    }
+
+    @Test func segmentPicturesStayNearTheirStart() {
+        let intro = ChapterMark(kind: .intro, start: 60, end: 90, name: nil, number: nil)
+        #expect(intro.stillTimes == [65])
+        let blip = ChapterMark(kind: .recap, start: 10, end: 14, name: nil, number: nil)
+        #expect(blip.stillTimes == [12])
     }
 
     @Test func realTitlesKeptGenericOnesRenumbered() {
