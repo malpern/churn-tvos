@@ -51,8 +51,8 @@ public enum ServiceState: String, Decodable, Sendable {
     case ok, setupRequired = "setup_required", unconfigured, unauthorized, unreachable
 }
 
-public struct LibraryItem: Decodable, Sendable, Hashable, Identifiable {
-    public enum Kind: String, Decodable, Sendable { case movie = "Movie", series = "Series" }
+public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
+    public enum Kind: String, Codable, Sendable { case movie = "Movie", series = "Series" }
     public let id: String
     public let name: String
     public let type: Kind
@@ -73,8 +73,8 @@ public struct LibraryResponse: Decodable, Sendable {
     public let items: [LibraryItem]
 }
 
-public struct ContinueWatchingItem: Decodable, Sendable, Hashable, Identifiable {
-    public enum Kind: String, Decodable, Sendable { case movie, episode }
+public struct ContinueWatchingItem: Codable, Sendable, Hashable, Identifiable {
+    public enum Kind: String, Codable, Sendable { case movie, episode }
     public let id: String
     public let kind: Kind
     public let title: String

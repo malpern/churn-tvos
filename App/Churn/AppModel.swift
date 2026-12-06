@@ -58,6 +58,7 @@ final class AppModel {
     @ObservationIgnored var launchFocusGiven = false
 
     private let store = CredentialStore()
+    private let homeCache = HomeCache.shared()
     private var pairingTask: Task<Void, Never>?
 
     // MARK: Signing in
@@ -167,15 +168,23 @@ final class AppModel {
     private func signIn(as person: PairedPerson) async {
         guard let household else { return }
         let client = ChurnClient(baseURL: household.baseURL, token: person.token)
+        if let snapshot = homeCache.load(for: person.userId) {
+            // Show Home as it was last time, at once. Home refreshes itself as it
+            // appears, which also catches a token Churn no longer accepts.
+            library = snapshot.library
+            continueWatching = snapshot.continueWatching
+            await open(client, user: nil, refreshing: false)
+            guard let user = try? await client.session().user, self.client == client else { return }
+            self.user = user
+            remember(user, for: person)
+            return
+        }
         do {
             let session = try await client.session()
             guard session.authenticated, let user = session.user else {
                 throw ChurnError.http(status: 401, code: nil, message: nil)
             }
-            if user.id != person.userId || user.name != person.name {
-                self.household?.identify(token: person.token, as: user)
-                if let updated = self.household { try? store.save(updated) }
-            }
+            remember(user, for: person)
             await open(client, user: user)
         } catch let error as ChurnError where error.isUnauthorized {
             unpair(person.id, saying: Self.unpairedMessage(person.name))
@@ -185,7 +194,16 @@ final class AppModel {
         }
     }
 
-    private func open(_ client: ChurnClient, user: AuthUser?) async {
+    /// Churn's name or id for someone changed since they paired: keep the new one.
+    private func remember(_ user: AuthUser, for person: PairedPerson) {
+        guard user.id != person.userId || user.name != person.name else { return }
+        household?.identify(token: person.token, as: user)
+        if let household { try? store.save(household) }
+    }
+
+    /// - Parameter refreshing: load before showing Home, so Resume is there to
+    ///   take the focus; false when Home already has what it showed last time.
+    private func open(_ client: ChurnClient, user: AuthUser?, refreshing: Bool = true) async {
         pairingQR = nil
         self.client = client
         self.user = user
@@ -194,8 +212,7 @@ final class AppModel {
         // signed in with Churn's session cookie instead. One cookie at a time:
         // it replaces the last person's.
         if let cookie = client.sessionCookie { HTTPCookieStorage.shared.setCookie(cookie) }
-        // Load before showing Home, so Resume is there to take the focus.
-        await refresh()
+        if refreshing { await refresh() }
         if self.client != nil {
             phase = .ready
             if let link = pendingLink {
@@ -213,6 +230,7 @@ final class AppModel {
     /// Removes someone from this Apple TV. Their token stays on Churn's list
     /// of paired devices until it is removed there.
     private func unpair(_ id: String, saying text: String?) {
+        homeCache.remove(for: id)
         guard var household else { return forgetEveryone(saying: text) }
         household.remove(id)
         guard !household.people.isEmpty else { return forgetEveryone(saying: text) }
@@ -230,6 +248,7 @@ final class AppModel {
 
     private func forgetEveryone(saying text: String?) {
         store.delete()
+        homeCache.clear()
         TopShelfStore.shared()?.clear()
         TVTopShelfContentProvider.topShelfContentDidChange()
         clearSession()
@@ -266,6 +285,9 @@ final class AppModel {
             library = lib.items
             continueWatching = resume.items
             updateTopShelf(resume.items)
+            if lib.state == .ok, let person = watching {
+                try? homeCache.save(HomeSnapshot(library: lib.items, continueWatching: resume.items), for: person.userId)
+            }
             libraryProblem = lib.state == .ok ? nil
                 : (lib.detail ?? String(localized: "Churn can't read the library (\(lib.state.rawValue))."))
         } catch let error as ChurnError where error.isUnauthorized {
