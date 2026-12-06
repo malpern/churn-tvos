@@ -1,8 +1,8 @@
 # Churn for Apple TV: plan
 
-Status: **phase 2 (the app) under way, 2026-12-05.** The spike (phase 0) proved pairing and
-playback on 2026-12-04, and the server changes the app needs (phase 1) run on our fork while
-they wait upstream. The plan itself was written on 2026-11-22 and has not been reviewed.
+Status: **phases 2 to 4 built and on TestFlight (build 6, 2026-12-06); waiting on real-TV
+checks.** The spike (phase 0) proved pairing and playback on 2026-12-04, and the server changes
+the app needs (phase 1) run on our fork while they wait upstream. The plan itself was written on 2026-11-22 and has not been reviewed.
 
 A native tvOS app that brings Churn to the Apple TV 4K: browse the library, find and request
 new things (Recommended, Discover, Learn), and play with Apple's own player. Admin work
@@ -173,8 +173,15 @@ have the focus at launch. With the top tab bar it does, every time.
   Recently added (posters). Selecting an item deep-links into the title or straight into
   playback.
 
-**Siri**
-- `PlayVideoIntent` (tvOS 17.2+), so "Play *The Bear* in Churn" works. Optional, after the MVP.
+**Siri** (built 2026-12-06)
+- `PlayInChurnIntent`, a `PlayVideoIntent` (tvOS 17.2+), so "Play *The Bear* in Churn" works.
+  Siri passes what was said as text; `SpokenTitle` matches it to the library, forgiving case,
+  accents, punctuation and a leading "the". A movie plays from where it was left, a show from
+  its episode in progress or up next (or opens its page when there is none), and a title not
+  in the library opens Search with the words filled in. A request that arrives before anyone
+  is signed in waits until someone is.
+- Siri isn't in the simulator: a Debug build launched with `CHURN_SPOKEN=<title>` runs the
+  same path. **Not yet tried with Siri on the real TV.**
 
 ### Not in the app
 
@@ -299,7 +306,10 @@ with a progress bar. Selecting a tile opens the movie's or show's page; Play res
   Play/Pause on an episode card plays it.
 - **Accessibility:** cards are read by title, "Season 29, Episode 4" rather than "S29, E4",
   progress as "40 percent watched" or "Up next"; decorative artwork is silent; posters have
-  a Play action; the season tabs don't grow under Reduce Motion. Not yet tried with VoiceOver.
+  a Play action; the season tabs don't grow under Reduce Motion. Xcode's accessibility audit
+  (`performAccessibilityAudit`) found nothing on any tab, a movie page, a show page, Learn or
+  People (2026-12-06), apart from two "text clipped" notes in the system search field's own
+  keyboard. Not yet listened to with VoiceOver on the real TV.
 - **Launch:** each person's library and Continue watching are saved (`HomeCache`, in
   Caches) after every refresh. At launch Home shows them at once and refreshes behind them.
   In the simulator Home was ready about 10 ms after sign-in began, against about 160 ms.
@@ -307,7 +317,9 @@ with a progress bar. Selecting a tile opens the movie's or show's page; Play res
 ## 6. Distribution
 
 - **TestFlight, internal testing:** works while away from home and needs no App Review.
-  - Builds expire after 90 days, so re-upload at least quarterly. A scheduled job can do this.
+  - Builds expire after 90 days. Since 2026-12-06 a Sunday job on the mini re-uploads `main`
+    once the last upload is 60 days old; every upload, by hand or scheduled, goes through the
+    same command there, which keeps the build numbers in order.
   - Requires the App ID (with the User Management capability), a tvOS App Store
     provisioning profile and an App Store Connect app record. The team's API key has the
     Developer role, which can list these but not create them (403), so they are made once
@@ -317,7 +329,7 @@ with a progress bar. Selecting a tile opens the movie's or show's page; Play res
   - Set up 2026-12-05: App ID `com.malpern.churn` with User Management, profile "Churn tvOS
     App Store", and the App Store Connect record **Churn Home** ("Churn" was taken; the
     home-screen name is still Churn). `Scripts/testflight.sh <build>` archives, signs and
-    uploads; build 1 was uploaded that day.
+    uploads; build 1 was uploaded that day, build 6 (everything through chapter stills) on 2026-12-06.
   - The Apple TV needs the TestFlight app and Micah's Apple Account.
 - **Xcode direct install:** only on the same network (Settings → Remotes and Devices). Good
   for fast iteration at home.
@@ -366,8 +378,8 @@ Pinning: until PR 1 lands, the app targets one exact server version, and the for
 | **0. Spike** (2–3 days) — **playback, pairing, seeking, resume, reporting and skip buttons proven 2026-12-04, see [SPIKE-RESULTS](SPIKE-RESULTS.md)** | Prove the two risky parts. | In the simulator: an Xcode project; Jellyfin PlaybackInfo with a tvOS device profile; AVPlayer playing an MKV/HEVC remux and an SRT track; a skip button driven by segments. Pairing mocked. Not yet checked: HDR, Dolby Vision and Atmos, which need the real TV, and PGS subtitles (none in the test library). |
 | **1. Server** — **done on the fork 2026-12-04; upstream issue [#10](https://github.com/Git-Monke/churn/issues/10), PRs [#11](https://github.com/Git-Monke/churn/pull/11)–[#14](https://github.com/Git-Monke/churn/pull/14) open** | PRs 3 and 4 on the fork, issue opened upstream. | Pairing works from a phone; `client=tvos` returns correct streams for a test corpus. |
 | **2. MVP** — **built 2026-12-05; build 1 uploaded to TestFlight** | Home, library, title page, player, pairing, profiles, search. | Installed via TestFlight on the home Apple TV; daily watching works. |
-| **3. Finding** — **built 2026-12-05 (simulator); not yet on TestFlight** | Discover, Learn, person pages, requesting with live progress. | Couch discovery matches the web. |
-| **4. Polish** — **Top Shelf built 2026-12-05 (simulator)** | Top Shelf, Up Next proposals, Siri, accessibility pass, PRs 1, 2, 5–8. | A week of real use without reaching for the phone. |
+| **3. Finding** — **built 2026-12-05; on TestFlight since build 6** | Discover, Learn, person pages, requesting with live progress. | Couch discovery matches the web. |
+| **4. Polish** — **Top Shelf, Up Next, accessibility audit and Siri built 2026-12-05/06; on TestFlight from build 6 (Siri from build 7)** | Top Shelf, Up Next proposals, Siri, accessibility pass, PRs 1, 2, 5–8. | A week of real use without reaching for the phone. |
 
 **Away from home:** phases 0 and 1 need only the simulator and the Tailscale address. HDR,
 Dolby Vision, Atmos and Top Shelf checks wait for TestFlight on the real box.
