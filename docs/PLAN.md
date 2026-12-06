@@ -203,11 +203,24 @@ have the focus at launch. With the top tab bar it does, every time.
   or a Dolby Vision disc remux unless nothing else exists. A search older than six hours
   that found nothing is run again. A movie requested earlier and never downloaded can be
   pressed again. A show is only added; its seasons are picked on the web.
-- **On its way**, a row on Home, keeps what each person asked for on this TV (saved per
-  person) from the press until they watch it: requesting, finding a copy, starting,
-  42 % · 12 min left, waiting, adding to the library, ready. No copy found, or an error,
-  can be pressed to try again. Churn's suggestion rows drop a title once it is requested,
-  which is why it used to vanish.
+- **On its way**, a row on Home, is a view of what Churn is getting, however it was
+  started: everything Churn is downloading (`/api/activity`) and everything anyone has
+  requested that isn't in the library yet (`/api/library/requested`), plus what was
+  pressed on this TV a moment ago. It shows each one from the press until it is watched:
+  requesting, finding a copy, starting, 42 % · 12 min left, waiting, adding to the
+  library, ready. A movie Churn has but nobody started downloading says so and can be
+  pressed to download; so can no copy found, or an error. Titles cancelled on the web
+  drop off. "Seen" and "ready" are kept per person on this TV. Churn's suggestion rows
+  drop a title once it is requested, which is why it used to vanish.
+- The last card in that row, **Find something new**, opens Search with an empty field, so
+  getting something starts from Home. With nothing on its way, the row is titled "Get
+  something new" and holds only that card. A search box on Home itself was ruled out: on
+  tvOS the keyboard takes the whole screen, and Search already shows library and Churn
+  results together.
+- **Siri:** "Play South Park in Churn" plays (`PlayInChurnIntent`), and "Search Churn",
+  "Search in Churn" or "Find something in Churn" (`SearchChurnIntent`, the system search
+  schema, with App Shortcut phrases) opens Search; Siri asks what to look for, or takes it
+  from the request. Neither can be tried in the simulator.
 - When something arrives while the app is open, a banner says so (and VoiceOver announces
   it), and it moves to the front of the row and onto the Top Shelf as **Ready to watch**.
   tvOS apps can't show notification banners (only a badge number), and the app doesn't

@@ -18,3 +18,33 @@ struct PlayInChurnIntent: PlayVideoIntent {
         return .result()
     }
 }
+
+/// "Search Churn for Paddington": opens Search with what was said, so the
+/// library and what Churn could get show together.
+@AssistantIntent(schema: .system.search)
+struct SearchChurnIntent: ShowInAppSearchResultsIntent {
+    static let searchScopes: [StringSearchScope] = [.general]
+
+    var criteria: StringSearchCriteria
+
+    @Dependency private var model: AppModel
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        model.showSearch(criteria.term)
+        return .result()
+    }
+}
+
+/// Phrases Siri knows without setting anything up. Siri asks what to search
+/// for when the phrase doesn't say.
+struct ChurnShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: SearchChurnIntent(),
+                    phrases: ["Search \(.applicationName)",
+                              "Search in \(.applicationName)",
+                              "Find something in \(.applicationName)"],
+                    shortTitle: "Search",
+                    systemImageName: "magnifyingglass")
+    }
+}

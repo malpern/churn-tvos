@@ -272,6 +272,10 @@ final class AppModel {
                 pendingSpoken = nil
                 playSpoken(spoken.term, kind: spoken.kind)
             }
+            if let term = pendingSearch {
+                pendingSearch = nil
+                showSearch(term)
+            }
         }
     }
 
@@ -324,6 +328,8 @@ final class AppModel {
         fetchSteps = [:]
         justArrived = nil
         downloads = Downloads()
+        downloadsKnown = false
+        lastRequested = nil
         hidden = []
         favourites = []
         homePath = NavigationPath()
@@ -340,7 +346,11 @@ final class AppModel {
             let (lib, resume) = try await (libraryResponse, resumeResponse)
             library = lib.items
             continueWatching = resume.items
-            if demoArrivals { seedDemoArrivals() } else { checkArrivals() }
+            if demoArrivals { seedDemoArrivals() } else {
+                if let requested = try? await client.requested() { lastRequested = requested }
+                syncWithChurn()
+                checkArrivals()
+            }
             updateTopShelf(resume.items)
             if lib.state == .ok, let person = watching {
                 try? homeCache.save(HomeSnapshot(library: lib.items, continueWatching: resume.items), for: person.userId)
@@ -409,6 +419,21 @@ final class AppModel {
     var searchText = ""
     /// A Siri request that arrived before anyone was signed in.
     @ObservationIgnored private var pendingSpoken: (term: String, kind: LibraryItem.Kind?)?
+
+    /// Opens Search, filled in with `term` when there is one
+    /// ("Search Churn for Paddington", or the Find something new card).
+    func showSearch(_ term: String? = nil) {
+        guard phase == .ready else {
+            if let term { pendingSearch = term }
+            return
+        }
+        playing = nil
+        searchText = term ?? ""
+        tab = .search
+    }
+
+    /// A Siri search that arrived before anyone was signed in.
+    @ObservationIgnored private var pendingSearch: String?
 
     /// "Play South Park in Churn": a movie plays from where it was left, a show
     /// from its episode in progress or up next, or opens its page when there
@@ -514,8 +539,9 @@ final class AppModel {
                 let outcome = try await MovieFetcher(client: client, screen4K: Self.screen4K).fetch(result) { step in
                     await self.setStep(step, for: key)
                 }
-                if case let .noCopy(_, detail) = outcome {
-                    arrivals.update(key) { $0.problem = .noCopy(detail) }
+                switch outcome {
+                case .started: arrivals.update(key) { $0.started = true }
+                case let .noCopy(_, detail): arrivals.update(key) { $0.problem = .noCopy(detail) }
                 }
             }
         } catch {
@@ -582,10 +608,28 @@ final class AppModel {
         updateTopShelf(continueWatching)
     }
 
+    /// Churn's requests, from the last library refresh. Nil until fetched.
+    private var lastRequested: [RequestedItem]?
+    /// Whether `downloads` has been fetched at least once.
+    private var downloadsKnown = false
+
+    /// Brings On its way in line with Churn: everything it is downloading and
+    /// everything anyone requested that isn't here yet, however it was started.
+    /// Waits until both lists have been read, so nothing is dropped by mistake.
+    private func syncWithChurn() {
+        guard let lastRequested, downloadsKnown else { return }
+        if arrivals.sync(requested: lastRequested, downloads: downloads.items, at: .now,
+                         inLibrary: { library.item(for: $0) != nil }) {
+            saveArrivals()
+        }
+    }
+
     /// Marks what the library now has as ready, and says so.
     private func checkArrivals() {
         let before = arrivals
-        let new = arrivals.arrived({ library.item(for: $0) != nil }, at: .now)
+        // Ready once the library has it and nothing is still downloading for
+        // it (a show getting a new episode arrives when the episode does).
+        let new = arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
         arrivals.prune(at: .now)
         if let first = new.first {
             justArrived = first
@@ -608,6 +652,8 @@ final class AppModel {
             return now?.status == .importing || (now == nil && downloads.download(for: arrival) != nil)
         }
         if latest != downloads { downloads = latest }
+        downloadsKnown = true
+        syncWithChurn()
         let since = Date.now.timeIntervalSince(lastArrivalCheck)
         if !waiting.isEmpty, (finishing && since > 20) || since > 120 {
             lastArrivalCheck = .now

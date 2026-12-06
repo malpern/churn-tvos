@@ -110,6 +110,8 @@ public struct Download: Decodable, Sendable, Hashable {
     public let key: String
     public let kind: SearchResult.Kind
     public let title: String
+    public let year: Int?
+    public let imageUrl: String?
     public let tmdbId: Int?
     public let tvdbId: Int?
     public let status: Status
@@ -118,6 +120,30 @@ public struct Download: Decodable, Sendable, Hashable {
     public let timeLeft: String?
 }
 
+/// A title requested in Sonarr or Radarr that isn't in the library yet, from
+/// `/api/library/requested`.
+public struct RequestedItem: Decodable, Sendable, Equatable {
+    public struct AddedBy: Decodable, Sendable, Equatable {
+        /// Jellyfin user id, as `AuthUser.id`.
+        public let id: String
+        public let name: String?
+    }
+    public let kind: SearchResult.Kind
+    /// Radarr's or Sonarr's id.
+    public let arrId: Int
+    public let title: String
+    public let year: Int?
+    public let imageUrl: String?
+    public let tmdbId: Int?
+    public let tvdbId: Int?
+    /// Who asked for it, when Churn recorded that.
+    public let addedBy: AddedBy?
+    /// Radarr or Sonarr has the file; the library may not list it yet.
+    public let available: Bool
+}
+
+struct RequestedResponse: Decodable { let items: [RequestedItem] }
+
 public struct ActivityResponse: Decodable, Sendable {
     public let items: [Download]
 }
@@ -125,9 +151,14 @@ public struct ActivityResponse: Decodable, Sendable {
 /// Downloads by the title they are for, so a card can show its own.
 public struct Downloads: Sendable, Equatable {
     private var byTitle: [String: Download] = [:]
+    /// Everything downloading, in Churn's order.
+    public private(set) var items: [Download] = []
 
     public init(_ items: [Download] = []) {
+        self.items = items
         for item in items {
+            // Also by Churn's own key, for a download it couldn't match to a title.
+            byTitle["download:\(item.key)"] = item
             for key in Self.keys(kind: item.kind, tmdbId: item.tmdbId, tvdbId: item.tvdbId) {
                 byTitle[key] = item
             }
@@ -138,7 +169,10 @@ public struct Downloads: Sendable, Equatable {
         Self.keys(kind: result.kind, tmdbId: result.tmdbId, tvdbId: result.tvdbId).lazy.compactMap { byTitle[$0] }.first
     }
 
-    public var isEmpty: Bool { byTitle.isEmpty }
+    /// By an On its way key: "movie:<tmdb>", "series:<tvdb>" or "download:<Churn's key>".
+    func download(forKey key: String) -> Download? { byTitle[key] }
+
+    public var isEmpty: Bool { items.isEmpty }
 
     private static func keys(kind: SearchResult.Kind, tmdbId: Int?, tvdbId: Int?) -> [String] {
         // Radarr matches movies by TMDB id; Sonarr matches shows by TVDB id.
@@ -174,6 +208,9 @@ public extension ChurnClient {
     }
     func credits(itemId: String) async throws -> CreditsResponse { try await send(request(url("cast/\(itemId)"))) }
     func person(_ id: String) async throws -> PersonResponse { try await send(request(url("person/\(id)"))) }
+    func requested() async throws -> [RequestedItem] {
+        try await send(request(url("library/requested")), as: RequestedResponse.self).items
+    }
     func downloads() async throws -> Downloads { Downloads(try await send(request(url("activity")), as: ActivityResponse.self).items) }
 
     /// Not interested: Radarr won't suggest the movie again, for anyone in the household.

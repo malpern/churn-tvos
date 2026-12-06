@@ -9,7 +9,7 @@ private func result(_ kind: SearchResult.Kind = .movie, id: Int = 1, title: Stri
 }
 
 private func download(_ status: Download.Status, _ progress: Double = 0) -> Download {
-    Download(key: "d", kind: .movie, title: "Dune", tmdbId: 1, tvdbId: nil, status: status, progress: progress, timeLeft: "00:12:30")
+    Download(key: "d", kind: .movie, title: "Dune", year: 2021, imageUrl: nil, tmdbId: 1, tvdbId: nil, status: status, progress: progress, timeLeft: "00:12:30")
 }
 
 private let day: TimeInterval = 86_400
@@ -18,8 +18,21 @@ private let t0 = Date(timeIntervalSince1970: 1_796_000_000)
 @Suite struct ArrivalStatus {
     private let movie = Arrival(result(), at: t0)
 
-    @Test func theLibraryWins() {
-        #expect(movie.status(step: .finding, download: download(.downloading, 50), inLibrary: true) == .ready)
+    @Test func inTheLibraryAndNotDownloadingIsReady() {
+        var failed = movie
+        failed.problem = .failed("x")
+        #expect(failed.status(step: nil, download: nil, inLibrary: true) == .ready)
+    }
+
+    @Test func aNewEpisodeDownloadingForAShowWeHaveShowsProgress() {
+        #expect(movie.status(step: nil, download: download(.downloading, 50), inLibrary: true)
+                == .downloading(progress: 0.5, secondsLeft: 750))
+    }
+
+    @Test func onDiskButNotInTheLibraryYetIsBeingAdded() {
+        var onDisk = movie
+        onDisk.imported = true
+        #expect(onDisk.status(step: nil, download: nil, inLibrary: false) == .importing)
     }
 
     @Test func whatTheAppIsDoingComesBeforeChurnsDownload() {
@@ -45,6 +58,14 @@ private let t0 = Date(timeIntervalSince1970: 1_796_000_000)
         let status = stuck.status(step: nil, download: nil, inLibrary: false)
         #expect(status == .noCopy("No indexer returned a usable release."))
         #expect(status.canRetry)
+    }
+
+    @Test func aMovieNobodyStartedSaysSo() {
+        var started = movie
+        #expect(movie.status(step: nil, download: nil, inLibrary: false) == .notStarted)
+        #expect(movie.status(step: nil, download: nil, inLibrary: false).canRetry)
+        started.started = true
+        #expect(started.status(step: nil, download: nil, inLibrary: false) == .starting)
     }
 
     @Test func aShowIsRequestedUntilSeasonsArePicked() {
@@ -86,6 +107,46 @@ private let t0 = Date(timeIntervalSince1970: 1_796_000_000)
         list.update("movie:1") { $0.seen = true }
         list.prune(at: t0)
         #expect(Set(list.items.map(\.key)) == ["movie:3", "movie:5"])
+    }
+
+    private func requested(_ json: String) throws -> [RequestedItem] {
+        try JSONDecoder().decode(RequestedResponse.self, from: Data(#"{"items":[\#(json)]}"#.utf8)).items
+    }
+
+    private func downloads(_ json: String) throws -> [Download] {
+        try JSONDecoder().decode(ActivityResponse.self, from: Data(#"{"items":[\#(json)]}"#.utf8)).items
+    }
+
+    @Test func showsEverythingChurnIsGettingWhoeverAskedForIt() throws {
+        let asked = try requested(#"""
+          {"kind":"movie","arrId":1,"title":"Mine","tmdbId":11,"available":false,"addedBy":{"id":"me","name":"Me"}},
+          {"kind":"movie","arrId":2,"title":"Theirs","tmdbId":12,"available":false,"addedBy":{"id":"you","name":"You"}},
+          {"kind":"movie","arrId":3,"title":"On disk","tmdbId":13,"available":true},
+          {"kind":"series","arrId":4,"title":"Show we have","tvdbId":14,"available":false}
+        """#)
+        let getting = try downloads(#"""
+          {"key":"a","kind":"series","title":"Show we have","tvdbId":14,"status":"downloading","progress":40},
+          {"key":"b","kind":"movie","title":"Mine","tmdbId":11,"status":"downloading","progress":10},
+          {"key":"c","kind":"movie","title":"Some.Torrent.2024","status":"queued","progress":0}
+        """#)
+        var list = ArrivalList()
+        list.add(result(id: 11, title: "Mine"), at: t0)
+        let changed = list.sync(requested: asked, downloads: getting, at: t0, inLibrary: { $0.tvdbId == 14 })
+        #expect(changed)
+        #expect(list.items.map(\.key) == ["movie:11", "series:14", "download:c", "movie:12", "movie:13"])
+        #expect(list["movie:13"]?.imported == true)
+        let again = list.sync(requested: asked, downloads: getting, at: t0, inLibrary: { $0.tvdbId == 14 })
+        #expect(!again)
+    }
+
+    @Test func dropsWhatWasCancelledButNotWhatWasJustAskedFor() throws {
+        var list = ArrivalList()
+        list.add(result(id: 1), at: t0)                       // cancelled on the web
+        list.add(result(id: 2), at: t0 + 590)                 // asked for here a moment ago
+        list.add(result(id: 3), at: t0)                       // arrived
+        list.arrived({ $0.tmdbId == 3 }, at: t0)
+        list.sync(requested: [], downloads: [], at: t0 + 700, inLibrary: { $0.tmdbId == 3 })
+        #expect(Set(list.items.map(\.key)) == ["movie:2", "movie:3"])
     }
 
     @Test func survivesBeingSaved() throws {

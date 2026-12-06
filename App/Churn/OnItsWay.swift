@@ -22,6 +22,7 @@ extension Arrival.Status {
         case .importing: Text("Adding to your library…")
         case .attention: Text("The download needs attention in Churn")
         case .starting: Text("Download starting")
+        case .notStarted: Text("Not downloading yet. Press to download.")
         case .requested: Text("Requested. Choose seasons in Churn on the web.")
         case .noCopy: Text("No copy found yet. Press to try again.")
         case .failed: Text("Didn't work. Press to try again.")
@@ -73,10 +74,39 @@ struct OnItsWayShelf: View {
         // Ready first, then the newest asked for.
         let all = model.arrivals.items
         let items = all.filter { $0.readyAt != nil } + all.filter { $0.readyAt == nil }
-        if !items.isEmpty {
-            Shelf("On its way") { ForEach(items) { ArrivalCard(arrival: $0) } }
-                .watchesDownloads()
+        // Always on Home, so there is a way to get something new from here.
+        Shelf(items.isEmpty ? "Get something new" : "On its way") {
+            ForEach(items) { ArrivalCard(arrival: $0) }
+            FindSomethingNewCard()
         }
+        .watchesDownloads()
+    }
+}
+
+/// The last card in On its way: opens Search, ready to type or dictate.
+struct FindSomethingNewCard: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button { model.showSearch() } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(.regularMaterial)
+                    .frame(width: CardSize.posterWidth, height: CardSize.posterHeight)
+                    .overlay {
+                        Image(systemName: "magnifyingglass").font(.system(size: 72)).foregroundStyle(.secondary)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    // Lift the whole tile when focused, as posters do, not the symbol.
+                    .hoverEffect(.highlight)
+                Text("Find something new").font(.caption).lineLimit(1)
+                Text("Search, or ask Siri").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(width: CardSize.posterWidth, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(Text("Opens Search"))
+        }
+        .buttonStyle(.borderless)
     }
 }
 
@@ -107,7 +137,8 @@ struct ArrivalCard: View {
                     width: CardSize.posterWidth, height: CardSize.posterHeight)
                 .overlay(alignment: .bottom) { ArrivalProgress(status: status) }
             Text(verbatim: arrival.title).font(.caption).lineLimit(1)
-            status.text.font(.caption).foregroundStyle(status == .ready ? .primary : .secondary).lineLimit(2)
+            status.text.font(.caption).foregroundStyle(status == .ready ? .primary : .secondary)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: CardSize.posterWidth, alignment: .leading)
         .accessibilityElement(children: .combine)

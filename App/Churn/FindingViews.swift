@@ -72,7 +72,8 @@ struct RequestCard: View {
                         }
                     }
                 Text(verbatim: name).font(.caption).lineLimit(1)
-                line.font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                line.font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(width: CardSize.posterWidth, alignment: .leading)
         }

@@ -1,13 +1,15 @@
 import Foundation
 
-// On its way: what someone asked for on this Apple TV, from the press until
-// it can be played. Churn's own lists drop a title once it is requested (it is
-// no longer a suggestion) and only show it again once it is in the library,
-// so the app keeps its own list, per person, and puts each entry together
-// from three sources: what it is doing itself (requesting, finding a copy,
-// starting), what Churn is downloading (/api/activity), and the library.
+// On its way: a view of what Churn is getting, from the press until it can be
+// played. It lists everything Churn is downloading (/api/activity), however it
+// was started, and everything requested by anyone that isn't in the library
+// yet (/api/library/requested), plus what was pressed on this Apple TV a
+// moment ago. Each entry is put together from what the app is doing itself
+// (requesting, finding a copy, starting), Churn's download, and the library.
+// The list is kept per person on this Apple TV, so each person's "seen"
+// and "ready" are their own, and a title stays until it is watched.
 
-/// A title someone asked for on this Apple TV.
+/// A title on its way.
 public struct Arrival: Codable, Sendable, Hashable, Identifiable {
     /// The search key, "movie:<tmdb id>" or "series:<tvdb id>".
     public let key: String
@@ -24,6 +26,10 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
     public var readyAt: Date?
     /// Opened or played since it became ready.
     public var seen = false
+    /// A download was started for it (from this app). Nil when not known.
+    public var started: Bool?
+    /// Radarr or Sonarr has the file and the library doesn't list it yet.
+    public var imported: Bool?
 
     public enum Problem: Codable, Sendable, Hashable {
         /// Churn searched and found nothing to download.
@@ -45,6 +51,34 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
         requestedAt = date
     }
 
+    /// Something Churn says was requested and isn't in the library yet.
+    public init(_ item: RequestedItem, at date: Date) {
+        kind = item.kind
+        key = kind == .movie ? "movie:\(item.tmdbId ?? item.arrId)" : "series:\(item.tvdbId ?? item.arrId)"
+        title = item.title
+        year = item.year
+        imageUrl = item.imageUrl
+        tmdbId = item.tmdbId
+        tvdbId = item.tvdbId
+        requestedAt = date
+    }
+
+    /// Something Churn is downloading.
+    public init(_ download: Download, at date: Date) {
+        kind = download.kind
+        switch (download.kind, download.tmdbId, download.tvdbId) {
+        case (.movie, let id?, _): key = "movie:\(id)"
+        case (.series, _, let id?): key = "series:\(id)"
+        default: key = "download:\(download.key)"
+        }
+        title = download.title
+        year = download.year
+        imageUrl = download.imageUrl
+        tmdbId = download.tmdbId
+        tvdbId = download.tvdbId
+        requestedAt = date
+    }
+
     /// The search result it came from, to ask again.
     public var result: SearchResult {
         SearchResult(key: key, kind: kind, title: title, year: year, overview: nil, imageUrl: imageUrl,
@@ -57,7 +91,6 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
     ///   - download: Churn's download of it, if one is running.
     ///   - inLibrary: the library has it, so it can play.
     public func status(step: FetchStep?, download: Download?, inLibrary: Bool) -> Status {
-        if inLibrary { return .ready }
         if let step { return .fetching(step) }
         if let download {
             switch download.status {
@@ -68,10 +101,15 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
             case .warning: return .attention
             }
         }
+        // After the download, so a show getting a new episode shows its progress.
+        if inLibrary { return .ready }
+        if imported == true { return .importing }
         switch problem {
         case .noCopy(let detail): return .noCopy(detail)
         case .failed(let message): return .failed(message)
-        case nil: return kind == .movie ? .starting : .requested
+        case nil:
+            if kind == .series { return .requested }
+            return started == true ? .starting : .notStarted
         }
     }
 
@@ -87,6 +125,8 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
         case attention
         /// A download was started but hasn't shown up yet, or has just finished.
         case starting
+        /// A movie Churn has but isn't downloading, and no download was started here.
+        case notStarted
         /// A show: added to Churn; its seasons are chosen on the web.
         case requested
         case noCopy(String?)
@@ -96,7 +136,7 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
         /// Worth asking again from the TV.
         public var canRetry: Bool {
             switch self {
-            case .noCopy, .failed: true
+            case .noCopy, .failed, .notStarted: true
             default: false
             }
         }
@@ -125,6 +165,40 @@ public struct ArrivalList: Codable, Sendable, Equatable {
     public mutating func update(_ key: String, _ change: (inout Arrival) -> Void) {
         guard let index = items.firstIndex(where: { $0.key == key }) else { return }
         change(&items[index])
+    }
+
+    /// Brings the list in line with Churn: adds what it is downloading and
+    /// what anyone requested that isn't in the library yet, and drops what has
+    /// left both lists without arriving (cancelled), unless it was asked for
+    /// here in the last ten minutes. Returns whether anything changed.
+    /// - Parameter inLibrary: the library already has it, so a request for it
+    ///   (a show still getting episodes) is no news.
+    @discardableResult
+    public mutating func sync(requested: [RequestedItem], downloads: [Download], at date: Date,
+                              inLibrary: (Arrival) -> Bool) -> Bool {
+        let before = items
+        var current = Set<String>()
+        for download in downloads {
+            let arrival = Arrival(download, at: date)
+            current.insert(arrival.key)
+            if !items.contains(where: { $0.key == arrival.key }) { items.append(arrival) }
+        }
+        for item in requested {
+            let arrival = Arrival(item, at: date)
+            current.insert(arrival.key)
+            if let index = items.firstIndex(where: { $0.key == arrival.key }) {
+                items[index].imported = item.available
+            } else if !inLibrary(arrival) {
+                var new = arrival
+                new.imported = item.available
+                items.append(new)
+            }
+        }
+        items.removeAll { item in
+            item.readyAt == nil && !current.contains(item.key) && !inLibrary(item)
+                && date.timeIntervalSince(item.requestedAt) > 600
+        }
+        return items != before
     }
 
     /// Marks what the library now has as ready. Returns those that just became ready.
@@ -173,5 +247,5 @@ public extension Download {
 }
 
 public extension Downloads {
-    func download(for arrival: Arrival) -> Download? { download(for: arrival.result) }
+    func download(for arrival: Arrival) -> Download? { download(forKey: arrival.key) ?? download(for: arrival.result) }
 }
