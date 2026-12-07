@@ -111,8 +111,11 @@ household's Churn.
 - [ ] Sign in with a password and with a passkey, at `https://churn.tail9d0bb8.ts.net`.
 - [ ] Approve a TV and an iPhone at `/pair/<code>`; refuse one; an expired code says so.
 - [ ] Browse, open a movie and a show, play in the browser, captions.
-- [ ] Find something new, Request, and watch it in On the Way.
-- [ ] A phone-width window and a desktop window.
+- [ ] Find Something New, Get, and watch it in On Its Way (the tab's badge counts it).
+- [ ] Home's Movies and Shows shelves; See all opens the grid; a title's back link returns there.
+- [ ] A phone-width window shows the bottom tab bar; a desktop window shows tabs in the header.
+- [ ] A show page in two columns on a wide window.
+- [ ] Keyboard: `/` and ⌘K open search, R refreshes, neither while typing.
 
 ## 3. Gaps, in priority order
 
@@ -120,7 +123,7 @@ household's Churn.
    logic only. No rendered flow is tested, and nothing checks a narrow window. Add Playwright
    in `malpern/churn`, against the backend with Jellyfin and Servarr stubbed, at a phone and a
    desktop viewport. Start with five flows: sign in, open a title and Play, Request, approve a
-   pairing (the TV and iPhone apps depend on it), and On the Way. Run them in
+   pairing (the TV and iPhone apps depend on it), and On Its Way. Run them in
    `dashboard-image.yml`.
 2. **The app UI tests run only on a Mac.** GitHub's hosted runners don't have the Xcode this
    project needs, so CI runs ChurnKit alone. Until a runner can build the apps,
@@ -138,7 +141,8 @@ household's Churn.
 ## 4. Web UX: what the apps taught us
 
 A review of the dashboard (`malpern/churn`, branch `deploy/linux-v0.3.3`) against the iPhone,
-iPad and Apple TV apps. These are recommendations only; none of them is made yet.
+iPad and Apple TV apps. Items 1 to 8 are made on `malpern/churn` branch `ui/app-parity`
+(commit `5638871`), not yet merged or deployed.
 
 **High**
 1. **Navigation.** The header (`components/AppHeader.tsx`) has Library, Find something new and
