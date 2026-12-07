@@ -4,12 +4,18 @@ import UIKit
 
 /// Starts, updates and ends the On Its Way Live Activity from what the app
 /// knows. A Live Activity can only start while the app is open; after that
-/// the app updates it whenever it looks (open, or in a background check).
+/// the app updates it whenever it looks (open, or in a background check),
+/// and Churn updates it through Apple's push service in between, using the
+/// push token handed to it through `tokenChanged`.
 @MainActor
 final class OnItsWayActivity {
     static let shared = OnItsWayActivity()
 
+    /// Called with each push token the running activity is given, to hand to Churn.
+    var tokenChanged: @Sendable (Data) async -> Void = { _ in }
+
     private var shown: OnItsWaySummary?
+    private var watching: Task<Void, Never>?
 
     private var running: Bool { !Activity<OnItsWayAttributes>.activities.isEmpty }
 
@@ -28,6 +34,8 @@ final class OnItsWayActivity {
             }
             return
         }
+        // After a relaunch, an activity started earlier still needs its token watched.
+        if running, watching == nil { watchToken() }
         if let shown, Self.close(shown, moving) { return }
         // Shown as out of date if no update comes for a while after it should have finished.
         let stale = (moving.lead?.finishes ?? .now).addingTimeInterval(30 * 60)
@@ -37,14 +45,33 @@ final class OnItsWayActivity {
             shown = moving
         } else if ActivityAuthorizationInfo().areActivitiesEnabled,
                   UIApplication.shared.applicationState == .active,
-                  (try? Activity.request(attributes: OnItsWayAttributes(), content: content)) != nil {
+                  (try? Activity.request(attributes: OnItsWayAttributes(), content: content, pushType: .token)) != nil {
             shown = moving
+            watchToken()
         }
     }
 
     func endAll() async {
         shown = nil
+        watching?.cancel()
+        watching = nil
         await Self.end(nil, .immediate)
+    }
+
+    private func watchToken() {
+        watching?.cancel()
+        let tokenChanged = tokenChanged
+        watching = Task.detached { await Self.watchToken(tokenChanged) }
+    }
+
+    // Off the main actor, like update and end. Each new token goes to Churn;
+    // the loop ends with the activity.
+    private nonisolated static func watchToken(_ tokenChanged: @Sendable (Data) async -> Void) async {
+        guard let activity = Activity<OnItsWayAttributes>.activities.first else { return }
+        for await token in activity.pushTokenUpdates {
+            guard !Task.isCancelled else { return }
+            await tokenChanged(token)
+        }
     }
 
     // Off the main actor: an Activity can't be handed across from it.
@@ -74,5 +101,17 @@ final class OnItsWayActivity {
         case let (a?, b?): abs(a.timeIntervalSince(b)) < 60
         default: false
         }
+    }
+}
+
+extension LiveActivityRegistration.Environment {
+    /// Builds from Xcode get development push tokens; TestFlight and the App
+    /// Store get production ones.
+    static var thisBuild: Self {
+        #if DEBUG
+        .development
+        #else
+        .production
+        #endif
     }
 }
