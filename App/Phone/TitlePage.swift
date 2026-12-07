@@ -240,7 +240,7 @@ struct TitlePage: View {
 
     @ViewBuilder private var playButtons: some View {
         if let choice {
-            VStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
                 Button {
                     model.play(choice.request)
                 } label: {
@@ -253,6 +253,9 @@ struct TitlePage: View {
                 .tint(.white)
                 .foregroundStyle(.black)
                 .controlSize(.large)
+                // Full width on a phone; on a large screen, a button's width
+                // rather than a bar across the page.
+                .frame(maxWidth: layout.isLarge ? 420 : .infinity, alignment: .leading)
                 // Everything else, smaller, in one row under Play, as in
                 // the TV app: one clear thing to do, and the rest nearby.
                 HStack(alignment: .top, spacing: 4) {
