@@ -126,6 +126,7 @@ targets:
       # The brand, wordmark and intro, and formatting, shared with the TV app.
       - Churn/Intro.swift
       - Churn/Format.swift
+      - Churn/Captions.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI

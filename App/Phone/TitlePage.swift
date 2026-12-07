@@ -99,6 +99,7 @@ struct TitlePage: View {
                     .buttonStyle(.glass)
                     .controlSize(.large)
                 }
+                CaptionsButton()
                 if item.type == .movie {
                     DownloadButton(itemId: item.id, seriesId: nil)
                     if let problem = model.offline.problem(item.id) {

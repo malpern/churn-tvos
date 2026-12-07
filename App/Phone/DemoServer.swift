@@ -68,6 +68,10 @@ final class DemoServer: HTTPTransport {
             json = ["state": "ok", "items": continueWatching()]
         case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):
             json = Self.show
+        case _ where url.path.hasPrefix("/api/playback/items/") && url.path.contains("/subtitles/"):
+            // Plain text, not JSON: made-up captions for the demo's 10-second file.
+            let language = url.path.hasSuffix("/3") ? "es" : "en"
+            return (Data(Self.captions(language).utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case let ("POST", p) where p.hasPrefix("playback/items/"):
             let parts = p.split(separator: "/")
             if let ticks = body["positionTicks"] as? Int, parts.count == 4 {
@@ -175,8 +179,22 @@ final class DemoServer: HTTPTransport {
             item["streamUrl"] = Self.file
             item["playbackMethod"] = "direct"
             item["runtimeTicks"] = Ticks.ticks(10)
+            // The file has no subtitles of its own, so captions are drawn over it.
+            item["subtitles"] = [
+                ["index": 2, "title": "English SDH", "language": "eng", "url": "/api/playback/items/j2/subtitles/2"],
+                ["index": 3, "title": "Español", "language": "spa", "url": "/api/playback/items/j2/subtitles/3"],
+            ]
         }
         return item
+    }
+
+    private static func captions(_ language: String) -> String {
+        let lines = language == "es"
+            ? ["Un conejo grande se despierta.", "[pájaros cantando]", "Hace un día precioso."]
+            : ["A big rabbit wakes up.", "[birds singing]", "It's a lovely day."]
+        return "WEBVTT\n\n" + lines.enumerated().map { index, line in
+            String(format: "00:00:%02d.000 --> 00:00:%02d.500\n%@\n", index * 3 + 1, index * 3 + 3, line)
+        }.joined(separator: "\n")
     }
 
     private static var user: [String: Any] { ["id": "demo", "name": "Sam", "isAdmin": false] }

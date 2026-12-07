@@ -146,6 +146,7 @@ final class ItemSession {
     private var player: AVPlayer?
     private var next: NextEpisode?
     private var reporter: PlaybackReporter?
+    private var captions: CaptionsDriver?
     private var timeObserver: Any?
     private var tokens: [any NSObjectProtocol] = []
     private var rateObservation: NSKeyValueObservation?
@@ -167,6 +168,10 @@ final class ItemSession {
         let runtimeTicks: Int?
         let next: NextEpisode?
         let reporter: PlaybackReporter
+        /// Churn's subtitle tracks and how to fetch one; a download has its saved captions instead.
+        var tracks: [PlaybackSubtitle] = []
+        var loadCaptions: ((PlaybackSubtitle) async throws -> String)?
+        var savedCaptions: String?
     }
 
     private func saved() -> Source? {
@@ -185,7 +190,8 @@ final class ItemSession {
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
                                               episode: title.episodeNumber, overview: title.overview),
                       positionTicks: OfflineStart.positionTicks(local: title, churn: churnPosition),
-                      runtimeTicks: title.runtimeTicks, next: offline.next(after: id), reporter: reporter)
+                      runtimeTicks: title.runtimeTicks, next: offline.next(after: id), reporter: reporter,
+                      savedCaptions: offline.captions(id))
     }
 
     private func streamed() async throws -> Source {
@@ -201,7 +207,8 @@ final class ItemSession {
                       metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,
                                               episode: item.episodeNumber, overview: item.overview),
                       positionTicks: item.positionTicks, runtimeTicks: item.runtimeTicks,
-                      next: item.nextEpisode, reporter: reporter)
+                      next: item.nextEpisode, reporter: reporter,
+                      tracks: item.subtitles, loadCaptions: { try await client.subtitles($0) })
     }
 
     private var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -236,6 +243,11 @@ final class ItemSession {
             }
             guard !closed else { return }
             observe(player, playerItem)
+            let captions = CaptionsDriver(player: player, item: playerItem, controller: controller,
+                                          tracks: source.tracks, saved: source.savedCaptions,
+                                          load: source.loadCaptions)
+            self.captions = captions
+            Task { await captions.start() }
             player.play()
             await reporter?.start(position: position, now: now)
         } catch {
@@ -251,6 +263,7 @@ final class ItemSession {
         let (reporter, position, now) = (reporter, position, now)
         player?.pause()
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
+        captions?.stop()
         tokens.forEach(NotificationCenter.default.removeObserver)
         rateObservation?.invalidate()
         Task { await reporter?.stop(position: position, now: now) }
