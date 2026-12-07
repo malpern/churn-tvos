@@ -207,6 +207,8 @@ final class PhoneModel {
         continueWatching = []
         playing = nil
         arrivals = ArrivalList()
+        ReadyNotifications.shared.clear()
+        ReadyNotifications.shared.scheduleCheck(waiting: false)
         downloads = Downloads()
         requested = nil
         downloadsKnown = false
@@ -229,9 +231,27 @@ final class PhoneModel {
         if let items = try? await client.requested() { requested = items }
         lastLibraryCheck = .now
         syncWithChurn()
-        arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
+        let new = arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
         arrivals.prune(at: .now)
         saveArrivals()
+        await ReadyNotifications.shared.post(new) { image($0) }
+    }
+
+    /// A background refresh: signs back in from the saved sign-in if the app
+    /// was launched for this, then looks once. Returns whether anything is
+    /// still on its way.
+    func checkInBackground() async -> Bool {
+        if phase == .launching {
+            guard !demo, let saved = store.load(), let person = saved.current else { return false }
+            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false)
+        }
+        guard let client, phase == .ready else { return false }
+        if let latest = try? await client.downloads() {
+            downloads = latest
+            downloadsKnown = true
+        }
+        await refresh()
+        return activeCount > 0
     }
 
     func refreshDownloads() async {
@@ -289,6 +309,8 @@ final class PhoneModel {
         arrivals.add(result, at: .now)
         saveArrivals()
         fetchSteps[key] = .requesting
+        // Asked here, where the reason is plain: it will say when this arrives.
+        Task { await ReadyNotifications.shared.askIfNeeded() }
         do {
             if result.kind == .series {
                 _ = try await client.requestTitle(result)
