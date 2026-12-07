@@ -65,6 +65,8 @@ struct PhoneTabs: View {
                 FindView(focusSearch: $focusSearch)
             }
         }
+        // A tab bar on a phone; on a large screen it can open as a sidebar.
+        .tabViewStyle(.sidebarAdaptable)
         .onChange(of: model.playing) { _, request in
             guard let request else { return }
             player.closed = {

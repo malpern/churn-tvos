@@ -5,6 +5,7 @@ import SwiftUI
 /// Get button that does what the TV's press does.
 struct FindView: View {
     @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
     /// Set by On its way's Find Something New: put the cursor in the field.
     @Binding var focusSearch: Bool
     @FocusState private var searchFocused: Bool
@@ -43,6 +44,7 @@ struct FindView: View {
                         prompt: Text("Movies and shows"))
             .searchFocused($searchFocused)
         }
+        .screenLayout()
         .onChange(of: focusSearch, initial: true) { _, wanted in
             guard wanted else { return }
             searchFocused = true
@@ -58,7 +60,7 @@ struct FindView: View {
                 if !matches.inLibrary.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         ShelfTitle("In Your Library")
-                        LazyVGrid(columns: Grid.columns, spacing: Grid.spacing) {
+                        LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
                             ForEach(matches.inLibrary) { LibraryCard(item: $0) }
                         }
                     }
@@ -66,7 +68,7 @@ struct FindView: View {
                 if !matches.elsewhere.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         ShelfTitle("Get Something New")
-                        LazyVGrid(columns: Grid.columns, spacing: Grid.spacing) {
+                        LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
                             ForEach(matches.elsewhere) { ResultCard(result: $0) }
                         }
                     }
@@ -76,7 +78,7 @@ struct FindView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, layout.margin)
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.immediately)

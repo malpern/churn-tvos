@@ -5,6 +5,7 @@ import SwiftUI
 /// without a connection; swipe to delete.
 struct DownloadsView: View {
     @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
 
     private var offline: OfflineLibrary { model.offline }
 
@@ -35,6 +36,8 @@ struct DownloadsView: View {
                 }
             }
             .listStyle(.plain)
+            // On a large screen, rows as wide as you'd read, not the whole screen.
+            .frame(maxWidth: layout.readableWidth ?? .infinity)
             .overlay {
                 if offline.shelf.titles.isEmpty {
                     ContentUnavailableView("No Downloads", systemImage: "square.and.arrow.down",
@@ -49,6 +52,7 @@ struct DownloadsView: View {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
         }
+        .screenLayout()
     }
 
     private func remove(_ titles: [OfflineTitle], at offsets: IndexSet) {

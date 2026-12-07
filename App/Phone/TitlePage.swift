@@ -5,6 +5,7 @@ import SwiftUI
 /// show's seasons and episodes.
 struct TitlePage: View {
     @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
     let item: ChurnAPI.LibraryItem
     @State private var detail: ShowDetail?
     @State private var seasons: [ShowSeason] = []
@@ -14,34 +15,49 @@ struct TitlePage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Still(url: model.image(item.id, .backdrop, width: 1200), symbol: item.type == .movie ? "film" : "tv")
+                // A wider, shorter picture on a large screen, so the title
+                // and Play are still on it without scrolling.
+                Still(url: model.image(item.id, .backdrop, width: 1600),
+                      symbol: item.type == .movie ? "film" : "tv", ratio: layout.isLarge ? 2.4 : 16 / 9)
                     .clipShape(.rect(cornerRadius: 0))
                     .overlay(alignment: .bottom) {
                         LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 80)
                     }
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(verbatim: item.name).font(.largeTitle.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    let facts = Format.facts(year: item.year,
-                                             runtimeMinutes: item.type == .movie ? item.runtimeMinutes : nil,
-                                             rating: item.officialRating)
-                    if !facts.isEmpty { Text(verbatim: facts).font(.subheadline).foregroundStyle(.secondary) }
-                    playButtons.padding(.vertical, 4)
-                    if let overview = item.overview { Text(verbatim: overview).font(.callout) }
-                    if let problem {
-                        Label(problem, systemImage: "exclamationmark.triangle")
-                            .font(.footnote).foregroundStyle(.secondary)
+                // On a large screen the facts and buttons sit beside the
+                // seasons and episodes. One layout that changes shape, so
+                // folding keeps the chosen season and scroll position.
+                columns {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(verbatim: item.name).font(.largeTitle.bold())
+                            .accessibilityAddTraits(.isHeader)
+                        let facts = Format.facts(year: item.year,
+                                                 runtimeMinutes: item.type == .movie ? item.runtimeMinutes : nil,
+                                                 rating: item.officialRating)
+                        if !facts.isEmpty { Text(verbatim: facts).font(.subheadline).foregroundStyle(.secondary) }
+                        playButtons.padding(.vertical, 4)
+                        if let overview = item.overview { Text(verbatim: overview).font(.callout) }
+                        if let problem {
+                            Label(problem, systemImage: "exclamationmark.triangle")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
-                    if detail != nil { episodes.padding(.top, 12) }
+                    .frame(width: layout.titleInColumns ? layout.titleColumnWidth : nil, alignment: .leading)
+                    if detail != nil { episodes.padding(.top, layout.titleInColumns ? 0 : 12) }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, layout.margin)
             }
             .padding(.bottom, 24)
         }
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: item.id) { await load() }
+    }
+
+    private var columns: AnyLayout {
+        layout.titleInColumns
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: layout.margin))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
     }
 
     // MARK: Play
@@ -148,6 +164,7 @@ struct TitlePage: View {
 /// An episode: its still, number and title, and how far it's watched.
 struct EpisodeRow: View {
     @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
     let episode: ShowEpisode
     let seriesId: String
 
@@ -168,7 +185,7 @@ struct EpisodeRow: View {
         } label: {
             HStack(alignment: .top, spacing: 12) {
                 Still(url: playable.flatMap { model.image($0, width: 400) })
-                    .frame(width: 140)
+                    .frame(width: layout.episodeStillWidth)
                     .opacity(playable == nil ? 0.4 : 1)
                     .overlay(alignment: .bottom) {
                         if let percent = episode.progressPercent, percent > 0, episode.played != true {

@@ -5,12 +5,6 @@ import SwiftUI
 // while downloading, a spinner while busy, a tick when it's here), with the
 // title and one quiet line beneath. No list chrome.
 
-/// Three across on an iPhone, as in the TV app's search.
-enum Grid {
-    static let columns = [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: 14, alignment: .top)]
-    static let spacing: CGFloat = 22
-}
-
 /// A poster from Churn, or a quiet placeholder while it loads or if there's none.
 struct Poster: View {
     let url: URL?
