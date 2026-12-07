@@ -236,7 +236,7 @@ struct LibraryContextMenu: ViewModifier {
                     }
                 }
                 if model.offline.title(item.id) == nil, model.client != nil {
-                    Button("Download to iPhone", systemImage: "arrow.down.circle") {
+                    Button("Download to \(ThisDevice.name)", systemImage: "arrow.down.circle") {
                         model.download(item.id, seriesId: nil)
                     }
                 }

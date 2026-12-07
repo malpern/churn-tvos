@@ -30,7 +30,7 @@ struct DownloadsView: View {
                 }
                 if offline.shelf.totalBytes > 0 {
                     Section {} footer: {
-                        Text("Using \(offline.shelf.totalBytes.formatted(.byteCount(style: .file))) on this iPhone.")
+                        Text("Using \(offline.shelf.totalBytes.formatted(.byteCount(style: .file))) on this \(ThisDevice.name).")
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -178,7 +178,7 @@ struct DownloadButton: View {
     private func confirmTitle(_ title: OfflineTitle?) -> String {
         isDownloading(title)
             ? String(localized: "Stop downloading?")
-            : String(localized: "Remove the download from this iPhone?")
+            : String(localized: "Remove the download from this \(ThisDevice.name)?")
     }
 
     @ViewBuilder private func icon(_ title: OfflineTitle?) -> some View {

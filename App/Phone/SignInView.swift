@@ -64,7 +64,7 @@ struct SignInView: View {
             case let .approving(url):
                 VStack(spacing: 12) {
                     signInButton(url, waiting: true)
-                    Text("Approve this iPhone in Churn's page to finish.")
+                    Text("Approve this \(ThisDevice.name) in Churn's page to finish.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

@@ -41,15 +41,19 @@ struct PhoneTabs: View {
     @State private var tab: PhoneTab = .home
     @State private var focusSearch = false
     @State private var player = PhonePlayer()
+    /// The sidebar's order and what's hidden, as the person arranged it.
+    @AppStorage("sidebarCustomization") private var customization: TabViewCustomization
     private let notifications = ReadyNotifications.shared
 
-    enum PhoneTab: Hashable { case home, onItsWay, downloads, search }
+    enum PhoneTab: Hashable { case home, onItsWay, downloads, search, movies, shows }
 
     var body: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: .home) {
                 HomeView(showDownloads: { tab = .downloads })
             }
+            .customizationID("home")
+            .customizationBehavior(.disabled, for: .sidebar, .tabBar)
             Tab("On Its Way", systemImage: "shippingbox", value: .onItsWay) {
                 OnItsWayView(findSomething: {
                     tab = .search
@@ -57,16 +61,40 @@ struct PhoneTabs: View {
                 })
             }
             .badge(model.activeCount)
+            .customizationID("onItsWay")
             Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
                 DownloadsView()
             }
             .badge(model.offline.downloadingCount)
+            .customizationID("downloads")
             Tab(value: .search, role: .search) {
                 FindView(focusSearch: $focusSearch)
             }
+            .customizationID("search")
+            // The whole library by kind, as in Apple's TV app: in the
+            // sidebar only, so the tab bar keeps its four.
+            TabSection("Library") {
+                Tab("Movies", systemImage: "film", value: PhoneTab.movies) {
+                    LibraryView(kind: .movies)
+                }
+                .customizationID("movies")
+                Tab("Shows", systemImage: "tv", value: PhoneTab.shows) {
+                    LibraryView(kind: .shows)
+                }
+                .customizationID("shows")
+            }
+            .customizationID("library")
+            .defaultVisibility(.hidden, for: .tabBar)
         }
         // A tab bar on a phone; on a large screen it can open as a sidebar.
         .tabViewStyle(.sidebarAdaptable)
+        .tabViewCustomization($customization)
+        .tabViewSidebarHeader {
+            Text("Churn")
+                .font(.largeTitle.weight(.bold))
+                .foregroundStyle(Brand.accent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
         .onChange(of: model.playing) { _, request in
             guard let request else { return }
             player.closed = {

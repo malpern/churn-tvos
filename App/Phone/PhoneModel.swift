@@ -105,7 +105,7 @@ final class PhoneModel {
         if let found = await ServerDiscovery(transport: transport).find(candidates) {
             phase = .signIn(found)
         } else {
-            message = String(localized: "Couldn't reach a Churn at that address. Check it, and that this iPhone is on the same network or tailnet.")
+            message = String(localized: "Couldn't reach a Churn at that address. Check it, and that this \(ThisDevice.name) is on the same network or tailnet.")
             phase = .address
         }
     }
@@ -128,7 +128,7 @@ final class PhoneModel {
             let client = ChurnClient(baseURL: baseURL, transport: transport)
             let showsPage = !demo
             do {
-                let start = try await client.startPairing(deviceName: String(localized: "Churn on iPhone"))
+                let start = try await client.startPairing(deviceName: String(localized: "Churn on \(ThisDevice.name)"))
                 guard let approveURL = client.approveURL(start) else { throw ChurnError.invalidAddress }
                 phase = .approving(baseURL)
                 let approved = try await withThrowingTaskGroup(of: (token: String, user: AuthUser?)?.self) { group in
@@ -181,7 +181,7 @@ final class PhoneModel {
                 user = session.user
             } catch let error as ChurnError where error.isUnauthorized {
                 store.delete()
-                message = String(localized: "This iPhone was signed out of Churn. Sign in again.")
+                message = String(localized: "This \(ThisDevice.name) was signed out of Churn. Sign in again.")
                 phase = .signIn(client.baseURL)
                 return
             } catch {
