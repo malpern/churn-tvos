@@ -246,12 +246,24 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   Safari's cookies and passkeys), and once the person approves, the phone gets its own
   device token (Keychain, this device only). No server change. Finding Churn is
   `ServerDiscovery`, as on the TV.
-- **Built:** sign-in; Search with an App Store-style Get button that runs the TV's
-  `MovieFetcher` (the best copy for the household's Apple TV); On its way with live
-  progress, from ChurnKit's `ArrivalList`.
-- **Next:** the library (Movies and Shows), title pages, then playback.
-- **Not yet tried against a real Churn:** the pairing sheet and the approve page on a phone.
-  The simulator run used `CHURN_DEMO=1`.
+- **Built:** sign-in; Home (Continue Watching, Movies, Shows), title pages with seasons and
+  episodes, and playback in the system player; Search with an App Store-style Get button that
+  runs the TV's `MovieFetcher` (the best copy for the household's Apple TV); On its way with
+  live progress, from ChurnKit's `ArrivalList`.
+- **On the go and at home.** The phone plays straight from Churn wherever it can reach it
+  (on a tailnet, anywhere), asking for `medium` quality on cellular and `low` in Low Data
+  Mode, `max` on Wi-Fi. At home the player's AirPlay button sends it to the Apple TV, and
+  keeps playing with the phone locked. Progress goes to Churn through ChurnPlayback's
+  `PlaybackReporter`, as on the TV, so either device resumes where the other stopped.
+- **Playback differs from the TV:** iOS has no `contextualActions` or content proposals, so
+  there are no Skip Intro/Credits buttons and no next-episode card yet; an episode goes
+  straight on to the next when it ends. Picture in Picture is off until the player can come
+  back from it. Streams are requested with `client=tvos`; an iPhone decodes the same formats.
+- **Next:** Skip Intro/Credits as the phone's own overlay, Picture in Picture, downloads to
+  watch offline, and "Play on Apple TV" without AirPlay (the TV app opening the title itself).
+- **Not yet tried against a real Churn:** the pairing sheet and the approve page on a phone,
+  real artwork, and a real stream over cellular. The simulator run used `CHURN_DEMO=1`,
+  whose player plays Apple's public sample stream.
 - **For TestFlight:** an iOS App Store profile for `com.malpern.churn` ("Churn iOS App
   Store"), made on the web; and an app icon.
 

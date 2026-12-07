@@ -19,6 +19,8 @@ final class DemoServer: HTTPTransport {
         var started: [Int: Date] = [:]
         var nextId = 100
         var added: [String: Int] = [:]
+        /// Where playback stopped, by item, from the player's reports.
+        var positions: [String: Int] = ["j1": Ticks.ticks(150)]
     }
     private let state = Mutex(State())
 
@@ -62,6 +64,18 @@ final class DemoServer: HTTPTransport {
             json = ["authenticated": true, "user": Self.user]
         case (_, "library"):
             json = ["state": "ok", "items": Self.library]
+        case (_, "library/resume"):
+            json = ["state": "ok", "items": continueWatching()]
+        case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):
+            json = Self.show
+        case let ("POST", p) where p.hasPrefix("playback/items/"):
+            let parts = p.split(separator: "/")
+            if let ticks = body["positionTicks"] as? Int, parts.count == 4 {
+                state.withLock { $0.positions[String(parts[2])] = ticks }
+            }
+            json = [:] as [String: Any]
+        case let (_, p) where p.hasPrefix("playback/items/"):
+            json = ["state": "ok", "item": playback(String(p.split(separator: "/")[2]))]
         case (_, "library/requested"):
             json = ["items": [] as [Any]]
         case (_, "activity"):
@@ -92,6 +106,70 @@ final class DemoServer: HTTPTransport {
             return try respond(url, status: 404, ["error": ["code": "not_found", "message": "Not in the demo."]])
         }
         return try respond(url, status: 200, json)
+    }
+
+    // MARK: Watching
+
+    /// Apple's public sample stream stands in for every title: about ten minutes long.
+    private static let stream = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
+    private static let runtime = Ticks.ticks(600)
+
+    private static let episodes: [(id: String, season: Int, number: Int, title: String)] = [
+        ("e101", 1, 1, "System"), ("e102", 1, 2, "Hands"), ("e103", 1, 3, "Brigade"),
+        ("e201", 2, 1, "Beef"), ("e202", 2, 2, "Pasta"), ("e203", 2, 3, "Sundae"),
+    ]
+
+    private static var show: [String: Any] {
+        ["series": ["title": "The Bear", "year": 2022],
+         "defaultSeason": 2,
+         "seasons": [1, 2].map { ["seasonNumber": $0, "name": "Season \($0)", "episodeCount": 3, "availableCount": 3] },
+         "episodes": episodes.map { e in
+             ["key": e.id, "seasonNumber": e.season, "episodeNumber": e.number, "title": e.title,
+              "runtimeMinutes": 10, "availability": "jellyfin", "jellyfinId": e.id,
+              "played": e.season == 1, "overview": "An episode of the demo show."] as [String: Any]
+         }]
+    }
+
+    private func continueWatching() -> [[String: Any]] {
+        let positions = state.withLock { $0.positions }
+        var items: [[String: Any]] = positions.compactMap { id, ticks in
+            guard ticks > 0 else { return nil }
+            if let movie = Self.library.first(where: { $0["id"] as? String == id }) {
+                return ["id": id, "kind": "movie", "title": movie["name"]!, "positionTicks": ticks,
+                        "runtimeTicks": Self.runtime, "playedPercentage": Double(ticks) / Double(Self.runtime) * 100]
+            }
+            guard let e = Self.episodes.first(where: { $0.id == id }) else { return nil }
+            return ["id": id, "kind": "episode", "title": "The Bear", "episodeTitle": e.title, "seasonNumber": e.season,
+                    "episodeNumber": e.number, "seriesId": "j3", "positionTicks": ticks, "runtimeTicks": Self.runtime,
+                    "playedPercentage": Double(ticks) / Double(Self.runtime) * 100]
+        }
+        if !positions.keys.contains(where: { $0.hasPrefix("e") }) {
+            items.append(["id": "e202", "kind": "episode", "title": "The Bear", "episodeTitle": "Pasta", "seasonNumber": 2,
+                          "episodeNumber": 2, "seriesId": "j3", "positionTicks": 0, "runtimeTicks": Self.runtime,
+                          "playedPercentage": 0.0, "upNext": true])
+        }
+        return items
+    }
+
+    private func playback(_ id: String) -> [String: Any] {
+        var item: [String: Any] = ["id": id, "type": "Movie", "streamUrl": Self.stream, "playbackMethod": "hls",
+                                   "quality": "max", "runtimeTicks": Self.runtime, "subtitles": [] as [Any],
+                                   "positionTicks": state.withLock { $0.positions[id] ?? 0 }]
+        if let index = Self.episodes.firstIndex(where: { $0.id == id }) {
+            let e = Self.episodes[index]
+            item["name"] = e.title
+            item["type"] = "Episode"
+            item["seriesName"] = "The Bear"
+            item["seasonNumber"] = e.season
+            item["episodeNumber"] = e.number
+            if index + 1 < Self.episodes.count {
+                let n = Self.episodes[index + 1]
+                item["nextEpisode"] = ["id": n.id, "name": n.title, "seasonNumber": n.season, "episodeNumber": n.number]
+            }
+        } else {
+            item["name"] = Self.library.first { $0["id"] as? String == id }?["name"] ?? "Demo"
+        }
+        return item
     }
 
     private static var user: [String: Any] { ["id": "demo", "name": "Sam", "isAdmin": false] }

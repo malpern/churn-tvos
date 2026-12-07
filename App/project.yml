@@ -115,18 +115,22 @@ targets:
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn Top Shelf App Store"
 
-  # Churn for iPhone: find and get something, and follow it in On its way.
+  # Churn for iPhone: watch the library anywhere (or AirPlay it to the TV),
+  # find and get something, and follow it in On its way.
   # Same bundle id as the TV app: one App Store record for both platforms.
   ChurnPhone:
     type: application
     platform: iOS
     sources:
       - Phone
-      # The brand, wordmark and intro, shared with the TV app.
+      # The brand, wordmark and intro, and formatting, shared with the TV app.
       - Churn/Intro.swift
+      - Churn/Format.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
+      - package: ChurnKit
+        product: ChurnPlayback
     info:
       path: Phone/Info.plist
       properties:
@@ -136,7 +140,12 @@ targets:
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Landscape is for the player; the rest of the app also lays out in it.
+        UISupportedInterfaceOrientations:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Keeps the sound going for Picture in Picture, and AirPlay to the
+        # Apple TV going while the iPhone is locked.
+        UIBackgroundModes: [audio]
         # An address to try first when signing in (ServerDiscovery). Empty
         # here; a private build passes CHURN_SERVER, as for the TV.
         ChurnServer: $(CHURN_SERVER)

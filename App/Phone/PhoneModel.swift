@@ -26,7 +26,19 @@ final class PhoneModel {
 
     private(set) var client: ChurnClient?
     private(set) var user: AuthUser?
-    private(set) var library: [ChurnAPI.LibraryItem] = []
+    private(set) var library: [ChurnAPI.LibraryItem] = [] {
+        didSet {
+            movies = library.filter { $0.type == .movie }
+            shows = library.filter { $0.type == .series }
+        }
+    }
+    private(set) var movies: [ChurnAPI.LibraryItem] = []
+    private(set) var shows: [ChurnAPI.LibraryItem] = []
+    /// Shared with every device through Churn, so a movie started here
+    /// resumes on the TV, and the other way round.
+    private(set) var continueWatching: [ContinueWatchingItem] = []
+    /// What's playing, full screen.
+    var playing: PlayRequest?
     private(set) var arrivals = ArrivalList()
     private(set) var fetchSteps: [String: FetchStep] = [:]
     private(set) var downloads = Downloads()
@@ -186,6 +198,8 @@ final class PhoneModel {
         client = nil
         user = nil
         library = []
+        continueWatching = []
+        playing = nil
         arrivals = ArrivalList()
         downloads = Downloads()
         requested = nil
@@ -197,7 +211,10 @@ final class PhoneModel {
 
     func refresh() async {
         guard let client else { return }
-        if let items = try? await client.library().items { library = items }
+        async let libraryItems = try? client.library().items
+        async let resumeItems = try? client.continueWatching().items
+        if let items = await libraryItems { library = items }
+        if let items = await resumeItems { continueWatching = items }
         if let items = try? await client.requested() { requested = items }
         lastLibraryCheck = .now
         syncWithChurn()
@@ -286,6 +303,24 @@ final class PhoneModel {
     private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
 
     func image(_ path: String?) -> URL? { path.flatMap { client?.resolve($0) } }
+
+    func image(_ itemId: String, _ kind: ChurnClient.ImageKind = .primary, width: Int) -> URL? {
+        client?.imageURL(itemId: itemId, kind: kind, maxWidth: width)
+    }
+
+    // MARK: Watching
+
+    func play(_ request: PlayRequest) { playing = request }
+
+    /// A movie (or episode) part-watched, to offer Resume.
+    func resumeItem(for itemId: String) -> ContinueWatchingItem? {
+        continueWatching.first { $0.id == itemId && $0.upNext != true && $0.positionTicks > 0 }
+    }
+
+    /// The episode to offer for a show: the one in progress or up next.
+    func resumeItem(forSeries seriesId: String) -> ContinueWatchingItem? {
+        continueWatching.first { $0.seriesId == seriesId }
+    }
 
     // MARK: Saved per person
 
