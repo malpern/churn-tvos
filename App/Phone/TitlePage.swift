@@ -12,52 +12,201 @@ struct TitlePage: View {
     @State private var season: Int?
     @State private var problem: String?
 
+    /// The fold across the page, while iPhone Duo is partly folded.
+    @State private var fold: Fold?
+    /// The page's height, to fill the screen with a movie's picture.
+    @State private var height = 0.0
+    /// Its safe area at the top and bottom, which a full page stays inside.
+    @State private var insets = 0.0
+
+    /// The height a page can use without running under the status bar or off the bottom.
+    private var pageHeight: Double { max(height - insets, 200) }
+
+    private var arrangement: TitleArrangement {
+        TitleArrangement.choose(layout: layout, fold: fold, hasEpisodes: item.type == .series)
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // A wider, shorter picture on a large screen, so the title
-                // and Play are still on it without scrolling.
-                Still(url: model.image(item.id, .backdrop, width: 1600),
-                      symbol: item.type == .movie ? "film" : "tv", ratio: layout.isLarge ? 2.4 : 16 / 9)
-                    .clipShape(.rect(cornerRadius: 0))
-                    .overlay(alignment: .bottom) {
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 80)
-                    }
-                    .accessibilityHidden(true)
-                // On a large screen the facts and buttons sit beside the
-                // seasons and episodes. One layout that changes shape, so
-                // folding keeps the chosen season and scroll position.
-                columns {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(verbatim: item.name).font(.largeTitle.bold())
-                            .accessibilityAddTraits(.isHeader)
-                        let facts = Format.facts(year: item.year,
-                                                 runtimeMinutes: item.type == .movie ? item.runtimeMinutes : nil,
-                                                 rating: item.officialRating)
-                        if !facts.isEmpty { Text(verbatim: facts).font(.subheadline).foregroundStyle(.secondary) }
-                        playButtons.padding(.vertical, 4)
-                        if let overview = item.overview { Text(verbatim: overview).font(.callout) }
-                        if let problem {
-                            Label(problem, systemImage: "exclamationmark.triangle")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: layout.titleInColumns ? layout.titleColumnWidth : nil, alignment: .leading)
-                    if detail != nil { episodes.padding(.top, layout.titleInColumns ? 0 : 12) }
-                }
-                .padding(.horizontal, layout.margin)
-            }
-            .padding(.bottom, 24)
+            content.padding(.bottom, 24)
         }
+        // The page's own frame, where the fold is measured: under the status
+        // bar, so a picture can run to the top of the screen.
+        .readFold(into: $fold)
         .ignoresSafeArea(edges: .top)
+        .onGeometryChange(for: [Double].self) { proxy in
+            [proxy.size.height, proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom]
+        } action: {
+            height = $0[0]
+            insets = $0[1]
+        }
+        .background { if arrangement == .immersive { immersiveBackdrop } }
         .navigationBarTitleDisplayMode(.inline)
         .task(id: item.id) { await load() }
     }
 
-    private var columns: AnyLayout {
-        layout.titleInColumns
-            ? AnyLayout(HStackLayout(alignment: .top, spacing: layout.margin))
-            : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+    /// One page that changes shape, so folding and unfolding keep the chosen
+    /// season and the scroll position.
+    @ViewBuilder private var content: some View {
+        switch arrangement {
+        case .stacked:
+            VStack(alignment: .leading, spacing: 16) {
+                backdrop(ratio: layout.isLarge ? 2.4 : 16 / 9)
+                VStack(alignment: .leading, spacing: 12) {
+                    info(overview: true)
+                    if detail != nil { episodes.padding(.top, 12) }
+                }
+                .padding(.horizontal, layout.margin)
+            }
+        case let .columns(firstWidth):
+            // The picture heads the first column, so the episodes beside it
+            // start at the top of the screen rather than under a banner.
+            HStack(alignment: .top, spacing: layout.margin) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Still(url: backdropURL, symbol: symbol)
+                    info(overview: true)
+                }
+                .frame(width: firstWidth)
+                episodes
+            }
+            .padding(.horizontal, layout.margin)
+            .safeAreaPadding(.top)
+        case .immersive:
+            // The picture fills the screen behind the page; the facts and
+            // buttons sit at its foot, on the side the eye starts.
+            info(overview: true)
+                .frame(width: layout.titleColumnWidth, alignment: .leading)
+                .padding(.horizontal, layout.margin)
+                .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
+        case let .book(firstWidth, secondStart):
+            // Held like a book: one page each side of the fold, nothing across it.
+            // A show: its picture and facts on the first page, its episodes on
+            // the second. A movie: what to do on the first page, its picture
+            // and story on the second.
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if item.type == .series { Still(url: backdropURL, symbol: symbol) }
+                    info(overview: item.type == .series)
+                }
+                .frame(width: firstWidth, alignment: .leading)
+                // A movie's facts and buttons sit at the foot of the page,
+                // where the thumbs holding the phone can reach them.
+                .frame(minHeight: item.type == .movie ? pageHeight : nil, alignment: .bottomLeading)
+                .padding(.leading, layout.margin)
+                Color.clear.frame(width: max(secondStart - firstWidth - layout.margin, 0))
+                Group {
+                    if item.type == .series {
+                        episodes
+                    } else {
+                        // The picture fills the second page, its story over it.
+                        Color.clear
+                            .frame(height: pageHeight)
+                            .overlay { backdropFill }
+                            .overlay(alignment: .bottomLeading) {
+                                if let overview = item.overview {
+                                    Text(verbatim: overview).font(.callout).padding(20)
+                                }
+                            }
+                            .clipShape(.rect(cornerRadius: 16))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, layout.margin)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .safeAreaPadding(.vertical)
+        case let .tabletop(aboveHeight, belowStart):
+            // Standing like a laptop: the picture and title face you above the
+            // fold; what you touch lies flat below it.
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear
+                    .frame(height: aboveHeight)
+                    .overlay { backdropFill }
+                    .overlay(alignment: .bottomLeading) {
+                        titleBlock.padding(layout.margin).padding(.bottom, 4)
+                    }
+                    .clipped()
+                    .accessibilityElement(children: .contain)
+                Color.clear.frame(height: belowStart - aboveHeight)
+                VStack(alignment: .leading, spacing: 12) {
+                    playButtons
+                    if let overview = item.overview { Text(verbatim: overview).font(.callout) }
+                    problemLabel
+                    if detail != nil { episodes.padding(.top, 12) }
+                }
+                .padding(.horizontal, layout.margin)
+                .padding(.top, 12)
+            }
+        }
+    }
+
+    private var symbol: String { item.type == .movie ? "film" : "tv" }
+    private var backdropURL: URL? { model.image(item.id, .backdrop, width: 1600) }
+
+    /// The picture across the top of the page, fading into it.
+    private func backdrop(ratio: Double) -> some View {
+        Still(url: backdropURL, symbol: symbol, ratio: ratio)
+            .clipShape(.rect(cornerRadius: 0))
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 80)
+            }
+            .accessibilityHidden(true)
+    }
+
+    /// The picture filling whatever space it's given, darkened at the foot
+    /// so a title reads over it.
+    private var backdropFill: some View {
+        AsyncImage(url: backdropURL) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                LinearGradient(colors: [Color(white: 0.2), Color(white: 0.1)], startPoint: .top, endPoint: .bottom)
+                    .overlay { Image(systemName: symbol).font(.largeTitle).foregroundStyle(.tertiary) }
+            }
+        }
+        .overlay {
+            LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.85), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// A movie's picture behind the whole page, darkened toward the facts.
+    private var immersiveBackdrop: some View {
+        backdropFill
+            .overlay {
+                LinearGradient(colors: [.black.opacity(0.9), .black.opacity(0.4), .clear],
+                               startPoint: .leading, endPoint: .trailing)
+            }
+            .ignoresSafeArea()
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: item.name).font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            let facts = Format.facts(year: item.year,
+                                     runtimeMinutes: item.type == .movie ? item.runtimeMinutes : nil,
+                                     rating: item.officialRating)
+            if !facts.isEmpty { Text(verbatim: facts).font(.subheadline).foregroundStyle(.secondary) }
+        }
+    }
+
+    /// The title, its facts, Play and the rest, and (if asked) the overview.
+    private func info(overview: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            titleBlock
+            playButtons.padding(.vertical, 4)
+            if overview, let text = item.overview { Text(verbatim: text).font(.callout) }
+            problemLabel
+        }
+    }
+
+    @ViewBuilder private var problemLabel: some View {
+        if let problem {
+            Label(problem, systemImage: "exclamationmark.triangle")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
     }
 
     // MARK: Play

@@ -33,3 +33,54 @@ extension ScreenLayout {
                   spacing: gridSpacing.across, alignment: .top)]
     }
 }
+
+// The fold across a half-open iPhone Duo (ChurnKit's Fold), read from the
+// system's "division" reserved region. iOS reports it only from 27.1, and only
+// while the phone is partly folded; anywhere else there is none.
+
+extension View {
+    /// Finds the fold across this view, if any, and keeps `fold` up to date
+    /// as the hinge moves. Measured in this view's own frame.
+    func readFold(into fold: Binding<Fold?>) -> some View { modifier(FoldReader(fold: fold)) }
+}
+
+private struct FoldReader: ViewModifier {
+    @Binding var fold: Fold?
+    /// Changes as the hinge moves, so the fold is looked for again.
+    @State private var hinge = 0
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content
+                .background {
+                    GeometryReader { proxy in
+                        let found = Self.fold(in: proxy)
+                        Color.clear.onChange(of: found, initial: true) { _, new in
+                            withAnimation(.smooth) { fold = new }
+                        }
+                    }
+                    .id(hinge)
+                }
+                .onHingeChange { _, new in hinge = Self.key(new.hinge?.status) }
+        } else {
+            content
+        }
+    }
+
+    @available(iOS 27.1, *)
+    private static func fold(in proxy: GeometryProxy) -> Fold? {
+        guard let frame = proxy.reservedRegions(kind: .division).first(where: \.isActive)?.frame else { return nil }
+        return Fold(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height,
+                    viewWidth: proxy.size.width, viewHeight: proxy.size.height)
+    }
+
+    @available(iOS 27.1, *)
+    private static func key(_ status: DeviceHinge.Status?) -> Int {
+        switch status {
+        case .closed?: 1
+        case .partiallyOpen?: 2
+        case .fullyOpen?: 3
+        default: 0
+        }
+    }
+}
