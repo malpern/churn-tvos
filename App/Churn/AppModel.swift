@@ -61,6 +61,21 @@ final class AppModel {
 
     private let store = CredentialStore()
     private let homeCache = HomeCache.shared()
+    /// How the app reaches Churn: the network, or in a Debug build launched
+    /// with CHURN_DEMO=1, a made-up Churn in memory that pairs at once, so
+    /// the UI tests and the simulator need no real server.
+    private let transport: any HTTPTransport
+    private let demo: Bool
+
+    init() {
+        #if DEBUG
+        demo = ProcessInfo.processInfo.environment["CHURN_DEMO"] == "1"
+        transport = demo ? DemoServer() : URLSessionTransport()
+        #else
+        demo = false
+        transport = URLSessionTransport()
+        #endif
+    }
     private var pairingTask: Task<Void, Never>?
     private var discoveryTask: Task<Void, Never>?
 
@@ -75,6 +90,12 @@ final class AppModel {
     var watching: PairedPerson? { household?.current }
 
     func start() async {
+        if demo {
+            // Every demo launch starts unpaired and pairs with the demo Churn.
+            store.delete()
+            startPairing(Demo.baseURL)
+            return
+        }
         guard let saved = store.load(), !saved.people.isEmpty else {
             phase = .connect
             discover()
@@ -185,7 +206,7 @@ final class AppModel {
     private func startPairing(_ baseURL: URL) {
         pairingTask?.cancel()
         pairingTask = Task {
-            let client = ChurnClient(baseURL: baseURL)
+            let client = ChurnClient(baseURL: baseURL, transport: transport)
             do {
                 try Compatibility.check(try await client.meta())
                 let start = try await client.startPairing(deviceName: UIDevice.current.name)
@@ -215,7 +236,7 @@ final class AppModel {
 
     private func signIn(as person: PairedPerson) async {
         guard let household else { return }
-        let client = ChurnClient(baseURL: household.baseURL, token: person.token)
+        let client = ChurnClient(baseURL: household.baseURL, token: person.token, transport: transport)
         if let snapshot = homeCache.load(for: person.userId) {
             // Show Home as it was last time, at once. Home refreshes itself as it
             // appears, which also catches a token Churn no longer accepts.

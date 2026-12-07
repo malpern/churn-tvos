@@ -16,7 +16,11 @@ targets:
   Churn:
     type: application
     platform: tvOS
-    sources: [Churn]
+    sources:
+      - Churn
+      # The made-up Churn for Debug builds launched with CHURN_DEMO=1, shared
+      # with the iPhone app, so the UI tests need no real server.
+      - Shared/DemoServer.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -75,6 +79,11 @@ targets:
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn tvOS App Store"
 
+    scheme:
+      testTargets:
+        - name: ChurnTVUITests
+          randomExecutionOrder: true
+
   # The Top Shelf: Continue watching and Up next above the dock.
   ChurnTopShelf:
     type: app-extension
@@ -128,6 +137,7 @@ targets:
       - Churn/Format.swift
       - Churn/Captions.swift
       - Shared/OnItsWayAttributes.swift
+      - Shared/DemoServer.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -201,6 +211,12 @@ targets:
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn iOS App Store"
 
+    scheme:
+      testTargets:
+        - name: ChurnPhoneUITests
+          randomExecutionOrder: true
+          parallelizable: true
+
   # On Its Way on the iPhone's Lock Screen and in the Dynamic Island.
   ChurnLiveActivity:
     type: app-extension
@@ -237,3 +253,35 @@ targets:
           DEVELOPMENT_TEAM: X2RKZ5TG99
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn Live Activity App Store"
+
+  # UI tests: the apps against their demo Churn in memory (TESTING.md).
+  ChurnPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PhoneUITests]
+    dependencies:
+      - target: ChurnPhone
+    settings:
+      base:
+        TEST_TARGET_NAME: ChurnPhone
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.PhoneUITests
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+
+  ChurnTVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources: [TVUITests]
+    dependencies:
+      - target: Churn
+    settings:
+      base:
+        TEST_TARGET_NAME: Churn
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.TVUITests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
