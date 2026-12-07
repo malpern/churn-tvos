@@ -39,11 +39,26 @@ import Testing
     @Test func theLargeLayoutDrawsBiggerThanThePhone() {
         let phone = ScreenLayout(width: 402, regularWidth: false)
         let large = ScreenLayout(width: 900, regularWidth: true)
-        #expect(large.margin > phone.margin)
+        // The margin is the navigation bar's on both, so content lines up under a title.
+        #expect(large.margin == phone.margin)
         #expect(large.shelfPosterWidth > phone.shelfPosterWidth)
         #expect(large.continueCardWidth > phone.continueCardWidth)
         #expect(large.gridPosterWidth.lowerBound > phone.gridPosterWidth.lowerBound)
         #expect(large.episodeStillWidth > phone.episodeStillWidth)
+    }
+
+    @Test func onABigScreenPostersAndCardsGrowWithTheWindow() {
+        let duo = ScreenLayout(width: 951, regularWidth: true)
+        let ipad = ScreenLayout(width: 1032, regularWidth: true)
+        let ipadSideways = ScreenLayout(width: 1376, regularWidth: true)
+        #expect(duo.shelfPosterWidth == 150)
+        #expect(ipad.shelfPosterWidth > duo.shelfPosterWidth)
+        #expect(ipadSideways.shelfPosterWidth > ipad.shelfPosterWidth)
+        #expect(ipadSideways.continueCardWidth > ipad.continueCardWidth)
+        // But not without limit.
+        let huge = ScreenLayout(width: 3000, regularWidth: true)
+        #expect(huge.shelfPosterWidth == 210)
+        #expect(huge.continueCardWidth == 460)
     }
 
     @Test func foldingAndUnfoldingSwitchesLayouts() {
