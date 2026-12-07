@@ -83,6 +83,31 @@ import Testing
         #expect(store.load() == .empty)
     }
 
+    @Test func onItsWayIsSavedAlongsideAndNilRemovesIt() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "TopShelfTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = TopShelfStore(folder: folder)
+        #expect(store.loadOnItsWay() == nil)
+
+        let moving = OnItsWaySummary(items: [
+            .init(key: "movie:1", title: "Dune", stage: .downloading, progress: 0.4,
+                  finishes: Date(timeIntervalSinceReferenceDate: 800_000_000),
+                  started: Date(timeIntervalSinceReferenceDate: 799_990_000)),
+        ], more: 2)
+        try store.saveOnItsWay(moving)
+        #expect(store.loadOnItsWay() == moving)
+        // Saving the shelf leaves it alone.
+        try store.save(.empty)
+        #expect(store.loadOnItsWay() == moving)
+
+        try store.saveOnItsWay(nil)
+        #expect(store.loadOnItsWay() == nil)
+
+        try store.saveOnItsWay(moving)
+        store.clear()
+        #expect(store.loadOnItsWay() == nil)
+    }
+
     @Test func artworkFileNamesStayInTheFolder() throws {
         let store = TopShelfStore(folder: URL(filePath: "/tmp/shelf"))
         let sneaky = TopShelfSnapshot.Entry(id: "x", title: "x", subtitle: nil, progress: nil, pageId: "x",

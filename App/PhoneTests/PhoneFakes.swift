@@ -39,6 +39,12 @@ final class FakeSpotlight: LibraryIndexing {
     func removeAll() async { removals += 1 }
 }
 
+/// How often the model asked WidgetKit to redraw the widgets.
+@MainActor
+final class WidgetReloads {
+    var count = 0
+}
+
 /// A phone model with fakes for everything outside it, and the fakes, so a
 /// test can look at what the model did.
 @MainActor
@@ -51,6 +57,9 @@ struct PhoneRig {
     let activity = FakeActivity()
     let spotlight = FakeSpotlight()
     let folder = freshFolder()
+    /// The widgets' files, in a folder of this test's own.
+    let widgets = TopShelfStore(folder: freshFolder())
+    let widgetReloads = WidgetReloads()
     let model: PhoneModel
 
     init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
@@ -61,7 +70,9 @@ struct PhoneRig {
         let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
         model = PhoneModel(services: PhoneServices(
             transport: churn, store: store, defaults: defaults, cookies: cookies, notices: notices,
-            activity: activity, offline: offline, spotlight: spotlight, builtInServer: builtInServer, demo: demo,
+            activity: activity, offline: offline, spotlight: spotlight,
+            widgets: widgets, reloadWidgets: { [widgetReloads] in widgetReloads.count += 1 },
+            builtInServer: builtInServer, demo: demo,
             // No waiting between polls, but stopped like Task.sleep when cancelled.
             wait: { _ in
                 try Task.checkCancellation()
