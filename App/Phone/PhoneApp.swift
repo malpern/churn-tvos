@@ -50,14 +50,14 @@ struct PhoneTabs: View {
             Tab("Home", systemImage: "house", value: .home) {
                 HomeView(showDownloads: { tab = .downloads })
             }
-            Tab("On Its Way", systemImage: "arrow.down.circle", value: .onItsWay) {
+            Tab("On Its Way", systemImage: "shippingbox", value: .onItsWay) {
                 OnItsWayView(findSomething: {
                     tab = .search
                     focusSearch = true
                 })
             }
             .badge(model.activeCount)
-            Tab("Downloads", systemImage: "square.and.arrow.down", value: .downloads) {
+            Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
                 DownloadsView()
             }
             .badge(model.offline.downloadingCount)

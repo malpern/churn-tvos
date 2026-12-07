@@ -104,24 +104,27 @@ struct TitlePage: View {
                 .tint(.white)
                 .foregroundStyle(.black)
                 .controlSize(.large)
-                if item.type == .movie, model.resumeItem(for: item.id) != nil {
-                    Button {
-                        model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
-                    } label: {
-                        Label("Play from Beginning", systemImage: "arrow.counterclockwise")
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 30)
+                // Everything else, smaller, in one row under Play, as in
+                // the TV app: one clear thing to do, and the rest nearby.
+                HStack(alignment: .top, spacing: 8) {
+                    if item.type == .movie, model.resumeItem(for: item.id) != nil {
+                        Button {
+                            model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
+                        } label: {
+                            ActionLabel(Text("Start Over")) { Image(systemName: "arrow.counterclockwise") }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("Play from Beginning"))
                     }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
+                    CaptionsButton()
+                    if item.type == .movie {
+                        DownloadButton(itemId: item.id, seriesId: nil)
+                    }
                 }
-                CaptionsButton()
-                if item.type == .movie {
-                    DownloadButton(itemId: item.id, seriesId: nil)
-                    if let problem = model.offline.problem(item.id) {
-                        Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                .padding(.top, 6)
+                if item.type == .movie, let problem = model.offline.problem(item.id) {
+                    Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }

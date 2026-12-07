@@ -205,3 +205,50 @@ struct ShelfTitle: View {
             .accessibilityAddTraits(.isHeader)
     }
 }
+
+/// Long-press a library title: play it, start it over, or save it to this
+/// iPhone, without opening its page.
+struct LibraryContextMenu: ViewModifier {
+    @Environment(PhoneModel.self) private var model
+    let item: ChurnAPI.LibraryItem
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            if item.type == .movie {
+                let resume = model.resumeItem(for: item.id)
+                Button {
+                    model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: resume == nil ? 0 : nil))
+                } label: {
+                    resume == nil
+                        ? Label("Play", systemImage: "play.fill")
+                        : Label("Resume", systemImage: "play.fill")
+                }
+                if resume != nil {
+                    Button("Play from Beginning", systemImage: "arrow.counterclockwise") {
+                        model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
+                    }
+                }
+                if model.offline.title(item.id) == nil, model.client != nil {
+                    Button("Download to iPhone", systemImage: "arrow.down.circle") {
+                        model.download(item.id, seriesId: nil)
+                    }
+                }
+            } else if let next = model.resumeItem(forSeries: item.id) {
+                let which = Format.episode(next.seasonNumber, next.episodeNumber) ?? String(localized: "Next Episode")
+                Button {
+                    model.play(PlayRequest(itemId: next.id, title: next.episodeTitle ?? item.name))
+                } label: {
+                    Label(next.upNext == true || next.positionTicks == 0
+                          ? String(localized: "Play \(which)") : String(localized: "Resume \(which)"),
+                          systemImage: "play.fill")
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func libraryContextMenu(_ item: ChurnAPI.LibraryItem) -> some View {
+        modifier(LibraryContextMenu(item: item))
+    }
+}

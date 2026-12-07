@@ -21,7 +21,7 @@ struct OnItsWayView: View {
             .overlay {
                 if model.arrivals.items.isEmpty {
                     ContentUnavailableView {
-                        Label("Nothing on Its Way", systemImage: "arrow.down.circle")
+                        Label("Nothing on Its Way", systemImage: "shippingbox")
                     } description: {
                         Text("Movies and shows you get appear here until they're ready to watch.")
                     } actions: {

@@ -128,6 +128,7 @@ struct LibraryCard: View {
             }
         }
         .buttonStyle(.plain)
+        .libraryContextMenu(item)
         .accessibilityElement(children: .combine)
     }
 }

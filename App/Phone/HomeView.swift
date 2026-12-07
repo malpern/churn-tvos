@@ -171,6 +171,7 @@ struct ShelfPoster: View {
             .frame(width: layout.shelfPosterWidth, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .libraryContextMenu(item)
         .accessibilityElement(children: .combine)
     }
 }
