@@ -73,7 +73,7 @@ struct ActionLabel<Icon: View>: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
         }
-        .frame(maxWidth: .infinity)
+        .frame(width: 84)
         .contentShape(.rect)
     }
 }

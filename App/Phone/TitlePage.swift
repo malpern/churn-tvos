@@ -106,7 +106,7 @@ struct TitlePage: View {
                 .controlSize(.large)
                 // Everything else, smaller, in one row under Play, as in
                 // the TV app: one clear thing to do, and the rest nearby.
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: 4) {
                     if item.type == .movie, model.resumeItem(for: item.id) != nil {
                         Button {
                             model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
@@ -121,6 +121,7 @@ struct TitlePage: View {
                         DownloadButton(itemId: item.id, seriesId: nil)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 6)
                 if item.type == .movie, let problem = model.offline.problem(item.id) {
                     Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary)
@@ -137,12 +138,23 @@ struct TitlePage: View {
     @ViewBuilder private var episodes: some View {
         VStack(alignment: .leading, spacing: 14) {
             if seasons.count > 1 {
-                Picker("Season", selection: $season) {
-                    ForEach(seasons) { Text(verbatim: $0.name).tag(Optional($0.seasonNumber)) }
+                // A heading that opens the list of seasons, lined up with the
+                // rest of the page.
+                Menu {
+                    Picker("Season", selection: $season) {
+                        ForEach(seasons) { Text(verbatim: $0.name).tag(Optional($0.seasonNumber)) }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(verbatim: seasons.first { $0.seasonNumber == season }?.name ?? "")
+                        Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.title3.bold())
+                    .foregroundStyle(.primary)
                 }
-                .pickerStyle(.menu)
-                .tint(.primary)
-                .font(.title3.bold())
+                .accessibilityLabel(Text("Season"))
+                .accessibilityValue(Text(verbatim: seasons.first { $0.seasonNumber == season }?.name ?? ""))
             } else if let only = seasons.first {
                 ShelfTitle(LocalizedStringKey(only.name))
             }
