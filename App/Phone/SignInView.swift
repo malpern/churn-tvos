@@ -27,6 +27,8 @@ struct SignInView: View {
                 .padding(.horizontal, 32)
                 Spacer()
                 step
+                    // A form's width on a large screen, not the whole window.
+                    .frame(maxWidth: 480)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 12)
                     .opacity(intro.stage >= .done ? 1 : 0)
@@ -62,7 +64,7 @@ struct SignInView: View {
             case let .approving(url):
                 VStack(spacing: 12) {
                     signInButton(url, waiting: true)
-                    Text("Approve this iPhone in Churn's page to finish.")
+                    Text("Approve this \(ThisDevice.name) in Churn's page to finish.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

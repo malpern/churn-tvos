@@ -18,6 +18,8 @@ struct TitlePage: View {
     @State private var height = 0.0
     /// Its safe area at the top and bottom, which a full page stays inside.
     @State private var insets = 0.0
+    /// Its safe area at the top alone: the status bar and the back button.
+    @State private var topInset = 0.0
 
     /// The height a page can use without running under the status bar or off the bottom.
     private var pageHeight: Double { max(height - insets, 200) }
@@ -35,10 +37,11 @@ struct TitlePage: View {
         .readFold(into: $fold)
         .ignoresSafeArea(edges: .top)
         .onGeometryChange(for: [Double].self) { proxy in
-            [proxy.size.height, proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom]
+            [proxy.size.height, proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom, proxy.safeAreaInsets.top]
         } action: {
             height = $0[0]
             insets = $0[1]
+            topInset = $0[2]
         }
         .background { if arrangement == .immersive { immersiveBackdrop } }
         .navigationBarTitleDisplayMode(.inline)
@@ -70,7 +73,9 @@ struct TitlePage: View {
                 episodes
             }
             .padding(.horizontal, layout.margin)
-            .safeAreaPadding(.top)
+            // The page runs under the status bar for the immersive picture;
+            // columns start below it and the back button.
+            .padding(.top, topInset)
         case .immersive:
             // The picture fills the screen behind the page; the facts and
             // buttons sit at its foot, on the side the eye starts.
@@ -240,7 +245,7 @@ struct TitlePage: View {
 
     @ViewBuilder private var playButtons: some View {
         if let choice {
-            VStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
                 Button {
                     model.play(choice.request)
                 } label: {
@@ -253,6 +258,9 @@ struct TitlePage: View {
                 .tint(.white)
                 .foregroundStyle(.black)
                 .controlSize(.large)
+                // Full width on a phone; on a large screen, a button's width
+                // rather than a bar across the page.
+                .frame(maxWidth: layout.isLarge ? 420 : .infinity, alignment: .leading)
                 // Everything else, smaller, in one row under Play, as in
                 // the TV app: one clear thing to do, and the rest nearby.
                 HStack(alignment: .top, spacing: 4) {
@@ -263,6 +271,7 @@ struct TitlePage: View {
                             ActionLabel(Text("Start Over")) { Image(systemName: "arrow.counterclockwise") }
                         }
                         .buttonStyle(.plain)
+                        .hoverEffect(.highlight)
                         .accessibilityLabel(Text("Play from Beginning"))
                     }
                     CaptionsButton()
@@ -369,6 +378,7 @@ struct EpisodeRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight)
         .disabled(playable == nil)
         .accessibilityElement(children: .combine)
     }

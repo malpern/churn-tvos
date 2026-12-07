@@ -121,6 +121,7 @@ struct ContinueCard: View {
             .frame(width: layout.continueCardWidth, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
         .accessibilityHint(Text(item.positionTicks > 0 ? "Resumes playing" : "Plays"))
         // Touch and hold: start over, or save it for later, without opening the page.
@@ -139,7 +140,7 @@ struct ContinueCard: View {
                 }
             }
             if model.offline.title(item.id) == nil, model.client != nil {
-                Button("Download to iPhone", systemImage: "arrow.down.circle") {
+                Button("Download to \(ThisDevice.name)", systemImage: "arrow.down.circle") {
                     model.download(item.id, seriesId: item.seriesId)
                 }
             }
@@ -192,6 +193,7 @@ struct ShelfPoster: View {
             .frame(width: layout.shelfPosterWidth, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight)
         .libraryContextMenu(item)
         .accessibilityElement(children: .combine)
     }

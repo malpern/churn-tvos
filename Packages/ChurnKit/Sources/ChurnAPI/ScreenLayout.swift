@@ -34,14 +34,18 @@ public struct ScreenLayout: Equatable, Sendable {
 
     public var isLarge: Bool { size == .large }
 
-    /// Space at the left and right of the content.
-    public var margin: Double { isLarge ? 32 : 20 }
+    /// Space at the left and right of the content: the same as the
+    /// navigation bar's, so the content lines up under a screen's title.
+    public var margin: Double { 20 }
 
-    /// A poster's width in a Home shelf.
-    public var shelfPosterWidth: Double { isLarge ? 150 : 116 }
+    /// A poster's width in a Home shelf. On a large screen it grows with the
+    /// window, so a big iPad shows posters at a size worth looking at rather
+    /// than a strip of small ones: about seven across, 150 to 210 points.
+    public var shelfPosterWidth: Double { isLarge ? min(max(width / 6.8, 150), 210) : 116 }
 
-    /// A Continue Watching card's width.
-    public var continueCardWidth: Double { isLarge ? 340 : 260 }
+    /// A Continue Watching card's width: about three across on a large
+    /// screen, 340 to 460 points.
+    public var continueCardWidth: Double { isLarge ? min(max(width * 0.34, 340), 460) : 260 }
 
     /// The smallest and largest poster in a grid (search and On Its Way).
     /// Three across on a phone; on a large screen, as many as fit at a size

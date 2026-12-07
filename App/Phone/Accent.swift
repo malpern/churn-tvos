@@ -14,3 +14,9 @@ extension Brand {
         traits.userInterfaceStyle == .dark ? UIColor(red: 0.067, green: 0.067, blue: 0.067, alpha: 1) : .white
     })
 }
+
+/// What this device is called in the app's sentences, "iPhone" or "iPad",
+/// so an iPad isn't told to approve "this iPhone".
+enum ThisDevice {
+    @MainActor static var name: String { UIDevice.current.model }
+}

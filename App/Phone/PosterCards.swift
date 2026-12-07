@@ -180,6 +180,7 @@ struct ResultCard: View {
             }
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
         .accessibilityHint(canGet ? Text(result.kind == .movie ? "Downloads it" : "Requests it") : Text(""))
         .sensoryFeedback(.success, trigger: asked)
@@ -236,7 +237,7 @@ struct LibraryContextMenu: ViewModifier {
                     }
                 }
                 if model.offline.title(item.id) == nil, model.client != nil {
-                    Button("Download to iPhone", systemImage: "arrow.down.circle") {
+                    Button("Download to \(ThisDevice.name)", systemImage: "arrow.down.circle") {
                         model.download(item.id, seriesId: nil)
                     }
                 }
