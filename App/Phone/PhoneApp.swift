@@ -32,12 +32,12 @@ struct PhoneTabs: View {
     @State private var focusSearch = false
     @State private var player = PhonePlayer()
 
-    enum PhoneTab: Hashable { case home, onItsWay, search }
+    enum PhoneTab: Hashable { case home, onItsWay, downloads, search }
 
     var body: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: .home) {
-                HomeView()
+                HomeView(showDownloads: { tab = .downloads })
             }
             Tab("On Its Way", systemImage: "arrow.down.circle", value: .onItsWay) {
                 OnItsWayView(findSomething: {
@@ -46,18 +46,24 @@ struct PhoneTabs: View {
                 })
             }
             .badge(model.activeCount)
+            Tab("Downloads", systemImage: "square.and.arrow.down", value: .downloads) {
+                DownloadsView()
+            }
+            .badge(model.offline.downloadingCount)
             Tab(value: .search, role: .search) {
                 FindView(focusSearch: $focusSearch)
             }
         }
         .onChange(of: model.playing) { _, request in
-            guard let request, let client = model.client else { return }
+            guard let request else { return }
             player.closed = {
                 model.playing = nil
                 // Churn has the new position: show it in Continue Watching.
                 Task { await model.refresh() }
             }
-            player.present(request, client: client)
+            player.present(request, client: model.client, offline: model.offline) { id in
+                model.continueWatching.first { $0.id == id }?.positionTicks
+            }
         }
         // Download progress, here and on every card, while the app is open.
         .task {

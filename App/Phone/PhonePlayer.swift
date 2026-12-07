@@ -18,14 +18,16 @@ struct PlayRequest: Identifiable, Hashable {
 final class NetworkWatch: Sendable {
     static let shared = NetworkWatch()
     private let monitor = NWPathMonitor()
-    private static let state = Mutex((expensive: false, constrained: false))
+    private static let state = Mutex((online: true, expensive: false, constrained: false))
 
     private init() {
         monitor.pathUpdateHandler = { path in
-            Self.state.withLock { $0 = (path.isExpensive, path.isConstrained) }
+            Self.state.withLock { $0 = (path.status == .satisfied, path.isExpensive, path.isConstrained) }
         }
         monitor.start(queue: DispatchQueue(label: "churn.network-watch"))
     }
+
+    var isOnline: Bool { Self.state.withLock { $0.online } }
 
     /// Churn's best on Wi-Fi; lighter on cellular, and lightest in Low Data Mode.
     var quality: PlaybackQuality {
@@ -46,13 +48,21 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     private var controller: AVPlayerViewController?
     private var session: ItemSession?
     private var client: ChurnClient?
+    private var offline: OfflineLibrary?
+    private var churnPosition: (String) -> Int? = { _ in nil }
 
-    func present(_ request: PlayRequest, client: ChurnClient) {
+    /// - Parameters:
+    ///   - client: Churn, or nil with no connection (a saved title still plays).
+    ///   - churnPosition: where Churn says an item stopped, from Continue Watching.
+    func present(_ request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary,
+                 churnPosition: @escaping (String) -> Int?) {
         guard controller == nil, let presenter = Self.topViewController() else {
             closed()
             return
         }
         self.client = client
+        self.offline = offline
+        self.churnPosition = churnPosition
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         let controller = AVPlayerViewController()
         controller.delegate = self
@@ -66,9 +76,10 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     }
 
     private func load(_ request: PlayRequest) {
-        guard let controller, let client else { return }
+        guard let controller, let offline else { return }
         session?.close()
-        let session = ItemSession(request: request, client: client)
+        let session = ItemSession(request: request, client: client, offline: offline,
+                                  churnPosition: churnPosition(request.itemId))
         session.ended = { [weak self] next in
             if let next {
                 self?.load(PlayRequest(itemId: next.id, title: next.name))
@@ -118,18 +129,22 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     }
 }
 
-/// One title in the player: loads it from Churn, starts it where the viewer
-/// left off, and keeps Churn told where playback is (ChurnPlayback, as on the TV).
+/// One title in the player: the copy saved on this iPhone if there is one,
+/// otherwise Churn's stream. It starts where the viewer left off, and keeps
+/// Churn told where playback is (ChurnPlayback, as on the TV); with no
+/// connection, the position waits on the iPhone until Churn can have it.
 @MainActor
 final class ItemSession {
     let request: PlayRequest
-    private let client: ChurnClient
+    private let client: ChurnClient?
+    private let offline: OfflineLibrary
+    private let churnPosition: Int?
     /// The title ended: with the next episode to go on to, or nil to close.
     var ended: (NextEpisode?) -> Void = { _ in }
     var failed: (String) -> Void = { _ in }
 
     private var player: AVPlayer?
-    private var item: PlaybackItem?
+    private var next: NextEpisode?
     private var reporter: PlaybackReporter?
     private var timeObserver: Any?
     private var tokens: [any NSObjectProtocol] = []
@@ -137,9 +152,56 @@ final class ItemSession {
     private var lastPaused: Bool?
     private var closed = false
 
-    init(request: PlayRequest, client: ChurnClient) {
+    init(request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary, churnPosition: Int?) {
         self.request = request
         self.client = client
+        self.offline = offline
+        self.churnPosition = churnPosition
+    }
+
+    /// What to play, from either source.
+    private struct Source {
+        let asset: AVURLAsset
+        let metadata: [AVMetadataItem]
+        let positionTicks: Int?
+        let runtimeTicks: Int?
+        let next: NextEpisode?
+        let reporter: PlaybackReporter
+    }
+
+    private func saved() -> Source? {
+        let id = request.itemId
+        guard let url = offline.playableURL(id), let title = offline.title(id) else { return nil }
+        let (client, offline) = (client, offline)
+        let reporter = PlaybackReporter(playSessionId: title.playSessionId, mediaSourceId: title.mediaSourceId,
+                                        playbackMethod: title.playbackMethod.rawValue) { kind, report in
+            var sent = false
+            if let client, NetworkWatch.shared.isOnline {
+                sent = (try? await client.report(itemId: id, kind, report)) != nil
+            }
+            await offline.played(id, positionTicks: report.positionTicks, sent: sent)
+        }
+        return Source(asset: AVURLAsset(url: url),
+                      metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
+                                              episode: title.episodeNumber, overview: title.overview),
+                      positionTicks: OfflineStart.positionTicks(local: title, churn: churnPosition),
+                      runtimeTicks: title.runtimeTicks, next: offline.next(after: id), reporter: reporter)
+    }
+
+    private func streamed() async throws -> Source {
+        guard let client else { throw ChurnError.http(status: 0, code: "offline", message: String(localized: "Churn can't be reached, and this isn't downloaded.")) }
+        let item = try await client.playback(itemId: request.itemId, quality: NetworkWatch.shared.quality)
+        guard let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
+        let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
+        let itemId = item.id
+        let reporter = PlaybackReporter(item: item) { kind, report in
+            try await client.report(itemId: itemId, kind, report)
+        }
+        return Source(asset: AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies]),
+                      metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,
+                                              episode: item.episodeNumber, overview: item.overview),
+                      positionTicks: item.positionTicks, runtimeTicks: item.runtimeTicks,
+                      next: item.nextEpisode, reporter: reporter)
     }
 
     private var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -151,28 +213,22 @@ final class ItemSession {
 
     func start(in controller: AVPlayerViewController) async {
         do {
-            let item = try await client.playback(itemId: request.itemId, quality: NetworkWatch.shared.quality)
+            let source: Source
+            if let saved = saved() { source = saved } else { source = try await streamed() }
             guard !closed else { return }
-            guard let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
-            let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
-            let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
-            let playerItem = AVPlayerItem(asset: asset)
-            playerItem.externalMetadata = Self.metadata(for: item)
+            let playerItem = AVPlayerItem(asset: source.asset)
+            playerItem.externalMetadata = source.metadata
             let player = AVPlayer(playerItem: playerItem)
-            self.item = item
+            next = source.next
+            reporter = source.reporter
             self.player = player
             controller.player = player
-            let itemId = item.id
-            let client = client
-            reporter = PlaybackReporter(item: item) { kind, report in
-                try await client.report(itemId: itemId, kind, report)
-            }
 
             try await Self.waitUntilReady(playerItem)
             guard !closed else { return }
             // Seek before play(), so playback starts at the resume point.
-            let start = StartPosition.seconds(requested: request.startSeconds, saved: item.positionTicks,
-                                              runtimeTicks: item.runtimeTicks)
+            let start = StartPosition.seconds(requested: request.startSeconds, saved: source.positionTicks,
+                                              runtimeTicks: source.runtimeTicks)
             if start > 0 {
                 let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
                 await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
@@ -228,7 +284,6 @@ final class ItemSession {
     }
 
     private func reachedEnd() {
-        let next = item?.nextEpisode
         close()
         ended(next)
     }
@@ -263,7 +318,8 @@ final class ItemSession {
     }
 
     /// The title and episode shown in the player, and on the TV over AirPlay.
-    private static func metadata(for item: PlaybackItem) -> [AVMetadataItem] {
+    private static func metadata(name: String, series: String?, season: Int?, episode: Int?,
+                                 overview: String?) -> [AVMetadataItem] {
         func entry(_ identifier: AVMetadataIdentifier, _ value: String?) -> AVMetadataItem? {
             guard let value, !value.isEmpty else { return nil }
             let metadata = AVMutableMetadataItem()
@@ -272,12 +328,11 @@ final class ItemSession {
             metadata.extendedLanguageTag = "und"
             return metadata.copy() as? AVMetadataItem
         }
-        let subtitle = [item.seriesName, Format.episode(item.seasonNumber, item.episodeNumber)]
-            .compactMap { $0 }.joined(separator: " · ")
+        let subtitle = [series, Format.episode(season, episode)].compactMap { $0 }.joined(separator: " · ")
         return [
-            entry(.commonIdentifierTitle, item.name),
+            entry(.commonIdentifierTitle, name),
             entry(.iTunesMetadataTrackSubTitle, subtitle),
-            entry(.commonIdentifierDescription, item.overview),
+            entry(.commonIdentifierDescription, overview),
         ].compactMap { $0 }
     }
 }

@@ -259,11 +259,25 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   there are no Skip Intro/Credits buttons and no next-episode card yet; an episode goes
   straight on to the next when it ends. Picture in Picture is off until the player can come
   back from it. Streams are requested with `client=tvos`; an iPhone decodes the same formats.
-- **Next:** Skip Intro/Credits as the phone's own overlay, Picture in Picture, downloads to
-  watch offline, and "Play on Apple TV" without AirPlay (the TV app opening the title itself).
+- **Downloads to watch offline.** A movie's page and each episode row have a Download
+  button. A stream Churn transcodes (HLS) is saved with `AVAssetDownloadURLSession`; a file
+  that plays directly is saved with a background `URLSession`. Both ask for `medium` quality
+  (720p, about 2.3 GB an hour) and keep going with the app closed. The Downloads tab lists
+  movies, then each show's episodes, with the space used; swipe to delete. The list lives in
+  `OfflineShelf` (ChurnKit, tested) as `offline.json`, with paths relative to the app's home
+  folder, which changes between installs. A saved title plays from the phone with no
+  connection. Progress watched offline is kept until Churn has it, then sent with the
+  original play session, so the TV resumes there too; while the phone still owes Churn a
+  position, its own position wins (`OfflineStart`). Signing out deletes every download.
+  When Churn can't be reached, Home offers the Downloads tab.
+- **Next:** Skip Intro/Credits as the phone's own overlay, Picture in Picture, a setting for
+  downloading over cellular (it's allowed now), and "Play on Apple TV" without AirPlay (the
+  TV app opening the title itself).
 - **Not yet tried against a real Churn:** the pairing sheet and the approve page on a phone,
-  real artwork, and a real stream over cellular. The simulator run used `CHURN_DEMO=1`,
-  whose player plays Apple's public sample stream.
+  real artwork, a real stream over cellular, and a real download. The simulator run used
+  `CHURN_DEMO=1`, whose player plays Apple's public sample stream; both download paths were
+  tried there (a 600 MB HLS episode and a 30 MB MP4), played with the network off, and
+  reported progress back.
 - **For TestFlight:** an iOS App Store profile for `com.malpern.churn` ("Churn iOS App
   Store"), made on the web; and an app icon.
 

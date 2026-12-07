@@ -99,6 +99,13 @@ struct TitlePage: View {
                     .buttonStyle(.glass)
                     .controlSize(.large)
                 }
+                if item.type == .movie {
+                    DownloadButton(itemId: item.id, seriesId: nil)
+                    if let problem = model.offline.problem(item.id) {
+                        Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
             }
         }
     }
@@ -119,7 +126,7 @@ struct TitlePage: View {
             } else if let only = seasons.first {
                 ShelfTitle(LocalizedStringKey(only.name))
             }
-            ForEach(shown) { EpisodeRow(episode: $0) }
+            ForEach(shown) { EpisodeRow(episode: $0, seriesId: item.id) }
         }
     }
 
@@ -141,10 +148,20 @@ struct TitlePage: View {
 struct EpisodeRow: View {
     @Environment(PhoneModel.self) private var model
     let episode: ShowEpisode
+    let seriesId: String
 
     private var playable: String? { episode.playable ? episode.jellyfinId : nil }
 
     var body: some View {
+        HStack(alignment: .center, spacing: 4) {
+            play
+            if let id = playable {
+                DownloadButton(itemId: id, seriesId: seriesId, compact: true)
+            }
+        }
+    }
+
+    private var play: some View {
         Button {
             if let id = playable { model.play(PlayRequest(itemId: id, title: episode.title)) }
         } label: {

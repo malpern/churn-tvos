@@ -27,7 +27,8 @@ cd App && xcodebuild -project Churn.xcodeproj -scheme ChurnPhone \
 
 A Debug iPhone build launched with `CHURN_DEMO=1` (`SIMCTL_CHILD_CHURN_DEMO=1` with
 `simctl launch`) talks to a made-up Churn in memory, so every screen can be tried without a
-server and without requesting anything; its player plays Apple's public sample stream.
+server and without requesting anything; its player plays Apple's public sample stream, and
+its downloads are saved apart from real ones.
 
 ## Status (phase 2, started 2026-12-05)
 

@@ -39,6 +39,10 @@ final class PhoneModel {
     private(set) var continueWatching: [ContinueWatchingItem] = []
     /// What's playing, full screen.
     var playing: PlayRequest?
+    /// Saved on this iPhone, to watch without a connection.
+    let offline: OfflineLibrary
+    /// Whether Churn answered the last time the app asked.
+    private(set) var reachable = true
     private(set) var arrivals = ArrivalList()
     private(set) var fetchSteps: [String: FetchStep] = [:]
     private(set) var downloads = Downloads()
@@ -62,6 +66,7 @@ final class PhoneModel {
         demo = false
         transport = URLSessionTransport()
         #endif
+        offline = OfflineLibrary(name: demo ? "Offline-demo" : "Offline")
     }
 
     // MARK: Signing in
@@ -193,6 +198,7 @@ final class PhoneModel {
     }
 
     func signOut() {
+        Task { await offline.removeAll() }
         store.delete()
         if let cookie = client?.sessionCookie { HTTPCookieStorage.shared.deleteCookie(cookie) }
         client = nil
@@ -211,9 +217,14 @@ final class PhoneModel {
 
     func refresh() async {
         guard let client else { return }
+        // First, where anything watched offline stopped, so Continue
+        // Watching (here and on the TV) includes it.
+        await sendOfflinePositions(client)
         async let libraryItems = try? client.library().items
         async let resumeItems = try? client.continueWatching().items
-        if let items = await libraryItems { library = items }
+        let items = await libraryItems
+        reachable = items != nil
+        if let items { library = items }
         if let items = await resumeItems { continueWatching = items }
         if let items = try? await client.requested() { requested = items }
         lastLibraryCheck = .now
@@ -309,6 +320,19 @@ final class PhoneModel {
     }
 
     // MARK: Watching
+
+    private func sendOfflinePositions(_ client: ChurnClient) async {
+        for title in offline.shelf.unsent {
+            guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return }
+            offline.played(title.id, positionTicks: title.positionTicks, sent: true)
+        }
+    }
+
+    /// Saves a movie or episode on this iPhone.
+    func download(_ itemId: String, seriesId: String?) {
+        guard let client else { return }
+        Task { await offline.download(itemId, seriesId: seriesId, client: client) }
+    }
 
     func play(_ request: PlayRequest) { playing = request }
 
