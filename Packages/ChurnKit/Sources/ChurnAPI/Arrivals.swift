@@ -30,6 +30,10 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
     public var started: Bool?
     /// Radarr or Sonarr has the file and the library doesn't list it yet.
     public var imported: Bool?
+    /// Radarr's or Sonarr's id, once known: from Churn's requested list, or
+    /// from this app starting the download. Matches a download Churn can't
+    /// name yet.
+    public var arrId: Int?
 
     public enum Problem: Codable, Sendable, Hashable {
         /// Churn searched and found nothing to download.
@@ -60,6 +64,7 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
         imageUrl = item.imageUrl
         tmdbId = item.tmdbId
         tvdbId = item.tvdbId
+        arrId = item.arrId
         requestedAt = date
     }
 
@@ -76,7 +81,19 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
         imageUrl = download.imageUrl
         tmdbId = download.tmdbId
         tvdbId = download.tvdbId
+        arrId = download.arrId
         requestedAt = date
+    }
+
+    /// The same title as this download, by TMDB/TVDB id or, when Churn
+    /// hasn't named the download yet, by Radarr's or Sonarr's id.
+    public func matches(_ download: Download) -> Bool {
+        guard kind == download.kind else { return false }
+        switch kind {
+        case .movie: if let id = download.tmdbId { return id == tmdbId }
+        case .series: if let id = download.tvdbId { return id == tvdbId }
+        }
+        return arrId != nil && arrId == download.arrId
     }
 
     /// The search result it came from, to ask again.
@@ -180,6 +197,19 @@ public struct ArrivalList: Codable, Sendable, Equatable {
         var current = Set<String>()
         for download in downloads {
             let arrival = Arrival(download, at: date)
+            // A download Churn hasn't named yet belongs to the title already
+            // listed (or requested) with the same Radarr/Sonarr id, rather
+            // than becoming a second, nameless entry.
+            if arrival.key.hasPrefix("download:"), let arrId = download.arrId {
+                let known = items.first { $0.key != arrival.key && $0.matches(download) }?.key
+                    ?? requested.first { $0.kind == download.kind && $0.arrId == arrId }
+                        .map { Arrival($0, at: date).key }
+                if let known {
+                    current.insert(known)
+                    items.removeAll { $0.key == arrival.key }
+                    continue
+                }
+            }
             current.insert(arrival.key)
             if !items.contains(where: { $0.key == arrival.key }) { items.append(arrival) }
         }
@@ -188,6 +218,7 @@ public struct ArrivalList: Codable, Sendable, Equatable {
             current.insert(arrival.key)
             if let index = items.firstIndex(where: { $0.key == arrival.key }) {
                 items[index].imported = item.available
+                if items[index].arrId == nil { items[index].arrId = item.arrId }
             } else if !inLibrary(arrival) {
                 var new = arrival
                 new.imported = item.available
@@ -247,5 +278,8 @@ public extension Download {
 }
 
 public extension Downloads {
-    func download(for arrival: Arrival) -> Download? { download(forKey: arrival.key) ?? download(for: arrival.result) }
+    func download(for arrival: Arrival) -> Download? {
+        download(forKey: arrival.key) ?? download(for: arrival.result)
+            ?? arrival.arrId.flatMap { download(kind: arrival.kind, arrId: $0) }
+    }
 }

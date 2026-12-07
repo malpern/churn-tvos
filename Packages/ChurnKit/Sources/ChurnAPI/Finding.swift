@@ -118,6 +118,14 @@ public struct Download: Decodable, Sendable, Hashable {
     /// 0 to 100.
     public let progress: Double
     public let timeLeft: String?
+    /// Radarr's id for a movie, or Sonarr's for a show. Churn knows it from the
+    /// torrent's tag even before its catalog has caught up with a title added
+    /// seconds ago, when TMDB and TVDB ids, artwork and the real title are missing.
+    public var movieId: Int? = nil
+    public var seriesId: Int? = nil
+
+    /// Radarr's or Sonarr's id, whichever fits the kind.
+    public var arrId: Int? { kind == .movie ? movieId : seriesId }
 }
 
 /// A title requested in Sonarr or Radarr that isn't in the library yet, from
@@ -159,6 +167,7 @@ public struct Downloads: Sendable, Equatable {
         for item in items {
             // Also by Churn's own key, for a download it couldn't match to a title.
             byTitle["download:\(item.key)"] = item
+            if let arrId = item.arrId { byTitle[Self.arrKey(kind: item.kind, arrId: arrId)] = item }
             for key in Self.keys(kind: item.kind, tmdbId: item.tmdbId, tvdbId: item.tvdbId) {
                 byTitle[key] = item
             }
@@ -172,7 +181,14 @@ public struct Downloads: Sendable, Equatable {
     /// By an On its way key: "movie:<tmdb>", "series:<tvdb>" or "download:<Churn's key>".
     func download(forKey key: String) -> Download? { byTitle[key] }
 
+    /// By Radarr's or Sonarr's id, for a download Churn couldn't name yet.
+    func download(kind: SearchResult.Kind, arrId: Int) -> Download? { byTitle[Self.arrKey(kind: kind, arrId: arrId)] }
+
     public var isEmpty: Bool { items.isEmpty }
+
+    private static func arrKey(kind: SearchResult.Kind, arrId: Int) -> String {
+        kind == .movie ? "radarr:\(arrId)" : "sonarr:\(arrId)"
+    }
 
     private static func keys(kind: SearchResult.Kind, tmdbId: Int?, tvdbId: Int?) -> [String] {
         // Radarr matches movies by TMDB id; Sonarr matches shows by TVDB id.

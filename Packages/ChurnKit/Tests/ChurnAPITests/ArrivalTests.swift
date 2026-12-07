@@ -139,6 +139,54 @@ private let t0 = Date(timeIntervalSince1970: 1_796_000_000)
         #expect(!again)
     }
 
+    /// Churn's catalog lags a title added seconds ago: its download comes
+    /// back with the torrent's name and only Radarr's id.
+    private let unnamed = #"{"key":"t1","kind":"movie","title":"Christmas.Vacation.1989.1080p","movieId":42,"status":"downloading","progress":11}"#
+
+    @Test func aDownloadChurnCantNameYetJoinsTheTitleStartedHere() throws {
+        var list = ArrivalList()
+        list.add(result(id: 5825, title: "Christmas Vacation"), at: t0)
+        list.update("movie:5825") {
+            $0.started = true
+            $0.arrId = 42
+        }
+        let getting = Downloads(try downloads(unnamed))
+        list.sync(requested: [], downloads: getting.items, at: t0 + 5, inLibrary: { _ in false })
+        #expect(list.items.map(\.key) == ["movie:5825"])
+        let arrival = try #require(list["movie:5825"])
+        #expect(arrival.status(step: nil, download: getting.download(for: arrival), inLibrary: false)
+            == .downloading(progress: 0.11, secondsLeft: nil))
+    }
+
+    @Test func aDownloadChurnCantNameYetJoinsWhatChurnSaysWasRequested() throws {
+        let asked = try requested(#"{"kind":"movie","arrId":42,"title":"Christmas Vacation","tmdbId":5825,"available":false}"#)
+        var list = ArrivalList()
+        list.sync(requested: asked, downloads: try downloads(unnamed), at: t0, inLibrary: { _ in false })
+        #expect(list.items.map(\.key) == ["movie:5825"])
+        #expect(list["movie:5825"]?.arrId == 42)
+    }
+
+    @Test func aNamelessEntryFromEarlierGoesOnceItsTitleIsKnown() throws {
+        var list = ArrivalList()
+        list.sync(requested: [], downloads: try downloads(unnamed), at: t0, inLibrary: { _ in false })
+        #expect(list.items.map(\.key) == ["download:t1"])
+        list.add(result(id: 5825, title: "Christmas Vacation"), at: t0 + 1)
+        list.update("movie:5825") { $0.arrId = 42 }
+        let changed = list.sync(requested: [], downloads: try downloads(unnamed), at: t0 + 2, inLibrary: { _ in false })
+        #expect(changed)
+        #expect(list.items.map(\.key) == ["movie:5825"])
+    }
+
+    @Test func anotherTitlesDownloadStaysSeparate() throws {
+        var list = ArrivalList()
+        list.add(result(id: 5825, title: "Christmas Vacation"), at: t0)
+        list.update("movie:5825") { $0.arrId = 7 }
+        let getting = Downloads(try downloads(unnamed))
+        list.sync(requested: [], downloads: getting.items, at: t0, inLibrary: { _ in false })
+        #expect(list.items.map(\.key) == ["movie:5825", "download:t1"])
+        #expect(getting.download(for: try #require(list["movie:5825"])) == nil)
+    }
+
     @Test func dropsWhatWasCancelledButNotWhatWasJustAskedFor() throws {
         var list = ArrivalList()
         list.add(result(id: 1), at: t0)                       // cancelled on the web
