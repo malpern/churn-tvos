@@ -292,6 +292,49 @@ targets:
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn Live Activity App Store"
 
+  # The Mac's widgets: Continue Watching and On Its Way, the same views as
+  # the iPhone's. Universal App ID com.malpern.churn.LiveActivity, which the
+  # iPhone's extension also uses.
+  ChurnMacWidgets:
+    type: app-extension
+    platform: macOS
+    sources:
+      - MacWidgets
+      - LiveActivity/HomeWidgets.swift
+      - LiveActivity/WidgetParts.swift
+    dependencies:
+      - package: ChurnKit
+        product: ChurnAPI
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: MacWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Churn
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.LiveActivity
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        SWIFT_EMIT_LOC_STRINGS: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        # Sandboxed, like every Mac extension. The App Group, where the app
+        # saves what to show, needs the profile, so it is Release only.
+        CODE_SIGN_ENTITLEMENTS: MacWidgets/MacWidgets.entitlements
+      configs:
+        Release:
+          DEVELOPMENT_TEAM: X2RKZ5TG99
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "Churn Widgets macOS App Store"
+          CODE_SIGN_ENTITLEMENTS: MacWidgets/MacWidgets.Release.entitlements
+
   # UI tests: the apps against their demo Churn in memory (TESTING.md).
   ChurnPhoneUITests:
     type: bundle.ui-testing
@@ -395,6 +438,7 @@ targets:
         product: ChurnAPI
       - package: ChurnKit
         product: ChurnPlayback
+      - target: ChurnMacWidgets
     info:
       path: Mac/Info.plist
       properties:

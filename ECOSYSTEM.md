@@ -42,22 +42,24 @@ Ranked by value for a household, then by cost. None needs a change to Churn's se
 | 6 | Live Activity on the Mac | Mac | Free: macOS 26 shows the iPhone's in the menu bar |
 | 7 | Ready notifications on the Mac | Mac | Done (local, while the app runs) |
 | 8 | Focus filters | iPhone, Mac | Not done. Low value |
-| 9 | Home Screen widgets | iPhone, iPad | Done (below) |
+| 9 | Widgets | iPhone, iPad, Mac | Done (below) |
 
 ## Widgets
 
-Two widgets on the iPhone and iPad (`App/LiveActivity/HomeWidgets.swift`, in the Live
-Activity extension):
+Two widgets on the iPhone and iPad's Home Screen and the Mac's desktop
+(`App/LiveActivity/HomeWidgets.swift`; on iPhone and iPad in the Live Activity extension, on
+the Mac in `ChurnMacWidgets`, which has the same universal App ID):
 
 - **Continue Watching** (small, medium, large): what you're watching, what's next and what has
   just arrived, with artwork. Each tile opens that title.
-- **On Its Way** (small, medium, and the Lock Screen's three sizes): what's downloading and
-  when it will be ready. Opens On Its Way.
+- **On Its Way** (small, medium, and on iPhone the Lock Screen's three sizes): what's
+  downloading and when it will be ready. Opens On Its Way.
 
 A widget can't sign in to Churn, so the app saves what to show, and up to four pictures, to
 the `Widgets` folder of `group.com.malpern.churn` (`TopShelfStore`, the same files the TV's
 Top Shelf uses) and asks WidgetKit to redraw only when that changes. Offline, the widgets keep
-what they last showed; signing out empties them. The Mac has no widgets yet.
+what they last showed; signing out empties them. The Mac's Debug build is signed ad hoc and
+can't claim the App Group, so its widgets stay empty; only TestFlight builds show them.
 
 ## Capabilities (enabled 2026-12-07)
 
