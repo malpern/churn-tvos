@@ -41,7 +41,6 @@ struct OnItsWayView: View {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
         }
-        .screenLayout()
     }
 }
 

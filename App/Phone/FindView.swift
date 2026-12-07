@@ -47,7 +47,6 @@ struct FindView: View {
             // results show; they appear as you type anyway.
             .onSubmit(of: .search) { searchFocused = false }
         }
-        .screenLayout()
         .onChange(of: focusSearch, initial: true) { _, wanted in
             guard wanted else { return }
             searchFocused = true

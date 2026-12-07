@@ -82,7 +82,8 @@ struct TitlePage: View {
             info(overview: true)
                 .frame(width: layout.titleColumnWidth, alignment: .leading)
                 .padding(.horizontal, layout.margin)
-                .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
+                // Its foot stays above the tab bar and home indicator.
+                .frame(maxWidth: .infinity, minHeight: height - (insets - topInset), alignment: .bottomLeading)
         case let .book(firstWidth, secondStart):
             // Held like a book: one page each side of the fold, nothing across it.
             // A show: its picture and facts on the first page, its episodes on
@@ -119,7 +120,9 @@ struct TitlePage: View {
                 .padding(.trailing, layout.margin)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .safeAreaPadding(.vertical)
+            // As with columns: the scroll view ignores the top safe area, so
+            // the pages start below the status bar and back button here.
+            .padding(.top, topInset)
         case let .tabletop(aboveHeight, belowStart):
             // Standing like a laptop: the picture and title face you above the
             // fold; what you touch lies flat below it.

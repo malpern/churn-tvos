@@ -36,6 +36,5 @@ struct LibraryView: View {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
         }
-        .screenLayout()
     }
 }
