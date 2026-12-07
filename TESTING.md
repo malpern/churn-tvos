@@ -7,8 +7,9 @@ by hand, and where coverage is still missing.
 ```bash
 Scripts/test.sh          # everything automated in this repo
 Scripts/test.sh unit     # ChurnKit unit tests only, in seconds
-Scripts/test.sh phone    # iPhone and iPad UI tests
-Scripts/test.sh tv       # Apple TV UI tests
+Scripts/test.sh apps     # the apps' own unit tests, iPhone and Apple TV
+Scripts/test.sh phone    # iPhone and iPad: unit and UI tests
+Scripts/test.sh tv       # Apple TV: unit and UI tests
 ```
 
 ## Rules for every test
@@ -16,7 +17,10 @@ Scripts/test.sh tv       # Apple TV UI tests
 - **Isolated from the first test.** Tests run in parallel and in random order. A test that
   passes only alone or only in order is broken, not flaky.
 - **No real machine state and no real server.** Unit tests use a fake transport
-  (`FakeTransport`) and their own temporary folders and defaults. UI tests launch a Debug build
+  (`FakeTransport` in ChurnKit, `StubChurn` in the apps) and their own temporary folders and
+  defaults. The app models take everything they reach outside themselves as services
+  (`PhoneServices`, `AppServices`), so a test gives them an in-memory Keychain, cookie jar,
+  notifications and Live Activity; the app hosting the tests starts nothing. UI tests launch a Debug build
   with `CHURN_DEMO=1`, which talks to the demo Churn in memory (`App/Shared/DemoServer.swift`).
   Each launch starts unpaired with a fresh library.
 - **A bug fix brings its test.** A regression found by hand gets a test that would have caught
@@ -43,6 +47,28 @@ apps share:
 | Playback, captions, chapters, offline downloads | `PlaybackTests`, `CaptionsTests`, `FileChapterTests`, `OfflineTests` |
 
 GitHub Actions runs these on every push and pull request (`.github/workflows/tests.yml`).
+
+### App unit tests (`App/PhoneTests`, `App/TVTests`)
+
+Swift Testing, hosted in each app, in parallel and in random order. Shared fakes are in
+`App/TestSupport/Fakes.swift`. They run on a Mac with `Scripts/test.sh apps`.
+
+| App | Area | Tests |
+| --- | --- | --- |
+| iPhone and iPad | Start-up, finding Churn, typed addresses | `PhoneStartTests`, `PhoneAddressTests` |
+| | Signing in by pairing, refusal, expiry, closing the page, signing out | `PhonePairingTests`, `PhoneSignOutTests` |
+| | Library, Continue Watching, offline positions, the Live Activity token | `PhoneLibraryTests` |
+| | Getting movies and shows, On Its Way, ready notices, background checks | `PhoneGettingTests`, `PhoneOnItsWayTests`, `PhoneBackgroundTests` |
+| | Downloads for offline, when to update the Live Activity | `OfflineLibraryTests`, `LiveActivityTests` |
+| | The demo Churn | `DemoServerTests` |
+| Apple TV | Start-up, discovery, typed addresses, Home from last time | `TVStartTests` |
+| | Pairing, adding people, Who's Watching, signing out, unpairing | `TVPairingTests` |
+| | Refresh, Home's rows, the Top Shelf | `TVLibraryTests` |
+| | Deep links, Siri, search, resume | `TVLinksTests` |
+| | Getting titles, On Its Way, arrivals, hide and favourite | `TVGettingTests` |
+| | Formatting, captions labels, the player's helpers, the QR code | `TVHelpersTests` |
+
+`PhoneModel` is 97% covered. Views are covered by the UI tests below, not by unit tests.
 
 ### iPhone and iPad UI tests (`App/PhoneUITests`)
 
@@ -128,10 +154,9 @@ household's Churn.
 2. **The app UI tests run only on a Mac.** GitHub's hosted runners don't have the Xcode this
    project needs, so CI runs ChurnKit alone. Until a runner can build the apps,
    `Scripts/test.sh` is the gate before merging.
-3. **The app models are not unit-tested.** `PhoneModel` and `AppModel` hold sign-in, pairing,
-   refresh and download state, and are exercised only through the UI tests. Moving their
-   decisions into ChurnKit, as with `ServerDiscovery` and `ArrivalList`, would make them
-   testable with `swift test`.
+3. **The app unit tests run only on a Mac,** for the same reason as the UI tests. Not yet unit
+   tested: the player (`PhonePlayer`, `PlayerScreen`'s loading, which need AVPlayer), the
+   Keychain stores, `CaptionPreference` (it reads the real preferences) and the SwiftUI views.
 4. **Playback is not automated.** The demo streams Apple's public sample, so a UI test could
    start playback and check that time advances. It needs network access, and it isn't written
    yet.

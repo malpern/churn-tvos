@@ -1,0 +1,56 @@
+import ChurnAPI
+import Foundation
+import TVServices
+import UIKit
+
+extension CredentialStore: PairingStore {}
+
+/// Everything `AppModel` reaches outside itself. The app uses `live()`; unit
+/// tests pass their own, so no test touches the Keychain, the real
+/// preferences, the network or the Top Shelf.
+@MainActor
+struct AppServices {
+    var transport: any HTTPTransport
+    var store: any PairingStore
+    var defaults: UserDefaults
+    var cookies: any CookieJar
+    var homeCache: HomeCache
+    /// Where the Top Shelf extension reads Continue Watching, or nil without the app group.
+    var topShelf: TopShelfStore?
+    /// Asks tvOS to redraw the Top Shelf.
+    var reloadTopShelf: () -> Void
+    /// An address to try first when looking for Churn (Info.plist's ChurnServer).
+    var builtInServer: String?
+    /// The Apple TV is sending 4K to the TV, so a 4K download is worth its
+    /// size. Set to 1080p, it isn't.
+    var screen4K: () -> Bool
+    /// The made-up Churn in memory (CHURN_DEMO=1, Debug builds only).
+    var demo = false
+    /// Made-up On Its Way entries in every state (CHURN_DEMO_ARRIVALS=1, Debug builds only).
+    var demoArrivals = false
+    /// How long to wait between asks whether a pairing was approved.
+    var wait: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
+    static func live() -> AppServices {
+        #if DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        let demo = environment["CHURN_DEMO"] == "1"
+        let demoArrivals = environment["CHURN_DEMO_ARRIVALS"] == "1"
+        let transport: any HTTPTransport = demo ? DemoServer() : URLSessionTransport()
+        #else
+        let demo = false, demoArrivals = false
+        let transport: any HTTPTransport = URLSessionTransport()
+        #endif
+        let builtIn = Bundle.main.object(forInfoDictionaryKey: "ChurnServer") as? String
+        return AppServices(
+            transport: transport, store: CredentialStore(), defaults: .standard,
+            cookies: HTTPCookieStorage.shared, homeCache: .shared(), topShelf: .shared(),
+            reloadTopShelf: { TVTopShelfContentProvider.topShelfContentDidChange() },
+            builtInServer: builtIn?.isEmpty == false ? builtIn : nil,
+            screen4K: {
+                let screens = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }
+                return (screens.map(\.nativeBounds.width).max() ?? 0) >= 3840
+            },
+            demo: demo, demoArrivals: demoArrivals)
+    }
+}

@@ -40,7 +40,7 @@ struct ChurnApp: App {
             .overlay { if model.phase == .ready { ArrivalBanner() } }
             .environment(model)
             .imageCache()
-            .task { await model.start() }
+            .task { if !UnitTests.running { await model.start() } }
             .onOpenURL { url in
                 if let link = DeepLink(url: url) { model.open(link) }
             }

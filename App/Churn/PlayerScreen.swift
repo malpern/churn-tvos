@@ -279,7 +279,7 @@ final class PlayerSession {
 
     /// True when the picture's average brightness is under about 6%: a fade,
     /// a black scene change or the gap between scenes.
-    private static func isNearlyBlack(_ image: CGImage) -> Bool {
+    static func isNearlyBlack(_ image: CGImage) -> Bool {
         var pixel = [UInt8](repeating: 0, count: 4)
         guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                                       space: CGColorSpaceCreateDeviceRGB(),
@@ -368,7 +368,7 @@ final class PlayerSession {
         throw ChurnError.http(status: 0, code: "timeout", message: "The video took more than a minute to start.")
     }
 
-    private static func metadata(for item: PlaybackItem) -> [AVMetadataItem] {
+    static func metadata(for item: PlaybackItem) -> [AVMetadataItem] {
         func entry(_ identifier: AVMetadataIdentifier, _ value: String?) -> AVMetadataItem? {
             guard let value, !value.isEmpty else { return nil }
             let metadata = AVMutableMetadataItem()

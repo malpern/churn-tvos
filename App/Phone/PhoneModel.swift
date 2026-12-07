@@ -21,7 +21,7 @@ final class PhoneModel {
     }
 
     var phase: Phase = .launching
-    var address = UserDefaults.standard.string(forKey: "serverAddress") ?? ""
+    var address: String
     var message: String?
 
     private(set) var client: ChurnClient?
@@ -49,9 +49,15 @@ final class PhoneModel {
     private(set) var fetchSteps: [String: FetchStep] = [:]
     private(set) var downloads = Downloads()
 
-    @ObservationIgnored private let store = PhoneKeychain()
+    @ObservationIgnored private let store: any PairingStore
     @ObservationIgnored private let transport: any HTTPTransport
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let cookies: any CookieJar
+    @ObservationIgnored private let notices: any ReadyNoticing
+    @ObservationIgnored private let activity: any LiveActivityShowing
+    @ObservationIgnored private let builtInServer: String?
     @ObservationIgnored private let demo: Bool
+    @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var requested: [RequestedItem]?
     @ObservationIgnored private var downloadsKnown = false
     @ObservationIgnored private var lastLibraryCheck = Date.distantPast
@@ -60,18 +66,18 @@ final class PhoneModel {
     /// saves even when Churn can't be asked (offline, or a background launch).
     @ObservationIgnored private var personId: String?
 
-    init() {
-        #if DEBUG
-        // A Debug build launched with CHURN_DEMO=1 talks to a made-up Churn in
-        // memory, so the simulator can show every screen without touching a
-        // real server or requesting anything.
-        demo = ProcessInfo.processInfo.environment["CHURN_DEMO"] == "1"
-        transport = demo ? DemoServer() : URLSessionTransport()
-        #else
-        demo = false
-        transport = URLSessionTransport()
-        #endif
-        offline = OfflineLibrary(name: demo ? "Offline-demo" : "Offline")
+    init(services: PhoneServices = .live()) {
+        store = services.store
+        transport = services.transport
+        defaults = services.defaults
+        cookies = services.cookies
+        notices = services.notices
+        activity = services.activity
+        builtInServer = services.builtInServer
+        demo = services.demo
+        wait = services.wait
+        offline = services.offline
+        address = services.defaults.string(forKey: "serverAddress") ?? ""
     }
 
     // MARK: Signing in
@@ -89,9 +95,7 @@ final class PhoneModel {
             return
         }
         phase = .finding
-        let builtIn = Bundle.main.object(forInfoDictionaryKey: "ChurnServer") as? String
-        let candidates = ServerDiscovery.candidates(saved: address.isEmpty ? nil : address,
-                                                    builtIn: builtIn?.isEmpty == false ? builtIn : nil)
+        let candidates = ServerDiscovery.candidates(saved: address.isEmpty ? nil : address, builtIn: builtInServer)
         if let found = await ServerDiscovery(transport: transport).find(candidates) {
             phase = .signIn(found)
         } else {
@@ -126,7 +130,7 @@ final class PhoneModel {
     /// Churn makes a pairing code, its own approve page opens in a Safari
     /// sheet (where a passkey or an existing sign-in works), and once the
     /// person approves, this iPhone gets its own device token.
-    func signIn(presenting approval: WebApproval) {
+    func signIn(presenting approval: any ApprovalPage) {
         guard case let .signIn(baseURL) = phase else { return }
         message = nil
         pairingTask?.cancel()
@@ -138,7 +142,8 @@ final class PhoneModel {
                 guard let approveURL = client.approveURL(start) else { throw ChurnError.invalidAddress }
                 phase = .approving(baseURL)
                 let approved = try await withThrowingTaskGroup(of: (token: String, user: AuthUser?)?.self) { group in
-                    group.addTask { try await client.waitForApproval(start) }
+                    let pollWait = self.wait
+                    group.addTask { try await client.waitForApproval(start, sleep: pollWait) }
                     if showsPage {
                         group.addTask {
                             do {
@@ -160,6 +165,9 @@ final class PhoneModel {
                     }
                     throw CancellationError()
                 }
+                // Abandoned (another address chosen) as the approval came in:
+                // don't sign in behind the person's back.
+                try Task.checkCancellation()
                 let signedIn = client.signedIn(with: approved.token)
                 var user = approved.user
                 if user == nil { user = try await signedIn.session().user }
@@ -168,7 +176,7 @@ final class PhoneModel {
                 household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
                 personId = userId
                 if !demo { try store.save(household) }
-                UserDefaults.standard.set(baseURL.absoluteString, forKey: "serverAddress")
+                defaults.set(baseURL.absoluteString, forKey: "serverAddress")
                 self.user = user
                 await open(signedIn, checking: false)
             } catch is CancellationError {
@@ -198,14 +206,14 @@ final class PhoneModel {
         }
         self.client = client
         // Churn updates the Live Activity by push between the app's own looks.
-        OnItsWayActivity.shared.tokenChanged = { token in
+        activity.tokenChanged = { token in
             let bundleId = Bundle.main.bundleIdentifier ?? "com.malpern.churn"
             _ = try? await client.registerLiveActivity(
                 LiveActivityRegistration(token: token, environment: .thisBuild, bundleId: bundleId))
         }
         // Posters come from Churn, which wants the device token; AsyncImage
         // can't send a header, so the token goes as Churn's session cookie.
-        if let cookie = client.sessionCookie { HTTPCookieStorage.shared.setCookie(cookie) }
+        if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
         loadArrivals()
         phase = .ready
         await refresh()
@@ -219,16 +227,16 @@ final class PhoneModel {
         }
         Task { await offline.removeAll() }
         store.delete()
-        if let cookie = client?.sessionCookie { HTTPCookieStorage.shared.deleteCookie(cookie) }
+        if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil
         user = nil
         library = []
         continueWatching = []
         playing = nil
         arrivals = ArrivalList()
-        ReadyNotifications.shared.clear()
-        ReadyNotifications.shared.scheduleCheck(waiting: false)
-        Task { await OnItsWayActivity.shared.endAll() }
+        notices.clear()
+        notices.scheduleCheck(waiting: false)
+        Task { await activity.endAll() }
         downloads = Downloads()
         requested = nil
         downloadsKnown = false
@@ -263,14 +271,14 @@ final class PhoneModel {
             : []
         arrivals.prune(at: .now)
         saveArrivals()
-        await ReadyNotifications.shared.post(new) { image($0) }
+        await notices.post(new) { image($0) }
         await updateActivity()
     }
 
     /// The Lock Screen and Dynamic Island's On Its Way.
     func updateActivity() async {
         let moving = OnItsWaySummary.make(arrivals.items, status: { status(of: $0) }, now: .now)
-        await OnItsWayActivity.shared.show(moving, arrived: OnItsWaySummary.arrived(arrivals.items))
+        await activity.show(moving, arrived: OnItsWaySummary.arrived(arrivals.items))
     }
 
     /// A background refresh: signs back in from the saved sign-in if the app
@@ -353,7 +361,7 @@ final class PhoneModel {
         saveArrivals()
         fetchSteps[key] = .requesting
         // Asked here, where the reason is plain: it will say when this arrives.
-        Task { await ReadyNotifications.shared.askIfNeeded() }
+        Task { await notices.askIfNeeded() }
         do {
             if result.kind == .series {
                 _ = try await client.requestTitle(result)
@@ -421,13 +429,13 @@ final class PhoneModel {
     private var arrivalsKey: String? { (personId ?? user?.id).map { "arrivals.\($0)" } }
 
     private func loadArrivals() {
-        guard !demo, let arrivalsKey, let data = UserDefaults.standard.data(forKey: arrivalsKey),
+        guard !demo, let arrivalsKey, let data = defaults.data(forKey: arrivalsKey),
               let saved = try? JSONDecoder().decode(ArrivalList.self, from: data) else { return }
         arrivals = saved
     }
 
     private func saveArrivals() {
         guard !demo, let arrivalsKey, let data = try? JSONEncoder().encode(arrivals) else { return }
-        UserDefaults.standard.set(data, forKey: arrivalsKey)
+        defaults.set(data, forKey: arrivalsKey)
     }
 }

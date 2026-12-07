@@ -21,22 +21,40 @@ final class OfflineLibrary {
     private(set) var problems: [String: String] = [:]
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let events = SessionEvents()
-    @ObservationIgnored private var hlsSession: AVAssetDownloadURLSession!
-    @ObservationIgnored private var fileSession: URLSession!
+    @ObservationIgnored private var hlsSession: AVAssetDownloadURLSession?
+    @ObservationIgnored private var fileSession: URLSession?
+    /// Fetches the poster saved with a download. URLSession.shared sends
+    /// Churn's session cookie, which signing in set.
+    @ObservationIgnored private let artworkTransport: any HTTPTransport
 
     /// - Parameter name: a separate folder and session names for the demo, so
     ///   it never touches real downloads.
-    init(name: String = "Offline") {
-        let support = URL.applicationSupportDirectory.appending(path: name, directoryHint: .isDirectory)
-        directory = support
-        shelf = OfflineShelf(directory: support)
+    convenience init(name: String = "Offline") {
+        self.init(directory: URL.applicationSupportDirectory.appending(path: name, directoryHint: .isDirectory),
+                  sessions: name, artwork: URLSessionTransport())
+    }
+
+    /// - Parameters:
+    ///   - directory: where the list and the files go.
+    ///   - sessions: the background sessions' name, or nil for none, as in
+    ///     unit tests: then nothing downloads.
+    ///   - artwork: how the poster saved with each download is fetched.
+    init(directory: URL, sessions name: String?, artwork: any HTTPTransport) {
+        self.directory = directory
+        artworkTransport = artwork
+        shelf = OfflineShelf(directory: directory)
         events.library = self
+        guard let name else { return }
         let id = Bundle.main.bundleIdentifier ?? "churn"
         hlsSession = AVAssetDownloadURLSession(configuration: Self.configuration("\(id).\(name).hls"),
                                                assetDownloadDelegate: events, delegateQueue: .main)
         fileSession = URLSession(configuration: Self.configuration("\(id).\(name).files"),
                                  delegate: events, delegateQueue: .main)
         Task { await reconnect() }
+    }
+
+    private var allTasks: [URLSessionTask] {
+        get async { (await hlsSession?.allTasks ?? []) + (await fileSession?.allTasks ?? []) }
     }
 
     private static func configuration(_ identifier: String) -> URLSessionConfiguration {
@@ -53,7 +71,7 @@ final class OfflineLibrary {
     /// Downloads still running in the background carry on; any that were
     /// under way when the app was stopped, and have no task now, failed.
     private func reconnect() async {
-        let running = await hlsSession.allTasks + fileSession.allTasks
+        let running = await allTasks
         try? shelf.failInterrupted(running: Set(running.compactMap(\.taskDescription)),
                                    message: String(localized: "The download stopped. Try again."))
     }
@@ -114,13 +132,13 @@ final class OfflineLibrary {
                 let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
                 let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
                 let configuration = AVAssetDownloadConfiguration(asset: asset, title: item.name)
-                let task = hlsSession.makeAssetDownloadTask(downloadConfiguration: configuration)
-                task.taskDescription = item.id
-                task.resume()
+                let task = hlsSession?.makeAssetDownloadTask(downloadConfiguration: configuration)
+                task?.taskDescription = item.id
+                task?.resume()
             case .direct:
-                let task = fileSession.downloadTask(with: url)
-                task.taskDescription = item.id
-                task.resume()
+                let task = fileSession?.downloadTask(with: url)
+                task?.taskDescription = item.id
+                task?.resume()
             }
             await saveArtwork(itemId, client: client)
             await saveCaptions(item, client: client)
@@ -136,7 +154,7 @@ final class OfflineLibrary {
 
     /// Stops a download, or deletes a saved title.
     func remove(_ id: String) async {
-        for task in await hlsSession.allTasks + fileSession.allTasks where task.taskDescription == id {
+        for task in await allTasks where task.taskDescription == id {
             task.cancel()
         }
         if let removed = try? shelf.remove(id), let url = fileURL(removed.path) {
@@ -159,11 +177,11 @@ final class OfflineLibrary {
 
     // MARK: Session events
 
-    fileprivate func willSave(_ id: String, at location: URL) {
+    func willSave(_ id: String, at location: URL) {
         try? shelf.update(id) { $0.path = Self.homeRelative(location) }
     }
 
-    fileprivate func progressed(_ id: String, _ fraction: Double) {
+    func progressed(_ id: String, _ fraction: Double) {
         guard case .downloading = shelf.title(id)?.state else { return }
         // Saving the list on every tick would be wasteful; whole percents are enough.
         let rounded = (min(max(fraction, 0), 1) * 100).rounded() / 100
@@ -172,7 +190,7 @@ final class OfflineLibrary {
     }
 
     /// A file download finished: move it before the system deletes it.
-    fileprivate func fileArrived(_ id: String, at location: URL, response: URLResponse?) {
+    func fileArrived(_ id: String, at location: URL, response: URLResponse?) {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         guard (200..<300).contains(status) else {
             try? shelf.update(id) { $0.state = .failed(String(localized: "Churn answered \(status).")) }
@@ -190,7 +208,7 @@ final class OfflineLibrary {
         }
     }
 
-    fileprivate func finished(_ id: String, error: (any Error)?) {
+    func finished(_ id: String, error: (any Error)?) {
         guard let title = shelf.title(id) else { return }
         if let error {
             // Cancelled because it was removed: nothing to record.
@@ -252,8 +270,8 @@ final class OfflineLibrary {
 
     private func saveArtwork(_ id: String, client: ChurnClient) async {
         let url = client.imageURL(itemId: id, maxWidth: 400)
-        guard let (data, response) = try? await URLSession.shared.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+        guard let (data, response) = try? await artworkTransport.send(URLRequest(url: url)),
+              response.statusCode == 200 else { return }
         let destination = directory.appending(path: "art/\(id).jpg")
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: destination, options: .atomic)

@@ -22,7 +22,7 @@ struct PhoneApp: App {
             // Dark, like the TV app: the artwork is the colour.
             .preferredColorScheme(.dark)
             .animation(.smooth, value: model.phase)
-            .task { await model.start() }
+            .task { if !UnitTests.running { await model.start() } }
         }
         // A keyboard on iPad: the shortcuts its apps share, listed when
         // ⌘ is held and in the menu bar.

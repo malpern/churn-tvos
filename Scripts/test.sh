@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Everything automated, as TESTING.md describes: ChurnKit's unit tests, then
-# the UI tests for iPhone, iPad and Apple TV against the apps' demo Churn.
+# Everything automated, as TESTING.md describes: ChurnKit's unit tests, the
+# apps' own unit tests, then the UI tests for iPhone, iPad and Apple TV
+# against the apps' demo Churn.
 #
 #   Scripts/test.sh            # all of it
 #   Scripts/test.sh unit       # ChurnKit only (seconds; also what CI runs)
-#   Scripts/test.sh phone      # iPhone and iPad UI tests
-#   Scripts/test.sh tv         # Apple TV UI tests
+#   Scripts/test.sh apps       # the apps' unit tests, iPhone and Apple TV (a minute or two)
+#   Scripts/test.sh phone      # iPhone and iPad: unit and UI tests
+#   Scripts/test.sh tv         # Apple TV: unit and UI tests
 #
 # Simulators by name; override with IPHONE_SIM, IPAD_SIM and TV_SIM.
 # Heavy steps go through build-slot when it is installed, so parallel agents
@@ -28,9 +30,18 @@ project() {
   (cd "$ROOT/App" && xcodegen generate -q)
 }
 
+# The app's unit tests only (its UI tests are slower and need the demo).
+appunit() {
+  local scheme=$1 target=$2 platform=$3 sim=$4
+  echo "== $target on: $sim"
+  slot xcodebuild test -project "$ROOT/App/Churn.xcodeproj" -scheme "$scheme" \
+    -destination "platform=$platform Simulator,name=$sim" -only-testing:"$target" \
+    -derivedDataPath "$DERIVED" -quiet
+}
+
 ui() {
   local scheme=$1; shift
-  echo "== $scheme UI tests on: $*"
+  echo "== $scheme unit and UI tests on: $*"
   local platform=iOS dests=()
   [ "$scheme" = Churn ] && platform=tvOS
   for sim in "$@"; do dests+=(-destination "platform=$platform Simulator,name=$sim"); done
@@ -40,9 +51,10 @@ ui() {
 
 case "$WHAT" in
   unit) unit ;;
+  apps) project; appunit ChurnPhone ChurnPhoneTests iOS "$IPHONE_SIM"; appunit Churn ChurnTVTests tvOS "$TV_SIM" ;;
   phone) project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM" ;;
   tv) project; ui Churn "$TV_SIM" ;;
   all) unit; project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM"; ui Churn "$TV_SIM" ;;
-  *) echo "usage: Scripts/test.sh [all|unit|phone|tv]" >&2; exit 2 ;;
+  *) echo "usage: Scripts/test.sh [all|unit|apps|phone|tv]" >&2; exit 2 ;;
 esac
 echo "== passed: $WHAT"
