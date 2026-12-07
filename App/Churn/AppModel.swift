@@ -540,7 +540,11 @@ final class AppModel {
                     await self.setStep(step, for: key)
                 }
                 switch outcome {
-                case .started: arrivals.update(key) { $0.started = true }
+                case let .started(movieId):
+                    arrivals.update(key) {
+                        $0.started = true
+                        $0.arrId = movieId
+                    }
                 case let .noCopy(_, detail): arrivals.update(key) { $0.problem = .noCopy(detail) }
                 }
             }
