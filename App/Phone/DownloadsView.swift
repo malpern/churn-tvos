@@ -5,6 +5,7 @@ import SwiftUI
 /// without a connection; swipe to delete.
 struct DownloadsView: View {
     @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
 
     private var offline: OfflineLibrary { model.offline }
 
@@ -35,9 +36,11 @@ struct DownloadsView: View {
                 }
             }
             .listStyle(.plain)
+            // On a large screen, rows as wide as you'd read, not the whole screen.
+            .frame(maxWidth: layout.readableWidth ?? .infinity)
             .overlay {
                 if offline.shelf.titles.isEmpty {
-                    ContentUnavailableView("No Downloads", systemImage: "square.and.arrow.down",
+                    ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
                                            description: Text("Download movies and episodes to watch them without a connection."))
                 }
             }
@@ -49,6 +52,7 @@ struct DownloadsView: View {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
         }
+        .screenLayout()
     }
 
     private func remove(_ titles: [OfflineTitle], at offsets: IndexSet) {
@@ -138,7 +142,7 @@ struct DownloadButton: View {
     @Environment(PhoneModel.self) private var model
     let itemId: String
     let seriesId: String?
-    /// The big button under Play, or the small one on an episode row.
+    /// The round one under Play, or the small one on an episode row.
     var compact = false
     @State private var confirmingRemove = false
 
@@ -153,11 +157,10 @@ struct DownloadButton: View {
             if compact {
                 icon(title).font(.title3).frame(width: 44, height: 44)
             } else {
-                Label { label(title) } icon: { icon(title) }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 30)
+                ActionLabel(label(title), highlighted: title?.isReady == true) { icon(title) }
             }
         }
+        .sensoryFeedback(.success, trigger: title?.isReady == true) { _, ready in ready }
         .modifier(DownloadButtonStyle(compact: compact))
         .disabled(model.client == nil && title == nil)
         .accessibilityLabel(label(title))
@@ -210,7 +213,7 @@ private struct DownloadButtonStyle: ViewModifier {
         if compact {
             content.buttonStyle(.plain).foregroundStyle(.secondary)
         } else {
-            content.buttonStyle(.glass).controlSize(.large)
+            content.buttonStyle(.plain)
         }
     }
 }

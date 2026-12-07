@@ -53,11 +53,13 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
         }
+        .screenLayout()
     }
 }
 
 /// A titled row that scrolls sideways, edge to edge.
 struct Shelf<Content: View>: View {
+    @Environment(\.screenLayout) private var layout
     let title: LocalizedStringKey
     @ViewBuilder let content: Content
 
@@ -68,11 +70,11 @@ struct Shelf<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ShelfTitle(title).padding(.horizontal, 20)
+            ShelfTitle(title).padding(.horizontal, layout.margin)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) { content }
                     .scrollTargetLayout()
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, layout.margin)
             }
             .scrollIndicators(.hidden)
             .scrollTargetBehavior(.viewAligned)
@@ -83,6 +85,7 @@ struct Shelf<Content: View>: View {
 /// Something in progress or up next: its picture, how far along, and a tap plays it.
 struct ContinueCard: View {
     @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
     let item: ContinueWatchingItem
 
     private var episodeLine: String? {
@@ -97,7 +100,7 @@ struct ContinueCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 Still(url: model.image(item.kind == .episode ? item.id : (item.seriesId ?? item.id), .backdrop, width: 640),
                       symbol: item.kind == .movie ? "film" : "tv")
-                    .frame(width: 260)
+                    .frame(width: layout.continueCardWidth)
                     .overlay(alignment: .bottom) {
                         if item.positionTicks > 0, item.upNext != true {
                             ProgressView(value: min(item.playedPercentage, 100), total: 100)
@@ -115,11 +118,32 @@ struct ContinueCard: View {
                 Text(verbatim: episodeLine ?? (item.upNext == true ? "" : remaining))
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
-            .frame(width: 260, alignment: .leading)
+            .frame(width: layout.continueCardWidth, alignment: .leading)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint(Text(item.positionTicks > 0 ? "Resumes playing" : "Plays"))
+        // Touch and hold: start over, or save it for later, without opening the page.
+        .contextMenu {
+            let title = item.episodeTitle ?? item.title
+            Button {
+                model.play(PlayRequest(itemId: item.id, title: title))
+            } label: {
+                item.positionTicks > 0
+                    ? Label("Resume", systemImage: "play.fill")
+                    : Label("Play", systemImage: "play.fill")
+            }
+            if item.positionTicks > 0 {
+                Button("Play from Beginning", systemImage: "arrow.counterclockwise") {
+                    model.play(PlayRequest(itemId: item.id, title: title, startSeconds: 0))
+                }
+            }
+            if model.offline.title(item.id) == nil, model.client != nil {
+                Button("Download to iPhone", systemImage: "arrow.down.circle") {
+                    model.download(item.id, seriesId: item.seriesId)
+                }
+            }
+        }
     }
 
     private var remaining: String {
@@ -133,10 +157,11 @@ struct ContinueCard: View {
 struct Still: View {
     let url: URL?
     var symbol = "tv"
+    var ratio: Double = 16 / 9
 
     var body: some View {
         Color.clear
-            .aspectRatio(16 / 9, contentMode: .fit)
+            .aspectRatio(ratio, contentMode: .fit)
             .overlay {
                 AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
                     if let image = phase.image {
@@ -154,6 +179,7 @@ struct Still: View {
 /// A poster in a shelf, opening its title page.
 struct ShelfPoster: View {
     @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
     let item: ChurnAPI.LibraryItem
 
     var body: some View {
@@ -163,9 +189,10 @@ struct ShelfPoster: View {
                        symbol: item.type == .movie ? "film" : "tv")
                 Text(verbatim: item.name).font(.footnote).lineLimit(1)
             }
-            .frame(width: 116, alignment: .leading)
+            .frame(width: layout.shelfPosterWidth, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .libraryContextMenu(item)
         .accessibilityElement(children: .combine)
     }
 }

@@ -5,12 +5,6 @@ import SwiftUI
 // while downloading, a spinner while busy, a tick when it's here), with the
 // title and one quiet line beneath. No list chrome.
 
-/// Three across on an iPhone, as in the TV app's search.
-enum Grid {
-    static let columns = [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: 14, alignment: .top)]
-    static let spacing: CGFloat = 22
-}
-
 /// A poster from Churn, or a quiet placeholder while it loads or if there's none.
 struct Poster: View {
     let url: URL?
@@ -97,8 +91,10 @@ extension Arrival.Status {
         case .fetching(.finding): Text("Finding a copy…")
         case .fetching(.starting): Text("Starting…")
         case let .downloading(progress, secondsLeft):
+            // The bar on the poster shows how far along it is; the line says
+            // how long is left, which fits under a phone-sized poster.
             if let secondsLeft, secondsLeft > 0 {
-                Text("\(progress.formatted(.percent.precision(.fractionLength(0)))) · \(Self.left(secondsLeft))")
+                Text(Self.left(secondsLeft))
             } else {
                 Text("\(progress.formatted(.percent.precision(.fractionLength(0))))")
             }
@@ -160,6 +156,7 @@ struct ResultCard: View {
     @Environment(PhoneModel.self) private var model
     let result: SearchResult
     @State private var confirming = false
+    @State private var asked = 0
 
     var body: some View {
         let status = model.status(of: result)
@@ -185,8 +182,12 @@ struct ResultCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint(canGet ? Text(result.kind == .movie ? "Downloads it" : "Requests it") : Text(""))
+        .sensoryFeedback(.success, trigger: asked)
         .confirmationDialog(Text(verbatim: name), isPresented: $confirming, titleVisibility: .visible) {
-            Button(result.kind == .movie ? "Download" : "Request") { Task { await model.get(result) } }
+            Button(result.kind == .movie ? "Download" : "Request") {
+                asked += 1
+                Task { await model.get(result) }
+            }
         } message: {
             Text(result.kind == .movie
                  ? "Churn finds the best copy for your Apple TV and downloads it."
@@ -209,5 +210,52 @@ struct ShelfTitle: View {
             .font(.title3.bold())
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Long-press a library title: play it, start it over, or save it to this
+/// iPhone, without opening its page.
+struct LibraryContextMenu: ViewModifier {
+    @Environment(PhoneModel.self) private var model
+    let item: ChurnAPI.LibraryItem
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            if item.type == .movie {
+                let resume = model.resumeItem(for: item.id)
+                Button {
+                    model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: resume == nil ? 0 : nil))
+                } label: {
+                    resume == nil
+                        ? Label("Play", systemImage: "play.fill")
+                        : Label("Resume", systemImage: "play.fill")
+                }
+                if resume != nil {
+                    Button("Play from Beginning", systemImage: "arrow.counterclockwise") {
+                        model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
+                    }
+                }
+                if model.offline.title(item.id) == nil, model.client != nil {
+                    Button("Download to iPhone", systemImage: "arrow.down.circle") {
+                        model.download(item.id, seriesId: nil)
+                    }
+                }
+            } else if let next = model.resumeItem(forSeries: item.id) {
+                let which = Format.episode(next.seasonNumber, next.episodeNumber) ?? String(localized: "Next Episode")
+                Button {
+                    model.play(PlayRequest(itemId: next.id, title: next.episodeTitle ?? item.name))
+                } label: {
+                    Label(next.upNext == true || next.positionTicks == 0
+                          ? String(localized: "Play \(which)") : String(localized: "Resume \(which)"),
+                          systemImage: "play.fill")
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func libraryContextMenu(_ item: ChurnAPI.LibraryItem) -> some View {
+        modifier(LibraryContextMenu(item: item))
     }
 }

@@ -6,21 +6,22 @@ import SwiftUI
 /// got on this iPhone, until it's ready (ChurnKit's ArrivalList, as on the TV).
 struct OnItsWayView: View {
     @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
     let findSomething: () -> Void
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: Grid.columns, spacing: Grid.spacing) {
+                LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
                     ForEach(model.arrivals.items) { ArrivalCard(arrival: $0) }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, layout.margin)
                 .padding(.bottom, 24)
             }
             .overlay {
                 if model.arrivals.items.isEmpty {
                     ContentUnavailableView {
-                        Label("Nothing on Its Way", systemImage: "arrow.down.circle")
+                        Label("Nothing on Its Way", systemImage: "shippingbox")
                     } description: {
                         Text("Movies and shows you get appear here until they're ready to watch.")
                     } actions: {
@@ -40,6 +41,7 @@ struct OnItsWayView: View {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
         }
+        .screenLayout()
     }
 }
 
