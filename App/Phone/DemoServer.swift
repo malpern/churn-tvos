@@ -113,6 +113,8 @@ final class DemoServer: HTTPTransport {
     /// Apple's public sample stream stands in for every title: about ten minutes long.
     private static let stream = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8"
     private static let runtime = Ticks.ticks(600)
+    /// Paddington 2 plays a public 10-second, 30 MB MP4 instead, so a plain file download can be tried too.
+    private static let file = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/720/Big_Buck_Bunny_720_10s_30MB.mp4"
 
     private static let episodes: [(id: String, season: Int, number: Int, title: String)] = [
         ("e101", 1, 1, "System"), ("e102", 1, 2, "Hands"), ("e103", 1, 3, "Brigade"),
@@ -168,6 +170,11 @@ final class DemoServer: HTTPTransport {
             }
         } else {
             item["name"] = Self.library.first { $0["id"] as? String == id }?["name"] ?? "Demo"
+        }
+        if id == "j2" {
+            item["streamUrl"] = Self.file
+            item["playbackMethod"] = "direct"
+            item["runtimeTicks"] = Ticks.ticks(10)
         }
         return item
     }

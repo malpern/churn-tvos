@@ -199,7 +199,7 @@ public struct NextEpisode: Decodable, Sendable, Hashable {
 }
 
 public struct PlaybackItem: Decodable, Sendable {
-    public enum Method: String, Decodable, Sendable { case direct, hls }
+    public enum Method: String, Codable, Sendable { case direct, hls }
     public let id: String
     public let name: String
     public let type: String

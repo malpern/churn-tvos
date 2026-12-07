@@ -97,7 +97,7 @@ public actor PlaybackReporter {
         playbackMethod = item.playbackMethod.rawValue
     }
 
-    init(playSessionId: String?, mediaSourceId: String?, playbackMethod: String, send: @escaping ReportSender) {
+    public init(playSessionId: String?, mediaSourceId: String?, playbackMethod: String, send: @escaping ReportSender) {
         self.send = send
         self.playSessionId = playSessionId
         self.mediaSourceId = mediaSourceId

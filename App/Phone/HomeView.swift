@@ -5,6 +5,7 @@ import SwiftUI
 /// shelves. Progress is Churn's, so it's the same here and on the TV.
 struct HomeView: View {
     @Environment(PhoneModel.self) private var model
+    let showDownloads: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -29,7 +30,18 @@ struct HomeView: View {
                 .padding(.bottom, 24)
             }
             .overlay {
-                if model.library.isEmpty && model.continueWatching.isEmpty {
+                if !model.reachable && model.library.isEmpty {
+                    ContentUnavailableView {
+                        Label("Can't Reach Churn", systemImage: "wifi.slash")
+                    } description: {
+                        Text("Your downloads play without a connection.")
+                    } actions: {
+                        Button("Go to Downloads", action: showDownloads)
+                            .buttonStyle(.glassProminent)
+                            .tint(Brand.accent)
+                            .foregroundStyle(Brand.onAccent)
+                    }
+                } else if model.library.isEmpty && model.continueWatching.isEmpty {
                     ContentUnavailableView("Nothing to Watch Yet", systemImage: "play.rectangle",
                                            description: Text("Movies and shows in Churn's library appear here."))
                 }
