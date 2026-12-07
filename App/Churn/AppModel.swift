@@ -91,7 +91,9 @@ final class AppModel {
 
     func start() async {
         if demo {
-            // Every demo launch starts unpaired and pairs with the demo Churn.
+            // Every demo launch starts unpaired and pairs with the demo Churn,
+            // once: a re-run of the root task must not wipe a paired demo.
+            guard phase == .launching else { return }
             store.delete()
             homeCache.clear()
             startPairing(Demo.baseURL)
