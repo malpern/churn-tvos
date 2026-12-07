@@ -189,6 +189,12 @@ final class PhoneModel {
             }
         }
         self.client = client
+        // Churn updates the Live Activity by push between the app's own looks.
+        OnItsWayActivity.shared.tokenChanged = { token in
+            let bundleId = Bundle.main.bundleIdentifier ?? "com.malpern.churn"
+            _ = try? await client.registerLiveActivity(
+                LiveActivityRegistration(token: token, environment: .thisBuild, bundleId: bundleId))
+        }
         // Posters come from Churn, which wants the device token; AsyncImage
         // can't send a header, so the token goes as Churn's session cookie.
         if let cookie = client.sessionCookie { HTTPCookieStorage.shared.setCookie(cookie) }
@@ -209,6 +215,9 @@ final class PhoneModel {
         arrivals = ArrivalList()
         ReadyNotifications.shared.clear()
         ReadyNotifications.shared.scheduleCheck(waiting: false)
+        if let client {
+            Task { try? await client.unregisterLiveActivity() }
+        }
         Task { await OnItsWayActivity.shared.endAll() }
         downloads = Downloads()
         requested = nil

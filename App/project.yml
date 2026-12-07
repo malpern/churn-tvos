@@ -134,6 +134,12 @@ targets:
       - package: ChurnKit
         product: ChurnPlayback
       - target: ChurnLiveActivity
+    entitlements:
+      path: Phone/Churn.entitlements
+      properties:
+        # Push tokens for the On Its Way Live Activity, so Churn can update
+        # it. Archiving for TestFlight turns this into "production".
+        aps-environment: development
     info:
       path: Phone/Info.plist
       properties:
