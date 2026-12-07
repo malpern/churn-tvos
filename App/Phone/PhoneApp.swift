@@ -84,6 +84,10 @@ struct PhoneTabs: View {
             tab = .onItsWay
             notifications.opened = nil
         }
+        // From the Live Activity.
+        .onOpenURL { url in
+            if url.scheme == "churn", url.host() == "on-its-way" { tab = .onItsWay }
+        }
         .onChange(of: tab, initial: true) { _, tab in
             if tab == .onItsWay { notifications.clear() }
         }

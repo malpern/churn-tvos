@@ -127,11 +127,13 @@ targets:
       - Churn/Intro.swift
       - Churn/Format.swift
       - Churn/Captions.swift
+      - Shared/OnItsWayAttributes.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
       - package: ChurnKit
         product: ChurnPlayback
+      - target: ChurnLiveActivity
     info:
       path: Phone/Info.plist
       properties:
@@ -152,6 +154,12 @@ targets:
         # they're ready (ReadyNotifications).
         UIBackgroundModes: [audio, fetch]
         BGTaskSchedulerPermittedIdentifiers: [com.malpern.churn.ready]
+        # On Its Way on the Lock Screen and in the Dynamic Island.
+        NSSupportsLiveActivities: true
+        # churn://on-its-way, from the Live Activity.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.malpern.churn
+            CFBundleURLSchemes: [churn]
         # An address to try first when signing in (ServerDiscovery). Empty
         # here; a private build passes CHURN_SERVER, as for the TV.
         ChurnServer: $(CHURN_SERVER)
@@ -182,3 +190,39 @@ targets:
           DEVELOPMENT_TEAM: X2RKZ5TG99
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn iOS App Store"
+
+  # On Its Way on the iPhone's Lock Screen and in the Dynamic Island.
+  ChurnLiveActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - LiveActivity
+      - Shared/OnItsWayAttributes.swift
+    dependencies:
+      - package: ChurnKit
+        product: ChurnAPI
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: LiveActivity/Info.plist
+      properties:
+        CFBundleDisplayName: Churn
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.LiveActivity
+        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        SWIFT_EMIT_LOC_STRINGS: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+      configs:
+        Release:
+          DEVELOPMENT_TEAM: X2RKZ5TG99
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "Churn Live Activity App Store"
