@@ -16,7 +16,13 @@ targets:
   Churn:
     type: application
     platform: tvOS
-    sources: [Churn]
+    sources:
+      - Churn
+      # The made-up Churn for Debug builds launched with CHURN_DEMO=1, shared
+      # with the iPhone app, so the UI tests need no real server.
+      - Shared/DemoServer.swift
+      # What the model reaches outside itself, so unit tests can replace it.
+      - Shared/Services.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -75,6 +81,14 @@ targets:
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn tvOS App Store"
 
+    scheme:
+      testTargets:
+        - name: ChurnTVTests
+          randomExecutionOrder: true
+          parallelizable: true
+        - name: ChurnTVUITests
+          randomExecutionOrder: true
+
   # The Top Shelf: Continue watching and Up next above the dock.
   ChurnTopShelf:
     type: app-extension
@@ -128,6 +142,8 @@ targets:
       - Churn/Format.swift
       - Churn/Captions.swift
       - Shared/OnItsWayAttributes.swift
+      - Shared/DemoServer.swift
+      - Shared/Services.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -201,6 +217,15 @@ targets:
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn iOS App Store"
 
+    scheme:
+      testTargets:
+        - name: ChurnPhoneTests
+          randomExecutionOrder: true
+          parallelizable: true
+        - name: ChurnPhoneUITests
+          randomExecutionOrder: true
+          parallelizable: true
+
   # On Its Way on the iPhone's Lock Screen and in the Dynamic Island.
   ChurnLiveActivity:
     type: app-extension
@@ -237,3 +262,70 @@ targets:
           DEVELOPMENT_TEAM: X2RKZ5TG99
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn Live Activity App Store"
+
+  # UI tests: the apps against their demo Churn in memory (TESTING.md).
+  ChurnPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PhoneUITests]
+    dependencies:
+      - target: ChurnPhone
+    settings:
+      base:
+        TEST_TARGET_NAME: ChurnPhone
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.PhoneUITests
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+
+  ChurnTVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources: [TVUITests]
+    dependencies:
+      - target: Churn
+    settings:
+      base:
+        TEST_TARGET_NAME: Churn
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.TVUITests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+
+  # Unit tests for each app's own code, hosted in the app (which starts
+  # nothing while hosting them): Swift Testing, in parallel and in random
+  # order. Every test builds its model with fakes (TestSupport).
+  ChurnPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [PhoneTests, TestSupport]
+    dependencies:
+      - target: ChurnPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.PhoneTests
+        # The iPhone app's product is Churn.app, not ChurnPhone.app.
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Churn.app/Churn
+        BUNDLE_LOADER: $(TEST_HOST)
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+
+  ChurnTVTests:
+    type: bundle.unit-test
+    platform: tvOS
+    sources: [TVTests, TestSupport]
+    dependencies:
+      - target: Churn
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.TVTests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"

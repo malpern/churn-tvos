@@ -7,3 +7,5 @@ App/build/
 Packages/ChurnKit/.build/
 Packages/ChurnKit/.swiftpm/
 build-tf/
+build-test/
+build-test-tv/

@@ -31,7 +31,7 @@ extension Arrival.Status {
     }
 
     /// "12 min left", "1 hr, 5 min left".
-    private static func left(_ seconds: Int) -> String {
+    static func left(_ seconds: Int) -> String {
         let shown = seconds < 60 ? Duration.seconds(60) : Duration.seconds(seconds)
         let units: Set<Duration.UnitsFormatStyle.Unit> = seconds >= 3600 ? [.hours, .minutes] : [.minutes]
         let amount = shown.formatted(.units(allowed: units, width: .abbreviated))

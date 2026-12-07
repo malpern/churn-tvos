@@ -1,0 +1,23 @@
+name: Tests
+
+# ChurnKit's unit tests on every push and pull request. The app UI tests need
+# the Xcode this project builds with, which GitHub's runners don't have yet, so
+# they run on a Mac with Scripts/test.sh (TESTING.md).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  churnkit:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: Unit tests (parallel, random order)
+        working-directory: Packages/ChurnKit
+        run: swift test --parallel

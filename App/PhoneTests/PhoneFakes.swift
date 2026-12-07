@@ -1,0 +1,82 @@
+import ChurnAPI
+import Foundation
+@testable import Churn
+
+/// Ready notices, recorded instead of shown.
+@MainActor
+final class FakeNotices: ReadyNoticing {
+    private(set) var asked = 0
+    private(set) var posted: [[Arrival]] = []
+    private(set) var clears = 0
+    private(set) var checks: [Bool] = []
+
+    func askIfNeeded() async { asked += 1 }
+    func post(_ arrivals: [Arrival], image: (String?) -> URL?) async { posted.append(arrivals) }
+    func clear() { clears += 1 }
+    func scheduleCheck(waiting: Bool) { checks.append(waiting) }
+
+    var allPosted: [Arrival] { posted.flatMap { $0 } }
+}
+
+/// The Live Activity, recorded instead of shown.
+@MainActor
+final class FakeActivity: LiveActivityShowing {
+    var tokenChanged: @Sendable (Data) async -> Void = { _ in }
+    private(set) var shown: [(moving: OnItsWaySummary?, arrived: OnItsWaySummary?)] = []
+    private(set) var ends = 0
+
+    func show(_ moving: OnItsWaySummary?, arrived: OnItsWaySummary?) async { shown.append((moving, arrived)) }
+    func endAll() async { ends += 1 }
+}
+
+/// A phone model with fakes for everything outside it, and the fakes, so a
+/// test can look at what the model did.
+@MainActor
+struct PhoneRig {
+    let churn = StubChurn()
+    let store: MemoryPairingStore
+    let defaults: UserDefaults
+    let cookies = MemoryCookieJar()
+    let notices = FakeNotices()
+    let activity = FakeActivity()
+    let folder = freshFolder()
+    let model: PhoneModel
+
+    init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
+         defaults: UserDefaults = freshDefaults()) {
+        self.defaults = defaults
+        store = MemoryPairingStore(signedIn)
+        if let savedAddress { defaults.set(savedAddress, forKey: "serverAddress") }
+        let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
+        model = PhoneModel(services: PhoneServices(
+            transport: churn, store: store, defaults: defaults, cookies: cookies, notices: notices,
+            activity: activity, offline: offline, builtInServer: builtInServer, demo: demo,
+            // No waiting between polls, but stopped like Task.sleep when cancelled.
+            wait: { _ in
+                try Task.checkCancellation()
+                await Task.yield()
+            }))
+    }
+
+    /// Signed in as Sam and showing the library.
+    static func ready() async -> PhoneRig {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.start()
+        return rig
+    }
+}
+
+/// Churn's approve page: closed at once by the person, or left open.
+@MainActor
+final class FakeApprovalPage: ApprovalPage {
+    private(set) var opened: [URL] = []
+    var closes = false
+
+    func present(_ url: URL) async throws {
+        opened.append(url)
+        // Closed by the person, as ASWebAuthenticationSession reports it.
+        if closes { throw URLError(.userCancelledAuthentication) }
+        // Open until the sign-in finishes and cancels it.
+        try await Task.sleep(for: .seconds(60))
+    }
+}

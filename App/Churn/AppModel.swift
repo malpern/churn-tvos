@@ -25,7 +25,7 @@ final class AppModel {
     }
 
     var phase: Phase = .launching
-    var address = UserDefaults.standard.string(forKey: "serverAddress") ?? ""
+    var address: String
     var message: String?
     /// Looking for Churn on its own, before anyone types an address.
     private(set) var discovering = false
@@ -59,8 +59,37 @@ final class AppModel {
     /// focus where the viewer put it.
     @ObservationIgnored var launchFocusGiven = false
 
-    private let store = CredentialStore()
-    private let homeCache = HomeCache.shared()
+    private let store: any PairingStore
+    private let homeCache: HomeCache
+    /// How the app reaches Churn: the network, or in a Debug build launched
+    /// with CHURN_DEMO=1, a made-up Churn in memory that pairs at once, so
+    /// the UI tests and the simulator need no real server.
+    private let transport: any HTTPTransport
+    private let defaults: UserDefaults
+    private let cookies: any CookieJar
+    private let topShelf: TopShelfStore?
+    private let reloadTopShelf: () -> Void
+    private let builtInAddress: String?
+    private let screen4K: () -> Bool
+    private let demo: Bool
+    /// How long to wait between asks whether a pairing was approved.
+    @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
+
+    init(services: AppServices = .live()) {
+        store = services.store
+        homeCache = services.homeCache
+        transport = services.transport
+        defaults = services.defaults
+        cookies = services.cookies
+        topShelf = services.topShelf
+        reloadTopShelf = services.reloadTopShelf
+        builtInAddress = services.builtInServer
+        screen4K = services.screen4K
+        demo = services.demo
+        wait = services.wait
+        demoArrivals = services.demoArrivals
+        address = services.defaults.string(forKey: "serverAddress") ?? ""
+    }
     private var pairingTask: Task<Void, Never>?
     private var discoveryTask: Task<Void, Never>?
 
@@ -75,6 +104,15 @@ final class AppModel {
     var watching: PairedPerson? { household?.current }
 
     func start() async {
+        if demo {
+            // Every demo launch starts unpaired and pairs with the demo Churn,
+            // once: a re-run of the root task must not wipe a paired demo.
+            guard phase == .launching else { return }
+            store.delete()
+            homeCache.clear()
+            startPairing(Demo.baseURL)
+            return
+        }
         guard let saved = store.load(), !saved.people.isEmpty else {
             phase = .connect
             discover()
@@ -100,17 +138,11 @@ final class AppModel {
         await signIn(as: person)
     }
 
-    /// The address built into this copy of the app, if any (Info.plist
-    /// `ChurnServer`, set by the build; empty in the public repo).
-    private static var builtInAddress: String? {
-        (Bundle.main.object(forInfoDictionaryKey: "ChurnServer") as? String).flatMap { $0.isEmpty ? nil : $0 }
-    }
-
     /// Finds Churn without typing: the address used before, the one built
     /// in, then `churn` on the tailnet. Found, it goes straight to the code.
     private func discover() {
-        let candidates = ServerDiscovery.candidates(saved: UserDefaults.standard.string(forKey: "serverAddress"),
-                                                    builtIn: Self.builtInAddress)
+        let candidates = ServerDiscovery.candidates(saved: defaults.string(forKey: "serverAddress"),
+                                                    builtIn: builtInAddress)
         search(candidates, quietly: true)
     }
 
@@ -137,7 +169,7 @@ final class AppModel {
         discoveryTask?.cancel()
         discovering = true
         discoveryTask = Task {
-            let found = await ServerDiscovery().find(candidates)
+            let found = await ServerDiscovery(transport: transport).find(candidates)
             guard !Task.isCancelled else { return }
             discovering = false
             guard let found else {
@@ -146,7 +178,7 @@ final class AppModel {
                 return
             }
             address = found.absoluteString
-            UserDefaults.standard.set(address, forKey: "serverAddress")
+            defaults.set(address, forKey: "serverAddress")
             #if DEBUG
             // The intro preview shows what it found and pairs nothing.
             if IntroPlayer.preview { return }
@@ -185,14 +217,14 @@ final class AppModel {
     private func startPairing(_ baseURL: URL) {
         pairingTask?.cancel()
         pairingTask = Task {
-            let client = ChurnClient(baseURL: baseURL)
+            let client = ChurnClient(baseURL: baseURL, transport: transport)
             do {
                 try Compatibility.check(try await client.meta())
                 let start = try await client.startPairing(deviceName: UIDevice.current.name)
                 let approveURL = client.approveURL(start)
                 pairingQR = approveURL.flatMap { QRCode.image(for: $0.absoluteString) }
                 phase = .pairing(code: start.code, approveURL: approveURL)
-                let approved = try await client.waitForApproval(start)
+                let approved = try await client.waitForApproval(start, sleep: wait)
                 let signedIn = client.signedIn(with: approved.token)
                 var user = approved.user
                 if user == nil { user = try await signedIn.session().user }
@@ -215,7 +247,7 @@ final class AppModel {
 
     private func signIn(as person: PairedPerson) async {
         guard let household else { return }
-        let client = ChurnClient(baseURL: household.baseURL, token: person.token)
+        let client = ChurnClient(baseURL: household.baseURL, token: person.token, transport: transport)
         if let snapshot = homeCache.load(for: person.userId) {
             // Show Home as it was last time, at once. Home refreshes itself as it
             // appears, which also catches a token Churn no longer accepts.
@@ -259,7 +291,7 @@ final class AppModel {
         // AVPlayer can't send an Authorization header, so media requests are
         // signed in with Churn's session cookie instead. One cookie at a time:
         // it replaces the last person's.
-        if let cookie = client.sessionCookie { HTTPCookieStorage.shared.setCookie(cookie) }
+        if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
         loadArrivals()
         if refreshing { await refresh() } else { checkArrivals() }
         if self.client != nil {
@@ -306,8 +338,8 @@ final class AppModel {
     private func forgetEveryone(saying text: String?) {
         store.delete()
         homeCache.clear()
-        TopShelfStore.shared()?.clear()
-        TVTopShelfContentProvider.topShelfContentDidChange()
+        topShelf?.clear()
+        reloadTopShelf()
         clearSession()
         household = nil
         message = text
@@ -315,8 +347,8 @@ final class AppModel {
     }
 
     private func clearSession() {
-        if let client, let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) {
-            cookies.filter { $0.name == "churn_session" }.forEach(HTTPCookieStorage.shared.deleteCookie)
+        if let client, let saved = cookies.cookies(for: client.baseURL) {
+            saved.filter { $0.name == "churn_session" }.forEach(cookies.deleteCookie)
         }
         client = nil
         user = nil
@@ -464,7 +496,7 @@ final class AppModel {
     /// Saves Continue watching for the Top Shelf, with its artwork, then asks
     /// the system to redraw it.
     private func updateTopShelf(_ items: [ContinueWatchingItem]) {
-        guard let shelf = TopShelfStore.shared(), let client else { return }
+        guard let shelf = topShelf, let client else { return }
         var snapshot = TopShelfSnapshot(items) { season, episode in
             String(localized: "S\(season), E\(episode)", comment: "Season and episode number, e.g. S29, E4")
         }
@@ -476,13 +508,13 @@ final class AppModel {
             for entry in snapshot.entries where !shelf.hasImage(for: entry) {
                 let kind = ChurnClient.ImageKind(rawValue: entry.imageKind) ?? .primary
                 let url = client.imageURL(itemId: entry.imageItemId, kind: kind, maxWidth: 1000)
-                guard let (data, response) = try? await URLSession.shared.data(from: url),
-                      (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
+                guard let (data, response) = try? await transport.send(URLRequest(url: url)),
+                      response.statusCode == 200 else { continue }
                 try? shelf.saveImage(data, for: entry)
             }
             guard !Task.isCancelled else { return }
             if (try? shelf.save(snapshot)) != nil {
-                TVTopShelfContentProvider.topShelfContentDidChange()
+                reloadTopShelf()
             }
         }
     }
@@ -501,7 +533,7 @@ final class AppModel {
     private var arrivalsKey: String? { watching.map { "arrivals.\($0.userId)" } }
 
     private func loadArrivals() {
-        guard let key = arrivalsKey, let data = UserDefaults.standard.data(forKey: key),
+        guard let key = arrivalsKey, let data = defaults.data(forKey: key),
               let saved = try? JSONDecoder().decode(ArrivalList.self, from: data) else {
             arrivals = ArrivalList()
             return
@@ -511,7 +543,7 @@ final class AppModel {
 
     private func saveArrivals() {
         guard !demoArrivals, let key = arrivalsKey, let data = try? JSONEncoder().encode(arrivals) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        defaults.set(data, forKey: key)
     }
 
     /// Where something asked for has got to.
@@ -536,7 +568,7 @@ final class AppModel {
             if result.kind == .series {
                 _ = try await client.requestTitle(result)
             } else {
-                let outcome = try await MovieFetcher(client: client, screen4K: Self.screen4K).fetch(result) { step in
+                let outcome = try await MovieFetcher(client: client, screen4K: screen4K()).fetch(result) { step in
                     await self.setStep(step, for: key)
                 }
                 switch outcome {
@@ -558,23 +590,10 @@ final class AppModel {
 
     private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
 
-    /// The Apple TV is sending 4K to the TV, so a 4K download is worth its
-    /// size. Set to 1080p, it isn't.
-    private static var screen4K: Bool {
-        let screens = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }
-        return (screens.map(\.nativeBounds.width).max() ?? 0) >= 3840
-    }
-
     /// Debug builds launched with CHURN_DEMO_ARRIVALS=1 fill On its way with
     /// made-up entries in every state, from the library's own posters, and
     /// save, request and download nothing.
-    @ObservationIgnored private lazy var demoArrivals: Bool = {
-        #if DEBUG
-        ProcessInfo.processInfo.environment["CHURN_DEMO_ARRIVALS"] == "1"
-        #else
-        false
-        #endif
-    }()
+    @ObservationIgnored private let demoArrivals: Bool
 
     private func seedDemoArrivals() {
         let movies = library.filter { $0.type == .movie && $0.tmdbId != nil }
@@ -633,7 +652,11 @@ final class AppModel {
         let before = arrivals
         // Ready once the library has it and nothing is still downloading for
         // it (a show getting a new episode arrives when the episode does).
-        let new = arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
+        // Until Churn's downloads are known, a title still downloading would
+        // look arrived; wait for them. The demo's made-up entries need no wait.
+        let new = downloadsKnown || demoArrivals
+            ? arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
+            : []
         arrivals.prune(at: .now)
         if let first = new.first {
             justArrived = first
@@ -656,10 +679,12 @@ final class AppModel {
             return now?.status == .importing || (now == nil && downloads.download(for: arrival) != nil)
         }
         if latest != downloads { downloads = latest }
+        // The first answer since launch: what arrived meanwhile can be marked now.
+        let first = !downloadsKnown
         downloadsKnown = true
         syncWithChurn()
         let since = Date.now.timeIntervalSince(lastArrivalCheck)
-        if !waiting.isEmpty, (finishing && since > 20) || since > 120 {
+        if !waiting.isEmpty, first || (finishing && since > 20) || since > 120 {
             lastArrivalCheck = .now
             await refresh()
         }

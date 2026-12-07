@@ -102,7 +102,7 @@ final class OnItsWayActivity {
 
     /// Not worth an update: same titles at the same stages, and estimates
     /// that moved by less than a minute (the bars move on their own).
-    private static func close(_ a: OnItsWaySummary, _ b: OnItsWaySummary) -> Bool {
+    static func close(_ a: OnItsWaySummary, _ b: OnItsWaySummary) -> Bool {
         guard a.more == b.more, a.items.count == b.items.count else { return false }
         return zip(a.items, b.items).allSatisfy { x, y in
             x.key == y.key && x.stage == y.stage
@@ -111,7 +111,7 @@ final class OnItsWayActivity {
         }
     }
 
-    private static func near(_ a: Date?, _ b: Date?) -> Bool {
+    static func near(_ a: Date?, _ b: Date?) -> Bool {
         switch (a, b) {
         case (nil, nil): true
         case let (a?, b?): abs(a.timeIntervalSince(b)) < 60
