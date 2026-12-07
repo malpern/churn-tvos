@@ -7,20 +7,23 @@ let ios = CommandLine.arguments.dropFirst(2).first == "ios"
 let peach = NSColor(srgbRed: 1.0, green: 0.878, blue: 0.761, alpha: 1)
 
 func png(_ w: Int, _ h: Int, _ name: String, opaque: Bool, _ draw: (CGRect) -> Void) {
-    // Opaque images carry no alpha channel: App Store refuses an iPhone icon with one.
-    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8,
-                               samplesPerPixel: opaque ? 3 : 4, hasAlpha: !opaque, isPlanar: false,
-                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    // Opaque images carry no alpha channel: App Store refuses an iPhone icon with
+    // one. AppKit can't draw into a 3-channel bitmap (its context comes back nil
+    // and the image stays black), so draw into a CGContext that skips alpha.
+    let cg = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: (opaque ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue)!
     NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: false)
     let rect = CGRect(x: 0, y: 0, width: w, height: h)
-    if !opaque { NSColor.clear.set(); rect.fill() }
+    if !opaque { cg.clear(rect) }
     draw(rect)
     NSGraphicsContext.restoreGraphicsState()
-    let data = rep.representation(using: .png, properties: [:])!
     let url = out.appending(path: name)
     try! FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try! data.write(to: url)
+    let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, cg.makeImage()!, nil)
+    precondition(CGImageDestinationFinalize(dest), "couldn't write \(name)")
 }
 
 func background(_ r: CGRect) {
