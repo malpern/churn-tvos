@@ -63,7 +63,7 @@ final class DemoServer: HTTPTransport {
         case (_, "auth/session"):
             json = ["authenticated": true, "user": Self.user]
         case (_, "library"):
-            json = ["state": "ok", "items": Self.library]
+            json = ["state": "ok", "items": Self.library + arrived()]
         case (_, "library/resume"):
             json = ["state": "ok", "items": continueWatching()]
         case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):
@@ -213,13 +213,31 @@ final class DemoServer: HTTPTransport {
         return ["query": text, "results": results, "services": [["id": "radarr", "state": "ok"], ["id": "sonarr", "state": "ok"]]]
     }
 
-    /// Each download moves along over about two minutes.
+    /// How long a demo download takes before it is in the library.
+    private static let downloadTime: TimeInterval = 120
+
+    /// Downloads that have finished, now in the library.
+    private func arrived() -> [[String: Any]] {
+        let (started, added) = state.withLock { ($0.started, $0.added) }
+        return started.compactMap { id, date in
+            guard Date.now.timeIntervalSince(date) >= Self.downloadTime,
+                  let key = added.first(where: { $0.value == id })?.key,
+                  let item = Self.catalogue.first(where: { "\($0.kind)-\($0.id)" == key }) else { return nil }
+            var entry: [String: Any] = ["id": "d\(id)", "name": item.title, "year": item.year,
+                                        "type": item.kind == "movie" ? "Movie" : "Series"]
+            entry[item.kind == "movie" ? "tmdbId" : "tvdbId"] = item.id
+            return entry
+        }
+    }
+
+    /// Each download moves along over two minutes, then is in the library.
     private func downloads() -> [[String: Any]] {
         let (started, added) = state.withLock { ($0.started, $0.added) }
         return started.compactMap { id, date in
-            guard let key = added.first(where: { $0.value == id })?.key,
+            guard Date.now.timeIntervalSince(date) < Self.downloadTime,
+                  let key = added.first(where: { $0.value == id })?.key,
                   let item = Self.catalogue.first(where: { "\($0.kind)-\($0.id)" == key }) else { return nil }
-            let progress = min(5 + Date.now.timeIntervalSince(date) / 1.2, 99)
+            let progress = min(5 + Date.now.timeIntervalSince(date) / 1.25, 99)
             let left = Int((100 - progress) * 1.2 * 60)
             return ["key": "d\(id)", "kind": item.kind, "title": item.title, "year": item.year, "tmdbId": item.id,
                     "status": "downloading", "progress": progress,

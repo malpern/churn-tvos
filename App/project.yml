@@ -148,7 +148,10 @@ targets:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Keeps the sound going for Picture in Picture, and AirPlay to the
         # Apple TV going while the iPhone is locked.
-        UIBackgroundModes: [audio]
+        # fetch: a look now and then for titles on their way, to say when
+        # they're ready (ReadyNotifications).
+        UIBackgroundModes: [audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.malpern.churn.ready]
         # An address to try first when signing in (ServerDiscovery). Empty
         # here; a private build passes CHURN_SERVER, as for the TV.
         ChurnServer: $(CHURN_SERVER)

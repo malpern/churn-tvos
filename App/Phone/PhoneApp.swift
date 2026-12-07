@@ -3,6 +3,8 @@ import SwiftUI
 
 @main
 struct PhoneApp: App {
+    @UIApplicationDelegateAdaptor(PhoneAppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model = PhoneModel()
 
     var body: some Scene {
@@ -22,6 +24,14 @@ struct PhoneApp: App {
             .animation(.smooth, value: model.phase)
             .task { await model.start() }
         }
+        .onChange(of: scenePhase) { _, phase in
+            // Closed with something on its way: look now and then for it.
+            if phase == .background { ReadyNotifications.shared.scheduleCheck(waiting: model.activeCount > 0) }
+        }
+        .backgroundTask(.appRefresh(ReadyNotifications.refreshTask)) {
+            let waiting = await model.checkInBackground()
+            await ReadyNotifications.shared.scheduleCheck(waiting: waiting)
+        }
     }
 }
 
@@ -31,6 +41,7 @@ struct PhoneTabs: View {
     @State private var tab: PhoneTab = .home
     @State private var focusSearch = false
     @State private var player = PhonePlayer()
+    private let notifications = ReadyNotifications.shared
 
     enum PhoneTab: Hashable { case home, onItsWay, downloads, search }
 
@@ -64,6 +75,15 @@ struct PhoneTabs: View {
             player.present(request, client: model.client, offline: model.offline) { id in
                 model.continueWatching.first { $0.id == id }?.positionTicks
             }
+        }
+        // A tapped "ready to watch" opens On Its Way, where it is.
+        .onChange(of: notifications.opened, initial: true) { _, key in
+            guard key != nil else { return }
+            tab = .onItsWay
+            notifications.opened = nil
+        }
+        .onChange(of: tab, initial: true) { _, tab in
+            if tab == .onItsWay { notifications.clear() }
         }
         // Download progress, here and on every card, while the app is open.
         .task {
