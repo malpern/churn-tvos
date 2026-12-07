@@ -270,6 +270,10 @@ final class MacPlayback {
         if let next {
             Task { await start(PlayRequest(itemId: next.id, title: next.name), client: client) }
         } else {
+            // Nothing follows: let go of Now Playing and the media keys here,
+            // since close() does nothing once closed is set.
+            player?.pause()
+            nowPlaying = nil
             closed = true
             ended()
         }
