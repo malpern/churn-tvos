@@ -34,16 +34,25 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
               await center.notificationSettings().authorizationStatus == .authorized else { return }
         for arrival in arrivals {
             let notice = ReadyNotice(arrival)
-            let content = UNMutableNotificationContent()
-            content.title = notice.title
-            content.body = notice.body
-            content.sound = .default
-            content.threadIdentifier = ReadyNotice.thread
+            let content = Self.content(notice)
             if let url = image(notice.imageUrl), let poster = await Self.poster(url, id: notice.id) {
                 content.attachments = [poster]
             }
             try? await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
         }
+    }
+
+    /// What a notice says. Time-sensitive, so it gets through a Focus that
+    /// allows them: someone waiting for a title to start watching wants to
+    /// know now. People can turn that off for Churn in Settings.
+    static func content(_ notice: ReadyNotice) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = notice.title
+        content.body = notice.body
+        content.sound = .default
+        content.threadIdentifier = ReadyNotice.thread
+        content.interruptionLevel = .timeSensitive
+        return content
     }
 
     /// Clears notices already seen in On Its Way, or after signing out.
