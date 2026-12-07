@@ -42,9 +42,16 @@ struct AppServices {
         let transport: any HTTPTransport = URLSessionTransport()
         #endif
         let builtIn = Bundle.main.object(forInfoDictionaryKey: "ChurnServer") as? String
+        // The demo keeps its pairing, preferences and Home in places of its
+        // own, so a demo launch leaves the real pairing as it was.
         return AppServices(
-            transport: transport, store: CredentialStore(), defaults: .standard,
-            cookies: HTTPCookieStorage.shared, homeCache: .shared(), topShelf: .shared(),
+            transport: transport,
+            store: demo ? InMemoryPairingStore() : CredentialStore(),
+            defaults: demo ? DemoStorage.defaults() : .standard,
+            cookies: HTTPCookieStorage.shared,
+            homeCache: demo ? HomeCache(folder: URL.cachesDirectory.appending(path: "Home-demo", directoryHint: .isDirectory))
+                : .shared(),
+            topShelf: demo ? nil : .shared(),
             reloadTopShelf: { TVTopShelfContentProvider.topShelfContentDidChange() },
             builtInServer: builtIn?.isEmpty == false ? builtIn : nil,
             screen4K: {

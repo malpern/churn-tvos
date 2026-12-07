@@ -64,7 +64,10 @@ struct PhoneServices {
         let transport: any HTTPTransport = URLSessionTransport()
         #endif
         let builtIn = Bundle.main.object(forInfoDictionaryKey: "ChurnServer") as? String
-        return PhoneServices(transport: transport, store: PhoneKeychain(), defaults: .standard,
+        // The demo keeps its sign-in and preferences in places of its own,
+        // so a demo launch leaves the real sign-in as it was.
+        return PhoneServices(transport: transport, store: demo ? InMemoryPairingStore() : PhoneKeychain(),
+                             defaults: demo ? DemoStorage.defaults() : .standard,
                              cookies: HTTPCookieStorage.shared, notices: ReadyNotifications.shared,
                              activity: OnItsWayActivity.shared,
                              offline: OfflineLibrary(name: demo ? "Offline-demo" : "Offline"),

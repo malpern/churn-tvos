@@ -26,3 +26,24 @@ enum UnitTests {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 }
+
+/// A pairing kept in memory only: the demo's, so a demo launch never
+/// touches the real pairing in the Keychain.
+final class InMemoryPairingStore: PairingStore {
+    private var household: Household?
+
+    func load() -> Household? { household }
+    func save(_ household: Household) throws { self.household = household }
+    func delete() { household = nil }
+}
+
+enum DemoStorage {
+    /// Preferences of the demo's own, emptied at each demo launch, so it
+    /// never reads or writes the real ones (the saved address, On Its Way).
+    static func defaults() -> UserDefaults {
+        let name = "com.malpern.churn.demo"
+        let defaults = UserDefaults(suiteName: name) ?? .standard
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+}
