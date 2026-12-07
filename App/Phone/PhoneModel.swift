@@ -56,6 +56,9 @@ final class PhoneModel {
     @ObservationIgnored private var downloadsKnown = false
     @ObservationIgnored private var lastLibraryCheck = Date.distantPast
     @ObservationIgnored private var pairingTask: Task<Void, Never>?
+    /// Who is signed in, from the saved sign-in, so On Its Way loads and
+    /// saves even when Churn can't be asked (offline, or a background launch).
+    @ObservationIgnored private var personId: String?
 
     init() {
         #if DEBUG
@@ -81,6 +84,7 @@ final class PhoneModel {
             return
         }
         if let saved = store.load(), let person = saved.current {
+            personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true)
             return
         }
@@ -160,7 +164,9 @@ final class PhoneModel {
                 var user = approved.user
                 if user == nil { user = try await signedIn.session().user }
                 var household = Household(baseURL: baseURL)
-                household.add(PairedPerson(userId: user?.id ?? UUID().uuidString, name: user?.name ?? "", token: approved.token))
+                let userId = user?.id ?? UUID().uuidString
+                household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
+                personId = userId
                 if !demo { try store.save(household) }
                 UserDefaults.standard.set(baseURL.absoluteString, forKey: "serverAddress")
                 self.user = user
@@ -206,6 +212,11 @@ final class PhoneModel {
     }
 
     func signOut() {
+        // Churn stops pushing to this device's Live Activity; asked before
+        // the sign-in is cleared below.
+        if let client {
+            Task { try? await client.unregisterLiveActivity() }
+        }
         Task { await offline.removeAll() }
         store.delete()
         if let cookie = client?.sessionCookie { HTTPCookieStorage.shared.deleteCookie(cookie) }
@@ -217,13 +228,11 @@ final class PhoneModel {
         arrivals = ArrivalList()
         ReadyNotifications.shared.clear()
         ReadyNotifications.shared.scheduleCheck(waiting: false)
-        if let client {
-            Task { try? await client.unregisterLiveActivity() }
-        }
         Task { await OnItsWayActivity.shared.endAll() }
         downloads = Downloads()
         requested = nil
         downloadsKnown = false
+        personId = nil
         phase = demo ? .signIn(Demo.baseURL) : .address
     }
 
@@ -240,10 +249,18 @@ final class PhoneModel {
         reachable = items != nil
         if let items { library = items }
         if let items = await resumeItems { continueWatching = items }
+        // Opened offline or in the background: learn who is signed in once Churn answers.
+        if user == nil, items != nil, let session = try? await client.session(), session.authenticated {
+            user = session.user
+        }
         if let items = try? await client.requested() { requested = items }
         lastLibraryCheck = .now
         syncWithChurn()
-        let new = arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
+        // Until Churn's downloads are known, a title still downloading would
+        // look arrived; wait for them.
+        let new = downloadsKnown
+            ? arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
+            : []
         arrivals.prune(at: .now)
         saveArrivals()
         await ReadyNotifications.shared.post(new) { image($0) }
@@ -262,6 +279,7 @@ final class PhoneModel {
     func checkInBackground() async -> Bool {
         if phase == .launching {
             guard !demo, let saved = store.load(), let person = saved.current else { return false }
+            personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false)
         }
         guard let client, phase == .ready else { return false }
@@ -282,10 +300,12 @@ final class PhoneModel {
             return now?.status == .importing || (now == nil && downloads.download(for: arrival) != nil)
         }
         if latest != downloads { downloads = latest }
+        // The first answer since launch: what arrived meanwhile can be marked now.
+        let first = !downloadsKnown
         downloadsKnown = true
         syncWithChurn()
         let since = Date.now.timeIntervalSince(lastLibraryCheck)
-        if !waiting.isEmpty, (finishing && since > 20) || since > 120 {
+        if !waiting.isEmpty, first || (finishing && since > 20) || since > 120 {
             await refresh()
         } else {
             await updateActivity()
@@ -398,7 +418,7 @@ final class PhoneModel {
 
     // MARK: Saved per person
 
-    private var arrivalsKey: String? { user.map { "arrivals.\($0.id)" } }
+    private var arrivalsKey: String? { (personId ?? user?.id).map { "arrivals.\($0)" } }
 
     private func loadArrivals() {
         guard !demo, let arrivalsKey, let data = UserDefaults.standard.data(forKey: arrivalsKey),
