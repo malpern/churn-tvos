@@ -25,16 +25,20 @@ struct PhoneApp: App {
     }
 }
 
-/// Signed in: On its way, and Search in the tab bar's search field.
+/// Signed in: Home (watch), On its way, and Search in the tab bar's search field.
 struct PhoneTabs: View {
     @Environment(PhoneModel.self) private var model
-    @State private var tab: PhoneTab = .onItsWay
+    @State private var tab: PhoneTab = .home
     @State private var focusSearch = false
+    @State private var player = PhonePlayer()
 
-    enum PhoneTab: Hashable { case onItsWay, search }
+    enum PhoneTab: Hashable { case home, onItsWay, search }
 
     var body: some View {
         TabView(selection: $tab) {
+            Tab("Home", systemImage: "house", value: .home) {
+                HomeView()
+            }
             Tab("On Its Way", systemImage: "arrow.down.circle", value: .onItsWay) {
                 OnItsWayView(findSomething: {
                     tab = .search
@@ -45,6 +49,15 @@ struct PhoneTabs: View {
             Tab(value: .search, role: .search) {
                 FindView(focusSearch: $focusSearch)
             }
+        }
+        .onChange(of: model.playing) { _, request in
+            guard let request, let client = model.client else { return }
+            player.closed = {
+                model.playing = nil
+                // Churn has the new position: show it in Continue Watching.
+                Task { await model.refresh() }
+            }
+            player.present(request, client: client)
         }
         // Download progress, here and on every card, while the app is open.
         .task {

@@ -64,6 +64,7 @@ struct FindView: View {
                 }
             }
             .navigationTitle("Search")
+            .navigationDestination(for: ChurnAPI.LibraryItem.self) { TitlePage(item: $0) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
@@ -102,16 +103,19 @@ struct FindView: View {
     }
 }
 
-/// A title the household has. Playing it on the phone comes later.
+/// A title the household has, opening its page to play it.
 struct LibraryCard: View {
     @Environment(PhoneModel.self) private var model
     let item: ChurnAPI.LibraryItem
 
     var body: some View {
-        PosterCard(url: model.image(item.imageUrl), title: item.name,
-                   symbol: item.type == .movie ? "film" : "tv", status: nil) {
-            Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)
+        NavigationLink(value: item) {
+            PosterCard(url: model.image(item.imageUrl), title: item.name,
+                       symbol: item.type == .movie ? "film" : "tv", status: nil) {
+                Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)
+            }
         }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
     }
 }
