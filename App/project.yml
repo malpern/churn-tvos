@@ -44,6 +44,11 @@ targets:
         # user-independent Keychain (PLAN.md, section 5).
         com.apple.developer.user-management:
           - runs-as-current-user-with-user-independent-keychain
+        # The server address and captions choice, shared between a person's
+        # devices through iCloud (not their sign-in: ECOSYSTEM.md).
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
+        # SharePlay: watching together.
+        com.apple.developer.group-session: true
     info:
       path: Churn/Info.plist
       properties:
@@ -162,6 +167,16 @@ targets:
         # Push tokens for the On Its Way Live Activity, so Churn can update
         # it. Archiving for TestFlight turns this into "production".
         aps-environment: development
+        # Shared with the widgets, which read what the app saves.
+        com.apple.security.application-groups:
+          - group.com.malpern.churn
+        # The server address and captions choice, shared between a person's
+        # devices through iCloud (not their sign-in: ECOSYSTEM.md).
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
+        # SharePlay: watching together.
+        com.apple.developer.group-session: true
+        # "Ready to watch" can break through a Focus.
+        com.apple.developer.usernotifications.time-sensitive: true
     info:
       path: Phone/Info.plist
       properties:
@@ -246,6 +261,12 @@ targets:
         product: ChurnAPI
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
+    entitlements:
+      path: LiveActivity/LiveActivity.entitlements
+      properties:
+        # Reads what the iPhone app saves, for the widgets.
+        com.apple.security.application-groups:
+          - group.com.malpern.churn
     info:
       path: LiveActivity/Info.plist
       properties:
@@ -374,12 +395,6 @@ targets:
         product: ChurnAPI
       - package: ChurnKit
         product: ChurnPlayback
-    entitlements:
-      path: Mac/Churn.entitlements
-      properties:
-        # The Mac App Store's sandbox: Churn on the network, and nothing else.
-        com.apple.security.app-sandbox: true
-        com.apple.security.network.client: true
     info:
       path: Mac/Info.plist
       properties:
@@ -413,12 +428,19 @@ targets:
         # Signed to run locally, so the Keychain and the sandbox work.
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
+        # The Mac App Store's sandbox: Churn on the network, and nothing else.
+        # Set here rather than with xcodegen's entitlements, which would
+        # override the Release file below.
+        CODE_SIGN_ENTITLEMENTS: Mac/Churn.entitlements
       configs:
-        # Needs a Mac App Store profile for com.malpern.churn (not made yet).
         Release:
           DEVELOPMENT_TEAM: X2RKZ5TG99
           CODE_SIGN_IDENTITY: "Apple Distribution"
           PROVISIONING_PROFILE_SPECIFIER: "Churn macOS App Store"
+          # Adds what needs the profile (App Group, iCloud, SharePlay,
+          # time-sensitive notices). A Debug build is signed ad hoc, and macOS
+          # won't launch an ad hoc app that claims those.
+          CODE_SIGN_ENTITLEMENTS: Mac/Churn.Release.entitlements
     scheme:
       testTargets:
         - name: ChurnMacTests

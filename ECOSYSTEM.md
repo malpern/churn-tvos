@@ -43,15 +43,24 @@ Ranked by value for a household, then by cost. None needs a change to Churn's se
 | 7 | Ready notifications on the Mac | Mac | Done (local, while the app runs) |
 | 8 | Focus filters | iPhone, Mac | Not done. Low value |
 
-## Needs an Apple portal or capability change
+## Capabilities (enabled 2026-12-07)
 
-- **Widgets** (Continue Watching, On Its Way) need an App Group so the widget can read the
-  library.
+The App ID `com.malpern.churn` now has App Groups, iCloud (key-value store), Group Activities
+(SharePlay) and Time Sensitive Notifications, and the widget extension
+(`com.malpern.churn.LiveActivity`) has the `group.com.malpern.churn` App Group. The four App
+Store profiles were regenerated and installed on the mini. The apps claim them (project.yml),
+but no code uses them yet:
+
+- **Widgets** (Continue Watching, On Its Way): the iPhone app and the widget extension share
+  `group.com.malpern.churn`.
 - **iCloud key-value store**, to share the server address and captions choice between a
-  person's devices. Not their sign-in (see below).
-- **SharePlay** (watch together) needs the Group Activities capability, and each person needs
-  their own access to the same Churn.
-- **Time-sensitive notifications** for "ready to watch".
+  person's devices (iPhone, TV, Mac). Not their sign-in (see below).
+- **SharePlay** (watch together, iPhone, TV, Mac). Each person still needs their own access to
+  the same Churn.
+- **Time-sensitive notifications** for "ready to watch" (iPhone, Mac).
+
+The Mac's Debug build is signed ad hoc, and macOS won't launch an ad hoc app that claims
+these, so they are only in its Release entitlements (`Mac/Churn.Release.entitlements`).
 
 ## Not doing, and why
 
