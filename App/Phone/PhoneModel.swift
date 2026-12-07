@@ -209,6 +209,7 @@ final class PhoneModel {
         arrivals = ArrivalList()
         ReadyNotifications.shared.clear()
         ReadyNotifications.shared.scheduleCheck(waiting: false)
+        Task { await OnItsWayActivity.shared.endAll() }
         downloads = Downloads()
         requested = nil
         downloadsKnown = false
@@ -235,6 +236,13 @@ final class PhoneModel {
         arrivals.prune(at: .now)
         saveArrivals()
         await ReadyNotifications.shared.post(new) { image($0) }
+        await updateActivity()
+    }
+
+    /// The Lock Screen and Dynamic Island's On Its Way.
+    func updateActivity() async {
+        let moving = OnItsWaySummary.make(arrivals.items, status: { status(of: $0) }, now: .now)
+        await OnItsWayActivity.shared.show(moving, arrived: OnItsWaySummary.arrived(arrivals.items))
     }
 
     /// A background refresh: signs back in from the saved sign-in if the app
@@ -266,7 +274,11 @@ final class PhoneModel {
         downloadsKnown = true
         syncWithChurn()
         let since = Date.now.timeIntervalSince(lastLibraryCheck)
-        if !waiting.isEmpty, (finishing && since > 20) || since > 120 { await refresh() }
+        if !waiting.isEmpty, (finishing && since > 20) || since > 120 {
+            await refresh()
+        } else {
+            await updateActivity()
+        }
     }
 
     private func syncWithChurn() {
@@ -335,6 +347,7 @@ final class PhoneModel {
         fetchSteps[key] = nil
         saveArrivals()
         await refreshDownloads()
+        await updateActivity()
     }
 
     private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
