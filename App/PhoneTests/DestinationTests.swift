@@ -53,6 +53,17 @@ import Testing
         #expect(!ran)
     }
 
+    @Test func signingOutDuringTheFirstLookKeepsLinksWaiting() async {
+        let rig = PhoneRig(signedIn: household())
+        async let started: Void = rig.model.start()
+        while rig.model.phase != .ready { await Task.yield() }
+        rig.model.signOut()
+        var ran = false
+        rig.model.onceReady { ran = true }
+        await started
+        #expect(!ran)
+    }
+
     @Test func anOfflineLaunchStillRunsWhatWasWaiting() async {
         let rig = PhoneRig(signedIn: household())
         rig.churn.offline = true
