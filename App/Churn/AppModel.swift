@@ -93,6 +93,7 @@ final class AppModel {
         if demo {
             // Every demo launch starts unpaired and pairs with the demo Churn.
             store.delete()
+            homeCache.clear()
             startPairing(Demo.baseURL)
             return
         }
