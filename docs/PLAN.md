@@ -288,8 +288,11 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   `CHURN_DEMO=1`, whose player plays Apple's public sample stream; both download paths were
   tried there (a 600 MB HLS episode and a 30 MB MP4), played with the network off, and
   reported progress back.
-- **For TestFlight:** an iOS App Store profile for `com.malpern.churn` ("Churn iOS App
-  Store"), made on the web; and an app icon.
+- **On TestFlight** since 2026-12-06 (build 1), in the same "Churn Home" record as the TV,
+  with iOS added as a platform. `CHURN_PLATFORM=ios Scripts/testflight.sh <build>` uploads
+  it, signed with the "Churn iOS App Store" profile. iPhone build numbers are counted apart
+  from the TV's. The Mini's weekly re-upload covers only the TV build so far, so the
+  iPhone build expires 90 days after each upload.
 
 ## 4. Playback: what will and won't play natively
 

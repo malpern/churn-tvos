@@ -1,12 +1,15 @@
 import AppKit
 
-// Usage: make <outdir>. Draws Churn's tvOS icon layers and Top Shelf images.
+// Usage: make-icons <outdir> [ios]. Draws Churn's tvOS icon layers and Top Shelf
+// images, or with "ios" the iPhone app icon (an AppIcon.appiconset).
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
+let ios = CommandLine.arguments.dropFirst(2).first == "ios"
 let peach = NSColor(srgbRed: 1.0, green: 0.878, blue: 0.761, alpha: 1)
 
 func png(_ w: Int, _ h: Int, _ name: String, opaque: Bool, _ draw: (CGRect) -> Void) {
+    // Opaque images carry no alpha channel: App Store refuses an iPhone icon with one.
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8,
-                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               samplesPerPixel: opaque ? 3 : 4, hasAlpha: !opaque, isPlanar: false,
                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
@@ -52,6 +55,23 @@ extension NSFont {
     func withDesign(_ d: NSFontDescriptor.SystemDesign) -> NSFont {
         fontDescriptor.withDesign(d).flatMap { NSFont(descriptor: $0, size: pointSize) } ?? self
     }
+}
+
+// iPhone: one opaque 1024 square, the wordmark's C on the TV icon's background.
+// Words don't read at home-screen size, so it's the letter alone.
+if ios {
+    png(1024, 1024, "AppIcon.appiconset/icon.png", opaque: true) { r in
+        background(r)
+        let size = r.height * 0.82
+        let font = NSFont.systemFont(ofSize: size, weight: .heavy).withDesign(.rounded)
+        let text = NSAttributedString(string: "C", attributes: [.font: font, .foregroundColor: peach])
+        let bounds = text.boundingRect(with: r.size, options: [.usesDeviceMetrics])
+        // draw(at:) places the bottom of the line, a descender below the baseline.
+        text.draw(at: CGPoint(x: r.midX - bounds.midX, y: r.midY - bounds.midY + font.descender))
+    }
+    let contents = #"{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}"#
+    try! Data(contents.utf8).write(to: out.appending(path: "AppIcon.appiconset/Contents.json"))
+    exit(0)
 }
 
 // Home screen icon (400x240 @1x and @2x) and the App Store one (1280x768).
