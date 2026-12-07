@@ -163,6 +163,8 @@ struct MacMainView: View {
                 }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 210)
+            // Who is signed in, at the foot of the sidebar.
+            .safeAreaInset(edge: .bottom, spacing: 0) { MacAccountFooter() }
         } detail: {
             NavigationStack(path: navigator.path(for: navigator.current)) {
                 page(navigator.current)
@@ -181,7 +183,6 @@ struct MacMainView: View {
                 Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                     .help("Refresh (⌘R)")
             }
-            ToolbarItem(placement: .primaryAction) { MacAccountMenu() }
         }
         .focusedSceneValue(\.navigator, navigator)
         .environment(navigator)
@@ -256,21 +257,50 @@ private struct PlaysRequests: ViewModifier {
     }
 }
 
-/// Who is signed in, Settings, and signing out.
-struct MacAccountMenu: View {
+/// The foot of the sidebar: who is signed in and to which Churn. A click
+/// opens a menu with Settings and Sign Out.
+struct MacAccountFooter: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.openSettings) private var openSettings
 
+    private var name: String { model.user?.name ?? String(localized: "Signed In") }
+    private var host: String? { model.client?.baseURL.host() }
+
     var body: some View {
         Menu {
-            if let user = model.user { Text(verbatim: user.name) }
-            if let host = model.client?.baseURL.host() { Text(verbatim: host) }
+            Button("Settings…", systemImage: "gearshape") { openSettings() }
             Divider()
-            Button("Settings…") { openSettings() }
-            Button("Sign Out", role: .destructive) { model.signOut() }
+            Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                model.signOut()
+            }
         } label: {
-            Label("Account", systemImage: "person.crop.circle")
+            HStack(spacing: 10) {
+                Text(verbatim: String(name.prefix(1)).uppercased())
+                    .font(.headline)
+                    .foregroundStyle(Brand.onAccent)
+                    .frame(width: 30, height: 30)
+                    .background(Brand.accent, in: .circle)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: name).font(.callout.weight(.semibold)).lineLimit(1)
+                    if let host {
+                        Text(verbatim: host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .contentShape(.rect)
+            // One control for VoiceOver, not one per piece.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Account: \(name)"))
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { Divider() }
         .help("Account")
     }
 }

@@ -15,6 +15,7 @@ the same and are tested by the same tests. The windows are written for the Mac:
 - A Go menu with ⌘1 to ⌘5, ⌘F for Find, ⌘R to refresh, ⇧⌘↑ back to the top.
 - Titles open in their own window (right-click ▸ Open in New Window). The player is a window of
   its own, with AVKit's controls, full screen and Picture in Picture.
+- The account at the foot of the sidebar: who is signed in, to which Churn, with Settings and Sign Out.
 - Churn ▸ Settings (⌘,): the account, signing out, captions, the menu bar item.
 - On Its Way in the menu bar while something is coming. Ready notifications open it.
 - Drag a poster out as a `churn://` link; drop a link or text on the window to open or search.

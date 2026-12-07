@@ -147,7 +147,7 @@ household's Churn.
 - [ ] Wording says "iPad", for example "Download to iPad".
 
 ### Mac
-- [ ] Sign in from the web approval page; Churn ▸ Settings shows the account; sign out.
+- [ ] Sign in from the web approval page. The account at the foot of the sidebar shows who is signed in and opens Settings and Sign Out.
 - [ ] Sidebar, ⌘1 to ⌘5, ⌘F, ⌘R and ⇧⌘↑; View ▸ Hide Sidebar.
 - [ ] Right-click a poster: Open in New Window. Two windows browse separately.
 - [ ] Play in its own window; Space, the arrow keys, full screen, Picture in Picture, AirPlay.
