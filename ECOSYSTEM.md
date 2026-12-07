@@ -23,8 +23,10 @@ the same and are tested by the same tests. The windows are written for the Mac:
 - Pointer hover on every card.
 
 Same bundle id (`com.malpern.churn`), so it is one App Store app with the iPhone and TV apps.
-It is sandboxed with network access only. Debug builds are signed ad hoc. A Release build for
-TestFlight needs a "Churn macOS App Store" profile, made on the developer portal.
+It is sandboxed with network access only. Debug builds are signed ad hoc. Release builds
+go to TestFlight like the iPhone and TV apps (`CHURN_PLATFORM=macos Scripts/testflight.sh`,
+or `churn-tvos-testflight` on the mini), as an installer package signed with the team's Mac
+Installer Distribution certificate.
 
 ## Ranked plan
 
@@ -43,7 +45,6 @@ Ranked by value for a household, then by cost. None needs a change to Churn's se
 
 ## Needs an Apple portal or capability change
 
-- **Mac App Store profile** for TestFlight on the Mac.
 - **Widgets** (Continue Watching, On Its Way) need an App Group so the widget can read the
   library.
 - **iCloud key-value store**, to share the server address and captions choice between a
