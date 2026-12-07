@@ -13,6 +13,9 @@ struct AppServices {
     var transport: any HTTPTransport
     var store: any PairingStore
     var defaults: UserDefaults
+    /// iCloud's key-value store, which shares the server address with the
+    /// person's other devices. Nil keeps it here.
+    var cloud: (any CloudValues)? = nil
     var cookies: any CookieJar
     var homeCache: HomeCache
     /// Where the Top Shelf extension reads Continue Watching, or nil without the app group.
@@ -48,6 +51,7 @@ struct AppServices {
             transport: transport,
             store: demo ? InMemoryPairingStore() : CredentialStore(),
             defaults: demo ? DemoStorage.defaults() : .standard,
+            cloud: demo ? nil : CloudSettings.store,
             cookies: HTTPCookieStorage.shared,
             homeCache: demo ? HomeCache(folder: URL.cachesDirectory.appending(path: "Home-demo", directoryHint: .isDirectory))
                 : .shared(),

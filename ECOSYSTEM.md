@@ -71,8 +71,12 @@ and what uses them:
 
 - **Widgets** (Continue Watching, On Its Way): done, above. The iPhone app and the widget
   extension share `group.com.malpern.churn`.
-- **iCloud key-value store**, to share the server address and captions choice between a
-  person's devices (iPhone, TV, Mac). Not their sign-in (see below).
+- **iCloud key-value store**: done. The server address and the captions choice follow a
+  person between their devices (iPhone, iPad, TV, Mac; `CloudValues.swift`,
+  `Shared/CloudSettings.swift`). A new device starts with the address another one used, so it
+  finds Churn without typing; a device's own address comes first. The latest captions choice
+  on any device wins. Not their sign-in (see below). Without iCloud (a Mac Debug build, or
+  iCloud off) each device keeps its own.
 - **SharePlay** (watch together, iPhone, TV, Mac). Each person still needs their own access to
   the same Churn.
 - **Time-sensitive notifications**: done. "Ready to watch" notices are time-sensitive, so a

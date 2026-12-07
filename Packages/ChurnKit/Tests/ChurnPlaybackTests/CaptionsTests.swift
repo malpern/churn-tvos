@@ -91,6 +91,22 @@ import Testing
         store.save(CaptionSettings(on: false))
         #expect(!store.load(systemAlwaysOn: true).on)
     }
+
+    @Test func aChoiceFollowsThePersonToTheirOtherDevices() {
+        let cloud = InMemoryCloudValues()
+        CaptionStore(defaults: defaults, cloud: cloud).save(CaptionSettings(on: true, language: "fra"))
+        let otherDevice = UserDefaults(suiteName: "captions-\(UUID().uuidString)")!
+        #expect(CaptionStore(defaults: otherDevice, cloud: cloud).load() == CaptionSettings(on: true, language: "fra"))
+    }
+
+    @Test func theLatestChoiceOnAnyDeviceWins() {
+        let cloud = InMemoryCloudValues()
+        let here = CaptionStore(defaults: defaults, cloud: cloud)
+        here.save(CaptionSettings(on: true))
+        let otherDevice = UserDefaults(suiteName: "captions-\(UUID().uuidString)")!
+        CaptionStore(defaults: otherDevice, cloud: cloud).save(CaptionSettings(on: false))
+        #expect(!here.load().on)
+    }
 }
 
 @Suite struct CaptionPickTests {

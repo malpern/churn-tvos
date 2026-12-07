@@ -70,6 +70,8 @@ final class AppModel {
     private let topShelf: TopShelfStore?
     private let reloadTopShelf: () -> Void
     private let builtInAddress: String?
+    /// The address found or typed, here and on the person's other devices.
+    @ObservationIgnored private let server: ServerMemory
     private let screen4K: () -> Bool
     private let demo: Bool
     /// How long to wait between asks whether a pairing was approved.
@@ -88,7 +90,8 @@ final class AppModel {
         demo = services.demo
         wait = services.wait
         demoArrivals = services.demoArrivals
-        address = services.defaults.string(forKey: "serverAddress") ?? ""
+        server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
+        address = server.saved ?? ""
     }
     private var pairingTask: Task<Void, Never>?
     private var discoveryTask: Task<Void, Never>?
@@ -141,7 +144,7 @@ final class AppModel {
     /// Finds Churn without typing: the address used before, the one built
     /// in, then `churn` on the tailnet. Found, it goes straight to the code.
     private func discover() {
-        let candidates = ServerDiscovery.candidates(saved: defaults.string(forKey: "serverAddress"),
+        let candidates = ServerDiscovery.candidates(saved: server.saved,
                                                     builtIn: builtInAddress)
         search(candidates, quietly: true)
     }
@@ -178,7 +181,7 @@ final class AppModel {
                 return
             }
             address = found.absoluteString
-            defaults.set(address, forKey: "serverAddress")
+            server.remember(address)
             #if DEBUG
             // The intro preview shows what it found and pairs nothing.
             if IntroPlayer.preview { return }

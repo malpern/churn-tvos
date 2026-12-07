@@ -63,6 +63,19 @@ import Testing
         #expect(rig.model.phase == .signIn(URL(string: "https://saved.test")!))
     }
 
+    @Test func aNewDeviceTriesTheAddressThePersonsOtherDevicesUse() async {
+        let rig = PhoneRig(builtInServer: "https://builtin.test", cloudAddress: "https://icloud.test")
+        #expect(rig.model.address == "https://icloud.test")
+        await rig.model.start()
+        #expect(rig.model.phase == .signIn(URL(string: "https://icloud.test")!))
+    }
+
+    @Test func thisDevicesOwnAddressComesBeforeICloud() async {
+        let rig = PhoneRig(savedAddress: "https://saved.test", cloudAddress: "https://icloud.test")
+        await rig.model.start()
+        #expect(rig.model.phase == .signIn(URL(string: "https://saved.test")!))
+    }
+
     @Test func anUnreachableAddressFallsBackToTheNext() async {
         let rig = PhoneRig(builtInServer: "https://builtin.test", savedAddress: "https://saved.test")
         rig.churn.unreachableHosts = ["saved.test"]
@@ -149,6 +162,7 @@ import Testing
         #expect(rig.store.saved?.current?.token == "new-token")
         #expect(rig.store.saved?.current?.userId == "sam")
         #expect(rig.defaults.string(forKey: "serverAddress") == "https://churn.test")
+        #expect(rig.cloud.string(forKey: "serverAddress") == "https://churn.test")
         #expect(rig.model.user?.name == "Sam")
         #expect(rig.model.library.count == 3)
     }

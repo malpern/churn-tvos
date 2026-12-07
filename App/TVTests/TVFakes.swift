@@ -57,18 +57,23 @@ struct TVRig {
     let homeCache = HomeCache(folder: freshFolder())
     let shelf = TopShelfStore(folder: freshFolder().appending(path: "TopShelf", directoryHint: .isDirectory))
     let reloads = Counter()
+    /// This test's own iCloud.
+    let cloud = InMemoryCloudValues()
     let model: AppModel
 
     init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil,
+         cloudAddress: String? = nil,
          demo: Bool = false, demoArrivals: Bool = false, screen4K: Bool = true, withTopShelf: Bool = true,
          prepare: (TVRig.Setup) -> Void = { _ in }) {
         store = MemoryPairingStore(signedIn)
         transport = RecordingChurn(churn)
         if let savedAddress { defaults.set(savedAddress, forKey: "serverAddress") }
+        if let cloudAddress { cloud.set(cloudAddress, forKey: "serverAddress") }
         prepare(Setup(churn: churn, defaults: defaults, homeCache: homeCache))
         let reloads = reloads
         model = AppModel(services: AppServices(
-            transport: transport, store: store, defaults: defaults, cookies: cookies, homeCache: homeCache,
+            transport: transport, store: store, defaults: defaults, cloud: cloud, cookies: cookies,
+            homeCache: homeCache,
             topShelf: withTopShelf ? shelf : nil, reloadTopShelf: { reloads.bump() },
             builtInServer: builtInServer, screen4K: { screen4K }, demo: demo, demoArrivals: demoArrivals,
             wait: { _ in try await Task.sleep(for: .milliseconds(5)) }))

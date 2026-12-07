@@ -60,16 +60,19 @@ struct PhoneRig {
     /// The widgets' files, in a folder of this test's own.
     let widgets = TopShelfStore(folder: freshFolder())
     let widgetReloads = WidgetReloads()
+    /// This test's own iCloud.
+    let cloud = InMemoryCloudValues()
     let model: PhoneModel
 
     init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
-         defaults: UserDefaults = freshDefaults()) {
+         defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil) {
         self.defaults = defaults
+        if let cloudAddress { cloud.set(cloudAddress, forKey: "serverAddress") }
         store = MemoryPairingStore(signedIn)
         if let savedAddress { defaults.set(savedAddress, forKey: "serverAddress") }
         let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
         model = PhoneModel(services: PhoneServices(
-            transport: churn, store: store, defaults: defaults, cookies: cookies, notices: notices,
+            transport: churn, store: store, defaults: defaults, cloud: cloud, cookies: cookies, notices: notices,
             activity: activity, offline: offline, spotlight: spotlight,
             widgets: widgets, reloadWidgets: { [widgetReloads] in widgetReloads.count += 1 },
             builtInServer: builtInServer, demo: demo,
