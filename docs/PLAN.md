@@ -235,6 +235,26 @@ The release picker, services and VPN status, managing people, the TMDB key, and 
 interests text. These are admin or typing-heavy; they stay on the web, reachable from the
 phone during pairing.
 
+### iPhone (started 2026-12-06)
+
+A companion app in the same project (`App/Phone`, scheme `ChurnPhone`, iOS 26), with the TV's
+bundle id so App Store Connect's "Churn Home" covers both. It reuses ChurnKit for everything
+that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
+
+- **Sign in** the way the TV does, with no password in the app: Churn makes a pairing code,
+  its own approve page opens in a Safari sheet (`ASWebAuthenticationSession`, sharing
+  Safari's cookies and passkeys), and once the person approves, the phone gets its own
+  device token (Keychain, this device only). No server change. Finding Churn is
+  `ServerDiscovery`, as on the TV.
+- **Built:** sign-in; Search with an App Store-style Get button that runs the TV's
+  `MovieFetcher` (the best copy for the household's Apple TV); On its way with live
+  progress, from ChurnKit's `ArrivalList`.
+- **Next:** the library (Movies and Shows), title pages, then playback.
+- **Not yet tried against a real Churn:** the pairing sheet and the approve page on a phone.
+  The simulator run used `CHURN_DEMO=1`.
+- **For TestFlight:** an iOS App Store profile for `com.malpern.churn` ("Churn iOS App
+  Store"), made on the web; and an app icon.
+
 ## 4. Playback: what will and won't play natively
 
 AVPlayer can't open MKV, can't decode DTS or TrueHD, and can't show PGS or ASS subtitles. On

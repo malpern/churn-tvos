@@ -4,8 +4,8 @@ import PackageDescription
 let package = Package(
     name: "ChurnKit",
     defaultLocalization: "en",
-    // macOS is here so the tests run with `swift test` on the Mac, in parallel.
-    platforms: [.tvOS(.v26), .macOS(.v26)],
+    // iOS for the iPhone app; macOS so the tests run with `swift test` on the Mac, in parallel.
+    platforms: [.tvOS(.v26), .iOS(.v26), .macOS(.v26)],
     products: [
         .library(name: "ChurnAPI", targets: ["ChurnAPI"]),
         .library(name: "ChurnPlayback", targets: ["ChurnPlayback"]),
