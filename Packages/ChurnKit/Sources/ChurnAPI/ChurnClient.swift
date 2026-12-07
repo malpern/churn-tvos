@@ -224,6 +224,16 @@ public struct ChurnClient: Sendable, Equatable {
         return item
     }
 
+    /// One subtitle track as WebVTT text, from the URL the playback item gave.
+    public func subtitles(_ track: PlaybackSubtitle) async throws -> String {
+        guard let url = resolve(track.url) else { throw ChurnError.invalidAddress }
+        var req = try request(url)
+        req.setValue("text/vtt", forHTTPHeaderField: "Accept")
+        let (data, response) = try await transport.send(req)
+        try Self.check(response, data)
+        return String(decoding: data, as: UTF8.self)
+    }
+
     public func report(itemId: String, _ kind: PlaybackReport.Kind, _ report: PlaybackReport) async throws {
         let req = try request(url("playback/items/\(itemId)/\(kind.rawValue)"), method: "POST", body: report)
         let (data, response) = try await transport.send(req)

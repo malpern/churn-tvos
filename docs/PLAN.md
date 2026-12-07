@@ -270,6 +270,16 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   original play session, so the TV resumes there too; while the phone still owes Churn a
   position, its own position wins (`OfflineStart`). Signing out deletes every download.
   When Churn can't be reached, Home offers the Downloads tab.
+- **Captions.** A Captions On/Off button on each title page and a Captions switch in the
+  account menu, remembered on the device (`CaptionStore`, ChurnKit, tested); the system's
+  "Closed Captions + SDH" setting decides until the viewer chooses. Churn's HLS streams
+  carry their subtitle tracks, so the player's own menu shows them and Churn only applies
+  and remembers the choice. A file played as it is, or a download, has none: the app fetches
+  Churn's WebVTT track (`/api/playback/items/:id/subtitles/:index`) and draws it on the
+  picture itself. Downloads save that track next to the video. The track is picked by the
+  last chosen language, then the device's languages, then English, preferring SDH/CC and
+  never a forced-only track (`CaptionPick`). On Apple TV a Subtitles menu in the player's
+  controls does the same for files played as they are.
 - **Next:** Skip Intro/Credits as the phone's own overlay, Picture in Picture, a setting for
   downloading over cellular (it's allowed now), and "Play on Apple TV" without AirPlay (the
   TV app opening the title itself).

@@ -36,6 +36,6 @@ Built: pairing with a code and QR code, Home (Continue watching, Up next, Movies
 Movies and Shows grids, title pages with seasons and episodes, and the system player with
 resume, playback reports and Skip Intro / Skip Credits.
 
-Not yet: Search, Discover, Learn, person pages, requesting, profiles, audio and subtitle menus,
+Not yet: Search, Discover, Learn, person pages, requesting, profiles, an audio menu,
 Up Next at the end of an episode, Top Shelf. "Recently added" needs Churn to return when each
 title was added; the library currently comes sorted by name.

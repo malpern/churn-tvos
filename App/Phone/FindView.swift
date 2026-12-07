@@ -132,6 +132,7 @@ struct AccountMenu: View {
             if let host = model.client?.baseURL.host() {
                 Text(verbatim: host)
             }
+            Toggle("Captions", systemImage: "captions.bubble", isOn: CaptionsChoice.shared.binding)
             Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                 model.signOut()
             }

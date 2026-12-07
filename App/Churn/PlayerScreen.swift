@@ -84,6 +84,7 @@ final class PlayerSession {
     @ObservationIgnored weak var controller: AVPlayerViewController?
 
     @ObservationIgnored private var item: PlaybackItem?
+    @ObservationIgnored private var captions: CaptionsDriver?
     @ObservationIgnored private var reporter: PlaybackReporter?
     @ObservationIgnored private var shownSkip: SkipAction?
     @ObservationIgnored private var timeObserver: Any?
@@ -142,6 +143,12 @@ final class PlayerSession {
             }
             guard !closed else { return }
             observe(player, playerItem)
+            if let controller {
+                let captions = CaptionsDriver(player: player, item: playerItem, controller: controller,
+                                              tracks: item.subtitles) { try await client.subtitles($0) }
+                self.captions = captions
+                Task { await captions.start() }
+            }
             offerNextEpisode(item, on: playerItem, stillURL: stillURL)
             addChapters(item, asset: asset, to: playerItem)
             player.play()
@@ -159,6 +166,7 @@ final class PlayerSession {
         let (reporter, position, now) = (reporter, position, now)
         player?.pause()
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
+        captions?.stop()
         notificationTokens.forEach(NotificationCenter.default.removeObserver)
         rateObservation?.invalidate()
         Task { await reporter?.stop(position: position, now: now) }

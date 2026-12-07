@@ -85,6 +85,11 @@ final class OfflineLibrary {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    /// The captions saved with a download, as WebVTT.
+    func captions(_ id: String) -> String? {
+        try? String(contentsOf: directory.appending(path: "captions/\(id).vtt"), encoding: .utf8)
+    }
+
     /// The next saved episode of the same show, to go on to offline.
     func next(after id: String) -> NextEpisode? {
         guard let title = shelf.title(id), title.isEpisode,
@@ -118,6 +123,7 @@ final class OfflineLibrary {
                 task.resume()
             }
             await saveArtwork(itemId, client: client)
+            await saveCaptions(item, client: client)
         } catch {
             if shelf.title(itemId) == nil {
                 // Churn didn't give a stream, so nothing is saved: say so on the button.
@@ -137,6 +143,7 @@ final class OfflineLibrary {
             try? FileManager.default.removeItem(at: url)
         }
         if let art = artwork(id) { try? FileManager.default.removeItem(at: art) }
+        try? FileManager.default.removeItem(at: directory.appending(path: "captions/\(id).vtt"))
         problems[id] = nil
     }
 
@@ -231,6 +238,16 @@ final class OfflineLibrary {
             total += Int64((try? file.resourceValues(forKeys: keys))?.totalFileAllocatedSize ?? 0)
         }
         return total
+    }
+
+    /// The track in the viewer's language goes with the download, so captions
+    /// can be turned on with no connection, whether or not they're on now.
+    private func saveCaptions(_ item: PlaybackItem, client: ChurnClient) async {
+        guard let track = CaptionPreference.best(item.subtitles),
+              let text = try? await client.subtitles(track) else { return }
+        let destination = directory.appending(path: "captions/\(item.id).vtt")
+        try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(text.utf8).write(to: destination, options: .atomic)
     }
 
     private func saveArtwork(_ id: String, client: ChurnClient) async {
