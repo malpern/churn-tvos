@@ -123,6 +123,27 @@ struct ContinueCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint(Text(item.positionTicks > 0 ? "Resumes playing" : "Plays"))
+        // Touch and hold: start over, or save it for later, without opening the page.
+        .contextMenu {
+            let title = item.episodeTitle ?? item.title
+            Button {
+                model.play(PlayRequest(itemId: item.id, title: title))
+            } label: {
+                item.positionTicks > 0
+                    ? Label("Resume", systemImage: "play.fill")
+                    : Label("Play", systemImage: "play.fill")
+            }
+            if item.positionTicks > 0 {
+                Button("Play from Beginning", systemImage: "arrow.counterclockwise") {
+                    model.play(PlayRequest(itemId: item.id, title: title, startSeconds: 0))
+                }
+            }
+            if model.offline.title(item.id) == nil, model.client != nil {
+                Button("Download to iPhone", systemImage: "arrow.down.circle") {
+                    model.download(item.id, seriesId: item.seriesId)
+                }
+            }
+        }
     }
 
     private var remaining: String {
