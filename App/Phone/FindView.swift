@@ -23,44 +23,15 @@ struct FindView: View {
     var body: some View {
         let matches = matches
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    if !matches.inLibrary.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            ShelfTitle("In Your Library")
-                            LazyVGrid(columns: Grid.columns, spacing: Grid.spacing) {
-                                ForEach(matches.inLibrary) { LibraryCard(item: $0) }
-                            }
-                        }
-                    }
-                    if !matches.elsewhere.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            ShelfTitle("Get Something New")
-                            LazyVGrid(columns: Grid.columns, spacing: Grid.spacing) {
-                                ForEach(matches.elsewhere) { ResultCard(result: $0) }
-                            }
-                        }
-                    }
-                    if let problem {
-                        Label(problem, systemImage: "exclamationmark.triangle")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
-            }
-            .scrollDismissesKeyboard(.immediately)
-            .overlay {
+            Group {
                 if trimmed.count < 2 {
                     ContentUnavailableView {
                         Label("Find Something New", systemImage: "sparkle.magnifyingglass")
                     } description: {
                         Text("Search for a movie or show. Tap one and Churn downloads the best copy for your Apple TV.")
                     }
-                } else if response?.query == trimmed, matches.inLibrary.isEmpty, matches.elsewhere.isEmpty, problem == nil {
-                    ContentUnavailableView.search(text: trimmed)
-                } else if response?.query != trimmed, matches.inLibrary.isEmpty {
-                    ProgressView()
+                } else {
+                    results(matches)
                 }
             }
             .navigationTitle("Search")
@@ -68,15 +39,54 @@ struct FindView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: Text("Movies and shows"))
+            .searchFocused($searchFocused)
         }
-        .searchable(text: $query, prompt: Text("Movies and shows"))
-        .searchFocused($searchFocused)
         .onChange(of: focusSearch, initial: true) { _, wanted in
             guard wanted else { return }
             searchFocused = true
             focusSearch = false
         }
         .task(id: trimmed) { await search(trimmed) }
+    }
+
+    /// What was found: the library first, then titles Churn can get.
+    private func results(_ matches: SearchMatches) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                if !matches.inLibrary.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ShelfTitle("In Your Library")
+                        LazyVGrid(columns: Grid.columns, spacing: Grid.spacing) {
+                            ForEach(matches.inLibrary) { LibraryCard(item: $0) }
+                        }
+                    }
+                }
+                if !matches.elsewhere.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ShelfTitle("Get Something New")
+                        LazyVGrid(columns: Grid.columns, spacing: Grid.spacing) {
+                            ForEach(matches.elsewhere) { ResultCard(result: $0) }
+                        }
+                    }
+                }
+                if let problem {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .overlay {
+            if response?.query == trimmed, matches.inLibrary.isEmpty, matches.elsewhere.isEmpty, problem == nil {
+                ContentUnavailableView.search(text: trimmed)
+            } else if response?.query != trimmed, matches.inLibrary.isEmpty {
+                ProgressView()
+            }
+        }
     }
 
     private func search(_ text: String) async {
