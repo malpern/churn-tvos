@@ -91,8 +91,10 @@ extension Arrival.Status {
         case .fetching(.finding): Text("Finding a copy…")
         case .fetching(.starting): Text("Starting…")
         case let .downloading(progress, secondsLeft):
+            // The bar on the poster shows how far along it is; the line says
+            // how long is left, which fits under a phone-sized poster.
             if let secondsLeft, secondsLeft > 0 {
-                Text("\(progress.formatted(.percent.precision(.fractionLength(0)))) · \(Self.left(secondsLeft))")
+                Text(Self.left(secondsLeft))
             } else {
                 Text("\(progress.formatted(.percent.precision(.fractionLength(0))))")
             }
