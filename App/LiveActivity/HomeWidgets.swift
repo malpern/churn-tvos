@@ -1,12 +1,19 @@
 import ChurnAPI
 import ImageIO
 import SwiftUI
-import UIKit
 import WidgetKit
+#if canImport(UIKit)
+import UIKit
+typealias PlatformImage = UIImage
+#else
+import AppKit
+typealias PlatformImage = NSImage
+#endif
 
-// The Home Screen widgets: Continue Watching and On Its Way. A widget can't
-// sign in to Churn, so the app saves what to show, and the artwork, in the
-// App Group (TopShelfStore's Widgets folder) and asks WidgetKit to redraw.
+// The widgets, Continue Watching and On Its Way, on the iPhone and iPad's
+// Home Screen and the Mac's desktop. A widget can't sign in to Churn, so the
+// app saves what to show, and the artwork, in the App Group (TopShelfStore's
+// Widgets folder) and asks WidgetKit to redraw.
 
 /// What the widgets show, read from the files the app saves.
 struct ShelfEntry: TimelineEntry {
@@ -14,14 +21,14 @@ struct ShelfEntry: TimelineEntry {
     let shelf: TopShelfSnapshot
     let onItsWay: OnItsWaySummary?
     /// Artwork, decoded small, by entry id.
-    let images: [String: UIImage]
+    let images: [String: PlatformImage]
 
     static func load() -> ShelfEntry {
         guard let store = TopShelfStore.shared(TopShelfStore.widgetsFolder) else {
             return ShelfEntry(date: .now, shelf: .empty, onItsWay: nil, images: [:])
         }
         let shelf = store.load()
-        var images: [String: UIImage] = [:]
+        var images: [String: PlatformImage] = [:]
         for entry in shelf.entries.prefix(4) where store.hasImage(for: entry) {
             images[entry.id] = downsampled(store.imageFile(for: entry), maxPixels: 700)
         }
@@ -29,12 +36,17 @@ struct ShelfEntry: TimelineEntry {
     }
 
     /// Small enough for a widget's memory, however big the file.
-    private static func downsampled(_ url: URL, maxPixels: Int) -> UIImage? {
+    private static func downsampled(_ url: URL, maxPixels: Int) -> PlatformImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                        kCGImageSourceCreateThumbnailWithTransform: true,
                        kCGImageSourceThumbnailMaxPixelSize: maxPixels] as CFDictionary
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options).map { UIImage(cgImage: $0) }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        #if canImport(UIKit)
+        return UIImage(cgImage: image)
+        #else
+        return NSImage(cgImage: image, size: .zero)
+        #endif
     }
 
     /// For the widget gallery, before anything is saved.
@@ -127,14 +139,14 @@ private struct ContinueWatchingView: View {
 private struct Tile: View {
     let entry: TopShelfSnapshot.Entry
     let label: LocalizedStringKey
-    let image: UIImage?
+    let image: PlatformImage?
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             Color.clear
                 .background {
                     if let image {
-                        Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+                        picture(image).resizable().aspectRatio(contentMode: .fill)
                     } else {
                         Palette.night.overlay(alignment: .topTrailing) {
                             Image(systemName: "film").font(.title3).foregroundStyle(Palette.peach.opacity(0.35))
@@ -162,6 +174,14 @@ private struct Tile: View {
     }
 }
 
+private func picture(_ image: PlatformImage) -> Image {
+    #if canImport(UIKit)
+    Image(uiImage: image)
+    #else
+    Image(nsImage: image)
+    #endif
+}
+
 // MARK: On Its Way
 
 struct OnItsWayWidget: Widget {
@@ -173,7 +193,11 @@ struct OnItsWayWidget: Widget {
         }
         .configurationDisplayName("On Its Way")
         .description("What's downloading, and when it will be ready.")
+        #if os(iOS)
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular, .accessoryInline])
+        #else
+        .supportedFamilies([.systemSmall, .systemMedium])
+        #endif
     }
 }
 

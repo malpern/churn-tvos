@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import Security
+#endif
 
 // The Top Shelf: what the Apple TV home screen shows above the dock when
 // Churn's icon is highlighted. The extension that draws it can't sign in to
@@ -135,7 +138,7 @@ public struct TopShelfStore: Sendable {
     public static let appGroup = "group.com.malpern.churn"
     /// The Apple TV's Top Shelf.
     public static let topShelfFolder = "TopShelf"
-    /// The iPhone and iPad's Home Screen widgets.
+    /// The Home Screen and desktop widgets (iPhone, iPad and Mac).
     public static let widgetsFolder = "Widgets"
 
     public let folder: URL
@@ -144,10 +147,26 @@ public struct TopShelfStore: Sendable {
 
     /// The shared folder, or nil if this build lacks the App Group.
     public static func shared(_ name: String = topShelfFolder) -> TopShelfStore? {
+        #if os(macOS)
+        // A Mac hands out the folder whether or not the build claims the
+        // group, then asks the person for access to "data from other apps".
+        // Debug builds are signed ad hoc and can't claim it.
+        guard claimsAppGroup else { return nil }
+        #endif
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
         else { return nil }
         return TopShelfStore(folder: container.appending(path: name, directoryHint: .isDirectory))
     }
+
+    #if os(macOS)
+    private static var claimsAppGroup: Bool {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil)
+                as? [String]
+        else { return false }
+        return groups.contains(appGroup)
+    }
+    #endif
 
     private var snapshotFile: URL { folder.appending(path: "snapshot.json") }
     private var onItsWayFile: URL { folder.appending(path: "on-its-way.json") }
