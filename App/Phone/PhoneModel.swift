@@ -68,6 +68,12 @@ final class PhoneModel {
     @ObservationIgnored private var pairingTask: Task<Void, Never>?
     /// Asked for before anyone was signed in: done once the library opens.
     @ObservationIgnored private var whenReady: [@MainActor () -> Void] = []
+    /// The first look at the library since signing in has finished (or
+    /// failed, offline), so a queued action sees the library, not an empty list.
+    @ObservationIgnored private var libraryLoaded = false
+    /// Counts sign-outs, so a first look that ends after one doesn't mark the
+    /// next sign-in's library loaded.
+    @ObservationIgnored private var signOuts = 0
     /// Who is signed in, from the saved sign-in, so On Its Way loads and
     /// saves even when Churn can't be asked (offline, or a background launch).
     @ObservationIgnored private var personId: String?
@@ -223,15 +229,20 @@ final class PhoneModel {
         if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
         loadArrivals()
         phase = .ready
+        let signedOutBefore = signOuts
         await refresh()
+        // Signed out while that look ran: what waits now is for the next sign-in.
+        guard signOuts == signedOutBefore else { return }
+        libraryLoaded = true
         let waiting = whenReady
         whenReady = []
         waiting.forEach { $0() }
     }
 
-    /// Does it now if the library is open, or once it is.
+    /// Does it now if the library is loaded, or once it is: Siri, Spotlight,
+    /// Handoff and links on a cold launch arrive before the first look.
     func onceReady(_ action: @escaping @MainActor () -> Void) {
-        if phase == .ready { action() } else { whenReady.append(action) }
+        if phase == .ready, libraryLoaded { action() } else { whenReady.append(action) }
     }
 
     func signOut() {
@@ -259,6 +270,8 @@ final class PhoneModel {
         personId = nil
         destination = nil
         whenReady = []
+        libraryLoaded = false
+        signOuts += 1
         phase = demo ? .signIn(Demo.baseURL) : .address
     }
 
