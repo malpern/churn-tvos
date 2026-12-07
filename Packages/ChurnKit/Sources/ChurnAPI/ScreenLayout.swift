@@ -16,8 +16,13 @@ public struct ScreenLayout: Equatable, Sendable {
     public let width: Double
 
     /// The narrowest regular-width window that gets the large layout. A
-    /// regular-width window narrower than this is still a phone's worth of space.
-    public static let largeMinimumWidth = 700.0
+    /// regular-width window narrower than this is still a phone's worth of
+    /// space. iPhone Duo's inner screen is 669 points wide upright.
+    public static let largeMinimumWidth = 600.0
+
+    /// The narrowest window with room for a title page in two columns. The
+    /// inner screen on its side (951 points) has it; upright, it does not.
+    public static let columnsMinimumWidth = 820.0
 
     /// - Parameters:
     ///   - width: the window's width.
@@ -51,7 +56,7 @@ public struct ScreenLayout: Equatable, Sendable {
 
     /// Whether a title page puts its facts and buttons beside its seasons and
     /// episodes, rather than above them.
-    public var titleInColumns: Bool { isLarge }
+    public var titleInColumns: Bool { isLarge && width >= Self.columnsMinimumWidth }
 
     /// The width of a title page's first column (its facts, buttons and
     /// overview) when it has two: about two fifths of the window, so lines

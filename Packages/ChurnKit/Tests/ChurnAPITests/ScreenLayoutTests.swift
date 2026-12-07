@@ -5,8 +5,8 @@ import Testing
     @Test(arguments: [
         (width: 402.0, regular: false),  // a phone, upright
         (width: 874.0, regular: false),  // a phone on its side
-        (width: 320.0, regular: false),  // a small outer screen
-        (width: 600.0, regular: true),   // regular width, but a phone's worth of space
+        (width: 466.0, regular: false),  // iPhone Duo's outer screen
+        (width: 560.0, regular: true),   // regular width, but a phone's worth of space
     ])
     func aPhonesWorthOfSpaceGetsThePhoneLayout(width: Double, regular: Bool) {
         let layout = ScreenLayout(width: width, regularWidth: regular)
@@ -21,12 +21,19 @@ import Testing
         #expect(layout.episodeStillWidth == 140)
     }
 
-    @Test(arguments: [700.0, 834.0, 1024.0])
+    @Test(arguments: [669.0, 834.0, 951.0, 1024.0])
     func aWideRegularWindowGetsTheLargeLayout(width: Double) {
         let layout = ScreenLayout(width: width, regularWidth: true)
         #expect(layout.size == .large)
-        #expect(layout.titleInColumns)
         #expect(layout.readableWidth != nil)
+    }
+
+    @Test func titlePagesGoIntoColumnsOnlyWithRoomForBoth() {
+        // iPhone Duo's inner screen: upright, one column; on its side, two.
+        #expect(!ScreenLayout(width: 669, regularWidth: true).titleInColumns)
+        #expect(ScreenLayout(width: 951, regularWidth: true).titleInColumns)
+        // A wide window that isn't regular width keeps the phone's page.
+        #expect(!ScreenLayout(width: 951, regularWidth: false).titleInColumns)
     }
 
     @Test func theLargeLayoutDrawsBiggerThanThePhone() {
@@ -46,7 +53,7 @@ import Testing
         #expect(ScreenLayout(width: 380, regularWidth: false) == ScreenLayout(width: 380, regularWidth: false))
     }
 
-    @Test(arguments: [700.0, 820.0, 1000.0, 1400.0])
+    @Test(arguments: [820.0, 951.0, 1000.0, 1400.0])
     func theTitleColumnStaysReadable(width: Double) {
         let layout = ScreenLayout(width: width, regularWidth: true)
         #expect((320...460).contains(layout.titleColumnWidth))
