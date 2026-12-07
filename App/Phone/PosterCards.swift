@@ -154,6 +154,7 @@ struct ResultCard: View {
     @Environment(PhoneModel.self) private var model
     let result: SearchResult
     @State private var confirming = false
+    @State private var asked = 0
 
     var body: some View {
         let status = model.status(of: result)
@@ -179,8 +180,12 @@ struct ResultCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityHint(canGet ? Text(result.kind == .movie ? "Downloads it" : "Requests it") : Text(""))
+        .sensoryFeedback(.success, trigger: asked)
         .confirmationDialog(Text(verbatim: name), isPresented: $confirming, titleVisibility: .visible) {
-            Button(result.kind == .movie ? "Download" : "Request") { Task { await model.get(result) } }
+            Button(result.kind == .movie ? "Download" : "Request") {
+                asked += 1
+                Task { await model.get(result) }
+            }
         } message: {
             Text(result.kind == .movie
                  ? "Churn finds the best copy for your Apple TV and downloads it."

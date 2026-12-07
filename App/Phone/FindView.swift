@@ -43,6 +43,9 @@ struct FindView: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: Text("Movies and shows"))
             .searchFocused($searchFocused)
+            // The keyboard's Search key puts the keyboard away, so all the
+            // results show; they appear as you type anyway.
+            .onSubmit(of: .search) { searchFocused = false }
         }
         .screenLayout()
         .onChange(of: focusSearch, initial: true) { _, wanted in
