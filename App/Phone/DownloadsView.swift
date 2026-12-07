@@ -52,7 +52,6 @@ struct DownloadsView: View {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
         }
-        .screenLayout()
     }
 
     private func remove(_ titles: [OfflineTitle], at offsets: IndexSet) {

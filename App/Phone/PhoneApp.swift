@@ -72,16 +72,21 @@ struct PhoneTabs: View {
                     tab = .search
                     focusSearch = true
                 })
+                .screenLayout()
             }
             .badge(model.activeCount)
             .customizationID("onItsWay")
             Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
                 DownloadsView()
+                    .screenLayout()
             }
             .badge(model.offline.downloadingCount)
             .customizationID("downloads")
             Tab(value: .search, role: .search) {
+                // Set out here, not inside each view: a view's own
+                // environment comes from above it.
                 FindView(focusSearch: $focusSearch)
+                    .screenLayout()
             }
             .customizationID("search")
             // The whole library by kind, as in Apple's TV app: only where
@@ -92,11 +97,13 @@ struct PhoneTabs: View {
                 TabSection("Library") {
                     Tab("Movies", systemImage: "film", value: PhoneTab.movies) {
                         LibraryView(kind: .movies)
+                            .screenLayout()
                     }
                     .customizationID("movies")
                     .defaultVisibility(.hidden, for: .tabBar)
                     Tab("Shows", systemImage: "tv", value: PhoneTab.shows) {
                         LibraryView(kind: .shows)
+                            .screenLayout()
                     }
                     .customizationID("shows")
                     .defaultVisibility(.hidden, for: .tabBar)
