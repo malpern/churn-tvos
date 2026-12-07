@@ -1,0 +1,139 @@
+import ChurnAPI
+import SwiftUI
+
+/// Search: titles in the library first, then ones Churn can get, each with a
+/// Get button that does what the TV's press does.
+struct FindView: View {
+    @Environment(PhoneModel.self) private var model
+    /// Set by On its way's Find Something New: put the cursor in the field.
+    @Binding var focusSearch: Bool
+    @FocusState private var searchFocused: Bool
+    @State private var query = ""
+    @State private var response: SearchResponse?
+    @State private var problem: String?
+
+    private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var matches: SearchMatches {
+        // Churn's answer for an older query isn't shown against a newer one.
+        let results = response?.query == trimmed ? response?.results ?? [] : []
+        return SearchMatches(query: trimmed, library: model.library, results: results)
+    }
+
+    var body: some View {
+        let matches = matches
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    if !matches.inLibrary.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ShelfTitle("In Your Library")
+                            LazyVGrid(columns: Grid.columns, spacing: Grid.spacing) {
+                                ForEach(matches.inLibrary) { LibraryCard(item: $0) }
+                            }
+                        }
+                    }
+                    if !matches.elsewhere.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ShelfTitle("Get Something New")
+                            LazyVGrid(columns: Grid.columns, spacing: Grid.spacing) {
+                                ForEach(matches.elsewhere) { ResultCard(result: $0) }
+                            }
+                        }
+                    }
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.immediately)
+            .overlay {
+                if trimmed.count < 2 {
+                    ContentUnavailableView {
+                        Label("Find Something New", systemImage: "sparkle.magnifyingglass")
+                    } description: {
+                        Text("Search for a movie or show. Tap one and Churn downloads the best copy for your Apple TV.")
+                    }
+                } else if response?.query == trimmed, matches.inLibrary.isEmpty, matches.elsewhere.isEmpty, problem == nil {
+                    ContentUnavailableView.search(text: trimmed)
+                } else if response?.query != trimmed, matches.inLibrary.isEmpty {
+                    ProgressView()
+                }
+            }
+            .navigationTitle("Search")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
+            }
+        }
+        .searchable(text: $query, prompt: Text("Movies and shows"))
+        .searchFocused($searchFocused)
+        .onChange(of: focusSearch, initial: true) { _, wanted in
+            guard wanted else { return }
+            searchFocused = true
+            focusSearch = false
+        }
+        .task(id: trimmed) { await search(trimmed) }
+    }
+
+    private func search(_ text: String) async {
+        guard let client = model.client, text.count >= 2 else {
+            response = nil
+            problem = nil
+            return
+        }
+        // Wait for a pause in typing before asking Churn.
+        do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+        do {
+            let answer = try await client.search(text)
+            guard !Task.isCancelled else { return }
+            response = answer
+            let down = answer.services.filter { $0.state != "ok" }.map(\.id.localizedCapitalized)
+            problem = down.isEmpty ? nil
+                : String(localized: "\(down.formatted(.list(type: .and))) didn't answer, so some titles may be missing.")
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            problem = error.localizedDescription
+        }
+    }
+}
+
+/// A title the household has. Playing it on the phone comes later.
+struct LibraryCard: View {
+    @Environment(PhoneModel.self) private var model
+    let item: ChurnAPI.LibraryItem
+
+    var body: some View {
+        PosterCard(url: model.image(item.imageUrl), title: item.name,
+                   symbol: item.type == .movie ? "film" : "tv", status: nil) {
+            Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Who is signed in, and signing out.
+struct AccountMenu: View {
+    @Environment(PhoneModel.self) private var model
+
+    var body: some View {
+        Menu {
+            if let user = model.user {
+                Text(verbatim: user.name)
+            }
+            if let host = model.client?.baseURL.host() {
+                Text(verbatim: host)
+            }
+            Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                model.signOut()
+            }
+        } label: {
+            Image(systemName: "person.crop.circle")
+                .accessibilityLabel(Text("Account"))
+        }
+    }
+}

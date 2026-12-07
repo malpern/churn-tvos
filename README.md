@@ -11,7 +11,9 @@ features (Git-Monke/churn PRs #11–#14).
 
 - `Packages/ChurnKit`: `ChurnAPI` (the client for Churn's `/api/v1`) and `ChurnPlayback`
   (resume position, skip buttons, playback reports). No UIKit or AVKit, so the tests run on the Mac.
-- `App/`: the tvOS app. `project.yml` generates the Xcode project with XcodeGen.
+- `App/`: the apps. `project.yml` generates the Xcode project with XcodeGen: the tvOS app
+  (`App/Churn`, scheme `Churn`) and the iPhone app (`App/Phone`, scheme `ChurnPhone`). Both
+  have the bundle id `com.malpern.churn`, so they are one App Store app on two platforms.
 
 ## Build and test
 
@@ -19,7 +21,13 @@ features (Git-Monke/churn PRs #11–#14).
 cd Packages/ChurnKit && swift test --parallel
 cd App && xcodegen && xcodebuild -project Churn.xcodeproj -scheme Churn \
   -destination 'platform=tvOS Simulator,name=Apple TV 4K (4th generation)' build
+cd App && xcodebuild -project Churn.xcodeproj -scheme ChurnPhone \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build
 ```
+
+A Debug iPhone build launched with `CHURN_DEMO=1` (`SIMCTL_CHILD_CHURN_DEMO=1` with
+`simctl launch`) talks to a made-up Churn in memory, so every screen can be tried without a
+server and without requesting anything.
 
 ## Status (phase 2, started 2026-12-05)
 

@@ -1,0 +1,304 @@
+import ChurnAPI
+import Observation
+import SwiftUI
+
+/// The iPhone app's state: finding Churn, signing in by pairing, the library
+/// (to know what the household has), and getting titles. The work itself is
+/// ChurnKit's, shared with the Apple TV app.
+@MainActor @Observable
+final class PhoneModel {
+    enum Phase: Equatable {
+        case launching
+        /// Looking for Churn without anyone typing.
+        case finding
+        /// Churn wasn't found: ask for its address.
+        case address
+        /// Churn is at this address; sign in to it.
+        case signIn(URL)
+        /// Waiting for the approval in Churn's own page.
+        case approving(URL)
+        case ready
+    }
+
+    var phase: Phase = .launching
+    var address = UserDefaults.standard.string(forKey: "serverAddress") ?? ""
+    var message: String?
+
+    private(set) var client: ChurnClient?
+    private(set) var user: AuthUser?
+    private(set) var library: [ChurnAPI.LibraryItem] = []
+    private(set) var arrivals = ArrivalList()
+    private(set) var fetchSteps: [String: FetchStep] = [:]
+    private(set) var downloads = Downloads()
+
+    @ObservationIgnored private let store = PhoneKeychain()
+    @ObservationIgnored private let transport: any HTTPTransport
+    @ObservationIgnored private let demo: Bool
+    @ObservationIgnored private var requested: [RequestedItem]?
+    @ObservationIgnored private var downloadsKnown = false
+    @ObservationIgnored private var lastLibraryCheck = Date.distantPast
+    @ObservationIgnored private var pairingTask: Task<Void, Never>?
+
+    init() {
+        #if DEBUG
+        // A Debug build launched with CHURN_DEMO=1 talks to a made-up Churn in
+        // memory, so the simulator can show every screen without touching a
+        // real server or requesting anything.
+        demo = ProcessInfo.processInfo.environment["CHURN_DEMO"] == "1"
+        transport = demo ? DemoServer() : URLSessionTransport()
+        #else
+        demo = false
+        transport = URLSessionTransport()
+        #endif
+    }
+
+    // MARK: Signing in
+
+    func start() async {
+        guard phase == .launching else { return }
+        if demo {
+            store.delete()
+            phase = .signIn(Demo.baseURL)
+            return
+        }
+        if let saved = store.load(), let person = saved.current {
+            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true)
+            return
+        }
+        phase = .finding
+        let builtIn = Bundle.main.object(forInfoDictionaryKey: "ChurnServer") as? String
+        let candidates = ServerDiscovery.candidates(saved: address.isEmpty ? nil : address,
+                                                    builtIn: builtIn?.isEmpty == false ? builtIn : nil)
+        if let found = await ServerDiscovery(transport: transport).find(candidates) {
+            phase = .signIn(found)
+        } else {
+            phase = .address
+        }
+    }
+
+    /// The address someone typed.
+    func connect() async {
+        message = nil
+        let candidates = ServerDiscovery.typed(address)
+        guard !candidates.isEmpty else {
+            message = ChurnError.invalidAddress.localizedDescription
+            return
+        }
+        phase = .finding
+        if let found = await ServerDiscovery(transport: transport).find(candidates) {
+            phase = .signIn(found)
+        } else {
+            message = String(localized: "Couldn't reach a Churn at that address. Check it, and that this iPhone is on the same network or tailnet.")
+            phase = .address
+        }
+    }
+
+    func changeServer() {
+        pairingTask?.cancel()
+        message = nil
+        phase = .address
+    }
+
+    /// Signs in the way an Apple TV does, without a password in the app:
+    /// Churn makes a pairing code, its own approve page opens in a Safari
+    /// sheet (where a passkey or an existing sign-in works), and once the
+    /// person approves, this iPhone gets its own device token.
+    func signIn(presenting approval: WebApproval) {
+        guard case let .signIn(baseURL) = phase else { return }
+        message = nil
+        pairingTask?.cancel()
+        pairingTask = Task {
+            let client = ChurnClient(baseURL: baseURL, transport: transport)
+            let showsPage = !demo
+            do {
+                let start = try await client.startPairing(deviceName: String(localized: "Churn on iPhone"))
+                guard let approveURL = client.approveURL(start) else { throw ChurnError.invalidAddress }
+                phase = .approving(baseURL)
+                let approved = try await withThrowingTaskGroup(of: (token: String, user: AuthUser?)?.self) { group in
+                    group.addTask { try await client.waitForApproval(start) }
+                    if showsPage {
+                        group.addTask {
+                            do {
+                                try await approval.present(approveURL)
+                            } catch is CancellationError {
+                                throw CancellationError()
+                            } catch {
+                                // Closed the sheet: perhaps after approving, so
+                                // give the next poll a moment to see it.
+                                try await Task.sleep(for: .seconds(max(start.pollIntervalSeconds, 1) * 2 + 1))
+                                throw CancellationError()
+                            }
+                            return nil
+                        }
+                    }
+                    defer { group.cancelAll() }
+                    while let next = try await group.next() {
+                        if let next { return next }
+                    }
+                    throw CancellationError()
+                }
+                let signedIn = client.signedIn(with: approved.token)
+                var user = approved.user
+                if user == nil { user = try await signedIn.session().user }
+                var household = Household(baseURL: baseURL)
+                household.add(PairedPerson(userId: user?.id ?? UUID().uuidString, name: user?.name ?? "", token: approved.token))
+                if !demo { try store.save(household) }
+                UserDefaults.standard.set(baseURL.absoluteString, forKey: "serverAddress")
+                self.user = user
+                await open(signedIn, checking: false)
+            } catch is CancellationError {
+                if case .approving = phase { phase = .signIn(baseURL) }
+            } catch {
+                phase = .signIn(baseURL)
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    /// - Parameter checking: ask Churn whether the saved token still works.
+    private func open(_ client: ChurnClient, checking: Bool) async {
+        if checking {
+            do {
+                let session = try await client.session()
+                guard session.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
+                user = session.user
+            } catch let error as ChurnError where error.isUnauthorized {
+                store.delete()
+                message = String(localized: "This iPhone was signed out of Churn. Sign in again.")
+                phase = .signIn(client.baseURL)
+                return
+            } catch {
+                // Offline: keep the sign-in and show what there is.
+            }
+        }
+        self.client = client
+        // Posters come from Churn, which wants the device token; AsyncImage
+        // can't send a header, so the token goes as Churn's session cookie.
+        if let cookie = client.sessionCookie { HTTPCookieStorage.shared.setCookie(cookie) }
+        loadArrivals()
+        phase = .ready
+        await refresh()
+    }
+
+    func signOut() {
+        store.delete()
+        if let cookie = client?.sessionCookie { HTTPCookieStorage.shared.deleteCookie(cookie) }
+        client = nil
+        user = nil
+        library = []
+        arrivals = ArrivalList()
+        downloads = Downloads()
+        requested = nil
+        downloadsKnown = false
+        phase = demo ? .signIn(Demo.baseURL) : .address
+    }
+
+    // MARK: The library and On its way
+
+    func refresh() async {
+        guard let client else { return }
+        if let items = try? await client.library().items { library = items }
+        if let items = try? await client.requested() { requested = items }
+        lastLibraryCheck = .now
+        syncWithChurn()
+        arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
+        arrivals.prune(at: .now)
+        saveArrivals()
+    }
+
+    func refreshDownloads() async {
+        guard let client, let latest = try? await client.downloads() else { return }
+        let waiting = arrivals.items.filter { $0.readyAt == nil }
+        // A download that just finished may be in the library now.
+        let finishing = waiting.contains { arrival in
+            let now = latest.download(for: arrival)
+            return now?.status == .importing || (now == nil && downloads.download(for: arrival) != nil)
+        }
+        if latest != downloads { downloads = latest }
+        downloadsKnown = true
+        syncWithChurn()
+        let since = Date.now.timeIntervalSince(lastLibraryCheck)
+        if !waiting.isEmpty, (finishing && since > 20) || since > 120 { await refresh() }
+    }
+
+    private func syncWithChurn() {
+        guard let requested, downloadsKnown else { return }
+        if arrivals.sync(requested: requested, downloads: downloads.items, at: .now,
+                         inLibrary: { library.item(for: $0) != nil }) {
+            saveArrivals()
+        }
+    }
+
+    func status(of arrival: Arrival) -> Arrival.Status {
+        arrival.status(step: fetchSteps[arrival.key], download: downloads.download(for: arrival),
+                       inLibrary: library.item(for: arrival) != nil)
+    }
+
+    /// What a search result has got to: asked for here, or downloading in Churn.
+    func status(of result: SearchResult) -> Arrival.Status? {
+        if let arrival = arrivals[result.key] { return status(of: arrival) }
+        guard let download = downloads.download(for: result) else { return nil }
+        return Arrival(result, at: .now).status(step: nil, download: download, inLibrary: false)
+    }
+
+    /// Nobody has asked for it, or a movie was asked for and never
+    /// downloaded, or the last try didn't work.
+    func canGet(_ result: SearchResult) -> Bool {
+        if let status = status(of: result) { return status.canRetry }
+        if result.canRequest { return true }
+        return result.kind == .movie && result.inLibrary == true && result.available != true && result.tmdbId != nil
+    }
+
+    /// Titles still on their way, for the tab's badge.
+    var activeCount: Int { arrivals.items.filter { $0.readyAt == nil }.count }
+
+    /// One tap, as on the TV: a movie is added and the best copy for the
+    /// household's Apple TV starts downloading; a show is added, and its
+    /// seasons are chosen on the web.
+    func get(_ result: SearchResult) async {
+        guard let client, fetchSteps[result.key] == nil else { return }
+        let key = result.key
+        arrivals.add(result, at: .now)
+        saveArrivals()
+        fetchSteps[key] = .requesting
+        do {
+            if result.kind == .series {
+                _ = try await client.requestTitle(result)
+            } else {
+                // The household watches on a 4K Apple TV, not on this phone.
+                let fetcher = demo
+                    ? MovieFetcher(client: client, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
+                    : MovieFetcher(client: client)
+                let outcome = try await fetcher.fetch(result) { step in await self.setStep(step, for: key) }
+                switch outcome {
+                case .started: arrivals.update(key) { $0.started = true }
+                case let .noCopy(_, detail): arrivals.update(key) { $0.problem = .noCopy(detail) }
+                }
+            }
+        } catch {
+            arrivals.update(key) { $0.problem = .failed(error.localizedDescription) }
+        }
+        fetchSteps[key] = nil
+        saveArrivals()
+        await refreshDownloads()
+    }
+
+    private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
+
+    func image(_ path: String?) -> URL? { path.flatMap { client?.resolve($0) } }
+
+    // MARK: Saved per person
+
+    private var arrivalsKey: String? { user.map { "arrivals.\($0.id)" } }
+
+    private func loadArrivals() {
+        guard !demo, let arrivalsKey, let data = UserDefaults.standard.data(forKey: arrivalsKey),
+              let saved = try? JSONDecoder().decode(ArrivalList.self, from: data) else { return }
+        arrivals = saved
+    }
+
+    private func saveArrivals() {
+        guard !demo, let arrivalsKey, let data = try? JSONEncoder().encode(arrivals) else { return }
+        UserDefaults.standard.set(data, forKey: arrivalsKey)
+    }
+}
