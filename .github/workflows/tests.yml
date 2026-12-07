@@ -1,8 +1,13 @@
 name: Tests
 
-# ChurnKit's unit tests on every push and pull request. The app UI tests need
-# the Xcode this project builds with, which GitHub's runners don't have yet, so
-# they run on a Mac with Scripts/test.sh (TESTING.md).
+# ChurnKit's unit tests on every push and pull request.
+#
+# They run on the Mac mini's runner ("churn-mini", as the clawd account) for
+# pushes and for pull requests from this repo's own branches: it starts at once
+# and keeps its build cache. A pull request from a fork never runs on the mini,
+# since this repo is public and the mini holds signing keys; it runs on GitHub's
+# macos-26 machines instead (and the repo asks for approval before running
+# workflows from outside contributors).
 on:
   push:
     branches: [main]
@@ -10,7 +15,7 @@ on:
 
 jobs:
   churnkit:
-    runs-on: macos-26
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","churn-mini"]') || 'macos-26' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
