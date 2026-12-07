@@ -87,6 +87,7 @@ struct SavedRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
     }
 

@@ -24,6 +24,18 @@ struct PhoneApp: App {
             .animation(.smooth, value: model.phase)
             .task { await model.start() }
         }
+        // A keyboard on iPad: the shortcuts its apps share, listed when
+        // ⌘ is held and in the menu bar.
+        .commands {
+            CommandGroup(after: .toolbar) {
+                Button("Refresh") { Task { await model.refresh() } }
+                    .keyboardShortcut("r")
+                    .disabled(model.phase != .ready)
+                Button("Search") { model.searchRequested += 1 }
+                    .keyboardShortcut("f")
+                    .disabled(model.phase != .ready)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             // Closed with something on its way: look now and then for it.
             if phase == .background { ReadyNotifications.shared.scheduleCheck(waiting: model.activeCount > 0) }
@@ -38,6 +50,7 @@ struct PhoneApp: App {
 /// Signed in: Home (watch), On its way, and Search in the tab bar's search field.
 struct PhoneTabs: View {
     @Environment(PhoneModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var tab: PhoneTab = .home
     @State private var focusSearch = false
     @State private var player = PhonePlayer()
@@ -71,20 +84,26 @@ struct PhoneTabs: View {
                 FindView(focusSearch: $focusSearch)
             }
             .customizationID("search")
-            // The whole library by kind, as in Apple's TV app: in the
-            // sidebar only, so the tab bar keeps its four.
-            TabSection("Library") {
-                Tab("Movies", systemImage: "film", value: PhoneTab.movies) {
-                    LibraryView(kind: .movies)
+            // The whole library by kind, as in Apple's TV app: only where
+            // there is a sidebar. A phone's tab bar ignores "hidden in the
+            // tab bar", so on a phone they would crowd it; there Home's
+            // shelves have the same titles.
+            if sizeClass == .regular {
+                TabSection("Library") {
+                    Tab("Movies", systemImage: "film", value: PhoneTab.movies) {
+                        LibraryView(kind: .movies)
+                    }
+                    .customizationID("movies")
+                    .defaultVisibility(.hidden, for: .tabBar)
+                    Tab("Shows", systemImage: "tv", value: PhoneTab.shows) {
+                        LibraryView(kind: .shows)
+                    }
+                    .customizationID("shows")
+                    .defaultVisibility(.hidden, for: .tabBar)
                 }
-                .customizationID("movies")
-                Tab("Shows", systemImage: "tv", value: PhoneTab.shows) {
-                    LibraryView(kind: .shows)
-                }
-                .customizationID("shows")
+                .customizationID("library")
+                .defaultVisibility(.hidden, for: .tabBar)
             }
-            .customizationID("library")
-            .defaultVisibility(.hidden, for: .tabBar)
         }
         // A tab bar on a phone; on a large screen it can open as a sidebar.
         .tabViewStyle(.sidebarAdaptable)
@@ -106,6 +125,10 @@ struct PhoneTabs: View {
                 model.continueWatching.first { $0.id == id }?.positionTicks
             }
         }
+        .onChange(of: model.searchRequested) {
+            tab = .search
+            focusSearch = true
+        }
         // A tapped "ready to watch" opens On Its Way, where it is.
         .onChange(of: notifications.opened, initial: true) { _, key in
             guard key != nil else { return }
@@ -115,6 +138,10 @@ struct PhoneTabs: View {
         // From the Live Activity.
         .onOpenURL { url in
             if url.scheme == "churn", url.host() == "on-its-way" { tab = .onItsWay }
+        }
+        // Folded to a phone on Movies or Shows: those tabs are gone, so Home.
+        .onChange(of: sizeClass) { _, size in
+            if size != .regular, tab == .movies || tab == .shows { tab = .home }
         }
         .onChange(of: tab, initial: true) { _, tab in
             if tab == .onItsWay { notifications.clear() }

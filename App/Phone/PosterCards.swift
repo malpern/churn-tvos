@@ -180,6 +180,7 @@ struct ResultCard: View {
             }
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
         .accessibilityHint(canGet ? Text(result.kind == .movie ? "Downloads it" : "Requests it") : Text(""))
         .sensoryFeedback(.success, trigger: asked)

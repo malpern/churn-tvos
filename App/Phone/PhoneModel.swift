@@ -39,6 +39,8 @@ final class PhoneModel {
     private(set) var continueWatching: [ContinueWatchingItem] = []
     /// What's playing, full screen.
     var playing: PlayRequest?
+    /// Counts ⌘F presses; the tabs open Search when it changes.
+    var searchRequested = 0
     /// Saved on this iPhone, to watch without a connection.
     let offline: OfflineLibrary
     /// Whether Churn answered the last time the app asked.

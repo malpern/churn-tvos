@@ -131,6 +131,7 @@ struct LibraryCard: View {
             }
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight)
         .libraryContextMenu(item)
         .accessibilityElement(children: .combine)
     }
