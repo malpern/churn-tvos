@@ -154,6 +154,9 @@ targets:
         # Landscape is for the player; the rest of the app also lays out in it.
         UISupportedInterfaceOrientations:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # An iPad window can be any shape, so every orientation.
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Keeps the sound going for Picture in Picture, and AirPlay to the
         # Apple TV going while the iPhone is locked.
         # fetch: a look now and then for titles on their way, to say when
@@ -178,7 +181,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn
         PRODUCT_NAME: Churn
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and iPad.
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Peach for system controls (alerts, menus), as in the app's own views.
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -219,7 +223,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.LiveActivity
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and iPad.
+        TARGETED_DEVICE_FAMILY: "1,2"
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"

@@ -27,6 +27,8 @@ struct SignInView: View {
                 .padding(.horizontal, 32)
                 Spacer()
                 step
+                    // A form's width on a large screen, not the whole window.
+                    .frame(maxWidth: 480)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 12)
                     .opacity(intro.stage >= .done ? 1 : 0)
