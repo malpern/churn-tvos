@@ -182,22 +182,32 @@ struct ChurnShortcuts: AppShortcutsProvider {
 /// so it's indexed as it is, for whoever signs in on this device.
 @MainActor
 final class SpotlightLibrary {
-    private var indexed: Set<String> = []
+    /// What this launch has indexed; nil until the first index of a launch,
+    /// which starts from an empty index so titles removed while the app was
+    /// closed don't stay in Spotlight.
+    private var indexed: Set<String>?
 
     func update(_ library: [ChurnAPI.LibraryItem]) async {
         let now = Set(library.map(\.id))
         guard now != indexed else { return }
-        let gone = indexed.subtracting(now)
         let index = CSSearchableIndex.default()
-        if !gone.isEmpty {
-            try? await index.deleteAppEntities(identifiedBy: Array(gone), ofType: TitleEntity.self)
+        do {
+            if let indexed {
+                let gone = indexed.subtracting(now)
+                if !gone.isEmpty { try await index.deleteAppEntities(identifiedBy: Array(gone), ofType: TitleEntity.self) }
+            } else {
+                try await index.deleteAppEntities(ofType: TitleEntity.self)
+            }
+            try await index.indexAppEntities(library.map(TitleEntity.init))
+            indexed = now
+        } catch {
+            // Tried again from scratch at the next look.
+            indexed = nil
         }
-        try? await index.indexAppEntities(library.map(TitleEntity.init))
-        indexed = now
     }
 
     func removeAll() async {
-        indexed = []
+        indexed = nil
         try? await CSSearchableIndex.default().deleteAppEntities(ofType: TitleEntity.self)
     }
 }

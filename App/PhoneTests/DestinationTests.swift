@@ -34,6 +34,34 @@ import Testing
         #expect(rig.model.destination == nil)
     }
 
+    // Cold launch: Home shows before the first look at the library ends, and
+    // a link arriving then used to find nothing.
+    @Test func aLinkWhileTheLibraryIsLoadingWaitsForIt() async {
+        let rig = PhoneRig(signedIn: household())
+        async let started: Void = rig.model.start()
+        while rig.model.phase != .ready { await Task.yield() }
+        rig.model.open(.title(itemId: "j2"))
+        await started
+        #expect(rig.model.destination == .page(item(rig, "j2")))
+    }
+
+    @Test func afterSigningOutLinksWaitAgain() async {
+        let rig = await PhoneRig.ready()
+        rig.model.signOut()
+        var ran = false
+        rig.model.onceReady { ran = true }
+        #expect(!ran)
+    }
+
+    @Test func anOfflineLaunchStillRunsWhatWasWaiting() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.offline = true
+        var ran = false
+        rig.model.onceReady { ran = true }
+        await rig.model.start()
+        #expect(ran)
+    }
+
     @Test func aLinkBeforeSigningInWaitsForTheLibrary() async {
         let rig = PhoneRig(signedIn: household())
         rig.model.open(.title(itemId: "j1"))

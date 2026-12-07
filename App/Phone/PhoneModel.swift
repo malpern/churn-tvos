@@ -68,6 +68,9 @@ final class PhoneModel {
     @ObservationIgnored private var pairingTask: Task<Void, Never>?
     /// Asked for before anyone was signed in: done once the library opens.
     @ObservationIgnored private var whenReady: [@MainActor () -> Void] = []
+    /// The first look at the library since signing in has finished (or
+    /// failed, offline), so a queued action sees the library, not an empty list.
+    @ObservationIgnored private var libraryLoaded = false
     /// Who is signed in, from the saved sign-in, so On Its Way loads and
     /// saves even when Churn can't be asked (offline, or a background launch).
     @ObservationIgnored private var personId: String?
@@ -224,14 +227,16 @@ final class PhoneModel {
         loadArrivals()
         phase = .ready
         await refresh()
+        libraryLoaded = true
         let waiting = whenReady
         whenReady = []
         waiting.forEach { $0() }
     }
 
-    /// Does it now if the library is open, or once it is.
+    /// Does it now if the library is loaded, or once it is: Siri, Spotlight,
+    /// Handoff and links on a cold launch arrive before the first look.
     func onceReady(_ action: @escaping @MainActor () -> Void) {
-        if phase == .ready { action() } else { whenReady.append(action) }
+        if phase == .ready, libraryLoaded { action() } else { whenReady.append(action) }
     }
 
     func signOut() {
@@ -259,6 +264,7 @@ final class PhoneModel {
         personId = nil
         destination = nil
         whenReady = []
+        libraryLoaded = false
         phase = demo ? .signIn(Demo.baseURL) : .address
     }
 
