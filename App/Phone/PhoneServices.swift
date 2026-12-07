@@ -1,5 +1,8 @@
 import ChurnAPI
 import Foundation
+#if os(iOS)
+import WidgetKit
+#endif
 
 /// "Ready to watch" notices and the background check (`ReadyNotifications`).
 @MainActor
@@ -67,6 +70,12 @@ struct PhoneServices {
     var offline: OfflineLibrary
     /// Spotlight. Nil puts nothing there, as for the demo.
     var spotlight: (any LibraryIndexing)?
+    /// Where the Home Screen widgets read Continue Watching and On Its Way.
+    /// Nil on the Mac, which has no widgets of its own (its widget gallery
+    /// offers the iPhone's).
+    var widgets: TopShelfStore? = nil
+    /// Asks WidgetKit to redraw the widgets.
+    var reloadWidgets: @MainActor () -> Void = {}
     /// An address to try first when looking for Churn (Info.plist's ChurnServer).
     var builtInServer: String?
     /// The made-up Churn in memory (CHURN_DEMO=1, Debug builds only).
@@ -89,7 +98,13 @@ struct PhoneServices {
         #if os(iOS)
         let activity: any LiveActivityShowing = OnItsWayActivity.shared
         let offline = OfflineLibrary(name: demo ? "Offline-demo" : "Offline")
+        // The demo fills the widgets too, so the simulator can show them; it
+        // only runs in Debug builds, never beside a real sign-in on a phone.
+        let widgets = TopShelfStore.shared(TopShelfStore.widgetsFolder)
+        let reloadWidgets: @MainActor () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
         #else
+        let widgets: TopShelfStore? = nil
+        let reloadWidgets: @MainActor () -> Void = {}
         let activity: any LiveActivityShowing = NoLiveActivity()
         // The Mac streams from Churn; saving titles for offline is iPhone and iPad's.
         let offline = OfflineLibrary(directory: URL.applicationSupportDirectory.appending(path: "Offline-mac"),
@@ -102,6 +117,7 @@ struct PhoneServices {
                              cookies: HTTPCookieStorage.shared, notices: ReadyNotifications.shared,
                              activity: activity, offline: offline,
                              spotlight: demo ? nil : SpotlightLibrary(),
+                             widgets: widgets, reloadWidgets: reloadWidgets,
                              builtInServer: builtIn?.isEmpty == false ? builtIn : nil, demo: demo)
     }
 }

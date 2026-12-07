@@ -42,6 +42,22 @@ Ranked by value for a household, then by cost. None needs a change to Churn's se
 | 6 | Live Activity on the Mac | Mac | Free: macOS 26 shows the iPhone's in the menu bar |
 | 7 | Ready notifications on the Mac | Mac | Done (local, while the app runs) |
 | 8 | Focus filters | iPhone, Mac | Not done. Low value |
+| 9 | Home Screen widgets | iPhone, iPad | Done (below) |
+
+## Widgets
+
+Two widgets on the iPhone and iPad (`App/LiveActivity/HomeWidgets.swift`, in the Live
+Activity extension):
+
+- **Continue Watching** (small, medium, large): what you're watching, what's next and what has
+  just arrived, with artwork. Each tile opens that title.
+- **On Its Way** (small, medium, and the Lock Screen's three sizes): what's downloading and
+  when it will be ready. Opens On Its Way.
+
+A widget can't sign in to Churn, so the app saves what to show, and up to four pictures, to
+the `Widgets` folder of `group.com.malpern.churn` (`TopShelfStore`, the same files the TV's
+Top Shelf uses) and asks WidgetKit to redraw only when that changes. Offline, the widgets keep
+what they last showed; signing out empties them. The Mac has no widgets yet.
 
 ## Capabilities (enabled 2026-12-07)
 
@@ -49,10 +65,10 @@ The App ID `com.malpern.churn` now has App Groups, iCloud (key-value store), Gro
 (SharePlay) and Time Sensitive Notifications, and the widget extension
 (`com.malpern.churn.LiveActivity`) has the `group.com.malpern.churn` App Group. The four App
 Store profiles were regenerated and installed on the mini. The apps claim them (project.yml),
-but no code uses them yet:
+and what uses them:
 
-- **Widgets** (Continue Watching, On Its Way): the iPhone app and the widget extension share
-  `group.com.malpern.churn`.
+- **Widgets** (Continue Watching, On Its Way): done, above. The iPhone app and the widget
+  extension share `group.com.malpern.churn`.
 - **iCloud key-value store**, to share the server address and captions choice between a
   person's devices (iPhone, TV, Mac). Not their sign-in (see below).
 - **SharePlay** (watch together, iPhone, TV, Mac). Each person still needs their own access to

@@ -59,6 +59,12 @@ final class PhoneModel {
     @ObservationIgnored private let notices: any ReadyNoticing
     @ObservationIgnored private let activity: any LiveActivityShowing
     @ObservationIgnored private let spotlight: (any LibraryIndexing)?
+    @ObservationIgnored private let widgets: TopShelfStore?
+    @ObservationIgnored private let reloadWidgets: @MainActor () -> Void
+    @ObservationIgnored private var widgetsTask: Task<Void, Never>?
+    /// Continue Watching has come from Churn since signing in, so an empty
+    /// list means nothing to continue, not "couldn't ask" (offline).
+    @ObservationIgnored private var continueWatchingKnown = false
     @ObservationIgnored private let builtInServer: String?
     @ObservationIgnored private let demo: Bool
     @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
@@ -86,6 +92,8 @@ final class PhoneModel {
         notices = services.notices
         activity = services.activity
         spotlight = services.spotlight
+        widgets = services.widgets
+        reloadWidgets = services.reloadWidgets
         builtInServer = services.builtInServer
         demo = services.demo
         wait = services.wait
@@ -264,6 +272,11 @@ final class PhoneModel {
         notices.scheduleCheck(waiting: false)
         Task { await activity.endAll() }
         if let spotlight { Task { await spotlight.removeAll() } }
+        widgetsTask?.cancel()
+        if let widgets {
+            widgets.clear()
+            reloadWidgets()
+        }
         downloads = Downloads()
         requested = nil
         downloadsKnown = false
@@ -272,6 +285,7 @@ final class PhoneModel {
         whenReady = []
         libraryLoaded = false
         signOuts += 1
+        continueWatchingKnown = false
         phase = demo ? .signIn(Demo.baseURL) : .address
     }
 
@@ -290,7 +304,10 @@ final class PhoneModel {
             library = items
             await spotlight?.update(items)
         }
-        if let items = await resumeItems { continueWatching = items }
+        if let items = await resumeItems {
+            continueWatching = items
+            continueWatchingKnown = true
+        }
         // Opened offline or in the background: learn who is signed in once Churn answers.
         if user == nil, items != nil, let session = try? await client.session(), session.authenticated {
             user = session.user
@@ -312,8 +329,45 @@ final class PhoneModel {
     /// The Lock Screen and Dynamic Island's On Its Way.
     func updateActivity() async {
         let moving = OnItsWaySummary.make(arrivals.items, status: { status(of: $0) }, now: .now)
-        await activity.show(moving, arrived: OnItsWaySummary.arrived(arrivals.items))
+        let arrived = OnItsWaySummary.arrived(arrivals.items)
+        await activity.show(moving, arrived: arrived)
+        updateWidgets(onItsWay: moving ?? arrived)
     }
+
+    /// Saves Continue Watching (with Ready to Watch first) and On Its Way for
+    /// the Home Screen widgets, with the artwork, and asks WidgetKit to redraw
+    /// them if anything changed: it limits how often a widget redraws.
+    private func updateWidgets(onItsWay: OnItsWaySummary?) {
+        // Offline, or not asked yet: keep what the widgets show.
+        guard let widgets, let client, continueWatchingKnown else { return }
+        var shelf = TopShelfSnapshot(continueWatching) { season, episode in
+            String(localized: "S\(season), E\(episode)", comment: "Season and episode number, e.g. S29, E4")
+        }
+        shelf.ready = arrivals.unseenReady.compactMap { library.item(for: $0) }
+            .prefix(TopShelfSnapshot.rowLimit).map(TopShelfSnapshot.readyEntry)
+        let transport = transport
+        let reload = reloadWidgets
+        let signedOutBefore = signOuts
+        widgetsTask?.cancel()
+        widgetsTask = Task { [weak self] in
+            // Artwork first, so a widget never points at a file that isn't
+            // there yet. A widget shows at most a few titles.
+            for entry in shelf.entries.prefix(Self.widgetArtwork) where !widgets.hasImage(for: entry) {
+                let kind = ChurnClient.ImageKind(rawValue: entry.imageKind) ?? .primary
+                let url = client.imageURL(itemId: entry.imageItemId, kind: kind, maxWidth: 800)
+                guard let (data, response) = try? await transport.send(URLRequest(url: url)),
+                      response.statusCode == 200 else { continue }
+                try? widgets.saveImage(data, for: entry)
+            }
+            // Signed out meanwhile: the widgets were emptied and stay so.
+            guard !Task.isCancelled, self?.signOuts == signedOutBefore else { return }
+            guard widgets.load() != shelf || widgets.loadOnItsWay() != onItsWay else { return }
+            if (try? widgets.save(shelf)) != nil, (try? widgets.saveOnItsWay(onItsWay)) != nil { reload() }
+        }
+    }
+
+    /// How many titles' artwork the widgets keep: the large widget's most.
+    static let widgetArtwork = 4
 
     /// A background refresh: signs back in from the saved sign-in if the app
     /// was launched for this, then looks once. Returns whether anything is
@@ -330,8 +384,13 @@ final class PhoneModel {
             downloadsKnown = true
         }
         await refresh()
+        // Before the system suspends the app again.
+        await widgetsSaved()
         return activeCount > 0
     }
+
+    /// Waits for the widgets' files to be written.
+    func widgetsSaved() async { await widgetsTask?.value }
 
     func refreshDownloads() async {
         guard let client, let latest = try? await client.downloads() else { return }

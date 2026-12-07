@@ -128,23 +128,45 @@ private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? {
     return (a, b)
 }
 
-/// Where the snapshot and its artwork live: a folder both the app and the
-/// Top Shelf extension can read (their shared App Group).
+/// Where the snapshot and its artwork live: a folder both the app and its
+/// extension can read (their shared App Group). The Apple TV's Top Shelf and
+/// the iPhone's widgets each have a folder.
 public struct TopShelfStore: Sendable {
     public static let appGroup = "group.com.malpern.churn"
+    /// The Apple TV's Top Shelf.
+    public static let topShelfFolder = "TopShelf"
+    /// The iPhone and iPad's Home Screen widgets.
+    public static let widgetsFolder = "Widgets"
 
     public let folder: URL
 
     public init(folder: URL) { self.folder = folder }
 
     /// The shared folder, or nil if this build lacks the App Group.
-    public static func shared() -> TopShelfStore? {
+    public static func shared(_ name: String = topShelfFolder) -> TopShelfStore? {
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
         else { return nil }
-        return TopShelfStore(folder: container.appending(path: "TopShelf", directoryHint: .isDirectory))
+        return TopShelfStore(folder: container.appending(path: name, directoryHint: .isDirectory))
     }
 
     private var snapshotFile: URL { folder.appending(path: "snapshot.json") }
+    private var onItsWayFile: URL { folder.appending(path: "on-its-way.json") }
+
+    /// What is on its way, or just arrived, for the On Its Way widget.
+    public func loadOnItsWay() -> OnItsWaySummary? {
+        guard let data = try? Data(contentsOf: onItsWayFile) else { return nil }
+        return try? JSONDecoder().decode(OnItsWaySummary.self, from: data)
+    }
+
+    /// Nil means nothing is on its way.
+    public func saveOnItsWay(_ summary: OnItsWaySummary?) throws {
+        guard let summary else {
+            try? FileManager.default.removeItem(at: onItsWayFile)
+            return
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(summary).write(to: onItsWayFile, options: .atomic)
+    }
 
     /// The artwork file for an entry, whether or not it has been saved yet.
     public func imageFile(for entry: TopShelfSnapshot.Entry) -> URL {
@@ -178,7 +200,7 @@ public struct TopShelfStore: Sendable {
         FileManager.default.fileExists(atPath: imageFile(for: entry).path)
     }
 
-    /// Empties the Top Shelf, as when the person watching signs out.
+    /// Empties the Top Shelf or widgets, as when the person watching signs out.
     public func clear() {
         try? FileManager.default.removeItem(at: folder)
     }

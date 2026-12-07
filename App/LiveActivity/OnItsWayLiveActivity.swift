@@ -5,11 +5,15 @@ import WidgetKit
 
 @main
 struct ChurnWidgets: WidgetBundle {
-    var body: some Widget { OnItsWayLiveActivity() }
+    var body: some Widget {
+        OnItsWayLiveActivity()
+        ContinueWatchingWidget()
+        OnItsWayWidget()
+    }
 }
 
 /// Churn's colours: the wordmark's peach on a warm near-black.
-private enum Palette {
+enum Palette {
     static let peach = Color(red: 1.0, green: 0.878, blue: 0.761)
     static let night = Color(red: 0.067, green: 0.067, blue: 0.067)
 }
@@ -88,7 +92,7 @@ private struct LockScreenView: View {
     }
 }
 
-private struct StageIcon: View {
+struct StageIcon: View {
     let stage: OnItsWaySummary.Item.Stage?
 
     var body: some View {
@@ -99,14 +103,19 @@ private struct StageIcon: View {
 }
 
 /// The time left while downloading, otherwise what is happening.
-private struct TimeLeft: View {
+struct TimeLeft: View {
     let item: OnItsWaySummary.Item
     var compact = false
+    /// Says when it will be ready instead of counting down: a widget's
+    /// countdown fills its width and reads as a clock.
+    var readyBy = false
 
     var body: some View {
         switch item.stage {
         case .downloading:
-            if let finishes = item.finishes, finishes > .now {
+            if readyBy, let finishes = item.finishes, finishes > .now {
+                Text("Ready by \(finishes, style: .time)")
+            } else if let finishes = item.finishes, finishes > .now {
                 Text(timerInterval: Date.now...finishes, countsDown: true)
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
@@ -123,7 +132,7 @@ private struct TimeLeft: View {
 
 /// The Dynamic Island's compact and minimal view: a ring that fills on its
 /// own while downloading, otherwise a word or an icon.
-private struct Ring: View {
+struct Ring: View {
     let item: OnItsWaySummary.Item?
 
     var body: some View {
@@ -146,7 +155,7 @@ private struct Ring: View {
 
 /// Fills on its own from the estimated start and finish; otherwise shows
 /// the last known progress.
-private struct Bar: View {
+struct Bar: View {
     let item: OnItsWaySummary.Item
 
     var body: some View {
