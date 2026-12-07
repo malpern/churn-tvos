@@ -9,7 +9,8 @@ struct FindView: View {
     /// Set by On its way's Find Something New: put the cursor in the field.
     @Binding var focusSearch: Bool
     @FocusState private var searchFocused: Bool
-    @State private var query = ""
+    /// What's in the field; Siri's "Search Churn for…" fills it too.
+    @Binding var query: String
     @State private var response: SearchResponse?
     @State private var problem: String?
 

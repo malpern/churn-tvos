@@ -5,14 +5,6 @@ import Network
 import Synchronization
 import SwiftUI
 
-struct PlayRequest: Identifiable, Hashable {
-    let itemId: String
-    let title: String
-    /// Nil resumes where Churn says playback stopped; 0 starts from the beginning.
-    var startSeconds: Double?
-    var id: String { itemId }
-}
-
 /// Whether the iPhone is on a network to go easy on: cellular, a personal
 /// hotspot, or Low Data Mode. Read when a title starts, to pick its quality.
 final class NetworkWatch: Sendable {

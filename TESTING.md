@@ -1,15 +1,22 @@
 # Testing Churn
 
-This is the test plan for the Churn apps: Apple TV, iPhone, iPad and the Churn web app (the
+This is the test plan for the Churn apps: Apple TV, iPhone, iPad, Mac and the Churn web app (the
 dashboard in `malpern/churn`). It says what is checked automatically, what a person must check
 by hand, and where coverage is still missing.
 
 ```bash
 Scripts/test.sh          # everything automated in this repo
 Scripts/test.sh unit     # ChurnKit unit tests only, in seconds
-Scripts/test.sh apps     # the apps' own unit tests, iPhone and Apple TV
+Scripts/test.sh apps     # the apps' own unit tests, iPhone, Mac and Apple TV
 Scripts/test.sh phone    # iPhone and iPad: unit and UI tests
 Scripts/test.sh tv       # Apple TV: unit and UI tests
+Scripts/test.sh mac      # Mac: unit tests, on this Mac
+```
+
+Simulators are chosen by name. If a name is missing on your Mac, override it, for example:
+
+```bash
+IPHONE_SIM="iPhone 18 Pro" Scripts/test.sh apps
 ```
 
 ## Rules for every test
@@ -48,10 +55,12 @@ apps share:
 
 GitHub Actions runs these on every push and pull request (`.github/workflows/tests.yml`).
 
-### App unit tests (`App/PhoneTests`, `App/TVTests`)
+### App unit tests (`App/PhoneTests`, `App/MacTests`, `App/TVTests`)
 
 Swift Testing, hosted in each app, in parallel and in random order. Shared fakes are in
-`App/TestSupport/Fakes.swift`. They run on a Mac with `Scripts/test.sh apps`.
+`App/TestSupport/Fakes.swift`. They run on a Mac with `Scripts/test.sh apps`. The Mac app
+shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as well as its own
+(the Live Activity tests are iPhone only).
 
 | App | Area | Tests |
 | --- | --- | --- |
@@ -61,6 +70,8 @@ Swift Testing, hosted in each app, in parallel and in random order. Shared fakes
 | | Getting movies and shows, On Its Way, ready notices, background checks | `PhoneGettingTests`, `PhoneOnItsWayTests`, `PhoneBackgroundTests` |
 | | Downloads for offline, when to update the Live Activity | `OfflineLibraryTests`, `LiveActivityTests` |
 | | The demo Churn | `DemoServerTests` |
+| | Links, Siri, Spotlight and Handoff: where they go, another Churn's refused | `DestinationTests` |
+| Mac | The window's sidebar, pages per section, ⌘1 to ⌘5, Find | `MacNavigatorTests` |
 | Apple TV | Start-up, discovery, typed addresses, Home from last time | `TVStartTests` |
 | | Pairing, adding people, Who's Watching, signing out, unpairing | `TVPairingTests` |
 | | Refresh, Home's rows, the Top Shelf | `TVLibraryTests` |
@@ -123,6 +134,8 @@ household's Churn.
       with "Ready". The Dynamic Island and Lock Screen both show it.
 - [ ] The ready notification opens On Its Way.
 - [ ] iPhone Duo: folded, half open (tabletop and book) and open.
+- [ ] Spotlight finds a library title; "Play Arrival in Churn" with Siri; a `churn://title/…`
+      link opens the page.
 
 ### iPad
 - [ ] Portrait: the floating tab bar; the sidebar toggle shows Library.
@@ -132,6 +145,20 @@ household's Churn.
 - [ ] Keyboard: ⌘R refreshes, ⌘F opens Search; holding ⌘ lists both.
 - [ ] The player full screen, in both orientations.
 - [ ] Wording says "iPad", for example "Download to iPad".
+
+### Mac
+- [ ] Sign in from the web approval page; Churn ▸ Settings shows the account; sign out.
+- [ ] Sidebar, ⌘1 to ⌘5, ⌘F, ⌘R and ⇧⌘↑; View ▸ Hide Sidebar.
+- [ ] Right-click a poster: Open in New Window. Two windows browse separately.
+- [ ] Play in its own window; Space, the arrow keys, full screen, Picture in Picture, AirPlay.
+- [ ] The keyboard's play key and Control Center's Now Playing control the player.
+- [ ] Drag a poster to Notes (a `churn://` link); drop it back on Churn to open it.
+- [ ] Get something; On Its Way appears in the menu bar and leaves when nothing is coming. The
+      ready notification opens On Its Way, also with every window closed.
+- [ ] Handoff: a title open on the iPhone shows in the Dock and opens on the Mac, and back.
+      Needs both apps signed by the team (not the ad hoc Debug build).
+- [ ] Spotlight finds a library title by name and opens it.
+- [ ] Shortcuts lists "Play in Churn", "Search Churn" and "Show On Its Way".
 
 ### Web (Churn's dashboard)
 - [ ] Sign in with a password and with a passkey, at `https://churn.tail9d0bb8.ts.net`.

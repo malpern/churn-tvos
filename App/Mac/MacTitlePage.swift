@@ -1,0 +1,283 @@
+import ChurnAPI
+import SwiftUI
+
+/// A movie or show: its picture, facts and overview, Play or Resume, and a
+/// show's seasons and episodes.
+struct MacTitlePage: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    let item: ChurnAPI.LibraryItem
+    /// In a window of its own, which has no "Open in New Window".
+    var inOwnWindow = false
+    @State private var detail: ShowDetail?
+    @State private var seasons: [ShowSeason] = []
+    @State private var season: Int?
+    @State private var problem: String?
+
+    private var symbol: String { item.type == .movie ? "film" : "tv" }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                VStack(alignment: .leading, spacing: 18) {
+                    if let overview = item.overview {
+                        Text(verbatim: overview).font(.body).frame(maxWidth: 720, alignment: .leading)
+                    }
+                    if let problem {
+                        Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    }
+                    if detail != nil { episodes.padding(.top, 8) }
+                }
+                .padding(.horizontal, 32)
+                .padding(.vertical, 20)
+            }
+        }
+        .ignoresSafeArea(edges: .top)
+        .navigationTitle(item.name)
+        .toolbar {
+            if !inOwnWindow {
+                ToolbarItem {
+                    Button("Open in New Window", systemImage: "macwindow.badge.plus") {
+                        openWindow(id: "title", value: item.id)
+                    }
+                }
+            }
+        }
+        // Handoff: open the same page on the iPhone or iPad.
+        .userActivity(ChurnActivity.titleType) { activity in
+            guard let handoff = model.activity(forTitle: item.id) else { return }
+            activity.title = item.name
+            activity.addUserInfoEntries(from: handoff.userInfo)
+            activity.webpageURL = model.client?.baseURL
+            activity.isEligibleForHandoff = true
+        }
+        .task(id: item.id) { await load() }
+    }
+
+    /// The picture across the top, the poster and facts over its foot.
+    private var header: some View {
+        Color.clear
+            .frame(height: 380)
+            .overlay {
+                AsyncImage(url: model.image(item.id, .backdrop, width: 1920)) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        LinearGradient(colors: [Color(white: 0.2), Color(white: 0.1)], startPoint: .top, endPoint: .bottom)
+                    }
+                }
+            }
+            .overlay {
+                LinearGradient(stops: [.init(color: .clear, location: 0.25),
+                                       .init(color: .black.opacity(0.9), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .clipped()
+            .overlay(alignment: .bottomLeading) {
+                HStack(alignment: .bottom, spacing: 22) {
+                    Poster(url: model.image(item.id, width: 400), title: item.name, symbol: symbol)
+                        .frame(width: 150)
+                        .shadow(radius: 12)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(verbatim: item.name).font(.largeTitle.bold())
+                            .accessibilityAddTraits(.isHeader)
+                        let facts = Format.facts(year: item.year,
+                                                 runtimeMinutes: item.type == .movie ? item.runtimeMinutes : nil,
+                                                 rating: item.officialRating)
+                        if !facts.isEmpty { Text(verbatim: facts).foregroundStyle(.secondary) }
+                        playButtons
+                    }
+                }
+                .padding(32)
+            }
+            .accessibilityElement(children: .contain)
+    }
+
+    // MARK: Play
+
+    private struct Choice {
+        let request: PlayRequest
+        let label: String
+    }
+
+    /// What Play does: resume, the show's next episode, or the start.
+    private var choice: Choice? {
+        if item.type == .movie {
+            if let resume = model.resumeItem(for: item.id) {
+                return Choice(request: PlayRequest(itemId: item.id, title: item.name),
+                              label: String(localized: "Resume from \(Format.clock(Ticks.seconds(resume.positionTicks)))"))
+            }
+            return Choice(request: PlayRequest(itemId: item.id, title: item.name, startSeconds: 0),
+                          label: String(localized: "Play"))
+        }
+        if let resume = model.resumeItem(forSeries: item.id) {
+            let which = Format.episode(resume.seasonNumber, resume.episodeNumber) ?? String(localized: "Next Episode")
+            let starting = resume.upNext == true || resume.positionTicks == 0
+            return Choice(request: PlayRequest(itemId: resume.id, title: resume.episodeTitle ?? item.name),
+                          label: starting ? String(localized: "Play \(which)") : String(localized: "Resume \(which)"))
+        }
+        guard let first = detail?.episodes.first(where: { $0.playable && $0.seasonNumber > 0 }),
+              let id = first.jellyfinId else { return nil }
+        return Choice(request: PlayRequest(itemId: id, title: first.title, startSeconds: 0),
+                      label: String(localized: "Play \(Format.episode(first.seasonNumber, first.episodeNumber) ?? "")"))
+    }
+
+    @ViewBuilder private var playButtons: some View {
+        HStack(spacing: 10) {
+            if let choice {
+                Button {
+                    model.play(choice.request)
+                } label: {
+                    Label { Text(verbatim: choice.label) } icon: { Image(systemName: "play.fill") }
+                        .padding(.horizontal, 8)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.white)
+                .foregroundStyle(.black)
+                .controlSize(.extraLarge)
+                // Return plays, as Space does in the player.
+                .keyboardShortcut(.defaultAction)
+            }
+            if item.type == .movie, model.resumeItem(for: item.id) != nil {
+                Button("Start Over", systemImage: "arrow.counterclockwise") {
+                    model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
+                }
+                .buttonStyle(.glass)
+                .tint(nil)
+                .controlSize(.extraLarge)
+            }
+            CaptionsToggle()
+        }
+        .padding(.top, 4)
+    }
+
+    // MARK: Seasons and episodes
+
+    private var shown: [ShowEpisode] { detail?.episodes.filter { $0.seasonNumber == season } ?? [] }
+
+    private var episodes: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                ShelfTitle("Episodes")
+                if seasons.count > 1 {
+                    Picker("Season", selection: $season) {
+                        ForEach(seasons) { Text(verbatim: $0.name).tag(Optional($0.seasonNumber)) }
+                    }
+                    .fixedSize()
+                }
+            }
+            LazyVStack(spacing: 4) {
+                ForEach(shown) { MacEpisodeRow(episode: $0) }
+            }
+        }
+    }
+
+    private func load() async {
+        guard item.type == .series, detail == nil, let client = model.client else { return }
+        do {
+            let detail = try await client.show(jellyfinId: item.id)
+            let watchable = detail.seasons.filter { $0.availableCount > 0 }
+            seasons = watchable.isEmpty ? detail.seasons : watchable
+            season = model.resumeItem(forSeries: item.id)?.seasonNumber ?? detail.defaultSeason ?? seasons.last?.seasonNumber
+            self.detail = detail
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+/// Captions on or off for what plays next.
+private struct CaptionsToggle: View {
+    @State private var choice = CaptionsChoice.shared
+
+    var body: some View {
+        Toggle(isOn: choice.binding) {
+            Label("Captions", systemImage: choice.on ? "captions.bubble.fill" : "captions.bubble")
+        }
+        .toggleStyle(.button)
+        .buttonStyle(.glass)
+        // Peach only while on.
+        .tint(choice.on ? Brand.accent : nil)
+        .controlSize(.extraLarge)
+        .help(choice.on ? "Captions are on for what plays next" : "Captions are off for what plays next")
+    }
+}
+
+/// An episode: its still, number and title, how far it's watched. A click plays it.
+struct MacEpisodeRow: View {
+    @Environment(PhoneModel.self) private var model
+    let episode: ShowEpisode
+
+    private var playable: String? { episode.playable ? episode.jellyfinId : nil }
+
+    var body: some View {
+        Button {
+            if let id = playable { model.play(PlayRequest(itemId: id, title: episode.title)) }
+        } label: {
+            HStack(alignment: .top, spacing: 14) {
+                MacStill(url: playable.flatMap { model.image($0, width: 480) })
+                    .frame(width: 200)
+                    .opacity(playable == nil ? 0.4 : 1)
+                    .overlay(alignment: .bottom) {
+                        if let percent = episode.progressPercent, percent > 0, episode.played != true {
+                            ProgressView(value: min(percent, 100), total: 100).tint(.white).padding(8)
+                        }
+                    }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: "\(episode.episodeNumber). \(episode.title)").font(.headline)
+                    status.font(.callout).foregroundStyle(.secondary)
+                    if let overview = episode.overview {
+                        Text(verbatim: overview).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(8)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .pointerHover()
+        .disabled(playable == nil)
+        .contextMenu {
+            if let id = playable {
+                Button("Play", systemImage: "play.fill") { model.play(PlayRequest(itemId: id, title: episode.title)) }
+                Button("Play from Beginning", systemImage: "arrow.counterclockwise") {
+                    model.play(PlayRequest(itemId: id, title: episode.title, startSeconds: 0))
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var status: Text {
+        switch episode.availability {
+        case .jellyfin:
+            if episode.played == true { Text("Watched") }
+            else { Text(verbatim: episode.runtimeMinutes.map(Format.duration(minutes:)) ?? "") }
+        case .missing: Text("Not downloaded")
+        case .upcoming: Text("Coming soon")
+        }
+    }
+}
+
+/// A title in a window of its own.
+struct MacTitleWindow: View {
+    @Environment(PhoneModel.self) private var model
+    let itemId: String?
+
+    var body: some View {
+        NavigationStack {
+            if let item = model.library.first(where: { $0.id == itemId }) {
+                MacTitlePage(item: item, inOwnWindow: true)
+            } else if model.phase != .ready {
+                ProgressView()
+            } else {
+                ContentUnavailableView("Not in the Library", systemImage: "film",
+                                       description: Text("This title isn't in Churn's library any more."))
+            }
+        }
+        .frame(minWidth: 640, minHeight: 480)
+        .playsRequests()
+    }
+}

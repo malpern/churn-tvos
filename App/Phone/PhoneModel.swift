@@ -2,9 +2,9 @@ import ChurnAPI
 import Observation
 import SwiftUI
 
-/// The iPhone app's state: finding Churn, signing in by pairing, the library
-/// (to know what the household has), and getting titles. The work itself is
-/// ChurnKit's, shared with the Apple TV app.
+/// The state of the iPhone, iPad and Mac apps: finding Churn, signing in by
+/// pairing, the library (to know what the household has), and getting
+/// titles. The work itself is ChurnKit's, shared with the Apple TV app.
 @MainActor @Observable
 final class PhoneModel {
     enum Phase: Equatable {
@@ -41,6 +41,9 @@ final class PhoneModel {
     var playing: PlayRequest?
     /// Counts ⌘F presses; the tabs open Search when it changes.
     var searchRequested = 0
+    /// Where a link, Siri, Spotlight or Handoff asked to go. The app's views
+    /// take it and set it back to nil (`Destinations.swift`).
+    var destination: Destination?
     /// Saved on this iPhone, to watch without a connection.
     let offline: OfflineLibrary
     /// Whether Churn answered the last time the app asked.
@@ -55,6 +58,7 @@ final class PhoneModel {
     @ObservationIgnored private let cookies: any CookieJar
     @ObservationIgnored private let notices: any ReadyNoticing
     @ObservationIgnored private let activity: any LiveActivityShowing
+    @ObservationIgnored private let spotlight: (any LibraryIndexing)?
     @ObservationIgnored private let builtInServer: String?
     @ObservationIgnored private let demo: Bool
     @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
@@ -62,6 +66,8 @@ final class PhoneModel {
     @ObservationIgnored private var downloadsKnown = false
     @ObservationIgnored private var lastLibraryCheck = Date.distantPast
     @ObservationIgnored private var pairingTask: Task<Void, Never>?
+    /// Asked for before anyone was signed in: done once the library opens.
+    @ObservationIgnored private var whenReady: [@MainActor () -> Void] = []
     /// Who is signed in, from the saved sign-in, so On Its Way loads and
     /// saves even when Churn can't be asked (offline, or a background launch).
     @ObservationIgnored private var personId: String?
@@ -73,6 +79,7 @@ final class PhoneModel {
         cookies = services.cookies
         notices = services.notices
         activity = services.activity
+        spotlight = services.spotlight
         builtInServer = services.builtInServer
         demo = services.demo
         wait = services.wait
@@ -217,6 +224,14 @@ final class PhoneModel {
         loadArrivals()
         phase = .ready
         await refresh()
+        let waiting = whenReady
+        whenReady = []
+        waiting.forEach { $0() }
+    }
+
+    /// Does it now if the library is open, or once it is.
+    func onceReady(_ action: @escaping @MainActor () -> Void) {
+        if phase == .ready { action() } else { whenReady.append(action) }
     }
 
     func signOut() {
@@ -237,10 +252,13 @@ final class PhoneModel {
         notices.clear()
         notices.scheduleCheck(waiting: false)
         Task { await activity.endAll() }
+        if let spotlight { Task { await spotlight.removeAll() } }
         downloads = Downloads()
         requested = nil
         downloadsKnown = false
         personId = nil
+        destination = nil
+        whenReady = []
         phase = demo ? .signIn(Demo.baseURL) : .address
     }
 
@@ -255,7 +273,10 @@ final class PhoneModel {
         async let resumeItems = try? client.continueWatching().items
         let items = await libraryItems
         reachable = items != nil
-        if let items { library = items }
+        if let items {
+            library = items
+            await spotlight?.update(items)
+        }
         if let items = await resumeItems { continueWatching = items }
         // Opened offline or in the background: learn who is signed in once Churn answers.
         if user == nil, items != nil, let session = try? await client.session(), session.authenticated {

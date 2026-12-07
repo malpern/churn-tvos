@@ -40,7 +40,7 @@ struct CaptionsButton: View {
             }
         }
         .buttonStyle(.plain)
-        .hoverEffect(.highlight)
+        .pointerHover()
         .sensoryFeedback(.selection, trigger: choice.on)
         .accessibilityLabel(Text("Captions"))
         .accessibilityValue(Text(choice.on ? "On" : "Off"))

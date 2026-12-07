@@ -1,7 +1,8 @@
 # Generate the Xcode project with `xcodegen` in this folder (the .xcodeproj is not committed).
-# Two apps share ChurnKit: Churn for Apple TV (scheme Churn) and Churn for iPhone
-# (scheme ChurnPhone). They have the same bundle id, so they are one App Store
-# app ("Churn Home") on two platforms.
+# Three apps share ChurnKit: Churn for Apple TV (scheme Churn), Churn for iPhone
+# and iPad (scheme ChurnPhone) and Churn for Mac (scheme ChurnMac). They have
+# the same bundle id, so they are one App Store app ("Churn Home") on every
+# platform.
 name: Churn
 options:
   bundleIdPrefix: com.malpern
@@ -9,6 +10,7 @@ options:
   deploymentTarget:
     tvOS: "26.0"
     iOS: "26.0"
+    macOS: "26.0"
 packages:
   ChurnKit:
     path: ../Packages/ChurnKit
@@ -23,6 +25,8 @@ targets:
       - Shared/DemoServer.swift
       # What the model reaches outside itself, so unit tests can replace it.
       - Shared/Services.swift
+      # The captions choice, shared with the iPhone and Mac apps.
+      - Shared/CaptionPreference.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -144,6 +148,8 @@ targets:
       - Shared/OnItsWayAttributes.swift
       - Shared/DemoServer.swift
       - Shared/Services.swift
+      - Shared/CaptionPreference.swift
+      - Shared/PlayRequest.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -185,6 +191,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.malpern.churn
             CFBundleURLSchemes: [churn]
+        # Handoff between iPhone, iPad and Mac (Destinations.swift).
+        NSUserActivityTypes: [com.malpern.churn.title, com.malpern.churn.watching]
         # An address to try first when signing in (ServerDiscovery). Empty
         # here; a private build passes CHURN_SERVER, as for the TV.
         ChurnServer: $(CHURN_SERVER)
@@ -325,6 +333,111 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.TVTests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+
+  # Churn for Mac: the iPhone and iPad app's model and services
+  # (PhoneModel, PhoneServices) with Mac windows of its own (App/Mac): a
+  # sidebar, a window per title or player, Settings, menu bar commands, and On
+  # Its Way in the menu bar. A target of its own rather than the iPhone app
+  # on the Mac (Catalyst or "Designed for iPad"), so it can use AppKit's
+  # player, Mac windows and menus, and leave out what only a phone has (the
+  # Live Activity, offline downloads, background refresh).
+  ChurnMac:
+    type: application
+    platform: macOS
+    sources:
+      - Mac
+      # The iPhone and iPad app's model, sign-in and cards.
+      - Phone/PhoneModel.swift
+      - Phone/PhoneServices.swift
+      - Phone/PhoneKeychain.swift
+      - Phone/Destinations.swift
+      - Phone/Intents.swift
+      - Phone/OfflineLibrary.swift
+      - Phone/ReadyNotifications.swift
+      - Phone/WebApproval.swift
+      - Phone/Accent.swift
+      - Phone/PosterCards.swift
+      - Phone/CaptionsButton.swift
+      # The brand, wordmark and intro, and formatting, shared with the TV app.
+      - Churn/Intro.swift
+      - Churn/Format.swift
+      - Shared/DemoServer.swift
+      - Shared/Services.swift
+      - Shared/CaptionPreference.swift
+      - Shared/PlayRequest.swift
+    dependencies:
+      - package: ChurnKit
+        product: ChurnAPI
+      - package: ChurnKit
+        product: ChurnPlayback
+    entitlements:
+      path: Mac/Churn.entitlements
+      properties:
+        # The Mac App Store's sandbox: Churn on the network, and nothing else.
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+    info:
+      path: Mac/Info.plist
+      properties:
+        CFBundleDisplayName: Churn
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.entertainment
+        # churn://play/<id>, churn://title/<id>, churn://on-its-way.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.malpern.churn
+            CFBundleURLSchemes: [churn]
+        # Handoff between iPhone, iPad and Mac (Destinations.swift).
+        NSUserActivityTypes: [com.malpern.churn.title, com.malpern.churn.watching]
+        ChurnServer: $(CHURN_SERVER)
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Churn connects to your Churn server on your home network.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn
+        PRODUCT_NAME: Churn
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        CHURN_SERVER: ""
+        SWIFT_VERSION: "6.0"
+        SWIFT_EMIT_LOC_STRINGS: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        # Signed to run locally, so the Keychain and the sandbox work.
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+      configs:
+        # Needs a Mac App Store profile for com.malpern.churn (not made yet).
+        Release:
+          DEVELOPMENT_TEAM: X2RKZ5TG99
+          CODE_SIGN_IDENTITY: "Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER: "Churn macOS App Store"
+    scheme:
+      testTargets:
+        - name: ChurnMacTests
+          randomExecutionOrder: true
+          parallelizable: true
+
+  # The Mac app's unit tests: its own (MacTests), and the iPhone app's, which
+  # test the same model (PhoneTests).
+  ChurnMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [MacTests, PhoneTests, TestSupport]
+    dependencies:
+      - target: ChurnMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.MacTests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Churn.app/Contents/MacOS/Churn
+        BUNDLE_LOADER: $(TEST_HOST)
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
         CODE_SIGN_STYLE: Manual

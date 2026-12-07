@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Everything automated, as TESTING.md describes: ChurnKit's unit tests, the
 # apps' own unit tests, then the UI tests for iPhone, iPad and Apple TV
-# against the apps' demo Churn.
+# against the apps' demo Churn, and the Mac app's unit tests.
 #
 #   Scripts/test.sh            # all of it
 #   Scripts/test.sh unit       # ChurnKit only (seconds; also what CI runs)
-#   Scripts/test.sh apps       # the apps' unit tests, iPhone and Apple TV (a minute or two)
+#   Scripts/test.sh apps       # the apps' unit tests, iPhone, Mac and Apple TV (a few minutes)
 #   Scripts/test.sh phone      # iPhone and iPad: unit and UI tests
 #   Scripts/test.sh tv         # Apple TV: unit and UI tests
+#   Scripts/test.sh mac        # Mac: unit tests (runs on this Mac, no simulator)
 #
 # Simulators by name; override with IPHONE_SIM, IPAD_SIM and TV_SIM.
 # Heavy steps go through build-slot when it is installed, so parallel agents
@@ -39,6 +40,12 @@ appunit() {
     -derivedDataPath "$DERIVED" -quiet
 }
 
+mac() {
+  echo "== ChurnMacTests on: this Mac"
+  slot xcodebuild test -project "$ROOT/App/Churn.xcodeproj" -scheme ChurnMac \
+    -destination "platform=macOS" -derivedDataPath "$DERIVED" -quiet
+}
+
 ui() {
   local scheme=$1; shift
   echo "== $scheme unit and UI tests on: $*"
@@ -51,10 +58,11 @@ ui() {
 
 case "$WHAT" in
   unit) unit ;;
-  apps) project; appunit ChurnPhone ChurnPhoneTests iOS "$IPHONE_SIM"; appunit Churn ChurnTVTests tvOS "$TV_SIM" ;;
+  apps) project; appunit ChurnPhone ChurnPhoneTests iOS "$IPHONE_SIM"; mac; appunit Churn ChurnTVTests tvOS "$TV_SIM" ;;
   phone) project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM" ;;
   tv) project; ui Churn "$TV_SIM" ;;
-  all) unit; project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM"; ui Churn "$TV_SIM" ;;
-  *) echo "usage: Scripts/test.sh [all|unit|apps|phone|tv]" >&2; exit 2 ;;
+  mac) project; mac ;;
+  all) unit; project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM"; ui Churn "$TV_SIM"; mac ;;
+  *) echo "usage: Scripts/test.sh [all|unit|apps|phone|tv|mac]" >&2; exit 2 ;;
 esac
 echo "== passed: $WHAT"

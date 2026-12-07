@@ -20,9 +20,29 @@ protocol LiveActivityShowing: AnyObject {
     func endAll() async
 }
 
+#if os(iOS)
 extension OnItsWayActivity: LiveActivityShowing {}
+#else
+/// A Mac has no Live Activities of its own; macOS shows the iPhone's On Its
+/// Way in the menu bar by itself, and the app has its own menu bar extra.
+@MainActor
+final class NoLiveActivity: LiveActivityShowing {
+    var tokenChanged: @Sendable (Data) async -> Void = { _ in }
+    func show(_ moving: OnItsWaySummary?, arrived: OnItsWaySummary?) async {}
+    func endAll() async {}
+}
+#endif
 
 extension PhoneKeychain: PairingStore {}
+
+/// Spotlight's copy of the library (`SpotlightLibrary`, in Intents.swift).
+@MainActor
+protocol LibraryIndexing: AnyObject {
+    func update(_ library: [ChurnAPI.LibraryItem]) async
+    func removeAll() async
+}
+
+extension SpotlightLibrary: LibraryIndexing {}
 
 /// Churn's approve page, where the person signing in approves this device (`WebApproval`).
 @MainActor
@@ -33,7 +53,7 @@ protocol ApprovalPage: AnyObject, Sendable {
 
 extension WebApproval: ApprovalPage {}
 
-/// Everything `PhoneModel` reaches outside itself. The app uses `live()`;
+/// Everything `PhoneModel` reaches outside itself, on iPhone, iPad and Mac. The app uses `live()`;
 /// unit tests pass their own, so no test touches the Keychain, the real
 /// preferences, the network, notifications or the Live Activity.
 @MainActor
@@ -45,6 +65,8 @@ struct PhoneServices {
     var notices: any ReadyNoticing
     var activity: any LiveActivityShowing
     var offline: OfflineLibrary
+    /// Spotlight. Nil puts nothing there, as for the demo.
+    var spotlight: (any LibraryIndexing)?
     /// An address to try first when looking for Churn (Info.plist's ChurnServer).
     var builtInServer: String?
     /// The made-up Churn in memory (CHURN_DEMO=1, Debug builds only).
@@ -64,13 +86,34 @@ struct PhoneServices {
         let transport: any HTTPTransport = URLSessionTransport()
         #endif
         let builtIn = Bundle.main.object(forInfoDictionaryKey: "ChurnServer") as? String
+        #if os(iOS)
+        let activity: any LiveActivityShowing = OnItsWayActivity.shared
+        let offline = OfflineLibrary(name: demo ? "Offline-demo" : "Offline")
+        #else
+        let activity: any LiveActivityShowing = NoLiveActivity()
+        // The Mac streams from Churn; saving titles for offline is iPhone and iPad's.
+        let offline = OfflineLibrary(directory: URL.applicationSupportDirectory.appending(path: "Offline-mac"),
+                                     sessions: nil, artwork: transport)
+        #endif
         // The demo keeps its sign-in and preferences in places of its own,
         // so a demo launch leaves the real sign-in as it was.
         return PhoneServices(transport: transport, store: demo ? InMemoryPairingStore() : PhoneKeychain(),
                              defaults: demo ? DemoStorage.defaults() : .standard,
                              cookies: HTTPCookieStorage.shared, notices: ReadyNotifications.shared,
-                             activity: OnItsWayActivity.shared,
-                             offline: OfflineLibrary(name: demo ? "Offline-demo" : "Offline"),
+                             activity: activity, offline: offline,
+                             spotlight: demo ? nil : SpotlightLibrary(),
                              builtInServer: builtIn?.isEmpty == false ? builtIn : nil, demo: demo)
+    }
+}
+
+extension LiveActivityRegistration.Environment {
+    /// For the Live Activity's push token: builds from Xcode get development
+    /// push tokens; TestFlight and the App Store get production ones.
+    static var thisBuild: Self {
+        #if DEBUG
+        .development
+        #else
+        .production
+        #endif
     }
 }

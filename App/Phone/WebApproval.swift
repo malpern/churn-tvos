@@ -1,6 +1,10 @@
 import AuthenticationServices
 import ChurnAPI
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 
 /// Churn's approve page in a Safari sheet. It shares Safari's cookies and
 /// passkeys, so someone already signed in to Churn in Safari only taps
@@ -49,9 +53,14 @@ final class WebApproval: NSObject, ASWebAuthenticationPresentationContextProvidi
 
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         MainActor.assumeIsolated {
+            #if canImport(UIKit)
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             // A sheet is only started from a window on screen, so a scene is always there.
             return scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? UIWindow(windowScene: scenes[0])
+            #else
+            // The window Sign In was clicked in.
+            return NSApplication.shared.keyWindow ?? NSApplication.shared.windows.first ?? NSWindow()
+            #endif
         }
     }
 }

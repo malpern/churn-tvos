@@ -119,15 +119,3 @@ final class OnItsWayActivity {
         }
     }
 }
-
-extension LiveActivityRegistration.Environment {
-    /// Builds from Xcode get development push tokens; TestFlight and the App
-    /// Store get production ones.
-    static var thisBuild: Self {
-        #if DEBUG
-        .development
-        #else
-        .production
-        #endif
-    }
-}
