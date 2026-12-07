@@ -1,8 +1,12 @@
-import BackgroundTasks
 import ChurnAPI
 import Observation
-import UIKit
 import UserNotifications
+#if os(iOS)
+import BackgroundTasks
+import UIKit
+#else
+import AppKit
+#endif
 
 /// "Ready to watch" notifications: one per title that arrives, with its
 /// poster. Permission is asked the first time someone gets a title, when the
@@ -54,17 +58,28 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     private static func poster(_ url: URL, id: String) async -> UNNotificationAttachment? {
         // URLSession.shared sends Churn's session cookie, which signing in set.
         guard let (data, response) = try? await URLSession.shared.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200, UIImage(data: data) != nil else { return nil }
+              (response as? HTTPURLResponse)?.statusCode == 200, Self.isImage(data) else { return nil }
         let file = FileManager.default.temporaryDirectory
             .appending(path: "\(id.replacingOccurrences(of: ":", with: "-"))-\(UUID().uuidString).jpg")
         guard (try? data.write(to: file)) != nil else { return nil }
         return try? UNNotificationAttachment(identifier: "poster", url: file)
     }
 
+    private static func isImage(_ data: Data) -> Bool {
+        #if os(iOS)
+        UIImage(data: data) != nil
+        #else
+        NSImage(data: data) != nil
+        #endif
+    }
+
     // MARK: Background checks
 
-    /// Asks iOS for a look in a while; nothing is asked while nothing is on its way.
+    /// Asks iOS for a look in a while; nothing is asked while nothing is on
+    /// its way. A Mac app keeps looking for as long as it runs (the menu bar's
+    /// On Its Way), so there is nothing to schedule there.
     func scheduleCheck(waiting: Bool) {
+        #if os(iOS)
         guard waiting else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshTask)
             return
@@ -72,6 +87,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
         let request = BGAppRefreshTaskRequest(identifier: Self.refreshTask)
         request.earliestBeginDate = .now.addingTimeInterval(15 * 60)
         try? BGTaskScheduler.shared.submit(request)
+        #endif
     }
 
     // MARK: UNUserNotificationCenterDelegate
@@ -89,6 +105,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
+#if os(iOS)
 /// Sets the notification delegate before launch finishes, so a tap that
 /// launches the app is heard.
 final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
@@ -98,3 +115,4 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 }
+#endif

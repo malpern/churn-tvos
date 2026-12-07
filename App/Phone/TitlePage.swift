@@ -45,6 +45,14 @@ struct TitlePage: View {
         }
         .background { if arrangement == .immersive { immersiveBackdrop } }
         .navigationBarTitleDisplayMode(.inline)
+        // Handoff: open the same page on the Mac, or another iPhone or iPad.
+        .userActivity(ChurnActivity.titleType) { activity in
+            guard let handoff = model.activity(forTitle: item.id) else { return }
+            activity.title = item.name
+            activity.addUserInfoEntries(from: handoff.userInfo)
+            activity.webpageURL = model.client?.baseURL
+            activity.isEligibleForHandoff = true
+        }
         .task(id: item.id) { await load() }
     }
 

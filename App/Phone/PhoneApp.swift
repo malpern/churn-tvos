@@ -1,3 +1,4 @@
+import AppIntents
 import ChurnAPI
 import SwiftUI
 
@@ -5,7 +6,14 @@ import SwiftUI
 struct PhoneApp: App {
     @UIApplicationDelegateAdaptor(PhoneAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
-    @State private var model = PhoneModel()
+    @State private var model: PhoneModel
+
+    init() {
+        let model = PhoneModel()
+        _model = State(initialValue: model)
+        // Siri, Shortcuts and Spotlight reach the app through the same model.
+        AppDependencyManager.shared.add(dependency: model)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -54,6 +62,8 @@ struct PhoneTabs: View {
     @State private var tab: PhoneTab = .home
     @State private var focusSearch = false
     @State private var player = PhonePlayer()
+    @State private var homePath: [ChurnAPI.LibraryItem] = []
+    @State private var query = ""
     /// The sidebar's order and what's hidden, as the person arranged it.
     @AppStorage("sidebarCustomization") private var customization: TabViewCustomization
     private let notifications = ReadyNotifications.shared
@@ -63,7 +73,7 @@ struct PhoneTabs: View {
     var body: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: .home) {
-                HomeView(showDownloads: { tab = .downloads })
+                HomeView(path: $homePath, showDownloads: { tab = .downloads })
             }
             .customizationID("home")
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
@@ -85,7 +95,7 @@ struct PhoneTabs: View {
             Tab(value: .search, role: .search) {
                 // Set out here, not inside each view: a view's own
                 // environment comes from above it.
-                FindView(focusSearch: $focusSearch)
+                FindView(focusSearch: $focusSearch, query: $query)
                     .screenLayout()
             }
             .customizationID("search")
@@ -142,10 +152,7 @@ struct PhoneTabs: View {
             tab = .onItsWay
             notifications.opened = nil
         }
-        // From the Live Activity.
-        .onOpenURL { url in
-            if url.scheme == "churn", url.host() == "on-its-way" { tab = .onItsWay }
-        }
+        .modifier(Arrivals(tab: $tab, homePath: $homePath, query: $query))
         // Folded to a phone on Movies or Shows: those tabs are gone, so Home.
         .onChange(of: sizeClass) { _, size in
             if size != .regular, tab == .movies || tab == .shows { tab = .home }
@@ -159,6 +166,48 @@ struct PhoneTabs: View {
                 await model.refreshDownloads()
                 try? await Task.sleep(for: .seconds(10))
             }
+        }
+    }
+}
+
+/// Where a link, Siri, Spotlight or Handoff asks the app to go.
+private struct Arrivals: ViewModifier {
+    @Environment(PhoneModel.self) private var model
+    @Binding var tab: PhoneTabs.PhoneTab
+    @Binding var homePath: [ChurnAPI.LibraryItem]
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        content
+            // From the Live Activity, and churn://play and churn://title links.
+            .onOpenURL { url in
+                if let link = DeepLink(url: url) { model.open(link) }
+                else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { tab = .onItsWay }
+            }
+            // Handoff from a Mac or another iPhone or iPad.
+            .onContinueUserActivity(ChurnActivity.titleType, perform: carryOn)
+            .onContinueUserActivity(ChurnActivity.watchingType, perform: carryOn)
+            .onChange(of: model.destination, initial: true) { _, destination in
+                guard let destination else { return }
+                go(destination)
+                model.destination = nil
+            }
+    }
+
+    private func carryOn(_ activity: NSUserActivity) {
+        _ = model.continueActivity(type: activity.activityType, userInfo: activity.userInfo)
+    }
+
+    private func go(_ destination: Destination) {
+        switch destination {
+        case let .page(item):
+            tab = .home
+            homePath = [item]
+        case let .search(term):
+            query = term
+            tab = .search
+        case .onItsWay:
+            tab = .onItsWay
         }
     }
 }

@@ -48,6 +48,11 @@
 	<string>Churn connects to your Churn server on your home network.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>com.malpern.churn.title</string>
+		<string>com.malpern.churn.watching</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

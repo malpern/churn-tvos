@@ -180,7 +180,7 @@ struct ResultCard: View {
             }
         }
         .buttonStyle(.plain)
-        .hoverEffect(.highlight)
+        .pointerHover()
         .accessibilityElement(children: .combine)
         .accessibilityHint(canGet ? Text(result.kind == .movie ? "Downloads it" : "Requests it") : Text(""))
         .sensoryFeedback(.success, trigger: asked)
@@ -214,14 +214,23 @@ struct ShelfTitle: View {
     }
 }
 
-/// Long-press a library title: play it, start it over, or save it to this
-/// iPhone, without opening its page.
+/// Long-press (or right-click) a library title: play it, start it over, or
+/// save it to this iPhone, without opening its page.
 struct LibraryContextMenu: ViewModifier {
-    @Environment(PhoneModel.self) private var model
     let item: ChurnAPI.LibraryItem
 
     func body(content: Content) -> some View {
-        content.contextMenu {
+        content.contextMenu { LibraryMenuItems(item: item) }
+    }
+}
+
+/// The items of a library title's context menu, for a menu with more in it.
+struct LibraryMenuItems: View {
+    @Environment(PhoneModel.self) private var model
+    let item: ChurnAPI.LibraryItem
+
+    var body: some View {
+        Group {
             if item.type == .movie {
                 let resume = model.resumeItem(for: item.id)
                 Button {
@@ -236,11 +245,13 @@ struct LibraryContextMenu: ViewModifier {
                         model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
                     }
                 }
+                #if os(iOS)
                 if model.offline.title(item.id) == nil, model.client != nil {
                     Button("Download to \(ThisDevice.name)", systemImage: "arrow.down.circle") {
                         model.download(item.id, seriesId: nil)
                     }
                 }
+                #endif
             } else if let next = model.resumeItem(forSeries: item.id) {
                 let which = Format.episode(next.seasonNumber, next.episodeNumber) ?? String(localized: "Next Episode")
                 Button {

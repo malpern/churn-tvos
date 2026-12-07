@@ -12,8 +12,10 @@ features (Git-Monke/churn PRs #11–#14).
 - `Packages/ChurnKit`: `ChurnAPI` (the client for Churn's `/api/v1`) and `ChurnPlayback`
   (resume position, skip buttons, playback reports). No UIKit or AVKit, so the tests run on the Mac.
 - `App/`: the apps. `project.yml` generates the Xcode project with XcodeGen: the tvOS app
-  (`App/Churn`, scheme `Churn`) and the iPhone app (`App/Phone`, scheme `ChurnPhone`). Both
-  have the bundle id `com.malpern.churn`, so they are one App Store app on two platforms.
+  (`App/Churn`, scheme `Churn`), the iPhone and iPad app (`App/Phone`, scheme `ChurnPhone`)
+  and the Mac app (`App/Mac`, scheme `ChurnMac`, which reuses the iPhone's model). All have the
+  bundle id `com.malpern.churn`, so they are one App Store app on three platforms.
+  [ECOSYSTEM.md](ECOSYSTEM.md) covers what the apps do together (Handoff, Siri, Spotlight).
 
 ## Build and test
 
@@ -23,9 +25,10 @@ cd App && xcodegen && xcodebuild -project Churn.xcodeproj -scheme Churn \
   -destination 'platform=tvOS Simulator,name=Apple TV 4K (4th generation)' build
 cd App && xcodebuild -project Churn.xcodeproj -scheme ChurnPhone \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build
+cd App && xcodebuild -project Churn.xcodeproj -scheme ChurnMac -destination 'platform=macOS' build
 ```
 
-A Debug iPhone build launched with `CHURN_DEMO=1` (`SIMCTL_CHILD_CHURN_DEMO=1` with
+A Debug iPhone or Mac build launched with `CHURN_DEMO=1` (`open -n --env CHURN_DEMO=1 Churn.app` on the Mac) (`SIMCTL_CHILD_CHURN_DEMO=1` with
 `simctl launch`) talks to a made-up Churn in memory, so every screen can be tried without a
 server and without requesting anything; its player plays Apple's public sample stream, and
 its downloads are saved apart from real ones.

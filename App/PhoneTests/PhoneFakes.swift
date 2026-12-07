@@ -29,6 +29,16 @@ final class FakeActivity: LiveActivityShowing {
     func endAll() async { ends += 1 }
 }
 
+/// Spotlight's copy of the library, recorded instead of indexed.
+@MainActor
+final class FakeSpotlight: LibraryIndexing {
+    private(set) var updates: [[String]] = []
+    private(set) var removals = 0
+
+    func update(_ library: [ChurnAPI.LibraryItem]) async { updates.append(library.map(\.id)) }
+    func removeAll() async { removals += 1 }
+}
+
 /// A phone model with fakes for everything outside it, and the fakes, so a
 /// test can look at what the model did.
 @MainActor
@@ -39,6 +49,7 @@ struct PhoneRig {
     let cookies = MemoryCookieJar()
     let notices = FakeNotices()
     let activity = FakeActivity()
+    let spotlight = FakeSpotlight()
     let folder = freshFolder()
     let model: PhoneModel
 
@@ -50,7 +61,7 @@ struct PhoneRig {
         let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
         model = PhoneModel(services: PhoneServices(
             transport: churn, store: store, defaults: defaults, cookies: cookies, notices: notices,
-            activity: activity, offline: offline, builtInServer: builtInServer, demo: demo,
+            activity: activity, offline: offline, spotlight: spotlight, builtInServer: builtInServer, demo: demo,
             // No waiting between polls, but stopped like Task.sleep when cancelled.
             wait: { _ in
                 try Task.checkCancellation()

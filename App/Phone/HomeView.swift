@@ -5,10 +5,12 @@ import SwiftUI
 /// shelves. Progress is Churn's, so it's the same here and on the TV.
 struct HomeView: View {
     @Environment(PhoneModel.self) private var model
+    /// The pages opened from Home, so a link or Siri can open one.
+    @Binding var path: [ChurnAPI.LibraryItem]
     let showDownloads: () -> Void
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 32) {
                     if !model.continueWatching.isEmpty {

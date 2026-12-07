@@ -191,6 +191,7 @@ import Testing
     }
 }
 
+#if os(iOS)  // The Live Activity is iPhone and iPad only.
 @MainActor
 @Suite struct LiveActivityTests {
     typealias Item = OnItsWaySummary.Item
@@ -246,6 +247,7 @@ import Testing
         #endif
     }
 }
+#endif
 
 @Suite struct DownloadTimeLeftTests {
     @Test(arguments: [(30, "1 min left"), (600, "10 min left"), (3_900, "1 hr, 5 min left")])
