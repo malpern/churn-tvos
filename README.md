@@ -37,12 +37,23 @@ A Debug iPhone or Mac build launched with `CHURN_DEMO=1` (`open -n --env CHURN_D
 server and without requesting anything; its player plays Apple's public sample stream, and
 its downloads are saved apart from real ones.
 
-## Status (phase 2, started 2026-12-05)
+## Status (2026-12-07)
 
-Built: pairing with a code and QR code, Home (Continue watching, Up next, Movies, Shows),
-Movies and Shows grids, title pages with seasons and episodes, and the system player with
-resume, playback reports and Skip Intro / Skip Credits.
+All three apps are in TestFlight (invitation only; see [ECOSYSTEM.md](ECOSYSTEM.md) for the
+builds and what the apps do together).
 
-Not yet: Search, Discover, Learn, person pages, requesting, profiles, an audio menu,
-Up Next at the end of an episode, Top Shelf. "Recently added" needs Churn to return when each
-title was added; the library currently comes sorted by name.
+- **Apple TV:** pairing with a code or QR code; Who's watching, with each person paired from
+  their own phone; Home (Continue watching, Up next, Movies, Shows); Movies and Shows; Discover,
+  with Learn subjects; Search; title pages with seasons and episodes, cast and person pages;
+  Get (asking Churn for a new title) and On Its Way; the system player with resume, playback
+  reports, Skip Intro and Skip Credits, captions, and Up Next at the end of an episode; Top Shelf.
+- **iPhone and iPad:** sign-in through Churn's approve page; Home, On Its Way, Downloads (saved
+  for offline), Search and Get, Movies and Shows; title pages; the player; a Live Activity and
+  widgets for On Its Way; "ready to watch" notices.
+- **Mac:** the iPhone app's model in a native Mac app: a sidebar window, titles in their own
+  windows, the player in its own window, On Its Way in the menu bar, desktop widgets.
+- **Everywhere:** Handoff, Siri and Spotlight (iPhone, iPad, Mac), iCloud settings, SharePlay.
+
+Not yet: "Recently added" needs Churn to return when each title was added (the library comes
+sorted by name); "ready to watch" notices only arrive while the app runs, until Churn can push
+them; Focus filters.
