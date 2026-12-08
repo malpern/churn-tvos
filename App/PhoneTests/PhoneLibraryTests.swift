@@ -23,6 +23,36 @@ import Testing
         #expect(rig.model.reachable)
     }
 
+    @Test func comingBackAfterAWhileReloadsTheLibrary() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET library", ["state": "ok", "items": StubChurn.library + [Fixture.duneInLibrary]])
+        rig.model.lastLibraryCheck = .now - PhoneModel.reloadOnReturnAfter - 1
+        await rig.model.becameActive()
+        #expect(rig.model.library.count == 4)
+    }
+
+    @Test func comingBackAtOnceDoesNotReload() async {
+        let rig = await PhoneRig.ready()
+        let before = rig.churn.requests.filter { $0 == "GET library" }.count
+        await rig.model.becameActive()
+        #expect(rig.churn.requests.filter { $0 == "GET library" }.count == before)
+    }
+
+    @Test func comingBackSignedOutDoesNothing() async {
+        let rig = PhoneRig()
+        await rig.model.becameActive()
+        #expect(rig.churn.requests.isEmpty)
+    }
+
+    @Test func openForAWhileReloadsWithNothingOnItsWay() async {
+        let rig = await PhoneRig.ready()
+        await rig.model.refreshDownloads()
+        rig.churn.answer("GET library", ["state": "ok", "items": StubChurn.library + [Fixture.duneInLibrary]])
+        rig.model.lastLibraryCheck = .now - PhoneModel.libraryMaxAge - 1
+        await rig.model.refreshDownloads()
+        #expect(rig.model.library.count == 4)
+    }
+
     @Test func refreshBeforeSigningInDoesNothing() async {
         let rig = PhoneRig()
         await rig.model.refresh()

@@ -81,7 +81,12 @@ final class PhoneModel {
     @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var requested: [RequestedItem]?
     @ObservationIgnored private var downloadsKnown = false
-    @ObservationIgnored private var lastLibraryCheck = Date.distantPast
+    /// When the library was last loaded. Internal so tests can age it.
+    @ObservationIgnored var lastLibraryCheck = Date.distantPast
+    /// Open this long with no reload: look again, for what others added.
+    static let libraryMaxAge: TimeInterval = 300
+    /// Back in front after this long: look again.
+    static let reloadOnReturnAfter: TimeInterval = 30
     @ObservationIgnored private var pairingTask: Task<Void, Never>?
     /// Asked for before anyone was signed in: done once the library opens.
     @ObservationIgnored private var whenReady: [@MainActor () -> Void] = []
@@ -408,6 +413,13 @@ final class PhoneModel {
     /// Waits for the widgets' files to be written.
     func widgetsSaved() async { await widgetsTask?.value }
 
+    /// The app came back to the front: reload if it has been a while, so
+    /// what others added or watched elsewhere shows without a manual refresh.
+    func becameActive() async {
+        guard phase == .ready, Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
+        await refresh()
+    }
+
     func refreshDownloads() async {
         guard let client, let latest = try? await client.downloads() else { return }
         let waiting = arrivals.items.filter { $0.readyAt == nil }
@@ -422,7 +434,8 @@ final class PhoneModel {
         downloadsKnown = true
         syncWithChurn()
         let since = Date.now.timeIntervalSince(lastLibraryCheck)
-        if !waiting.isEmpty, first || (finishing && since > 20) || since > 120 {
+        let waitingDue = !waiting.isEmpty && (first || (finishing && since > 20) || since > 120)
+        if waitingDue || since > Self.libraryMaxAge {
             await refresh()
         } else {
             await updateActivity()
