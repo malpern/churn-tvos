@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Churn Home: your household's movies and shows on every screen</title>
+  <meta name="description" content="Churn Home is a native app for Apple TV, iPhone, iPad and Mac that plays your household's Churn library.">
+  <meta name="theme-color" content="#14110f">
+  <link rel="icon" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // Play the intro (intro.js) once per visit, or with ?intro in the address.
+    try {
+      if (/[?&]intro\b/.test(location.search) || sessionStorage.getItem("introSeen") !== "1") {
+        sessionStorage.setItem("introSeen", "1");
+        document.documentElement.classList.add("intro-playing");
+        // If intro.js never runs, show the page anyway.
+        setTimeout(function () {
+          if (!document.querySelector(".intro")) document.documentElement.classList.remove("intro-playing");
+        }, 2500);
+      }
+    } catch (e) {}
+  </script>
+  <script src="intro.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="28" height="28"><span class="brand-name">Churn</span></a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/malpern/churn-tvos">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-text">
+        <p class="eyebrow">For Apple TV, iPhone, iPad and Mac</p>
+        <h1>Your household's movies and shows, on every screen.</h1>
+        <p class="lede">Churn Home is a native app for <a href="https://github.com/Git-Monke/churn">Churn</a>,
+          the self-hosted media server. Pick up where you left off, see what's on its way,
+          and press Play with Apple's own player.</p>
+        <div class="cta">
+          <a class="button primary" href="#download">Get the app</a>
+          <a class="button" href="https://github.com/malpern/churn-tvos">View the source</a>
+        </div>
+      </div>
+      <div class="stage" aria-hidden="true">
+        <div class="tv">
+          <div class="screen">
+            <div class="shelf-title">Continue Watching</div>
+            <div class="row">
+              <div class="tile t1"><span></span></div>
+              <div class="tile t2"><span></span></div>
+              <div class="tile t3"><span></span></div>
+            </div>
+            <div class="shelf-title">Up Next</div>
+            <div class="row">
+              <div class="tile t4"></div>
+              <div class="tile t5"></div>
+              <div class="tile t6"></div>
+            </div>
+          </div>
+        </div>
+        <div class="phone">
+          <div class="island"></div>
+          <div class="poster"></div>
+          <div class="phone-title"></div>
+          <div class="phone-play">▶ Play</div>
+          <div class="phone-line"></div>
+          <div class="phone-line short"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="features">
+      <h2>Made for the devices you already have</h2>
+      <div class="grid">
+        <article>
+          <div class="glyph">▶</div>
+          <h3>Apple's own player</h3>
+          <p>Resume where you stopped, skip intros and credits, captions that follow you
+            from one device to the next, AirPlay and Picture in Picture.</p>
+        </article>
+        <article>
+          <div class="glyph">⇣</div>
+          <h3>On Its Way</h3>
+          <p>Ask for something new and watch it arrive: a Live Activity on the Lock Screen,
+            a widget, and a notice the moment it's ready to watch.</p>
+        </article>
+        <article>
+          <div class="glyph">⇄</div>
+          <h3>Handoff and iCloud</h3>
+          <p>Start on the Mac, finish on the iPhone. Your devices share the server address and
+            your settings, so a new one finds your Churn by itself.</p>
+        </article>
+        <article>
+          <div class="glyph">☺</div>
+          <h3>Watch Together</h3>
+          <p>SharePlay a movie in a FaceTime call. Everyone's player stays in step, pause
+            included.</p>
+        </article>
+        <article>
+          <div class="glyph">▦</div>
+          <h3>Widgets and Top Shelf</h3>
+          <p>Continue Watching on the Home Screen, the Mac's desktop and the Apple TV's
+            Top Shelf.</p>
+        </article>
+        <article>
+          <div class="glyph">⌕</div>
+          <h3>Siri and Spotlight</h3>
+          <p>"Play Arrival in Churn." Your library shows up in Spotlight, and Shortcuts can
+            search it.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="download" class="download">
+      <h2>Download</h2>
+      <p class="note">Churn Home is in private testing through Apple's TestFlight. You'll need an
+        invitation from whoever runs your household's Churn, and the free
+        <a href="https://apps.apple.com/app/testflight/id899247664">TestFlight app</a> on each device.</p>
+
+      <div class="cards">
+        <article class="card">
+          <div class="platform"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M8 20h8"/></svg></div>
+          <h3>Apple TV</h3>
+          <p class="req">tvOS 26 or later</p>
+          <a class="button primary" href="https://apps.apple.com/app/testflight/id899247664">Get TestFlight</a>
+          <span class="tag">Invitation only</span>
+        </article>
+        <article class="card">
+          <div class="platform"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg></div>
+          <h3>iPhone and iPad</h3>
+          <p class="req">iOS and iPadOS 26 or later</p>
+          <a class="button primary" href="https://apps.apple.com/app/testflight/id899247664">Get TestFlight</a>
+          <span class="tag">Invitation only</span>
+        </article>
+        <article class="card">
+          <div class="platform"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg></div>
+          <h3>Mac</h3>
+          <p class="req">macOS 26 or later</p>
+          <a class="button primary" href="https://apps.apple.com/app/testflight/id899247664">Get TestFlight</a>
+          <span class="tag">Invitation only</span>
+        </article>
+        <article class="card soon">
+          <div class="platform"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5l7-1v7h-7zM12.5 4.2l8-1.2v8.5h-8zM3.5 13h7v7l-7-1zM12.5 13h8v8.5l-8-1.2z"/></svg></div>
+          <h3>Windows</h3>
+          <p class="req">Not built yet</p>
+          <span class="button disabled" aria-disabled="true">Coming later</span>
+          <span class="tag">Placeholder</span>
+        </article>
+        <article class="card soon">
+          <div class="platform"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V10a6 6 0 0 1 12 0v6z"/><path d="M8 5L6.5 3M16 5l1.5-2"/><circle cx="9.5" cy="9.5" r=".6" fill="currentColor"/><circle cx="14.5" cy="9.5" r=".6" fill="currentColor"/><path d="M6 16v2.5M18 16v2.5"/></svg></div>
+          <h3>Android</h3>
+          <p class="req">Phones and Google TV</p>
+          <span class="button disabled" aria-disabled="true">Coming later</span>
+          <span class="tag">Placeholder</span>
+        </article>
+      </div>
+
+      <p class="note small">Needs a Churn server that speaks Churn's API version 1.
+        Everything else, from the library to downloads, comes from that server.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Churn Home is an independent app for
+      <a href="https://github.com/Git-Monke/churn">Churn</a>.
+      Source on <a href="https://github.com/malpern/churn-tvos">GitHub</a>.</p>
+  </footer>
+</body>
+</html>
