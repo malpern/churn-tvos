@@ -28,23 +28,28 @@ import Testing
         rig.churn.answer("POST tv/pair/ABC123/approve", ["status": "approved", "device": [:] as [String: Any]])
         await rig.model.checkWaitingDevices()
         let device = try #require(rig.model.waitingDevice)
-        await rig.model.allow(device)
+        await rig.model.allow(device).value
         #expect(rig.owner.reasons == ["Sign in Living Room TV to Churn"])
         #expect(rig.churn.requested("POST tv/pair/ABC123/approve"))
         #expect(rig.model.waitingDevice == nil)
         #expect(rig.model.deviceProblem == nil)
     }
 
-    @Test func withoutFaceIDNothingIsSignedIn() async throws {
+    @Test func withoutFaceIDNothingIsSignedInAndItIsOfferedAgain() async throws {
         let rig = await PhoneRig.ready()
         rig.owner.passes = false
         waiting(rig)
         await rig.model.checkWaitingDevices()
-        await rig.model.allow(try #require(rig.model.waitingDevice))
-        #expect(!rig.churn.requested("POST tv/pair/ABC123/approve"))
-        // And it isn't offered again for the same code.
+        let allowing = rig.model.allow(try #require(rig.model.waitingDevice))
+        // The prompt goes at once, and isn't brought back while Face ID is up.
+        #expect(rig.model.waitingDevice == nil)
         await rig.model.checkWaitingDevices()
         #expect(rig.model.waitingDevice == nil)
+        await allowing.value
+        #expect(!rig.churn.requested("POST tv/pair/ABC123/approve"))
+        // Cancelled or failed: the TV is still waiting, so it is offered again.
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice?.code == "ABC123")
     }
 
     @Test func notNowIsNotAskedAgainButANewCodeIs() async throws {
@@ -66,7 +71,7 @@ import Testing
         waiting(rig)
         rig.churn.answer("POST tv/pair/ABC123/deny", status: 204, [:] as [String: Any])
         await rig.model.checkWaitingDevices()
-        await rig.model.deny(try #require(rig.model.waitingDevice))
+        await rig.model.deny(try #require(rig.model.waitingDevice)).value
         #expect(rig.churn.requested("POST tv/pair/ABC123/deny"))
         #expect(rig.model.waitingDevice == nil)
         #expect(rig.owner.reasons.isEmpty)
@@ -78,7 +83,7 @@ import Testing
         rig.churn.answer("POST tv/pair/ABC123/approve", status: 409,
                          ["error": ["code": "pairing_already_decided", "message": "done"]])
         await rig.model.checkWaitingDevices()
-        await rig.model.allow(try #require(rig.model.waitingDevice))
+        await rig.model.allow(try #require(rig.model.waitingDevice)).value
         #expect(rig.model.deviceProblem == "Living Room TV was already answered, here or on another device.")
     }
 

@@ -456,18 +456,24 @@ final class PhoneModel {
         if next != waitingDevice { waitingDevice = next }
     }
 
-    /// Signs the device in, after Face ID, Touch ID or the passcode.
-    func allow(_ device: WaitingDevice) async {
-        guard let client, !signingInDevice else { return }
-        answer(device)
-        let reason = String(localized: "Sign in \(device.deviceName) to Churn")
-        guard await confirmOwner(reason) else { return }
+    /// Sign In: hides the prompt at once, then asks for Face ID, Touch ID or
+    /// the passcode and signs the device in. A cancelled or failed check
+    /// leaves it waiting, so it is offered again on the next look.
+    @discardableResult
+    func allow(_ device: WaitingDevice) -> Task<Void, Never> {
+        guard let client, !signingInDevice else { return Task {} }
         signingInDevice = true
-        defer { signingInDevice = false }
-        do {
-            try await client.approveDevice(device)
-        } catch {
-            deviceProblem = Self.describe(error, signingIn: device.deviceName)
+        if waitingDevice == device { waitingDevice = nil }
+        let reason = String(localized: "Sign in \(device.deviceName) to Churn")
+        return Task {
+            defer { signingInDevice = false }
+            guard await confirmOwner(reason) else { return }
+            answeredDevices.insert(device.code)
+            do {
+                try await client.approveDevice(device)
+            } catch {
+                deviceProblem = Self.describe(error, signingIn: device.deviceName)
+            }
         }
     }
 
@@ -476,10 +482,12 @@ final class PhoneModel {
         answer(device)
     }
 
-    /// Refuses the device; it shows that it wasn't allowed.
-    func deny(_ device: WaitingDevice) async {
+    /// Don't Allow: refuses the device, which shows that it wasn't allowed.
+    @discardableResult
+    func deny(_ device: WaitingDevice) -> Task<Void, Never> {
         answer(device)
-        try? await client?.denyDevice(device)
+        let client = client
+        return Task { try? await client?.denyDevice(device) }
     }
 
     private func answer(_ device: WaitingDevice) {

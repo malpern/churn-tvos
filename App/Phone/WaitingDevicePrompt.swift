@@ -15,16 +15,13 @@ private struct WaitingDevicePrompt: ViewModifier {
         content
             .alert(
                 Text("Sign in \(model.waitingDevice?.deviceName ?? "")?"),
-                isPresented: Binding(
-                    get: { model.waitingDevice != nil },
-                    // Dismissed without an answer: not now.
-                    set: { shown in if !shown, let device = model.waitingDevice { model.putOff(device) } }
-                ),
+                // Every way out is a button, which answers (Escape is Not Now).
+                isPresented: Binding(get: { model.waitingDevice != nil }, set: { _ in }),
                 presenting: model.waitingDevice
             ) { device in
-                Button("Sign In") { Task { await model.allow(device) } }
+                Button("Sign In") { model.allow(device) }
                     .keyboardShortcut(.defaultAction)
-                Button("Don't Allow", role: .destructive) { Task { await model.deny(device) } }
+                Button("Don't Allow", role: .destructive) { model.deny(device) }
                 Button("Not Now", role: .cancel) { model.putOff(device) }
             } message: { device in
                 Text(message(for: device))
