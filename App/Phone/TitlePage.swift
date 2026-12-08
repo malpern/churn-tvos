@@ -62,6 +62,21 @@ struct TitlePage: View {
     /// season and the scroll position.
     @ViewBuilder private var content: some View {
         switch arrangement {
+        case .stacked where !layout.isLarge:
+            // A phone held upright: the picture fills most of the first
+            // screen with the title on it, as a poster would, and what to
+            // do sits just under it, within reach of a thumb.
+            VStack(alignment: .leading, spacing: 0) {
+                hero
+                VStack(alignment: .leading, spacing: 12) {
+                    playButtons
+                    if let overview = item.overview { Text(verbatim: overview).font(.callout) }
+                    problemLabel
+                    if detail != nil { episodes.padding(.top, 12) }
+                }
+                .padding(.horizontal, layout.margin)
+                .padding(.top, 16)
+            }
         case .stacked:
             VStack(alignment: .leading, spacing: 16) {
                 backdrop(ratio: layout.isLarge ? 2.4 : 16 / 9)
@@ -187,6 +202,48 @@ struct TitlePage: View {
                            startPoint: .top, endPoint: .bottom)
         }
         .accessibilityHidden(true)
+    }
+
+    /// The tall picture heading an upright phone's page: most of the first
+    /// screen, under the status bar, the title over its foot.
+    private var hero: some View {
+        Color.clear
+            // Sideways, a little over half the screen, so Play still shows
+            // above the tab bar.
+            .frame(height: layout.width > height ? height * 0.55 : max(topInset + pageHeight * 0.58, 320))
+            .overlay {
+                AsyncImage(url: backdropURL) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        // No picture (yet): warm rather than gray, so the
+                        // page still looks like Churn's.
+                        LinearGradient(colors: [Brand.accent.opacity(0.55), Brand.accent.opacity(0.15), .black],
+                                       startPoint: .top, endPoint: .bottom)
+                            .overlay { Image(systemName: symbol).font(.system(size: 56)).foregroundStyle(.white.opacity(0.3)) }
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+            .overlay {
+                // Clear at the top, dark at the foot where the title sits,
+                // fading into the page below.
+                LinearGradient(stops: [.init(color: .black.opacity(0.35), location: 0),
+                                       .init(color: .clear, location: 0.25),
+                                       .init(color: .clear, location: 0.5),
+                                       .init(color: .black.opacity(0.75), location: 0.85),
+                                       .init(color: .black, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    .accessibilityHidden(true)
+            }
+            .overlay(alignment: .bottomLeading) {
+                titleBlock
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.4), radius: 8)
+                    .padding(.horizontal, layout.margin)
+            }
+            .clipped()
+            .environment(\.colorScheme, .dark)
     }
 
     /// A movie's picture behind the whole page, darkened toward the facts.
