@@ -42,6 +42,24 @@ public struct PairingStart: Decodable, Sendable, Hashable {
     public var signInPath: String? = nil
 }
 
+/// A device waiting to be signed in, which a signed-in app may approve.
+public struct WaitingDevice: Decodable, Sendable, Hashable, Identifiable {
+    public let code: String
+    public let deviceName: String
+    public let expiresAt: String
+    public var id: String { code }
+
+    public init(code: String, deviceName: String, expiresAt: String) {
+        self.code = code
+        self.deviceName = deviceName
+        self.expiresAt = expiresAt
+    }
+}
+
+struct WaitingDevicesResponse: Decodable {
+    let pairings: [WaitingDevice]
+}
+
 public struct PairingStatus: Decodable, Sendable {
     public enum Status: String, Decodable, Sendable { case pending, approved, denied }
     public let status: Status

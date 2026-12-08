@@ -55,6 +55,13 @@ final class PhoneModel {
     var destination: Destination?
     /// Saved on this iPhone, to watch without a connection.
     let offline: OfflineLibrary
+    /// A TV (or another device) showing a code, waiting for someone to sign
+    /// it in: this app offers to, as its person.
+    private(set) var waitingDevice: WaitingDevice?
+    /// Signing the waiting device in.
+    private(set) var signingInDevice = false
+    /// Why the last device couldn't be signed in.
+    var deviceProblem: String?
     /// Whether Churn answered the last time the app asked.
     private(set) var reachable = true
     private(set) var arrivals = ArrivalList()
@@ -99,6 +106,9 @@ final class PhoneModel {
     /// Who is signed in, from the saved sign-in, so On Its Way loads and
     /// saves even when Churn can't be asked (offline, or a background launch).
     @ObservationIgnored private var personId: String?
+    @ObservationIgnored private let confirmOwner: @MainActor (String) async -> Bool
+    /// Waiting devices the person answered or put off, by code.
+    @ObservationIgnored private var answeredDevices: Set<String> = []
 
     init(services: PhoneServices = .live()) {
         store = services.store
@@ -113,6 +123,7 @@ final class PhoneModel {
         builtInServer = services.builtInServer
         demo = services.demo
         wait = services.wait
+        confirmOwner = services.confirmOwner
         offline = services.offline
         server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
         address = server.saved ?? ""
@@ -176,7 +187,8 @@ final class PhoneModel {
             let client = ChurnClient(baseURL: baseURL, transport: transport)
             let showsPage = !demo
             do {
-                let start = try await client.startPairing(deviceName: String(localized: "Churn on \(ThisDevice.name)"))
+                let start = try await client.startPairing(deviceName: String(localized: "Churn on \(ThisDevice.name)"),
+                                                          kind: Self.deviceKind)
                 guard let signInURL = client.signInURL(start) else { throw ChurnError.invalidAddress }
                 phase = .approving(baseURL)
                 let approved = try await withThrowingTaskGroup(of: (token: String, user: AuthUser?)?.self) { group in
@@ -285,6 +297,8 @@ final class PhoneModel {
         if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil
         user = nil
+        waitingDevice = nil
+        answeredDevices = []
         library = []
         continueWatching = []
         playing = nil
@@ -416,11 +430,81 @@ final class PhoneModel {
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
-        guard phase == .ready, Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
+        guard phase == .ready else { return }
+        await checkWaitingDevices()
+        guard Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
         await refresh()
     }
 
+    // MARK: Signing in a TV
+
+    /// A phone or a computer: either may sign in a TV later.
+    static var deviceKind: ChurnClient.DeviceKind {
+        #if os(macOS)
+        .computer
+        #else
+        .phone
+        #endif
+    }
+
+    /// Asks Churn whether a device is waiting to be signed in, and offers the
+    /// first one this person hasn't answered. An older Churn says nothing.
+    func checkWaitingDevices() async {
+        guard phase == .ready, !signingInDevice, let client, !demo else { return }
+        guard let waiting = try? await client.waitingDevices() else { return }
+        let next = waiting.first { !answeredDevices.contains($0.code) }
+        if next != waitingDevice { waitingDevice = next }
+    }
+
+    /// Sign In: hides the prompt at once, then asks for Face ID, Touch ID or
+    /// the passcode and signs the device in. A cancelled or failed check
+    /// leaves it waiting, so it is offered again on the next look.
+    @discardableResult
+    func allow(_ device: WaitingDevice) -> Task<Void, Never> {
+        guard let client, !signingInDevice else { return Task {} }
+        signingInDevice = true
+        if waitingDevice == device { waitingDevice = nil }
+        let reason = String(localized: "Sign in \(device.deviceName) to Churn")
+        return Task {
+            defer { signingInDevice = false }
+            guard await confirmOwner(reason) else { return }
+            answeredDevices.insert(device.code)
+            do {
+                try await client.approveDevice(device)
+            } catch {
+                deviceProblem = Self.describe(error, signingIn: device.deviceName)
+            }
+        }
+    }
+
+    /// Not now: asks again only if the device starts over with a new code.
+    func putOff(_ device: WaitingDevice) {
+        answer(device)
+    }
+
+    /// Don't Allow: refuses the device, which shows that it wasn't allowed.
+    @discardableResult
+    func deny(_ device: WaitingDevice) -> Task<Void, Never> {
+        answer(device)
+        let client = client
+        return Task { try? await client?.denyDevice(device) }
+    }
+
+    private func answer(_ device: WaitingDevice) {
+        answeredDevices.insert(device.code)
+        if waitingDevice == device { waitingDevice = nil }
+    }
+
+    private static func describe(_ error: any Error, signingIn name: String) -> String {
+        if case let .http(status, _, _) = error as? ChurnError {
+            if status == 409 { return String(localized: "\(name) was already answered, here or on another device.") }
+            if status == 404 { return String(localized: "\(name) stopped waiting. Start again on it.") }
+        }
+        return String(localized: "Churn couldn't sign in \(name). Try again from it.")
+    }
+
     func refreshDownloads() async {
+        await checkWaitingDevices()
         guard let client, let latest = try? await client.downloads() else { return }
         let waiting = arrivals.items.filter { $0.readyAt == nil }
         // A download that just finished may be in the library now.

@@ -9,6 +9,7 @@ struct MacRootView: View {
         Group {
             if model.phase == .ready {
                 MacMainView()
+                    .signsInWaitingDevices()
             } else {
                 MacSignInView()
             }

@@ -206,6 +206,8 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [com.malpern.churn.ready]
         # On Its Way on the Lock Screen and in the Dynamic Island.
         NSSupportsLiveActivities: true
+        # Before signing in a TV as you (WaitingDevicePrompt).
+        NSFaceIDUsageDescription: Churn uses Face ID before it signs in another device, such as your Apple TV, as you.
         # churn://on-its-way, from the Live Activity.
         CFBundleURLTypes:
           - CFBundleURLName: com.malpern.churn
@@ -427,6 +429,7 @@ targets:
       - Phone/OfflineLibrary.swift
       - Phone/ReadyNotifications.swift
       - Phone/WebApproval.swift
+      - Phone/WaitingDevicePrompt.swift
       - Phone/Accent.swift
       - Phone/PosterCards.swift
       - Phone/CaptionsButton.swift
