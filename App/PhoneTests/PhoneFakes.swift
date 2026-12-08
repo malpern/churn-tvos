@@ -91,16 +91,20 @@ struct PhoneRig {
     }
 }
 
-/// Churn's approve page: closed at once by the person, or left open.
+/// Churn's sign-in page: closed at once by the person, sent back by Churn
+/// once signed in, or left open.
 @MainActor
 final class FakeApprovalPage: ApprovalPage {
     private(set) var opened: [URL] = []
     var closes = false
+    var signsIn = false
 
     func present(_ url: URL) async throws {
         opened.append(url)
         // Closed by the person, as ASWebAuthenticationSession reports it.
         if closes { throw URLError(.userCancelledAuthentication) }
+        // Churn's page redirected to churn://signed-in.
+        if signsIn { return }
         // Open until the sign-in finishes and cancels it.
         try await Task.sleep(for: .seconds(60))
     }

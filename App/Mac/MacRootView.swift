@@ -18,8 +18,7 @@ struct MacRootView: View {
 }
 
 /// Finding Churn and signing in by pairing, as on iPhone: the intro once,
-/// then Churn's approve page in a sheet, where a passkey or a sign-in
-/// already in Safari works.
+/// then Churn's one-step passkey page in a sheet.
 struct MacSignInView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -76,7 +75,7 @@ struct MacSignInView: View {
                 signIn(url, waiting: false)
             case let .approving(url):
                 signIn(url, waiting: true)
-                Text("Approve this Mac in Churn's page to finish.")
+                Text("Continue in Churn's page to finish.")
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
@@ -88,7 +87,11 @@ struct MacSignInView: View {
                 model.signIn(presenting: approval)
             } label: {
                 Group {
-                    if waiting { ProgressView().controlSize(.small) } else { Text("Sign In with Churn") }
+                    if waiting {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Sign In with Passkey", systemImage: "person.badge.key.fill")
+                    }
                 }
                 .frame(maxWidth: .infinity)
             }

@@ -6,11 +6,12 @@ import UIKit
 import AppKit
 #endif
 
-/// Churn's approve page in a Safari sheet. It shares Safari's cookies and
-/// passkeys, so someone already signed in to Churn in Safari only taps
-/// Approve. The page doesn't redirect back to the app; the sheet closes when
-/// the pairing poll sees the approval (the task is cancelled), or when the
-/// person closes it (`present` throws).
+/// Churn's sign-in page in a browser sheet. It shares the browser's cookies
+/// and passkeys. Churn's one-step page sends the sheet back to the app
+/// (`churn://signed-in`) once the device is approved, and `present` returns;
+/// the older approve page doesn't, so there the sheet closes when the
+/// pairing poll sees the approval (the task is cancelled). Closing the sheet
+/// makes `present` throw.
 @MainActor
 final class WebApproval: NSObject, ASWebAuthenticationPresentationContextProviding {
     private var session: ASWebAuthenticationSession?
@@ -33,8 +34,9 @@ final class WebApproval: NSObject, ASWebAuthenticationPresentationContextProvidi
         // not the main thread. Written inside this @MainActor class it would be
         // main-actor isolated, and Swift traps when it runs elsewhere, so it is
         // @Sendable (any thread) and hops to the main actor itself.
-        let session = ASWebAuthenticationSession(url: url, callback: .customScheme("churn")) { @Sendable [weak self] _, error in
-            let failure: any Error = error ?? CancellationError()
+        let session = ASWebAuthenticationSession(url: url, callback: .customScheme("churn")) { @Sendable [weak self] callbackURL, error in
+            // Sent back by Churn: signed in. Anything else is a closed sheet.
+            let failure: (any Error)? = error ?? (callbackURL == nil ? CancellationError() : nil)
             Task { @MainActor in self?.finish(failure) }
         }
         session.presentationContextProvider = self
@@ -49,9 +51,9 @@ final class WebApproval: NSObject, ASWebAuthenticationPresentationContextProvidi
         finish(CancellationError())
     }
 
-    private func finish(_ error: any Error) {
+    private func finish(_ error: (any Error)?) {
         session = nil
-        continuation?.resume(throwing: error)
+        if let error { continuation?.resume(throwing: error) } else { continuation?.resume() }
         continuation = nil
     }
 
