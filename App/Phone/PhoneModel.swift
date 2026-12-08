@@ -2,6 +2,15 @@ import ChurnAPI
 import Observation
 import SwiftUI
 
+/// Churn's page said this device was signed in, but its approval never
+/// reached the app.
+private struct SignInUnfinished: LocalizedError {
+    let device: String
+    var errorDescription: String? {
+        String(localized: "Churn didn't finish signing in this \(device). Try again.")
+    }
+}
+
 /// The state of the iPhone, iPad and Mac apps: finding Churn, signing in by
 /// pairing, the library (to know what the household has), and getting
 /// titles. The work itself is ChurnKit's, shared with the Apple TV app.
@@ -169,18 +178,22 @@ final class PhoneModel {
                     let pollWait = self.wait
                     group.addTask { try await client.waitForApproval(start, sleep: pollWait) }
                     if showsPage {
+                        let unfinished = SignInUnfinished(device: ThisDevice.name)
                         group.addTask {
+                            var pageSignedIn = false
                             do {
                                 try await approval.present(signInURL)
+                                pageSignedIn = true
                             } catch is CancellationError {
                                 throw CancellationError()
                             } catch {
-                                // Closed the sheet: perhaps after approving, so
-                                // give the next poll a moment to see it.
-                                try await Task.sleep(for: .seconds(max(start.pollIntervalSeconds, 1) * 2 + 1))
-                                throw CancellationError()
+                                // Closed the sheet: perhaps after approving.
                             }
-                            return nil
+                            // Back from the sheet: give the next poll a moment
+                            // to see the approval, then stop waiting.
+                            try await Task.sleep(for: .seconds(max(start.pollIntervalSeconds, 1) * 2 + 1))
+                            if pageSignedIn { throw unfinished }
+                            throw CancellationError()
                         }
                     }
                     defer { group.cancelAll() }

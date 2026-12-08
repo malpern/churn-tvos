@@ -207,6 +207,33 @@ import Testing
         #expect(rig.store.saved == nil)
     }
 
+    @Test func churnsOneStepPageSignsInWithTheTokenInTheFragment() async {
+        let rig = PhoneRig()
+        rig.model.phase = .signIn(StubChurn.baseURL)
+        var start = Fixture.pairing()
+        start["signInPath"] = "/#/sign-in-device?code=ABC123"
+        rig.churn.answer("POST tv/pair/start", start)
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        let page = FakeApprovalPage()
+        page.signsIn = true
+        rig.model.signIn(presenting: page)
+        #expect(await eventually { rig.model.phase == .ready })
+        #expect(page.opened == [URL(string: "https://churn.test/#/sign-in-device?code=ABC123&token=poll")!])
+        #expect(rig.store.saved?.current?.token == "new-token")
+    }
+
+    @Test func signedInByThePageButNeverApprovedSaysSo() async {
+        let rig = rigAtSignIn()
+        rig.churn.answer("GET tv/pair/ABC123", ["status": "pending"])
+        let page = FakeApprovalPage()
+        page.signsIn = true
+        rig.model.signIn(presenting: page)
+        // It waits a moment for the poll, then stops instead of spinning until the code expires.
+        #expect(await eventually(.seconds(15)) { rig.model.message != nil })
+        #expect(rig.model.phase == .signIn(StubChurn.baseURL))
+        #expect(rig.store.saved == nil)
+    }
+
     @Test func churnRefusingToStartSaysWhy() async {
         let rig = PhoneRig()
         rig.model.phase = .signIn(StubChurn.baseURL)

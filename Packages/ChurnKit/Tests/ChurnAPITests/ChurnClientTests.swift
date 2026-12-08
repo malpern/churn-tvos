@@ -182,6 +182,12 @@ let base = URL(string: "https://churn.example.net")!
         #expect(url.query == nil && url.path() == "/")
     }
 
+    @Test func aSignInPathWithoutAQueryStillGetsTheToken() throws {
+        let json = #"{"code":"ABCD","pollToken":"tok","approvePath":"/#/pair","signInPath":"/#/sign-in-device","pollIntervalSeconds":3,"expiresAt":"2099-01-01T00:00:00Z"}"#
+        let start = try JSONDecoder().decode(PairingStart.self, from: Data(json.utf8))
+        #expect(ChurnClient(baseURL: base).signInURL(start)?.absoluteString == "https://churn.example.net/#/sign-in-device?token=tok")
+    }
+
     @Test func anOlderChurnSignsInOnItsApprovePage() {
         #expect(ChurnClient(baseURL: base).signInURL(start)?.absoluteString == "https://churn.example.net/#/pair/ABCD")
     }

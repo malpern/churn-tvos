@@ -263,7 +263,7 @@ public struct ChurnClient: Sendable, Equatable {
         var token = CharacterSet.alphanumerics
         token.insert(charactersIn: "-_.~")
         let escaped = start.pollToken.addingPercentEncoding(withAllowedCharacters: token) ?? start.pollToken
-        return resolve(path + "&token=" + escaped)
+        return resolve(path + (path.contains("?") ? "&" : "?") + "token=" + escaped)
     }
 
     /// Polls until someone approves or refuses the code, and returns the device
