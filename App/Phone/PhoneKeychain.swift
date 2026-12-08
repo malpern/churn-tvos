@@ -9,10 +9,11 @@ import Security
 /// On the Mac it lives in the data protection keychain, where the app's team
 /// signature decides access, so macOS never asks for Keychain access. The
 /// older login keychain ties each item to the exact copy of the app that made
-/// it, and asked on every launch once another copy had touched it. A sign-in
-/// saved there by an earlier build moves over on first read (macOS may ask
-/// once more for that). Ad hoc Debug builds can't use the data protection
-/// keychain (no team), so they keep using the login keychain.
+/// it, and asks for the login password whenever another copy reads it. So a
+/// sign-in an earlier build left there is never read: doing so would put that
+/// password prompt in front of the app at launch. The person signs in once
+/// more instead. Ad hoc Debug builds can't use the data protection keychain
+/// (no team), so they use the login keychain.
 struct PhoneKeychain {
     var service = "com.malpern.churn.phone"
     var account = "default"
@@ -41,17 +42,7 @@ struct PhoneKeychain {
             if case let .found(data) = read(query(dataProtection: false)) { return decode(data) }
             return nil
         case .notFound:
-            #if os(macOS)
-            // A sign-in from before the move: copy it over, then drop the old one.
-            guard case let .found(data) = read(query(dataProtection: false)),
-                  let household = decode(data) else { return nil }
-            if (try? write(data, query(dataProtection: true))) != nil {
-                SecItemDelete(query(dataProtection: false) as CFDictionary)
-            }
-            return household
-            #else
             return nil
-            #endif
         }
     }
 
@@ -59,19 +50,15 @@ struct PhoneKeychain {
         let data = try JSONEncoder().encode(household)
         do {
             try write(data, query(dataProtection: true))
-            #if os(macOS)
-            SecItemDelete(query(dataProtection: false) as CFDictionary)
-            #endif
         } catch let error as NSError where error.code == Int(errSecMissingEntitlement) {
             try write(data, query(dataProtection: false))
         }
     }
 
     func delete() {
-        SecItemDelete(query(dataProtection: true) as CFDictionary)
-        #if os(macOS)
-        SecItemDelete(query(dataProtection: false) as CFDictionary)
-        #endif
+        if SecItemDelete(query(dataProtection: true) as CFDictionary) == errSecMissingEntitlement {
+            SecItemDelete(query(dataProtection: false) as CFDictionary)
+        }
     }
 
     // MARK: Reading and writing
