@@ -29,7 +29,11 @@ final class WebApproval: NSObject, ASWebAuthenticationPresentationContextProvidi
     private func begin(_ url: URL, _ continuation: CheckedContinuation<Void, any Error>) {
         guard !Task.isCancelled else { return continuation.resume(throwing: CancellationError()) }
         self.continuation = continuation
-        let session = ASWebAuthenticationSession(url: url, callback: .customScheme("churn")) { [weak self] _, error in
+        // On the Mac, AuthenticationServices calls this from its own XPC queue,
+        // not the main thread. Written inside this @MainActor class it would be
+        // main-actor isolated, and Swift traps when it runs elsewhere, so it is
+        // @Sendable (any thread) and hops to the main actor itself.
+        let session = ASWebAuthenticationSession(url: url, callback: .customScheme("churn")) { @Sendable [weak self] _, error in
             let failure: any Error = error ?? CancellationError()
             Task { @MainActor in self?.finish(failure) }
         }
