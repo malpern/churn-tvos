@@ -90,6 +90,14 @@ public struct ContinueWatchingItem: Codable, Sendable, Hashable, Identifiable {
     public let imageUrl: String?
 }
 
+extension ContinueWatchingItem {
+    /// The kind of picture a wide card or Top Shelf shows for it: an
+    /// episode's own still (Jellyfin episodes have no backdrop), a movie's
+    /// backdrop. Cards prefer `imageUrl`, which Churn picks the same way and
+    /// falls back from (to the show's picture, or a movie's poster).
+    public var wideImageKind: ChurnClient.ImageKind { kind == .episode ? .primary : .backdrop }
+}
+
 public struct ContinueWatchingResponse: Decodable, Sendable {
     public let state: ServiceState
     public let items: [ContinueWatchingItem]
