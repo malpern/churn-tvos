@@ -35,6 +35,25 @@ final class NoLiveActivity: LiveActivityShowing {
 }
 #endif
 
+/// The app's push token and Churn's "Sign in Living Room TV?" alerts (`RemotePush`).
+@MainActor
+protocol RemotePushing: AnyObject {
+    /// Called with the token whenever iOS hands it over.
+    var tokenChanged: @MainActor (Data) async -> Void { get set }
+    /// Called when a sign-in alert arrives while the app is open, or is tapped.
+    var signInAlert: @MainActor () -> Void { get set }
+    func register()
+}
+
+/// For tests and the demo: no token, no alerts.
+@MainActor
+final class NoRemotePush: RemotePushing {
+    var tokenChanged: @MainActor (Data) async -> Void = { _ in }
+    var signInAlert: @MainActor () -> Void = {}
+    private(set) var registered = 0
+    func register() { registered += 1 }
+}
+
 extension PhoneKeychain: PairingStore {}
 
 /// Spotlight's copy of the library (`SpotlightLibrary`, in Intents.swift).
@@ -86,6 +105,10 @@ struct PhoneServices {
     /// Face ID, Touch ID or the passcode, before this app signs in another
     /// device. Says no unless the app passes the real check.
     var confirmOwner: @MainActor (String) async -> Bool = { _ in false }
+    /// Churn's alerts when a TV starts signing in. Hears none unless given.
+    var push: any RemotePushing = NoRemotePush()
+    /// TVs signing in on this Wi-Fi. Finds none unless given.
+    var nearby: any NearbyFinding = NoNearbyTVs()
 
     static func live() -> PhoneServices {
         #if DEBUG
@@ -105,9 +128,12 @@ struct PhoneServices {
         let widgets = TopShelfStore.shared(TopShelfStore.widgetsFolder)
         let reloadWidgets: @MainActor () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
         #if os(iOS)
+        let pushes: any RemotePushing = RemotePush.shared
         let activity: any LiveActivityShowing = OnItsWayActivity.shared
         let offline = OfflineLibrary(name: demo ? "Offline-demo" : "Offline")
         #else
+        // The Mac app has no push entitlement; it hears TVs nearby while open.
+        let pushes: any RemotePushing = NoRemotePush()
         let activity: any LiveActivityShowing = NoLiveActivity()
         // The Mac streams from Churn; saving titles for offline is iPhone and iPad's.
         let offline = OfflineLibrary(directory: URL.applicationSupportDirectory.appending(path: "Offline-mac"),
@@ -123,7 +149,9 @@ struct PhoneServices {
                              spotlight: demo ? nil : SpotlightLibrary(),
                              widgets: widgets, reloadWidgets: reloadWidgets,
                              builtInServer: builtIn?.isEmpty == false ? builtIn : nil, demo: demo,
-                             confirmOwner: { await OwnerCheck.confirm($0) })
+                             confirmOwner: { await OwnerCheck.confirm($0) },
+                             push: demo ? NoRemotePush() : pushes,
+                             nearby: demo ? NoNearbyTVs() : NearbyBrowser())
     }
 }
 

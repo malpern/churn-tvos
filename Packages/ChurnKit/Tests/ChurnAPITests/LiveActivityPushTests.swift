@@ -59,4 +59,31 @@ import Testing
         #expect(state.lead?.finishes == Date(timeIntervalSinceReferenceDate: 786_240_000))
         #expect(state.items[1].progress == nil)
     }
+
+    @Test func signInAlertsPostTheAppsToken() async throws {
+        let fake = FakeTransport([.init(status: 204, body: "")])
+        let supported = try await ChurnClient(baseURL: base, token: "t", transport: fake)
+            .registerSignInAlerts(registration)
+        #expect(supported)
+        let request = try #require(fake.requests.first)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.absoluteString == "https://churn.example.net/api/v1/sign-in-alerts")
+        let body = try JSONDecoder().decode(PushRegistration.self, from: try #require(request.httpBody))
+        #expect(body == registration)
+    }
+
+    @Test(arguments: [404, 501])
+    func aChurnWithoutSignInAlertsSaysSoQuietly(status: Int) async throws {
+        let fake = FakeTransport([.init(status: status, body: "")])
+        let supported = try await ChurnClient(baseURL: base, token: "t", transport: fake)
+            .registerSignInAlerts(registration)
+        #expect(!supported)
+    }
+
+    @Test func stoppingSignInAlertsDeletes() async throws {
+        let fake = FakeTransport([.init(status: 204, body: "")])
+        try await ChurnClient(baseURL: base, token: "t", transport: fake).unregisterSignInAlerts()
+        #expect(fake.requests.first?.httpMethod == "DELETE")
+        #expect(fake.requests.first?.url?.path == "/api/v1/sign-in-alerts")
+    }
 }

@@ -76,6 +76,7 @@ final class AppModel {
     private let demo: Bool
     /// How long to wait between asks whether a pairing was approved.
     @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private let nearby: any NearbyAnnouncing
 
     init(services: AppServices = .live()) {
         store = services.store
@@ -89,6 +90,7 @@ final class AppModel {
         screen4K = services.screen4K
         demo = services.demo
         wait = services.wait
+        nearby = services.nearby
         demoArrivals = services.demoArrivals
         server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
         address = server.saved ?? ""
@@ -200,6 +202,7 @@ final class AppModel {
     func cancelPairing() {
         pairingTask?.cancel()
         pairingTask = nil
+        nearby.stop()
         pairingQR = nil
         phase = restingPhase
     }
@@ -227,7 +230,10 @@ final class AppModel {
                 let approveURL = client.approveURL(start)
                 pairingQR = approveURL.flatMap { QRCode.image(for: $0.absoluteString) }
                 phase = .pairing(code: start.code, approveURL: approveURL)
+                // An iPhone or Mac in the room offers to sign it in first.
+                nearby.announce(code: start.code, name: UIDevice.current.name)
                 let approved = try await client.waitForApproval(start, sleep: wait)
+                nearby.stop()
                 let signedIn = client.signedIn(with: approved.token)
                 var user = approved.user
                 if user == nil { user = try await signedIn.session().user }
@@ -241,6 +247,7 @@ final class AppModel {
             } catch is CancellationError {
                 return
             } catch {
+                nearby.stop()
                 pairingQR = nil
                 phase = restingPhase
                 message = error.localizedDescription

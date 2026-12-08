@@ -42,8 +42,12 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_churn-tv._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Churn connects to your Churn server on your home network.</string>
+	<string>Churn connects to your Churn server, and finds Apple TVs nearby that are waiting to be signed in.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>com.malpern.churn.title</string>

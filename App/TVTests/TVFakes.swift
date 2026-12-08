@@ -57,6 +57,8 @@ struct TVRig {
     let homeCache = HomeCache(folder: freshFolder())
     let shelf = TopShelfStore(folder: freshFolder().appending(path: "TopShelf", directoryHint: .isDirectory))
     let reloads = Counter()
+    /// What the TV says on the Wi-Fi.
+    let nearby = SilentAnnouncer()
     /// This test's own iCloud.
     let cloud = InMemoryCloudValues()
     let model: AppModel
@@ -76,7 +78,7 @@ struct TVRig {
             homeCache: homeCache,
             topShelf: withTopShelf ? shelf : nil, reloadTopShelf: { reloads.bump() },
             builtInServer: builtInServer, screen4K: { screen4K }, demo: demo, demoArrivals: demoArrivals,
-            wait: { _ in try await Task.sleep(for: .milliseconds(5)) }))
+            wait: { _ in try await Task.sleep(for: .milliseconds(5)) }, nearby: nearby))
     }
 
     /// What a test may set up before the model is made.
