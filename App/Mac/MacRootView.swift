@@ -181,18 +181,16 @@ struct MacMainView: View {
         .onChange(of: navigator.query) { _, query in
             if !query.isEmpty, navigator.current != .find { navigator.show(.find) }
         }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
-                    .help("Refresh (⌘R)")
-            }
-        }
         .focusedSceneValue(\.navigator, navigator)
         .environment(navigator)
         .frame(minWidth: 760, minHeight: 500)
         // What a link, Siri, Spotlight or Handoff asked for, in the front window.
         .onChange(of: model.destination, initial: true) { takeDestination() }
-        .onChange(of: appearsActive) { takeDestination() }
+        .onChange(of: appearsActive) { _, active in
+            takeDestination()
+            // Back in front: show what changed meanwhile.
+            if active { Task { await model.becameActive() } }
+        }
         .playsRequests()
         .onChange(of: notifications.opened, initial: true) { _, key in
             guard key != nil else { return }
