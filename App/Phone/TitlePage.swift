@@ -210,7 +210,9 @@ struct TitlePage: View {
         Color.clear
             // Sideways, a little over half the screen, so Play still shows
             // above the tab bar.
-            .frame(height: layout.width > height ? height * 0.55 : max(topInset + pageHeight * 0.58, 320))
+            // Before the page is measured, the upright minimum rather than nothing.
+            .frame(height: height <= 0 ? 320
+                   : layout.width > height ? height * 0.55 : max(topInset + pageHeight * 0.58, 320))
             .overlay {
                 AsyncImage(url: backdropURL) { phase in
                     if let image = phase.image {
@@ -402,8 +404,9 @@ struct TitlePage: View {
     private func load() async {
         // A link can open another title in this same page; start it afresh
         // rather than showing the last show's seasons.
-        if loadedFor != item.id {
-            loadedFor = item.id
+        let id = item.id
+        if loadedFor != id {
+            loadedFor = id
             detail = nil
             seasons = []
             season = nil
@@ -411,12 +414,16 @@ struct TitlePage: View {
         }
         guard item.type == .series, detail == nil, let client = model.client else { return }
         do {
-            let detail = try await client.show(jellyfinId: item.id)
+            let detail = try await client.show(jellyfinId: id)
+            // Another title opened meanwhile: this answer is for the old one.
+            guard !Task.isCancelled, loadedFor == id else { return }
             let watchable = detail.seasons.filter { $0.availableCount > 0 }
             seasons = watchable.isEmpty ? detail.seasons : watchable
             season = model.resumeItem(forSeries: item.id)?.seasonNumber ?? detail.defaultSeason ?? seasons.last?.seasonNumber
             self.detail = detail
         } catch {
+            // Cancelled because another title opened: not a problem with this one.
+            guard !Task.isCancelled, loadedFor == id, !(error is CancellationError) else { return }
             problem = error.localizedDescription
         }
     }
