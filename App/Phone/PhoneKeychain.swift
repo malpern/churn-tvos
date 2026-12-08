@@ -5,30 +5,95 @@ import Security
 /// The phone's own pairing: Churn's address and this person's device token,
 /// as a `Household` of one, in the Keychain. It never leaves this iPhone
 /// (`ThisDeviceOnly`), so a backup restored elsewhere has to pair again.
+///
+/// On the Mac it lives in the data protection keychain, where the app's team
+/// signature decides access, so macOS never asks for Keychain access. The
+/// older login keychain ties each item to the exact copy of the app that made
+/// it, and asked on every launch once another copy had touched it. A sign-in
+/// saved there by an earlier build moves over on first read (macOS may ask
+/// once more for that). Ad hoc Debug builds can't use the data protection
+/// keychain (no team), so they keep using the login keychain.
 struct PhoneKeychain {
     var service = "com.malpern.churn.phone"
     var account = "default"
 
-    private var query: [String: Any] {
+    private var base: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service,
          kSecAttrAccount as String: account]
     }
 
+    /// Where items go: the data protection keychain on the Mac when this
+    /// build may use it; the iPhone and iPad have only that one.
+    private func query(dataProtection: Bool) -> [String: Any] {
+        var query = base
+        #if os(macOS)
+        if dataProtection { query[kSecUseDataProtectionKeychain as String] = true }
+        #endif
+        return query
+    }
+
     func load() -> Household? {
+        switch read(query(dataProtection: true)) {
+        case let .found(data):
+            return decode(data)
+        case .missingEntitlement:
+            if case let .found(data) = read(query(dataProtection: false)) { return decode(data) }
+            return nil
+        case .notFound:
+            #if os(macOS)
+            // A sign-in from before the move: copy it over, then drop the old one.
+            guard case let .found(data) = read(query(dataProtection: false)),
+                  let household = decode(data) else { return nil }
+            if (try? write(data, query(dataProtection: true))) != nil {
+                SecItemDelete(query(dataProtection: false) as CFDictionary)
+            }
+            return household
+            #else
+            return nil
+            #endif
+        }
+    }
+
+    func save(_ household: Household) throws {
+        let data = try JSONEncoder().encode(household)
+        do {
+            try write(data, query(dataProtection: true))
+            #if os(macOS)
+            SecItemDelete(query(dataProtection: false) as CFDictionary)
+            #endif
+        } catch let error as NSError where error.code == Int(errSecMissingEntitlement) {
+            try write(data, query(dataProtection: false))
+        }
+    }
+
+    func delete() {
+        SecItemDelete(query(dataProtection: true) as CFDictionary)
+        #if os(macOS)
+        SecItemDelete(query(dataProtection: false) as CFDictionary)
+        #endif
+    }
+
+    // MARK: Reading and writing
+
+    private enum Lookup { case found(Data), notFound, missingEntitlement }
+
+    private func read(_ query: [String: Any]) -> Lookup {
         var lookup = query
         lookup[kSecReturnData as String] = true
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(Household.self, from: data)
+        switch SecItemCopyMatching(lookup as CFDictionary, &result) {
+        case errSecSuccess: return (result as? Data).map(Lookup.found) ?? .notFound
+        case errSecMissingEntitlement: return .missingEntitlement
+        default: return .notFound
+        }
     }
 
-    func save(_ household: Household) throws {
+    private func write(_ data: Data, _ query: [String: Any]) throws {
         SecItemDelete(query as CFDictionary)
         var add = query
-        add[kSecValueData as String] = try JSONEncoder().encode(household)
+        add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(add as CFDictionary, nil)
         guard status == errSecSuccess else {
@@ -37,5 +102,5 @@ struct PhoneKeychain {
         }
     }
 
-    func delete() { SecItemDelete(query as CFDictionary) }
+    private func decode(_ data: Data) -> Household? { try? JSONDecoder().decode(Household.self, from: data) }
 }
