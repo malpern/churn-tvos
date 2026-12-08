@@ -100,7 +100,7 @@ struct ContinueCard: View {
             model.play(PlayRequest(itemId: item.id, title: item.episodeTitle ?? item.title))
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Still(url: model.image(item.kind == .episode ? item.id : (item.seriesId ?? item.id), .backdrop, width: 640),
+                Still(url: model.image(item.imageUrl) ?? model.image(item.id, item.wideImageKind, width: 640),
                       symbol: item.kind == .movie ? "film" : "tv")
                     .frame(width: layout.continueCardWidth)
                     .overlay(alignment: .bottom) {

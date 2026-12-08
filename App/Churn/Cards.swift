@@ -53,7 +53,7 @@ struct ContinueCard: View {
     var body: some View {
         Button(action: play) {
             VStack(alignment: .leading, spacing: 12) {
-                Artwork(url: model.imageURL(item.id, width: 800), symbol: "play.rectangle",
+                Artwork(url: item.imageUrl.flatMap { model.client?.resolve($0) } ?? model.imageURL(item.id, item.wideImageKind, width: 800), symbol: "play.rectangle",
                         width: CardSize.stillWidth, height: CardSize.stillHeight)
                     .overlay(alignment: .bottom) {
                         if item.playedPercentage > 0 {

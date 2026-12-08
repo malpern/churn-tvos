@@ -116,8 +116,7 @@ public struct TopShelfSnapshot: Codable, Sendable, Equatable {
             return Entry(id: item.id, title: item.title, subtitle: subtitle, progress: progress,
                          pageId: item.kind == .episode ? (item.seriesId ?? item.id) : item.id,
                          imageItemId: item.id,
-                         imageKind: item.kind == .episode ? ChurnClient.ImageKind.primary.rawValue
-                                                          : ChurnClient.ImageKind.backdrop.rawValue)
+                         imageKind: item.wideImageKind.rawValue)
         }
         inProgress = items.filter { $0.upNext != true }.prefix(Self.rowLimit).map(entry)
         upNext = items.filter { $0.upNext == true }.prefix(Self.rowLimit).map(entry)

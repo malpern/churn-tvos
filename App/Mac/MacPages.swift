@@ -114,7 +114,7 @@ struct MacContinueCard: View {
             model.play(request)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                MacStill(url: model.image(item.kind == .episode ? item.id : (item.seriesId ?? item.id), .backdrop, width: 640),
+                MacStill(url: model.image(item.imageUrl) ?? model.image(item.id, item.wideImageKind, width: 640),
                          symbol: item.kind == .movie ? "film" : "tv")
                     .overlay(alignment: .bottom) {
                         if item.positionTicks > 0, item.upNext != true {

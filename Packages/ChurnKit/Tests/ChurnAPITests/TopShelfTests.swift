@@ -24,6 +24,13 @@ import Testing
         #expect(snapshot.upNext.map(\.id) == ["e1"])
     }
 
+    // Jellyfin episodes have a still (Primary) but no backdrop; asking for an
+    // episode's backdrop left the Continue Watching cards blank.
+    @Test func wideArtworkIsAnEpisodesStillOrAMoviesBackdrop() throws {
+        let kinds = try items(mixed).map(\.wideImageKind)
+        #expect(kinds == [.backdrop, .primary, .primary])
+    }
+
     @Test func episodesOpenTheirShowAndShowTheirStill() throws {
         let snapshot = TopShelfSnapshot(try items(mixed)) { "S\($0), E\($1)" }
         let next = try #require(snapshot.upNext.first)
