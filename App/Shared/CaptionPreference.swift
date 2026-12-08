@@ -8,7 +8,10 @@ import MediaAccessibility
 /// until the viewer chooses in Churn.
 @MainActor
 enum CaptionPreference {
-    private static let store = CaptionStore(defaults: .standard)
+    private static let store: CaptionStore = {
+        CloudSettings.onChange { NotificationCenter.default.post(name: changed, object: nil) }
+        return CaptionStore(defaults: .standard, cloud: CloudSettings.store)
+    }()
 
     static var current: CaptionSettings {
         get { store.load(systemAlwaysOn: MACaptionAppearanceGetDisplayType(.user) == .alwaysOn) }

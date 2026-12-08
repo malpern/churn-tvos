@@ -62,6 +62,9 @@ struct PhoneServices {
     var transport: any HTTPTransport
     var store: any PairingStore
     var defaults: UserDefaults
+    /// iCloud's key-value store, which shares the server address and the
+    /// captions choice with the person's other devices. Nil keeps them here.
+    var cloud: (any CloudValues)? = nil
     var cookies: any CookieJar
     var notices: any ReadyNoticing
     var activity: any LiveActivityShowing
@@ -110,6 +113,7 @@ struct PhoneServices {
         // so a demo launch leaves the real sign-in as it was.
         return PhoneServices(transport: transport, store: demo ? InMemoryPairingStore() : PhoneKeychain(),
                              defaults: demo ? DemoStorage.defaults() : .standard,
+                             cloud: demo ? nil : CloudSettings.store,
                              cookies: HTTPCookieStorage.shared, notices: ReadyNotifications.shared,
                              activity: activity, offline: offline,
                              spotlight: demo ? nil : SpotlightLibrary(),

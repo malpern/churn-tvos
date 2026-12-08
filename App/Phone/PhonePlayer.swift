@@ -222,6 +222,7 @@ final class ItemSession {
             reporter = source.reporter
             self.player = player
             controller.player = player
+            SharePlay.shared.coordinate(player, playing: request)
 
             try await Self.waitUntilReady(playerItem)
             guard !closed else { return }

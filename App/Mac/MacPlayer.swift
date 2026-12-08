@@ -148,6 +148,7 @@ final class MacPlayback {
             let player = self.player ?? AVPlayer()
             player.replaceCurrentItem(with: playerItem)
             self.player = player
+            SharePlay.shared.coordinate(player, playing: request)
             try await Self.waitUntilReady(playerItem)
             guard !closed else { return }
             let start = StartPosition.seconds(requested: request.startSeconds, saved: item.positionTicks,

@@ -114,6 +114,7 @@ final class PlayerSession {
             let player = AVPlayer(playerItem: playerItem)
             self.item = item
             self.player = player
+            SharePlay.shared.coordinate(player, playing: request)
             let itemId = item.id
             reporter = PlaybackReporter(item: item) { kind, report in
                 try await client.report(itemId: itemId, kind, report)

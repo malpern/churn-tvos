@@ -203,6 +203,8 @@ struct MacMainView: View {
             if let link = DeepLink(url: url) { model.open(link) }
             else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { navigator.show(.onItsWay) }
         }
+        // SharePlay: what the group picks opens here (WatchTogether.swift).
+        .task { if !UnitTests.running { SharePlay.shared.listen { model.open($0) } } }
         // A title dragged in from another window, or a churn:// link from anywhere.
         .dropDestination(for: URL.self) { urls, _ in
             guard let link = urls.lazy.compactMap(DeepLink.init(url:)).first else { return false }

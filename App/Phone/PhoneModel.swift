@@ -66,6 +66,8 @@ final class PhoneModel {
     /// list means nothing to continue, not "couldn't ask" (offline).
     @ObservationIgnored private var continueWatchingKnown = false
     @ObservationIgnored private let builtInServer: String?
+    /// The address found or typed, here and on the person's other devices.
+    @ObservationIgnored private let server: ServerMemory
     @ObservationIgnored private let demo: Bool
     @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var requested: [RequestedItem]?
@@ -98,7 +100,8 @@ final class PhoneModel {
         demo = services.demo
         wait = services.wait
         offline = services.offline
-        address = services.defaults.string(forKey: "serverAddress") ?? ""
+        server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
+        address = server.saved ?? ""
     }
 
     // MARK: Signing in
@@ -197,7 +200,7 @@ final class PhoneModel {
                 household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
                 personId = userId
                 if !demo { try store.save(household) }
-                defaults.set(baseURL.absoluteString, forKey: "serverAddress")
+                server.remember(baseURL.absoluteString)
                 self.user = user
                 await open(signedIn, checking: false)
             } catch is CancellationError {

@@ -113,24 +113,32 @@ public struct CaptionSettings: Codable, Sendable, Equatable {
     }
 }
 
-/// Saves `CaptionSettings` in a defaults suite (the app's own; a test's own).
+/// Saves `CaptionSettings` in a defaults suite (the app's own; a test's own),
+/// and in iCloud when given it, so the choice follows the person to their
+/// other devices. The iCloud copy is the latest choice on any device.
 public struct CaptionStore {
     let defaults: UserDefaults
+    let cloud: (any CloudValues)?
     static let key = "captions"
 
-    public init(defaults: UserDefaults) { self.defaults = defaults }
+    public init(defaults: UserDefaults, cloud: (any CloudValues)? = nil) {
+        self.defaults = defaults
+        self.cloud = cloud
+    }
 
     /// - Parameter systemAlwaysOn: the system's "Closed Captions + SDH" setting,
     ///   which decides until the viewer chooses in Churn.
     public func load(systemAlwaysOn: Bool = false) -> CaptionSettings {
-        guard let data = defaults.data(forKey: Self.key),
-              let settings = try? JSONDecoder().decode(CaptionSettings.self, from: data)
-        else { return CaptionSettings(on: systemAlwaysOn) }
-        return settings
+        for data in [cloud?.data(forKey: Self.key), defaults.data(forKey: Self.key)].compactMap({ $0 }) {
+            if let settings = try? JSONDecoder().decode(CaptionSettings.self, from: data) { return settings }
+        }
+        return CaptionSettings(on: systemAlwaysOn)
     }
 
     public func save(_ settings: CaptionSettings) {
-        defaults.set(try? JSONEncoder().encode(settings), forKey: Self.key)
+        let data = try? JSONEncoder().encode(settings)
+        defaults.set(data, forKey: Self.key)
+        cloud?.set(data, forKey: Self.key)
     }
 }
 

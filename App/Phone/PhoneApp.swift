@@ -184,6 +184,8 @@ private struct Arrivals: ViewModifier {
                 if let link = DeepLink(url: url) { model.open(link) }
                 else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { tab = .onItsWay }
             }
+            // SharePlay: what the group picks opens here (WatchTogether.swift).
+            .task { if !UnitTests.running { SharePlay.shared.listen { model.open($0) } } }
             // Handoff from a Mac or another iPhone or iPad.
             .onContinueUserActivity(ChurnActivity.titleType, perform: carryOn)
             .onContinueUserActivity(ChurnActivity.watchingType, perform: carryOn)

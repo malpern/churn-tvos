@@ -65,17 +65,25 @@ can't claim the App Group, so its widgets stay empty; only TestFlight builds sho
 
 The App ID `com.malpern.churn` now has App Groups, iCloud (key-value store), Group Activities
 (SharePlay) and Time Sensitive Notifications, and the widget extension
-(`com.malpern.churn.LiveActivity`) has the `group.com.malpern.churn` App Group. The four App
-Store profiles were regenerated and installed on the mini. The apps claim them (project.yml),
-and what uses them:
+(`com.malpern.churn.LiveActivity`) has the `group.com.malpern.churn` App Group. The App Store
+profiles were regenerated and installed on the mini (five, with the Mac widgets'). All four
+are in use:
 
 - **Widgets** (Continue Watching, On Its Way): done, above. The iPhone app and the widget
   extension share `group.com.malpern.churn`.
-- **iCloud key-value store**, to share the server address and captions choice between a
-  person's devices (iPhone, TV, Mac). Not their sign-in (see below).
-- **SharePlay** (watch together, iPhone, TV, Mac). Each person still needs their own access to
-  the same Churn.
-- **Time-sensitive notifications** for "ready to watch" (iPhone, Mac).
+- **iCloud key-value store**: done. The server address and the captions choice follow a
+  person between their devices (iPhone, iPad, TV, Mac; `CloudValues.swift`,
+  `Shared/CloudSettings.swift`). A new device starts with the address another one used, so it
+  finds Churn without typing; a device's own address comes first. The latest captions choice
+  on any device wins. Not their sign-in (see below). Without iCloud (a Mac Debug build, or
+  iCloud off) each device keeps its own.
+- **Time-sensitive notifications**: done. "Ready to watch" notices are time-sensitive, so a
+  Focus that allows them lets them through (iPhone, Mac). People can turn that off in Settings.
+- **SharePlay**: done (`Shared/WatchTogether.swift`). Watch Together on a title page (iPhone,
+  iPad, Mac) starts it in a FaceTime call, or offers to start one. Every device in the call
+  opens the title from its own Churn sign-in, and AVKit keeps the players in step; going on to
+  the next episode takes everyone along. Apple TV joins when a call is handed to it. Each
+  person needs access to the same Churn; untested between real devices until TestFlight.
 
 The Mac's Debug build is signed ad hoc, and macOS won't launch an ad hoc app that claims
 these, so they are only in its Release entitlements (`Mac/Churn.Release.entitlements`).

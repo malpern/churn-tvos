@@ -17,6 +17,7 @@ import Testing
         #expect(await eventually { rig.model.phase == .pairing(code: "ABC123", approveURL: URL(string: "http://churn/pair/ABC123")) })
         #expect(rig.model.address == "http://churn")
         #expect(rig.defaults.string(forKey: "serverAddress") == "http://churn")
+        #expect(rig.cloud.string(forKey: "serverAddress") == "http://churn")
         #expect(rig.model.pairingQR != nil)
         #expect(rig.model.discovering == false)
         rig.model.cancelPairing()
@@ -77,6 +78,18 @@ import Testing
             rig.model.phase == .pairing(code: "XYZ789", approveURL: URL(string: "https://churn.test/pair/XYZ789"))
         })
         #expect(rig.defaults.string(forKey: "serverAddress") == "https://churn.test")
+        rig.model.cancelPairing()
+    }
+
+    @Test func aNewAppleTVTriesTheAddressThePersonsOtherDevicesUse() async {
+        let rig = TVRig(cloudAddress: "https://icloud.test")
+        rig.churn.answer("POST tv/pair/start", JSON.pairStart())
+        rig.churn.answer("GET tv/pair/ABC123", ["status": "pending"])
+        #expect(rig.model.address == "https://icloud.test")
+        await rig.model.start()
+        #expect(await eventually {
+            rig.model.phase == .pairing(code: "ABC123", approveURL: URL(string: "https://icloud.test/pair/ABC123"))
+        })
         rig.model.cancelPairing()
     }
 
