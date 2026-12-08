@@ -286,6 +286,15 @@ struct TitlePage: View {
                         .accessibilityLabel(Text("Play from Beginning"))
                     }
                     CaptionsButton()
+                    // SharePlay: in a FaceTime call, the group watches it
+                    // together; otherwise the system offers to start a call.
+                    Button {
+                        Task { await SharePlay.shared.start(choice.request) }
+                    } label: {
+                        ActionLabel(Text("Watch Together")) { Image(systemName: "shareplay") }
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
                     if item.type == .movie {
                         DownloadButton(itemId: item.id, seriesId: nil)
                     }

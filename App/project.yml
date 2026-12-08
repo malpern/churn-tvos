@@ -28,6 +28,7 @@ targets:
       # The captions choice, shared with the iPhone and Mac apps.
       - Shared/CaptionPreference.swift
       - Shared/CloudSettings.swift
+      - Shared/WatchTogether.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -156,6 +157,7 @@ targets:
       - Shared/Services.swift
       - Shared/CaptionPreference.swift
       - Shared/CloudSettings.swift
+      - Shared/WatchTogether.swift
       - Shared/PlayRequest.swift
     dependencies:
       - package: ChurnKit
@@ -435,6 +437,7 @@ targets:
       - Shared/Services.swift
       - Shared/CaptionPreference.swift
       - Shared/CloudSettings.swift
+      - Shared/WatchTogether.swift
       - Shared/PlayRequest.swift
     dependencies:
       - package: ChurnKit

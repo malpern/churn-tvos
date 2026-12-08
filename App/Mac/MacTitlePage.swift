@@ -147,6 +147,16 @@ struct MacTitlePage: View {
                 .tint(nil)
                 .controlSize(.extraLarge)
             }
+            if let choice {
+                // SharePlay: in a FaceTime call, the group watches it
+                // together; otherwise the system offers to start a call.
+                Button("Watch Together", systemImage: "shareplay") {
+                    Task { await SharePlay.shared.start(choice.request) }
+                }
+                .buttonStyle(.glass)
+                .tint(nil)
+                .controlSize(.extraLarge)
+            }
             CaptionsToggle()
         }
         .padding(.top, 4)

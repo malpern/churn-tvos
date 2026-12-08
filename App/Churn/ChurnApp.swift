@@ -44,6 +44,8 @@ struct ChurnApp: App {
             .onOpenURL { url in
                 if let link = DeepLink(url: url) { model.open(link) }
             }
+            // SharePlay: what the group picks opens here (WatchTogether.swift).
+            .task { if !UnitTests.running { SharePlay.shared.listen { model.open($0) } } }
             // Presented while anything is playing; going on to the next episode
             // swaps what's inside without closing and reopening the cover.
             .fullScreenCover(isPresented: Binding(get: { model.playing != nil },
