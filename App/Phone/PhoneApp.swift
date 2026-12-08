@@ -21,6 +21,7 @@ struct PhoneApp: App {
                 switch model.phase {
                 case .ready:
                     PhoneTabs()
+                        .signsInWaitingDevices()
                 default:
                     SignInView()
                 }

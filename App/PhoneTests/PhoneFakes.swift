@@ -45,6 +45,18 @@ final class WidgetReloads {
     var count = 0
 }
 
+/// Face ID, answered by the test.
+@MainActor
+final class FakeOwnerCheck {
+    var passes = true
+    private(set) var reasons: [String] = []
+
+    func confirm(_ reason: String) -> Bool {
+        reasons.append(reason)
+        return passes
+    }
+}
+
 /// A phone model with fakes for everything outside it, and the fakes, so a
 /// test can look at what the model did.
 @MainActor
@@ -62,6 +74,7 @@ struct PhoneRig {
     let widgetReloads = WidgetReloads()
     /// This test's own iCloud.
     let cloud = InMemoryCloudValues()
+    let owner = FakeOwnerCheck()
     let model: PhoneModel
 
     init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
@@ -80,7 +93,8 @@ struct PhoneRig {
             wait: { _ in
                 try Task.checkCancellation()
                 await Task.yield()
-            }))
+            },
+            confirmOwner: { [owner] in owner.confirm($0) }))
     }
 
     /// Signed in as Sam and showing the library.

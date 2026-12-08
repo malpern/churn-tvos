@@ -188,6 +188,40 @@ let base = URL(string: "https://churn.example.net")!
         #expect(ChurnClient(baseURL: base).signInURL(start)?.absoluteString == "https://churn.example.net/#/sign-in-device?token=tok")
     }
 
+    @Test func startingSaysWhatSortOfDeviceThisIs() async throws {
+        let fake = FakeTransport([ok(#"{"code":"ABCD","pollToken":"p","approvePath":"/#/pair","pollIntervalSeconds":3,"expiresAt":"2099-01-01T00:00:00Z"}"#)])
+        _ = try await ChurnClient(baseURL: base, transport: fake).startPairing(deviceName: "Churn on Sam's iPhone", kind: .phone)
+        let body = try JSONSerialization.jsonObject(with: try #require(fake.requests.first?.httpBody)) as? [String: String]
+        #expect(body == ["deviceName": "Churn on Sam's iPhone", "deviceKind": "phone"])
+    }
+
+    @Test func listsWaitingDevicesAndApprovesOrDeniesThem() async throws {
+        let fake = FakeTransport([
+            ok(#"{"pairings":[{"code":"ABC123","deviceName":"Living Room TV","expiresAt":"2099-01-01T00:00:00Z"}]}"#),
+            ok(#"{"status":"approved","device":{}}"#),
+            .init(status: 204, body: ""),
+        ])
+        let client = ChurnClient(baseURL: base, token: "phone", transport: fake)
+        let waiting = try await client.waitingDevices()
+        #expect(waiting == [WaitingDevice(code: "ABC123", deviceName: "Living Room TV", expiresAt: "2099-01-01T00:00:00Z")])
+        try await client.approveDevice(waiting[0])
+        try await client.denyDevice(waiting[0])
+        #expect(fake.requests.map { "\($0.httpMethod ?? "") \($0.url?.path ?? "")" } == [
+            "GET /api/v1/tv/pairings/waiting",
+            "POST /api/v1/tv/pair/ABC123/approve",
+            "POST /api/v1/tv/pair/ABC123/deny",
+        ])
+        #expect(fake.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer phone" })
+    }
+
+    @Test func anAlreadyAnsweredDeviceIsAnError() async {
+        let fake = FakeTransport([.init(status: 409, body: #"{"error":{"code":"pairing_already_decided","message":"done"}}"#)])
+        let device = WaitingDevice(code: "ABC123", deviceName: "TV", expiresAt: "2099-01-01T00:00:00Z")
+        await #expect(throws: ChurnError.http(status: 409, code: "pairing_already_decided", message: "done")) {
+            try await ChurnClient(baseURL: base, token: "t", transport: fake).approveDevice(device)
+        }
+    }
+
     @Test func anOlderChurnSignsInOnItsApprovePage() {
         #expect(ChurnClient(baseURL: base).signInURL(start)?.absoluteString == "https://churn.example.net/#/pair/ABCD")
     }

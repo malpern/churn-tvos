@@ -135,7 +135,7 @@ struct PairingPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
-            Text("Scan the code with your phone, or open Churn and approve this code:")
+            Text("Open Churn on your iPhone or Mac to sign in this TV. Or scan the code with your phone, or approve this code in Churn:")
                 .font(.title3)
                 .foregroundStyle(.secondary)
             Text(code)

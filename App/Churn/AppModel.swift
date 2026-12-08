@@ -223,7 +223,7 @@ final class AppModel {
             let client = ChurnClient(baseURL: baseURL, transport: transport)
             do {
                 try Compatibility.check(try await client.meta())
-                let start = try await client.startPairing(deviceName: UIDevice.current.name)
+                let start = try await client.startPairing(deviceName: UIDevice.current.name, kind: .tv)
                 let approveURL = client.approveURL(start)
                 pairingQR = approveURL.flatMap { QRCode.image(for: $0.absoluteString) }
                 phase = .pairing(code: start.code, approveURL: approveURL)

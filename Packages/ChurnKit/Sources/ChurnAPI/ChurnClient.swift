@@ -242,8 +242,13 @@ public struct ChurnClient: Sendable, Equatable {
 
     // MARK: Pairing
 
-    public func startPairing(deviceName: String) async throws -> PairingStart {
-        try await send(request(url("tv/pair/start"), method: "POST", body: ["deviceName": deviceName]))
+    /// What sort of device is signing in. Only a phone or a computer may
+    /// later sign in other devices, such as a TV.
+    public enum DeviceKind: String, Sendable { case tv, phone, computer }
+
+    public func startPairing(deviceName: String, kind: DeviceKind = .tv) async throws -> PairingStart {
+        try await send(request(url("tv/pair/start"), method: "POST",
+                               body: ["deviceName": deviceName, "deviceKind": kind.rawValue]))
     }
 
     public func pairingStatus(_ start: PairingStart) async throws -> PairingStatus {
@@ -264,6 +269,30 @@ public struct ChurnClient: Sendable, Equatable {
         token.insert(charactersIn: "-_.~")
         let escaped = start.pollToken.addingPercentEncoding(withAllowedCharacters: token) ?? start.pollToken
         return resolve(path + (path.contains("?") ? "&" : "?") + "token=" + escaped)
+    }
+
+    // MARK: Signing in another device
+
+    /// Devices waiting to be signed in (a TV showing its code), which this
+    /// signed-in app may approve. An older Churn answers 404.
+    public func waitingDevices() async throws -> [WaitingDevice] {
+        let response: WaitingDevicesResponse = try await send(request(url("tv/pairings/waiting")))
+        return response.pairings
+    }
+
+    /// Signs the waiting device in, as this app's person.
+    public func approveDevice(_ device: WaitingDevice) async throws {
+        try await perform(request(url("tv/pair/\(device.code)/approve"), method: "POST"))
+    }
+
+    /// Refuses the waiting device; it is told so.
+    public func denyDevice(_ device: WaitingDevice) async throws {
+        try await perform(request(url("tv/pair/\(device.code)/deny"), method: "POST"))
+    }
+
+    private func perform(_ request: URLRequest) async throws {
+        let (data, response) = try await transport.send(request)
+        try Self.check(response, data)
     }
 
     /// Polls until someone approves or refuses the code, and returns the device

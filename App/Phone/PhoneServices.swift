@@ -1,5 +1,6 @@
 import ChurnAPI
 import Foundation
+import LocalAuthentication
 import WidgetKit
 
 /// "Ready to watch" notices and the background check (`ReadyNotifications`).
@@ -82,6 +83,9 @@ struct PhoneServices {
     var demo = false
     /// How long to wait between asks whether a pairing was approved.
     var wait: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// Face ID, Touch ID or the passcode, before this app signs in another
+    /// device. Says no unless the app passes the real check.
+    var confirmOwner: @MainActor (String) async -> Bool = { _ in false }
 
     static func live() -> PhoneServices {
         #if DEBUG
@@ -118,7 +122,22 @@ struct PhoneServices {
                              activity: activity, offline: offline,
                              spotlight: demo ? nil : SpotlightLibrary(),
                              widgets: widgets, reloadWidgets: reloadWidgets,
-                             builtInServer: builtIn?.isEmpty == false ? builtIn : nil, demo: demo)
+                             builtInServer: builtIn?.isEmpty == false ? builtIn : nil, demo: demo,
+                             confirmOwner: { await OwnerCheck.confirm($0) })
+    }
+}
+
+/// Face ID, Touch ID or the passcode: the person holding this device is its owner.
+enum OwnerCheck {
+    @MainActor
+    static func confirm(_ reason: String) async -> Bool {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            // No passcode set: there is nothing stronger to ask for.
+            return (error as? LAError)?.code == .passcodeNotSet
+        }
+        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 }
 
