@@ -13,6 +13,8 @@ struct MacTitlePage: View {
     @State private var seasons: [ShowSeason] = []
     @State private var season: Int?
     @State private var problem: String?
+    /// The window's content area, which sizes the picture across the top.
+    @State private var viewport = CGSize(width: 1000, height: 700)
 
     private var symbol: String { item.type == .movie ? "film" : "tv" }
 
@@ -20,20 +22,20 @@ struct MacTitlePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                VStack(alignment: .leading, spacing: 18) {
-                    if let overview = item.overview {
-                        Text(verbatim: overview).font(.body).frame(maxWidth: 720, alignment: .leading)
+                if problem != nil || detail != nil {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if let problem {
+                            Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                        }
+                        if detail != nil { episodes }
                     }
-                    if let problem {
-                        Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-                    }
-                    if detail != nil { episodes.padding(.top, 8) }
+                    .padding(.horizontal, 32)
+                    .padding(.vertical, 24)
                 }
-                .padding(.horizontal, 32)
-                .padding(.vertical, 20)
             }
         }
         .ignoresSafeArea(edges: .top)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .navigationTitle(item.name)
         .toolbar {
             if !inOwnWindow {
@@ -55,12 +57,23 @@ struct MacTitlePage: View {
         .task(id: item.id) { await load() }
     }
 
-    /// The picture across the top, the poster and facts over its foot.
+    /// The picture's height: as tall as its shape at this width, but no taller
+    /// than the window (a movie's page is just this), or most of it for a show,
+    /// whose episodes start below.
+    static func heroHeight(viewport: CGSize, series: Bool) -> CGFloat {
+        let natural = viewport.width * 9 / 16
+        let room = viewport.height * (series ? 0.72 : 1)
+        return max(420, min(natural, room))
+    }
+
+    /// The picture across the top, the poster, facts and overview over its foot.
     private var header: some View {
         Color.clear
-            .frame(height: 380)
-            .overlay {
-                AsyncImage(url: model.image(item.id, .backdrop, width: 1920)) { phase in
+            .frame(height: Self.heroHeight(viewport: viewport, series: item.type == .series))
+            // Pinned to the top: a picture taller than the space loses its
+            // foot, under the shade and text, not people's heads.
+            .overlay(alignment: .top) {
+                AsyncImage(url: model.image(item.id, .backdrop, width: 2560)) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                     } else {
@@ -69,27 +82,42 @@ struct MacTitlePage: View {
                 }
             }
             .overlay {
-                LinearGradient(stops: [.init(color: .clear, location: 0.25),
-                                       .init(color: .black.opacity(0.9), location: 1)],
+                LinearGradient(stops: [.init(color: .clear, location: 0.4),
+                                       .init(color: .black.opacity(0.92), location: 1)],
                                startPoint: .top, endPoint: .bottom)
+            }
+            // Darker on the left, where the text is.
+            .overlay {
+                LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0),
+                                       .init(color: .clear, location: 0.6)],
+                               startPoint: .leading, endPoint: .trailing)
             }
             .clipped()
             .overlay(alignment: .bottomLeading) {
-                HStack(alignment: .bottom, spacing: 22) {
-                    Poster(url: model.image(item.id, width: 400), title: item.name, symbol: symbol)
-                        .frame(width: 150)
-                        .shadow(radius: 12)
-                    VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .bottom, spacing: 26) {
+                    Poster(url: model.image(item.id, width: 500), title: item.name, symbol: symbol)
+                        .frame(width: 190)
+                        .shadow(radius: 14)
+                    VStack(alignment: .leading, spacing: 12) {
                         Text(verbatim: item.name).font(.largeTitle.bold())
                             .accessibilityAddTraits(.isHeader)
                         let facts = Format.facts(year: item.year,
                                                  runtimeMinutes: item.type == .movie ? item.runtimeMinutes : nil,
                                                  rating: item.officialRating)
                         if !facts.isEmpty { Text(verbatim: facts).foregroundStyle(.secondary) }
+                        if let overview = item.overview {
+                            Text(verbatim: overview)
+                                .font(.title3)
+                                .foregroundStyle(.primary.opacity(0.9))
+                                .lineLimit(6)
+                                .frame(maxWidth: 640, alignment: .leading)
+                                .help(overview)
+                        }
                         playButtons
                     }
                 }
-                .padding(32)
+                .padding(.horizontal, 40)
+                .padding(.bottom, 40)
             }
             .accessibilityElement(children: .contain)
     }
