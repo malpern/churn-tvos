@@ -11,6 +11,8 @@ struct TitlePage: View {
     @State private var seasons: [ShowSeason] = []
     @State private var season: Int?
     @State private var problem: String?
+    /// The title the episodes above were loaded for.
+    @State private var loadedFor: String?
 
     /// The fold across the page, while iPhone Duo is partly folded.
     @State private var fold: Fold?
@@ -341,6 +343,15 @@ struct TitlePage: View {
     }
 
     private func load() async {
+        // A link can open another title in this same page; start it afresh
+        // rather than showing the last show's seasons.
+        if loadedFor != item.id {
+            loadedFor = item.id
+            detail = nil
+            seasons = []
+            season = nil
+            problem = nil
+        }
         guard item.type == .series, detail == nil, let client = model.client else { return }
         do {
             let detail = try await client.show(jellyfinId: item.id)
