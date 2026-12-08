@@ -37,21 +37,23 @@ A Debug iPhone or Mac build launched with `CHURN_DEMO=1` (`open -n --env CHURN_D
 server and without requesting anything; its player plays Apple's public sample stream, and
 its downloads are saved apart from real ones.
 
-## Status (2026-12-07)
+## Status (2026-12-08)
 
 All three apps are in TestFlight (invitation only; see [ECOSYSTEM.md](ECOSYSTEM.md) for the
 builds and what the apps do together).
 
-- **Apple TV:** pairing with a code or QR code; Who's watching, with each person paired from
+- **Apple TV:** pairing with a code or QR code, or from a signed-in iPhone or Mac nearby; Who's watching, with each person paired from
   their own phone; Home (Continue watching, Up next, Movies, Shows); Movies and Shows; Discover,
   with Learn subjects; Search; title pages with seasons and episodes, cast and person pages;
   Get (asking Churn for a new title) and On Its Way; the system player with resume, playback
   reports, Skip Intro and Skip Credits, captions, and Up Next at the end of an episode; Top Shelf.
-- **iPhone and iPad:** sign-in through Churn's approve page; Home, On Its Way, Downloads (saved
+- **iPhone and iPad:** sign-in with a passkey through Churn's page; signing in a waiting Apple
+  TV after Face ID, from the app or from an alert with the app closed; Home, On Its Way, Downloads (saved
   for offline), Search and Get, Movies and Shows; title pages; the player; a Live Activity and
   widgets for On Its Way; "ready to watch" notices.
 - **Mac:** the iPhone app's model in a native Mac app: a sidebar window, titles in their own
-  windows, the player in its own window, On Its Way in the menu bar, desktop widgets.
+  windows, the player in its own window with AirPlay, On Its Way in the menu bar, desktop
+  widgets, and signing in an Apple TV nearby.
 - **Everywhere:** Handoff, Siri and Spotlight (iPhone, iPad, Mac), iCloud settings, SharePlay.
 
 Not yet: "Recently added" needs Churn to return when each title was added (the library comes
