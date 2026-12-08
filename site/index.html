@@ -9,10 +9,24 @@
   <link rel="icon" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/icon.png">
   <link rel="stylesheet" href="style.css">
+  <script>
+    // Play the intro (intro.js) once per visit, or with ?intro in the address.
+    try {
+      if (/[?&]intro\b/.test(location.search) || sessionStorage.getItem("introSeen") !== "1") {
+        sessionStorage.setItem("introSeen", "1");
+        document.documentElement.classList.add("intro-playing");
+        // If intro.js never runs, show the page anyway.
+        setTimeout(function () {
+          if (!document.querySelector(".intro")) document.documentElement.classList.remove("intro-playing");
+        }, 2500);
+      }
+    } catch (e) {}
+  </script>
+  <script src="intro.js" defer></script>
 </head>
 <body>
   <header class="nav">
-    <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="28" height="28">Churn</a>
+    <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="28" height="28"><span class="brand-name">Churn</span></a>
     <nav>
       <a href="#features">Features</a>
       <a href="#download">Download</a>
