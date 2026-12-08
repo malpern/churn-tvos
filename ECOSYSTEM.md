@@ -1,7 +1,24 @@
 # Churn across Apple's devices
 
-What the Churn apps (Apple TV, iPhone, iPad, Mac) can do together, what this branch does, and
+What the Churn apps (Apple TV, iPhone, iPad, Mac) can do together, what is shipped, and
 what is left. The longer research notes are in the session notes, not in the repo.
+
+## Shipped
+
+In TestFlight (Household group) since 2026-12-07, all built from `main` at `88ab18c`:
+
+| App | Build | New in it |
+| --- | --- | --- |
+| iPhone and iPad | 14 | Widgets, iCloud settings, time-sensitive notices, SharePlay, the tall title page |
+| Mac | 3 | Widgets on the desktop, iCloud settings, time-sensitive notices, SharePlay |
+| Apple TV | 15 | iCloud settings, joining SharePlay |
+
+Everything in the ranked plan below marked Done is in these builds. The landing page,
+[malpern.github.io/churn-tvos](https://malpern.github.io/churn-tvos/) (`site/`), says what the
+apps do and how to get an invitation; it is TestFlight only, never the App Store.
+
+Not yet tried on real devices: the Mac's widgets on screen, SharePlay between two devices, and
+the tall title page with real artwork. Check these in the builds above.
 
 ## The Mac app
 
@@ -83,7 +100,7 @@ are in use:
   iPad, Mac) starts it in a FaceTime call, or offers to start one. Every device in the call
   opens the title from its own Churn sign-in, and AVKit keeps the players in step; going on to
   the next episode takes everyone along. Apple TV joins when a call is handed to it. Each
-  person needs access to the same Churn; untested between real devices until TestFlight.
+  person needs access to the same Churn; in TestFlight, not yet tried between real devices.
 
 The Mac's Debug build is signed ad hoc, and macOS won't launch an ad hoc app that claims
 these, so they are only in its Release entitlements (`Mac/Churn.Release.entitlements`).
