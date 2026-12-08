@@ -138,6 +138,7 @@ final class PhoneModel {
             Task { await self.checkWaitingDevices() }
         }
         nearby.changed = { [weak self] codes in self?.heard(codes) }
+        push.answered = { [weak self] device, allow in await self?.answerFromAlert(device, allow: allow) }
     }
 
     // MARK: Signing in
@@ -519,6 +520,26 @@ final class PhoneModel {
             } catch {
                 deviceProblem = Self.describe(error, signingIn: device.deviceName)
             }
+        }
+    }
+
+    /// Sign In or Don't Allow, tapped on the alert. iOS had the phone
+    /// unlocked first, which stands in for the app's Face ID check. The app
+    /// may have been launched in the background for this, before it has
+    /// opened anyone's library, so the saved sign-in is used directly.
+    func answerFromAlert(_ device: WaitingDevice, allow: Bool) async {
+        guard !demo else { return }
+        let client = client ?? store.load().flatMap { saved in
+            saved.current.map { ChurnClient(baseURL: saved.baseURL, token: $0.token, transport: transport) }
+        }
+        guard let client else { return }
+        answeredDevices.insert(device.code)
+        if waitingDevice?.code == device.code { waitingDevice = nil }
+        do {
+            if allow { try await client.approveDevice(device) } else { try await client.denyDevice(device) }
+        } catch {
+            // Shown the next time the app is opened.
+            if allow { deviceProblem = Self.describe(error, signingIn: device.deviceName) }
         }
     }
 

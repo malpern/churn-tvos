@@ -42,6 +42,8 @@ protocol RemotePushing: AnyObject {
     var tokenChanged: @MainActor (Data) async -> Void { get set }
     /// Called when a sign-in alert arrives while the app is open, or is tapped.
     var signInAlert: @MainActor () -> Void { get set }
+    /// Sign In (true) or Don't Allow (false), chosen on the alert itself.
+    var answered: @MainActor (WaitingDevice, Bool) async -> Void { get set }
     func register()
 }
 
@@ -50,6 +52,7 @@ protocol RemotePushing: AnyObject {
 final class NoRemotePush: RemotePushing {
     var tokenChanged: @MainActor (Data) async -> Void = { _ in }
     var signInAlert: @MainActor () -> Void = {}
+    var answered: @MainActor (WaitingDevice, Bool) async -> Void = { _, _ in }
     private(set) var registered = 0
     func register() { registered += 1 }
 }
