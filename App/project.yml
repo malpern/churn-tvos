@@ -29,6 +29,8 @@ targets:
       - Shared/CaptionPreference.swift
       - Shared/CloudSettings.swift
       - Shared/WatchTogether.swift
+      # Bonjour: tells iPhones and Macs nearby which code it shows.
+      - Shared/NearbyTVs.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -70,6 +72,9 @@ targets:
         # Churn on the home network is often plain http://192.168.x.x:4000.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # While it shows its code, it says so on the Wi-Fi (NearbyTVs.swift).
+        NSBonjourServices: [_churn-tv._tcp]
+        NSLocalNetworkUsageDescription: Churn tells your iPhone or Mac nearby that this TV is waiting to be signed in.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn
@@ -159,6 +164,7 @@ targets:
       - Shared/CloudSettings.swift
       - Shared/WatchTogether.swift
       - Shared/PlayRequest.swift
+      - Shared/NearbyTVs.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -221,7 +227,9 @@ targets:
         # and http://churn is its tailnet name before the redirect to HTTPS.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Churn connects to your Churn server on your home network.
+        NSLocalNetworkUsageDescription: Churn connects to your Churn server, and finds Apple TVs nearby that are waiting to be signed in.
+        # Apple TVs showing their code on this Wi-Fi (NearbyTVs.swift).
+        NSBonjourServices: [_churn-tv._tcp]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn
@@ -442,6 +450,7 @@ targets:
       - Shared/CloudSettings.swift
       - Shared/WatchTogether.swift
       - Shared/PlayRequest.swift
+      - Shared/NearbyTVs.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -464,7 +473,9 @@ targets:
         ChurnServer: $(CHURN_SERVER)
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Churn connects to your Churn server on your home network.
+        NSLocalNetworkUsageDescription: Churn connects to your Churn server, and finds Apple TVs nearby that are waiting to be signed in.
+        # Apple TVs showing their code on this Wi-Fi (NearbyTVs.swift).
+        NSBonjourServices: [_churn-tv._tcp]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn

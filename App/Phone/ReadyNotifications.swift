@@ -102,15 +102,51 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     // MARK: UNUserNotificationCenterDelegate
 
     /// While the app is open, still show it: the title may be on another tab.
+    /// A "Sign in Living Room TV?" alert isn't shown: the app asks itself.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
         async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        if RemotePush.isSignInAlert(notification.request.content.userInfo) {
+            await MainActor.run { RemotePush.shared.signInAlert() }
+            return []
+        }
+        return [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
+        if RemotePush.isSignInAlert(response.notification.request.content.userInfo) {
+            await MainActor.run { RemotePush.shared.signInAlert() }
+            return
+        }
         guard let key = ReadyNotice.key(fromId: response.notification.request.identifier) else { return }
         await MainActor.run { opened = key }
+    }
+}
+
+/// The app's own push token, for "Sign in Living Room TV?" alerts that Churn
+/// sends when a TV starts signing in. iPhone and iPad only: the Mac app is
+/// open when someone uses it, and hears TVs nearby by itself.
+@MainActor
+final class RemotePush: RemotePushing {
+    static let shared = RemotePush()
+
+    var tokenChanged: @MainActor (Data) async -> Void = { _ in }
+    var signInAlert: @MainActor () -> Void = {}
+
+    func register() {
+        #if os(iOS)
+        // iOS answers through the app delegate, every launch.
+        UIApplication.shared.registerForRemoteNotifications()
+        #endif
+    }
+
+    func received(_ token: Data) {
+        Task { await tokenChanged(token) }
+    }
+
+    /// Churn marks its sign-in alerts with the code they're about.
+    nonisolated static func isSignInAlert(_ userInfo: [AnyHashable: Any]) -> Bool {
+        userInfo["churnSignIn"] != nil
     }
 }
 
@@ -122,6 +158,11 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = ReadyNotifications.shared
         return true
+    }
+
+    func application(_ application: UIApplication,
+                     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        RemotePush.shared.received(deviceToken)
     }
 }
 #endif

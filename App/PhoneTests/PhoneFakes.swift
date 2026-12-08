@@ -75,6 +75,8 @@ struct PhoneRig {
     /// This test's own iCloud.
     let cloud = InMemoryCloudValues()
     let owner = FakeOwnerCheck()
+    let push = NoRemotePush()
+    let nearby = NoNearbyTVs()
     let model: PhoneModel
 
     init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
@@ -94,7 +96,7 @@ struct PhoneRig {
                 try Task.checkCancellation()
                 await Task.yield()
             },
-            confirmOwner: { [owner] in owner.confirm($0) }))
+            confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby))
     }
 
     /// Signed in as Sam and showing the library.

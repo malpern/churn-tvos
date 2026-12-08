@@ -62,6 +62,8 @@ final class PhoneModel {
     private(set) var signingInDevice = false
     /// Why the last device couldn't be signed in.
     var deviceProblem: String?
+    /// Codes shown by TVs on this Wi-Fi, heard over Bonjour.
+    private(set) var nearbyCodes: Set<String> = []
     /// Whether Churn answered the last time the app asked.
     private(set) var reachable = true
     private(set) var arrivals = ArrivalList()
@@ -109,6 +111,8 @@ final class PhoneModel {
     @ObservationIgnored private let confirmOwner: @MainActor (String) async -> Bool
     /// Waiting devices the person answered or put off, by code.
     @ObservationIgnored private var answeredDevices: Set<String> = []
+    @ObservationIgnored private let push: any RemotePushing
+    @ObservationIgnored private let nearby: any NearbyFinding
 
     init(services: PhoneServices = .live()) {
         store = services.store
@@ -125,8 +129,15 @@ final class PhoneModel {
         wait = services.wait
         confirmOwner = services.confirmOwner
         offline = services.offline
+        push = services.push
+        nearby = services.nearby
         server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
         address = server.saved ?? ""
+        push.signInAlert = { [weak self] in
+            guard let self else { return }
+            Task { await self.checkWaitingDevices() }
+        }
+        nearby.changed = { [weak self] codes in self?.heard(codes) }
     }
 
     // MARK: Signing in
@@ -265,11 +276,23 @@ final class PhoneModel {
             _ = try? await client.registerLiveActivity(
                 LiveActivityRegistration(token: token, environment: .thisBuild, bundleId: bundleId))
         }
+        // Churn alerts this iPhone when a TV starts signing in. Notices are
+        // asked for once Churn says it can send them.
+        push.tokenChanged = { [weak self] token in
+            let bundleId = Bundle.main.bundleIdentifier ?? "com.malpern.churn"
+            let registration = PushRegistration(token: token, environment: .thisBuild, bundleId: bundleId)
+            guard (try? await client.registerSignInAlerts(registration)) == true else { return }
+            await self?.notices.askIfNeeded()
+        }
         // Posters come from Churn, which wants the device token; AsyncImage
         // can't send a header, so the token goes as Churn's session cookie.
         if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
         loadArrivals()
         phase = .ready
+        if !demo {
+            push.register()
+            nearby.start()
+        }
         let signedOutBefore = signOuts
         await refresh()
         // Signed out while that look ran: what waits now is for the next sign-in.
@@ -290,8 +313,14 @@ final class PhoneModel {
         // Churn stops pushing to this device's Live Activity; asked before
         // the sign-in is cleared below.
         if let client {
-            Task { try? await client.unregisterLiveActivity() }
+            Task {
+                try? await client.unregisterLiveActivity()
+                try? await client.unregisterSignInAlerts()
+            }
         }
+        push.tokenChanged = { _ in }
+        nearby.stop()
+        nearbyCodes = []
         Task { await offline.removeAll() }
         store.delete()
         if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
@@ -452,8 +481,24 @@ final class PhoneModel {
     func checkWaitingDevices() async {
         guard phase == .ready, !signingInDevice, let client, !demo else { return }
         guard let waiting = try? await client.waitingDevices() else { return }
-        let next = waiting.first { !answeredDevices.contains($0.code) }
+        let unanswered = waiting.filter { !answeredDevices.contains($0.code) }
+        // One already offered stays put while it waits; otherwise a TV in
+        // the room comes before one elsewhere.
+        if let current = waitingDevice, unanswered.contains(current) { return }
+        let next = unanswered.first { nearbyCodes.contains($0.code) } ?? unanswered.first
         if next != waitingDevice { waitingDevice = next }
+    }
+
+    /// The TV showing this device's code is on this Wi-Fi.
+    func isNearby(_ device: WaitingDevice) -> Bool { nearbyCodes.contains(device.code) }
+
+    /// TVs on this Wi-Fi changed: one that just started showing a code is
+    /// asked about at once.
+    func heard(_ codes: Set<String>) {
+        let new = codes.subtracting(nearbyCodes)
+        nearbyCodes = codes
+        guard !new.isEmpty else { return }
+        Task { await checkWaitingDevices() }
     }
 
     /// Sign In: hides the prompt at once, then asks for Face ID, Touch ID or

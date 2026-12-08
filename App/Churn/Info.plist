@@ -40,6 +40,12 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_churn-tv._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Churn tells your iPhone or Mac nearby that this TV is waiting to be signed in.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

@@ -51,3 +51,30 @@ extension ChurnClient {
         try Self.check(response, data)
     }
 }
+
+/// A device's push token for alerts, such as "Sign in Living Room TV?" when
+/// a TV starts signing in. Churn wants the same fields as for the Live
+/// Activity; this token is the app's own, not the activity's.
+public typealias PushRegistration = LiveActivityRegistration
+
+extension ChurnClient {
+    /// Asks Churn to alert this iPhone when a TV starts signing in.
+    /// - Returns: false when this Churn can't send them (an older server, or
+    ///   no push key set up).
+    @discardableResult
+    public func registerSignInAlerts(_ registration: PushRegistration) async throws -> Bool {
+        let req = try request(url("sign-in-alerts"), method: "POST", body: registration)
+        let (data, response) = try await transport.send(req)
+        if response.statusCode == 404 || response.statusCode == 501 { return false }
+        try Self.check(response, data)
+        return true
+    }
+
+    /// Stops those alerts (signing out).
+    public func unregisterSignInAlerts() async throws {
+        let req = try request(url("sign-in-alerts"), method: "DELETE")
+        let (data, response) = try await transport.send(req)
+        guard response.statusCode != 404 else { return }
+        try Self.check(response, data)
+    }
+}

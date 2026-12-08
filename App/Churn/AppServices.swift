@@ -33,6 +33,9 @@ struct AppServices {
     var demoArrivals = false
     /// How long to wait between asks whether a pairing was approved.
     var wait: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// Tells iPhones and Macs on this Wi-Fi which code the TV shows. Says
+    /// nothing unless given.
+    var nearby: any NearbyAnnouncing = SilentAnnouncer()
 
     static func live() -> AppServices {
         #if DEBUG
@@ -62,6 +65,7 @@ struct AppServices {
                 let screens = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }
                 return (screens.map(\.nativeBounds.width).max() ?? 0) >= 3840
             },
-            demo: demo, demoArrivals: demoArrivals)
+            demo: demo, demoArrivals: demoArrivals,
+            nearby: demo ? SilentAnnouncer() : NearbyAnnouncer())
     }
 }

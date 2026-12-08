@@ -70,6 +70,25 @@ import Testing
         #expect(rig.model.user == nil)
     }
 
+    @Test func whileShowingTheCodeItSaysSoOnTheWiFi() async {
+        let rig = await showingCode()
+        #expect(rig.nearby.announced?.code == "ABC123")
+        rig.churn.answer("GET tv/pair/ABC123", JSON.approved())
+        #expect(await eventually { rig.model.phase == .ready })
+        #expect(rig.nearby.announced == nil)
+    }
+
+    @Test func aRefusedOrCancelledCodeIsNoLongerAnnounced() async {
+        let refused = await showingCode()
+        refused.churn.answer("GET tv/pair/ABC123", ["status": "denied"])
+        #expect(await eventually { refused.model.message != nil })
+        #expect(refused.nearby.announced == nil)
+
+        let cancelled = await showingCode()
+        cancelled.model.cancelPairing()
+        #expect(cancelled.nearby.announced == nil)
+    }
+
     @Test func cancellingStopsWaitingForApproval() async throws {
         let rig = await showingCode()
         rig.model.cancelPairing()

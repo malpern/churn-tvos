@@ -38,9 +38,13 @@ private struct WaitingDevicePrompt: ViewModifier {
 
     private func message(for device: WaitingDevice) -> String {
         let code = device.code
+        let check: String
         if let name = model.user?.name {
-            return String(localized: "Check that it shows the code \(code). It will sign in as \(name).")
+            check = String(localized: "Check that it shows the code \(code). It will sign in as \(name).")
+        } else {
+            check = String(localized: "Check that it shows the code \(code).")
         }
-        return String(localized: "Check that it shows the code \(code).")
+        guard model.isNearby(device) else { return check }
+        return String(localized: "It's on this Wi-Fi.") + " " + check
     }
 }
