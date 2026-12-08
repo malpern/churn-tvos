@@ -36,6 +36,15 @@ struct MacPlayerWindow: View {
             .background(.black)
             .navigationTitle(playback.title ?? request.title)
             .frame(minWidth: 480, minHeight: 270)
+            // AirPlay, always in reach: the floating controls show it only
+            // while the pointer is over the video.
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    AirPlayButton(player: playback.player)
+                        .frame(width: 28, height: 22)
+                        .help("AirPlay")
+                }
+            }
             // Handoff: pick it up on the iPhone or iPad at the same moment.
             .userActivity(ChurnActivity.watchingType, isActive: playback.current != nil) { activity in
                 guard let current = playback.current,
@@ -78,6 +87,23 @@ private struct PlayerSurface: NSViewRepresentable {
     }
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+}
+
+/// The system AirPlay picker, sending this player's video to an Apple TV
+/// or other AirPlay receiver.
+private struct AirPlayButton: NSViewRepresentable {
+    let player: AVPlayer?
+
+    func makeNSView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.isRoutePickerButtonBordered = false
+        view.setAccessibilityLabel(String(localized: "AirPlay"))
+        return view
+    }
+
+    func updateNSView(_ view: AVRoutePickerView, context: Context) {
         if view.player !== player { view.player = player }
     }
 }
