@@ -105,4 +105,69 @@ import Testing
         #expect(rig.model.nearbyCodes.isEmpty)
         #expect(await eventually { rig.churn.requested("DELETE sign-in-alerts") })
     }
+
+    // MARK: Sign In and Don't Allow on the alert
+
+    static let alertDevice = WaitingDevice(code: "ABC123", deviceName: "Living Room TV", expiresAt: "")
+
+    @Test func signInOnTheAlertApprovesIt() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("POST tv/pair/ABC123/approve", ["status": "approved", "device": [:] as [String: Any]])
+        await rig.push.answered(Self.alertDevice, true)
+        #expect(rig.churn.requested("POST tv/pair/ABC123/approve"))
+        // iOS had the phone unlocked; the app doesn't ask for Face ID again.
+        #expect(rig.owner.reasons.isEmpty)
+        #expect(rig.model.deviceProblem == nil)
+    }
+
+    @Test func dontAllowOnTheAlertRefusesIt() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("POST tv/pair/ABC123/deny", ["status": "denied"])
+        await rig.push.answered(Self.alertDevice, false)
+        #expect(rig.churn.requested("POST tv/pair/ABC123/deny"))
+        #expect(!rig.churn.requested("POST tv/pair/ABC123/approve"))
+    }
+
+    @Test func launchedInTheBackgroundItUsesTheSavedSignIn() async {
+        // Not started: no library opened, as when iOS wakes the app for the button.
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.answer("POST tv/pair/ABC123/approve", ["status": "approved", "device": [:] as [String: Any]])
+        await rig.push.answered(Self.alertDevice, true)
+        #expect(rig.churn.requested("POST tv/pair/ABC123/approve"))
+    }
+
+    @Test func anAnsweredAlertIsNotOfferedAgain() async {
+        let rig = await PhoneRig.ready()
+        waiting(rig, [Self.tv("ABC123", "Living Room TV")])
+        rig.churn.answer("POST tv/pair/ABC123/approve", ["status": "approved", "device": [:] as [String: Any]])
+        await rig.push.answered(Self.alertDevice, true)
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice == nil)
+    }
+
+    @Test func aFailedSignInIsShownWhenTheAppOpens() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("POST tv/pair/ABC123/approve", status: 404,
+                         ["error": ["code": "not_found", "message": "gone"]])
+        await rig.push.answered(Self.alertDevice, true)
+        #expect(rig.model.deviceProblem == "Living Room TV stopped waiting. Start again on it.")
+    }
+
+    @Test func signedOutTheButtonsDoNothing() async {
+        let rig = PhoneRig()
+        await rig.push.answered(Self.alertDevice, true)
+        #expect(rig.churn.requests.isEmpty)
+    }
+
+    @Test func theAlertsButtonsAndPayloadAreRead() {
+        #expect(RemotePush.answer(RemotePush.allowAction) == true)
+        #expect(RemotePush.answer(RemotePush.denyAction) == false)
+        #expect(RemotePush.answer("com.apple.UNNotificationDefaultActionIdentifier") == nil)
+        let device = RemotePush.device(["churnSignIn": ["code": "ABC123", "deviceName": "Living Room TV"]])
+        #expect(device?.code == "ABC123")
+        #expect(device?.deviceName == "Living Room TV")
+        #expect(RemotePush.device(["churnSignIn": ["code": "XYZ789"]])?.deviceName == "the TV")
+        #expect(RemotePush.device(["churnSignIn": ["code": ""]]) == nil)
+        #expect(RemotePush.device([:]) == nil)
+    }
 }

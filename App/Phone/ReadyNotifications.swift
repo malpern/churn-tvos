@@ -114,8 +114,16 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
-        if RemotePush.isSignInAlert(response.notification.request.content.userInfo) {
-            await MainActor.run { RemotePush.shared.signInAlert() }
+        let userInfo = response.notification.request.content.userInfo
+        if RemotePush.isSignInAlert(userInfo) {
+            // Sign In or Don't Allow on the alert: iOS has already had the
+            // phone unlocked. A plain tap opens the app's own prompt.
+            if let allow = RemotePush.answer(response.actionIdentifier),
+               let device = RemotePush.device(userInfo) {
+                await RemotePush.handle(device, allow: allow)
+            } else {
+                await MainActor.run { RemotePush.shared.signInAlert() }
+            }
             return
         }
         guard let key = ReadyNotice.key(fromId: response.notification.request.identifier) else { return }
@@ -132,6 +140,45 @@ final class RemotePush: RemotePushing {
 
     var tokenChanged: @MainActor (Data) async -> Void = { _ in }
     var signInAlert: @MainActor () -> Void = {}
+    var answered: @MainActor (WaitingDevice, Bool) async -> Void = { _, _ in }
+
+    /// Churn's sign-in alerts name this category.
+    nonisolated static let category = "CHURN_SIGN_IN"
+    nonisolated static let allowAction = "CHURN_SIGN_IN_ALLOW"
+    nonisolated static let denyAction = "CHURN_SIGN_IN_DENY"
+
+    /// Sign In and Don't Allow on the alert. Both need the phone unlocked
+    /// (Face ID, Touch ID or the passcode) before the app hears them.
+    static func registerCategories() {
+        let allow = UNNotificationAction(identifier: allowAction, title: String(localized: "Sign In"),
+                                         options: [.authenticationRequired])
+        let deny = UNNotificationAction(identifier: denyAction, title: String(localized: "Don't Allow"),
+                                        options: [.authenticationRequired, .destructive])
+        let signIn = UNNotificationCategory(identifier: category, actions: [allow, deny], intentIdentifiers: [])
+        UNUserNotificationCenter.current().setNotificationCategories([signIn])
+    }
+
+    static func handle(_ device: WaitingDevice, allow: Bool) async {
+        await shared.answered(device, allow)
+    }
+
+    /// true for Sign In, false for Don't Allow, nil for anything else (a tap).
+    nonisolated static func answer(_ actionIdentifier: String) -> Bool? {
+        switch actionIdentifier {
+        case allowAction: true
+        case denyAction: false
+        default: nil
+        }
+    }
+
+    /// The device an alert is about, from Churn's `churnSignIn`.
+    nonisolated static func device(_ userInfo: [AnyHashable: Any]) -> WaitingDevice? {
+        guard let info = userInfo["churnSignIn"] as? [String: Any], let code = info["code"] as? String,
+              !code.isEmpty else { return nil }
+        let name = info["deviceName"] as? String
+        return WaitingDevice(code: code, deviceName: name?.isEmpty == false ? name! : String(localized: "the TV"),
+                             expiresAt: "")
+    }
 
     func register() {
         #if os(iOS)
@@ -157,6 +204,7 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = ReadyNotifications.shared
+        RemotePush.registerCategories()
         return true
     }
 
