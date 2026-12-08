@@ -4,6 +4,10 @@ A native tvOS app for [Churn](https://github.com/Git-Monke/churn): browse the li
 watching, and play with Apple's own player. The plan is [docs/PLAN.md](docs/PLAN.md); the
 playback spike that came first is in `Spike/` and [docs/SPIKE-RESULTS.md](docs/SPIKE-RESULTS.md).
 
+The landing page, with what the apps do and how to get them, is at
+[malpern.github.io/churn-tvos](https://malpern.github.io/churn-tvos/). Its source is in `site/`;
+a change there that lands on main publishes it.
+
 It needs a Churn server with API version 1 and the `device-pairing` and `playback-client-tvos`
 features (Git-Monke/churn PRs #11–#14).
 
