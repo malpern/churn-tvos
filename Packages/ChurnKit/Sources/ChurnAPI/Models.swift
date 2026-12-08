@@ -37,6 +37,9 @@ public struct PairingStart: Decodable, Sendable, Hashable {
     public let approvePath: String
     public let pollIntervalSeconds: Double
     public let expiresAt: String
+    /// Churn's one-step page for signing this same device in with a passkey.
+    /// Older Churns don't have it.
+    public var signInPath: String? = nil
 }
 
 public struct PairingStatus: Decodable, Sendable {

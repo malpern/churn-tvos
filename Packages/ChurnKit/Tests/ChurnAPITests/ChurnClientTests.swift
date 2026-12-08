@@ -172,6 +172,19 @@ let base = URL(string: "https://churn.example.net")!
     @Test func approveURLIsAbsolute() {
         #expect(ChurnClient(baseURL: base).approveURL(start)?.absoluteString == "https://churn.example.net/#/pair/ABCD")
     }
+
+    @Test func signsInOnTheOneStepPageWithTheTokenInTheFragment() throws {
+        let json = #"{"code":"ABCD","pollToken":"p/ll+1","approvePath":"/#/pair?code=ABCD","signInPath":"/#/sign-in-device?code=ABCD","pollIntervalSeconds":3,"expiresAt":"2099-01-01T00:00:00Z"}"#
+        let start = try JSONDecoder().decode(PairingStart.self, from: Data(json.utf8))
+        let url = try #require(ChurnClient(baseURL: base).signInURL(start))
+        #expect(url.absoluteString == "https://churn.example.net/#/sign-in-device?code=ABCD&token=p%2Fll%2B1")
+        // Only the fragment carries the token; the request a browser sends has none of it.
+        #expect(url.query == nil && url.path() == "/")
+    }
+
+    @Test func anOlderChurnSignsInOnItsApprovePage() {
+        #expect(ChurnClient(baseURL: base).signInURL(start)?.absoluteString == "https://churn.example.net/#/pair/ABCD")
+    }
 }
 
 @Suite struct Decoding {

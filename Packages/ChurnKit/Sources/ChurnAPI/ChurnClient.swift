@@ -255,6 +255,17 @@ public struct ChurnClient: Sendable, Equatable {
     /// Where a person approves the code: Churn's own page, opened from the QR code.
     public func approveURL(_ start: PairingStart) -> URL? { resolve(start.approvePath) }
 
+    /// Where this device signs itself in: Churn's one-step passkey page, with
+    /// the poll token in the fragment (browsers never send it to the server),
+    /// or the approve page on a Churn that doesn't have it.
+    public func signInURL(_ start: PairingStart) -> URL? {
+        guard let path = start.signInPath else { return approveURL(start) }
+        var token = CharacterSet.alphanumerics
+        token.insert(charactersIn: "-_.~")
+        let escaped = start.pollToken.addingPercentEncoding(withAllowedCharacters: token) ?? start.pollToken
+        return resolve(path + "&token=" + escaped)
+    }
+
     /// Polls until someone approves or refuses the code, and returns the device
     /// token. `sleep` is injected so tests don't wait.
     public func waitForApproval(

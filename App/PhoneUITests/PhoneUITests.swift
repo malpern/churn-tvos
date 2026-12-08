@@ -28,7 +28,7 @@ final class PhoneUITests: XCTestCase {
         let app = signedIn()
         app.buttons["Account"].firstMatch.tap()
         app.buttons["Sign Out"].tap()
-        XCTAssertTrue(app.buttons["Sign In with Churn"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Sign In with Passkey"].waitForExistence(timeout: 10))
     }
 
     // MARK: Navigation
@@ -127,7 +127,7 @@ final class PhoneUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CHURN_DEMO"] = "1"
         app.launch()
-        let signIn = app.buttons["Sign In with Churn"]
+        let signIn = app.buttons["Sign In with Passkey"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 20))
         let home = app.staticTexts["Continue Watching"]
         for _ in 0..<10 where !home.exists {
