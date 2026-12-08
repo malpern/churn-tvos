@@ -5,20 +5,46 @@ what is left. The longer research notes are in the session notes, not in the rep
 
 ## Shipped
 
-In TestFlight (Household group) since 2026-12-07, all built from `main` at `88ab18c`:
+In TestFlight (Household group) since 2026-12-08, all built from `main` at `8cfb5af`:
 
-| App | Build | New in it |
+| App | Build | New since the 2026-12-07 builds |
 | --- | --- | --- |
-| iPhone and iPad | 14 | Widgets, iCloud settings, time-sensitive notices, SharePlay, the tall title page |
-| Mac | 3 | Widgets on the desktop, iCloud settings, time-sensitive notices, SharePlay |
-| Apple TV | 15 | iCloud settings, joining SharePlay |
+| iPhone and iPad | 20 | Passkey sign-in in one step; reloads by itself; signing in a waiting Apple TV, with nearby TVs first and an alert when the app is closed |
+| Mac | 12 | The same, without the alert; no more Keychain prompts; an AirPlay button in the player |
+| Apple TV | 19 | Says on the Wi-Fi which code it shows, so an iPhone or Mac nearby offers to sign it in |
 
 Everything in the ranked plan below marked Done is in these builds. The landing page,
 [malpern.github.io/churn-tvos](https://malpern.github.io/churn-tvos/) (`site/`), says what the
 apps do and how to get an invitation; it is TestFlight only, never the App Store.
 
-Not yet tried on real devices: the Mac's widgets on screen, SharePlay between two devices, and
-the tall title page with real artwork. Check these in the builds above.
+Not yet tried on real devices: signing in a TV from an iPhone or Mac (the prompt, Bonjour and
+the alert), the Mac's widgets on screen, and SharePlay between two devices.
+
+## Signing in an Apple TV from an iPhone or Mac
+
+A TV that isn't signed in shows a code. Someone already signed in on an iPhone, iPad or Mac
+can sign it in as themselves, without typing anything or scanning the QR code:
+
+- **The app offers it.** While the app is open, it asks Churn which devices are waiting and
+  shows "Sign in Living Room TV?" with the code. Sign In asks for Face ID, Touch ID or the
+  passcode first; the person checks the TV shows the same code. Don't Allow refuses it, and
+  Not Now asks again only if the TV starts over with a new code.
+- **Nearby TVs come first.** While it shows its code, the TV says so on the local Wi-Fi
+  (Bonjour, `_churn-tv._tcp`, with the code in its TXT record). An iPhone or Mac on the same
+  network offers that TV before any other, says "It's on this Wi-Fi", and checks Churn the
+  moment it hears one. This is only a hint for which TV is in the room: Churn still decides,
+  and the person still checks the code. Each device asks once for local network access.
+- **An alert reaches the iPhone with the app closed.** The iPhone gives Churn its push token
+  (`POST /api/sign-in-alerts`); when a TV starts signing in, Churn sends "Sign in Living Room
+  TV?". Its Sign In and Don't Allow buttons need the phone unlocked, then answer Churn in the
+  background. Tapping the alert opens the app's own prompt. Churn sends at most 3 such alerts
+  a minute, and the alert says to allow it only if the TV shows that code, because a device
+  names itself. The Mac has no push entitlement, so it relies on Bonjour while open.
+
+Only a phone or computer can sign in another device; a TV can't. Removing a phone from Churn's
+list of devices also signs out the TVs it signed in. These need Churn with device approval and
+sign-in alerts (`malpern/churn` #8, #9, #10), shown in `/api/meta` as `device-approval` and
+`sign-in-alerts`.
 
 ## The Mac app
 
@@ -29,9 +55,11 @@ the same and are tested by the same tests. The windows are written for the Mac:
 
 - A sidebar window (Home, On Its Way, Find Something New, Movies, Shows), with search in the
   toolbar, and each section keeping its own pages.
-- A Go menu with ⌘1 to ⌘5, ⌘F for Find, ⌘R to refresh, ⇧⌘↑ back to the top.
-- Titles open in their own window (right-click ▸ Open in New Window). The player is a window of
-  its own, with AVKit's controls, full screen and Picture in Picture.
+- A Go menu with ⌘1 to ⌘5, ⌘F for Find, ⇧⌘↑ back to the top. The library reloads by itself
+  when the window comes back to the front, and every five minutes while it is open.
+- Title pages with the picture across the window, and the overview beside the poster. Titles
+  open in their own window (right-click ▸ Open in New Window). The player is a window of its
+  own, with AVKit's controls, full screen, Picture in Picture and an AirPlay button.
 - The account at the foot of the sidebar: who is signed in, to which Churn, with Settings and Sign Out.
 - Churn ▸ Settings (⌘,): the account, signing out, captions, the menu bar item.
 - On Its Way in the menu bar while something is coming. Ready notifications open it.
@@ -109,8 +137,9 @@ these, so they are only in its Release entitlements (`Mac/Churn.Release.entitlem
 
 - **Syncing sign-ins through iCloud Keychain.** Each device has its own token, so one can be
   removed from Churn's list of paired devices without signing out the rest.
-- **Passkeys and universal links.** Both need one domain Apple can check, but every household
-  runs Churn at its own address.
+- **Passkeys stored by the app, and universal links.** Both need one domain Apple can check,
+  but every household runs Churn at its own address. Signing in with a passkey works through
+  Churn's own sign-in page instead.
 - **Handoff to and from Apple TV.** tvOS has no Handoff for this.
 
 ## Server follow-ups (`malpern/churn`)
