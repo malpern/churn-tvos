@@ -1,7 +1,7 @@
 // The app's first-launch intro (App/Churn/Intro.swift), on the web: warm
 // light stirs like cream into coffee and settles, the letters of Churn rise
 // into place, then the wordmark glides up into the page's header as the page
-// comes in. About 3.5 seconds, once per visit (sessionStorage); a click or
+// comes in. About 5 seconds, once per visit (sessionStorage); a click or
 // any key skips it. Add ?intro to the address to see it again.
 (function () {
   // The inline script in the page's head decides, before anything is drawn,
@@ -205,13 +205,14 @@
   if (reduce) {
     after(0.3, () => gathered.to(1, (t) => t / 0.6, 0.6));
     after(1.0, () => riseTagline(0.6));
-    after(2.4, () => finish(false));
+    after(3.6, () => finish(false));
   } else {
     stirredAt = performance.now();
-    // glow 0.15s, letters at 0.7s, rising at 2.45s, done at 2.9s
+    // glow 0.15s, letters at 0.7s, the tagline at 2.45s, then a beat to read
+    // it (longer than the app, which goes on to its setup screen) before the glide.
     after(0.7, () => gathered.to(1, spring(1.15), 2.5));
     after(2.45, () => riseTagline(0.9));
-    after(3.2, () => finish(false));
+    after(5.0, () => finish(false));
   }
 
   const skip = () => finish(true);
