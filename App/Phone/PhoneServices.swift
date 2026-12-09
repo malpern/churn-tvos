@@ -119,7 +119,7 @@ struct PhoneServices {
         // memory, so the simulator can show every screen without touching a
         // real server or requesting anything.
         let demo = ProcessInfo.processInfo.environment["CHURN_DEMO"] == "1"
-        let transport: any HTTPTransport = demo ? DemoServer() : URLSessionTransport()
+        let transport: any HTTPTransport = demo ? DemoServer(artwork: ProcessInfo.processInfo.environment["CHURN_DEMO_IMAGES"] != "0") : URLSessionTransport()
         #else
         let demo = false
         let transport: any HTTPTransport = URLSessionTransport()

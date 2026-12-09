@@ -38,7 +38,7 @@ import Testing
         let similar = try await client.similar(tmdbId: 438_631)
         let collection = try await client.collection(tmdbId: 438_631)
         let credits = try await client.credits(itemId: "j1")
-        let person = try await client.person("p3")
+        let person = try await client.person("p137427")
         #expect(!recommended.results.isEmpty)
         #expect(discover.rows.map(\.id) == ["trending", "popular"])
         #expect(!learn.subjects.isEmpty && !learn.rows.isEmpty)
@@ -46,7 +46,26 @@ import Testing
         #expect(!similar.results.contains { $0.tmdbId == 438_631 })
         #expect(collection.collection?.results.count == 2)
         #expect(credits.crew.first?.name == "Denis Villeneuve")
+        #expect(!credits.cast.isEmpty)
         #expect(person.library.first?.name == "Arrival")
+        #expect(person.more.results.map(\.title) == ["Dune: Part Two", "Dune"])
+    }
+
+    @Test func theDemoHandsOutRealArtworkOnlyWhenAsked() async throws {
+        let base = URL(string: "https://churn.demo.invalid")!
+        let plain = try await ChurnClient(baseURL: base, token: "t", transport: DemoServer()).search("dune").results
+        #expect(plain.allSatisfy { $0.imageUrl == nil })
+        #expect(DemoServer().artworkURL(itemId: "j1", kind: .primary) == nil)
+
+        let rich = DemoServer(artwork: true)
+        let results = try await ChurnClient(baseURL: base, token: "t", transport: rich).search("dune").results
+        #expect(results.allSatisfy { $0.imageUrl?.hasPrefix("https://image.tmdb.org/") == true })
+        #expect(results.allSatisfy { !($0.overview ?? "").isEmpty })
+        #expect(rich.artworkURL(itemId: "j1", kind: .backdrop)?.host == "image.tmdb.org")
+        #expect(rich.artworkURL(itemId: "e202", kind: .primary)?.host == "artworks.thetvdb.com")
+        let cast = try await ChurnClient(baseURL: base, token: "t", transport: rich).credits(itemId: "j2")
+        #expect(cast.cast.first?.name == "Ben Whishaw")
+        #expect(cast.cast.first?.imageUrl != nil)
     }
 
     @Test func gettingAMovieInTheDemoStartsADownload() async throws {
