@@ -19,7 +19,7 @@ import Testing
     }
 
     @Test func shortcutsFollowTheSidebarOrder() {
-        #expect(MacNavigator.Section.allCases.map(\.key) == ["1", "2", "3", "4", "5", "6"])
+        #expect(MacNavigator.Section.allCases.map(\.key) == ["1", "2", "3", "4", "5"])
         #expect(MacNavigator.Section.allCases.first == .home)
     }
 
@@ -43,12 +43,13 @@ import Testing
         #expect(nav.paths[.home] == nil)
     }
 
-    @Test func openingFromOnItsWayGoesHome() {
+    @Test func onItsWayIsTheTopOfHome() {
         let nav = MacNavigator()
-        nav.show(.onItsWay)
         nav.open(movie)
+        nav.show(.shows)
+        nav.go(.onItsWay)
         #expect(nav.current == .home)
-        #expect(nav.paths[.home] == [.title(movie)])
+        #expect(nav.paths[.home] == [])
     }
 
     @Test func eachSectionKeepsItsPages() {
@@ -69,7 +70,7 @@ import Testing
         #expect(nav.current == .find)
         #expect(nav.query == "dune")
         nav.go(.onItsWay)
-        #expect(nav.current == .onItsWay)
+        #expect(nav.current == .home)
         nav.go(.page(show))
         #expect(nav.current == .home)
         #expect(nav.paths[.home] == [.title(show)])

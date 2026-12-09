@@ -168,9 +168,8 @@ struct MacMainView: View {
         NavigationSplitView {
             List(selection: $navigator.section) {
                 Section {
-                    row(.home)
+                    row(.home).badge(model.activeCount)
                     row(.discover)
-                    row(.onItsWay).badge(model.activeCount)
                     row(.find)
                 }
                 Section("Library") {
@@ -207,15 +206,15 @@ struct MacMainView: View {
         .playsRequests()
         .onChange(of: notifications.opened, initial: true) { _, key in
             guard key != nil else { return }
-            navigator.show(.onItsWay)
+            navigator.go(.onItsWay)
             notifications.opened = nil
         }
         .onChange(of: navigator.current, initial: true) { _, section in
-            if section == .onItsWay { notifications.clear() }
+            if section == .home { notifications.clear() }
         }
         .onOpenURL { url in
             if let link = DeepLink(url: url) { model.open(link) }
-            else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { navigator.show(.onItsWay) }
+            else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { navigator.go(.onItsWay) }
         }
         // SharePlay: what the group picks opens here (WatchTogether.swift).
         .task { if !UnitTests.running { SharePlay.shared.listen { model.open($0) } } }
@@ -247,7 +246,6 @@ struct MacMainView: View {
         case .discover: DiscoverPage()
         case .movies: MacLibraryPage(kind: .movie)
         case .shows: MacLibraryPage(kind: .series)
-        case .onItsWay: MacOnItsWayPage()
         case .find: MacFindPage()
         }
     }

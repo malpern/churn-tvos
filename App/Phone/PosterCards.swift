@@ -190,7 +190,7 @@ struct ResultCard: View {
                 } else if owned {
                     Text("In your library").foregroundStyle(.secondary)
                 } else if canGet {
-                    Label("Download", systemImage: "arrow.down.circle")
+                    Label("Get", systemImage: "plus.circle")
                         .foregroundStyle(Brand.accent)
                 } else {
                     Text(result.year.map(String.init) ?? "").foregroundStyle(.secondary)
@@ -200,10 +200,10 @@ struct ResultCard: View {
         .buttonStyle(.plain)
         .pointerHover()
         .accessibilityElement(children: .combine)
-        .accessibilityHint(canGet ? Text("Downloads it") : Text(""))
+        .accessibilityHint(canGet ? Text("Asks Churn to get it") : Text(""))
         .sensoryFeedback(.success, trigger: asked)
         .confirmationDialog(Text(verbatim: name), isPresented: $confirming, titleVisibility: .visible) {
-            Button("Download") {
+            Button("Get") {
                 asked += 1
                 Task { await model.get(result) }
             }

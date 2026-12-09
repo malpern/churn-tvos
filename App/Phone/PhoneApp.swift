@@ -57,7 +57,8 @@ struct PhoneApp: App {
     }
 }
 
-/// Signed in: Home (watch), On its way, and Search in the tab bar's search field.
+/// Signed in: Home (watch, and what's on its way), Discover, Downloads, and
+/// Search in the tab bar's search field.
 struct PhoneTabs: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -70,13 +71,15 @@ struct PhoneTabs: View {
     @AppStorage("sidebarCustomization") private var customization: TabViewCustomization
     private let notifications = ReadyNotifications.shared
 
-    enum PhoneTab: Hashable { case home, discover, onItsWay, downloads, search, movies, shows }
+    enum PhoneTab: Hashable { case home, discover, downloads, search, movies, shows }
 
     var body: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: .home) {
                 HomeView(path: $homePath, showDownloads: { tab = .downloads })
             }
+            // What's on its way is a shelf at the top of Home, as on the TV.
+            .badge(model.activeCount)
             .customizationID("home")
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
             Tab("Discover", systemImage: "sparkles", value: .discover) {
@@ -91,15 +94,6 @@ struct PhoneTabs: View {
                 .screenLayout()
             }
             .customizationID("discover")
-            Tab("On Its Way", systemImage: "shippingbox", value: .onItsWay) {
-                OnItsWayView(findSomething: {
-                    tab = .search
-                    focusSearch = true
-                })
-                .screenLayout()
-            }
-            .badge(model.activeCount)
-            .customizationID("onItsWay")
             Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
                 DownloadsView()
                     .screenLayout()
@@ -160,10 +154,11 @@ struct PhoneTabs: View {
             tab = .search
             focusSearch = true
         }
-        // A tapped "ready to watch" opens On Its Way, where it is.
+        // A tapped "ready to watch" opens Home, where On Its Way is.
         .onChange(of: notifications.opened, initial: true) { _, key in
             guard key != nil else { return }
-            tab = .onItsWay
+            tab = .home
+            homePath = []
             notifications.opened = nil
         }
         .modifier(Arrivals(tab: $tab, homePath: $homePath, query: $query))
@@ -172,7 +167,7 @@ struct PhoneTabs: View {
             if size != .regular, tab == .movies || tab == .shows { tab = .home }
         }
         .onChange(of: tab, initial: true) { _, tab in
-            if tab == .onItsWay { notifications.clear() }
+            if tab == .home { notifications.clear() }
         }
         // Download progress, here and on every card, while the app is open.
         .task {
@@ -196,7 +191,7 @@ private struct Arrivals: ViewModifier {
             // From the Live Activity, and churn://play and churn://title links.
             .onOpenURL { url in
                 if let link = DeepLink(url: url) { model.open(link) }
-                else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { tab = .onItsWay }
+                else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { go(.onItsWay) }
             }
             // SharePlay: what the group picks opens here (WatchTogether.swift).
             .task { if !UnitTests.running { SharePlay.shared.listen { model.open($0) } } }
@@ -223,7 +218,8 @@ private struct Arrivals: ViewModifier {
             query = term
             tab = .search
         case .onItsWay:
-            tab = .onItsWay
+            tab = .home
+            homePath = []
         }
     }
 }

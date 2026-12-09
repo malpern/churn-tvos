@@ -38,7 +38,7 @@ final class PhoneUITests: XCTestCase {
     func testThePhoneTabBarHasFiveTabs() throws {
         try XCTSkipIf(isPad, "The iPad has a sidebar; see testTheIPadSidebarHasTheLibrary.")
         let app = signedIn()
-        for tab in ["Home", "Discover", "On Its Way", "Downloads", "Search"] {
+        for tab in ["Home", "Discover", "Downloads", "Search"] {
             XCTAssertTrue(app.tabBars.buttons[tab].exists, "\(tab) is missing from the tab bar")
         }
         XCTAssertFalse(app.tabBars.buttons["Movies"].exists)
@@ -63,8 +63,8 @@ final class PhoneUITests: XCTestCase {
 
     func testEveryTabOpens() {
         let app = signedIn()
-        openTab("On Its Way", in: app)
-        XCTAssertTrue(app.navigationBars["On Its Way"].waitForExistence(timeout: 5))
+        openTab("Discover", in: app)
+        XCTAssertTrue(app.navigationBars["Discover"].waitForExistence(timeout: 5))
         openTab("Downloads", in: app)
         XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 5))
         openTab("Search", in: app)

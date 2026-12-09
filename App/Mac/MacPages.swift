@@ -16,6 +16,12 @@ struct MacHomePage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
+                // What's on its way, at the top, as on the TV.
+                if !model.arrivals.items.isEmpty {
+                    MacShelf("On Its Way") {
+                        ForEach(model.arrivals.items) { MacArrivalTile(arrival: $0).frame(width: 150) }
+                    }
+                }
                 if !model.continueWatching.isEmpty {
                     MacShelf("Continue Watching") {
                         ForEach(model.continueWatching) { MacContinueCard(item: $0) }
@@ -38,7 +44,7 @@ struct MacHomePage: View {
             if !model.reachable && model.library.isEmpty {
                 ContentUnavailableView("Can't Reach Churn", systemImage: "wifi.slash",
                                        description: Text("Check that this Mac is on the same network or tailnet as Churn."))
-            } else if model.library.isEmpty && model.continueWatching.isEmpty {
+            } else if model.library.isEmpty && model.continueWatching.isEmpty && model.arrivals.items.isEmpty {
                 ContentUnavailableView("Nothing to Watch Yet", systemImage: "play.rectangle",
                                        description: Text("Movies and shows in Churn's library appear here."))
             }
@@ -203,34 +209,6 @@ struct MacLibraryPage: View {
         }
         .navigationTitle(kind == .movie ? "Movies" : "Shows")
         .navigationSubtitle(Text("\(items.count) titles"))
-    }
-}
-
-/// Everything Churn is getting, until it's ready (ChurnKit's ArrivalList).
-struct MacOnItsWayPage: View {
-    @Environment(PhoneModel.self) private var model
-    @Environment(MacNavigator.self) private var navigator
-
-    var body: some View {
-        ScrollView {
-            LazyVGrid(columns: posterColumns, spacing: 26) {
-                ForEach(model.arrivals.items) { MacArrivalTile(arrival: $0) }
-            }
-            .padding(24)
-        }
-        .overlay {
-            if model.arrivals.items.isEmpty {
-                ContentUnavailableView {
-                    Label("Nothing on Its Way", systemImage: "shippingbox")
-                } description: {
-                    Text("Movies and shows you get appear here until they're ready to watch.")
-                } actions: {
-                    Button("Find Something New") { navigator.show(.find) }
-                        .buttonStyle(.glassProminent)
-                }
-            }
-        }
-        .navigationTitle("On Its Way")
     }
 }
 

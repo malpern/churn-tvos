@@ -8,7 +8,7 @@ import SwiftUI
 @MainActor @Observable
 final class MacNavigator {
     enum Section: String, Hashable, CaseIterable, Identifiable, Codable {
-        case home, discover, onItsWay, find, movies, shows
+        case home, discover, find, movies, shows
 
         var id: Self { self }
 
@@ -18,7 +18,6 @@ final class MacNavigator {
             case .discover: "Discover"
             case .movies: "Movies"
             case .shows: "Shows"
-            case .onItsWay: "On Its Way"
             case .find: "Find Something New"
             }
         }
@@ -29,12 +28,11 @@ final class MacNavigator {
             case .discover: "sparkles"
             case .movies: "film"
             case .shows: "tv"
-            case .onItsWay: "shippingbox"
             case .find: "sparkle.magnifyingglass"
             }
         }
 
-        /// ⌘1 to ⌘6, in the sidebar's order.
+        /// ⌘1 to ⌘5, in the sidebar's order.
         var key: KeyEquivalent {
             KeyEquivalent(Character(String((Self.allCases.firstIndex(of: self) ?? 0) + 1)))
         }
@@ -62,10 +60,7 @@ final class MacNavigator {
 
     /// Opens a page, in the section showing if it has pages, else in Home.
     func open(_ item: ChurnAPI.LibraryItem) {
-        let target: Section = switch current {
-        case .home, .discover, .movies, .shows, .find: current
-        case .onItsWay: .home
-        }
+        let target = current
         section = target
         var path = paths[target] ?? []
         // Already showing it: stay, rather than open it twice.
@@ -80,7 +75,10 @@ final class MacNavigator {
         case let .search(term):
             query = term
             show(.find)
-        case .onItsWay: show(.onItsWay)
+        // On Its Way is a shelf at the top of Home.
+        case .onItsWay:
+            show(.home)
+            popToTop()
         }
     }
 

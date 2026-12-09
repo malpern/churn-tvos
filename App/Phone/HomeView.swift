@@ -1,7 +1,7 @@
 import ChurnAPI
 import SwiftUI
 
-/// Watching first, as on the TV: what's in progress, then the library in
+/// As on the TV: what's on its way, what's in progress, then the library in
 /// shelves. Progress is Churn's, so it's the same here and on the TV.
 struct HomeView: View {
     @Environment(PhoneModel.self) private var model
@@ -13,6 +13,11 @@ struct HomeView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 32) {
+                    if !model.arrivals.items.isEmpty {
+                        Shelf("On Its Way") {
+                            ForEach(model.arrivals.items) { ShelfArrival(arrival: $0) }
+                        }
+                    }
                     if !model.continueWatching.isEmpty {
                         Shelf("Continue Watching") {
                             ForEach(model.continueWatching) { ContinueCard(item: $0) }
@@ -43,12 +48,15 @@ struct HomeView: View {
                             .tint(Brand.accent)
                             .foregroundStyle(Brand.onAccent)
                     }
-                } else if model.library.isEmpty && model.continueWatching.isEmpty {
+                } else if model.library.isEmpty && model.continueWatching.isEmpty && model.arrivals.items.isEmpty {
                     ContentUnavailableView("Nothing to Watch Yet", systemImage: "play.rectangle",
                                            description: Text("Movies and shows in Churn's library appear here."))
                 }
             }
-            .refreshable { await model.refresh() }
+            .refreshable {
+                await model.refreshDownloads()
+                await model.refresh()
+            }
             .navigationTitle("Home")
             .opensPages()
             .toolbar {
