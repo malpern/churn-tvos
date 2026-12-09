@@ -125,7 +125,7 @@ struct LibraryCard: View {
 
     var body: some View {
         NavigationLink(value: Page.title(item)) {
-            PosterCard(url: model.image(item.imageUrl), title: item.name,
+            PosterCard(url: model.image(item.imageUrl) ?? model.image(item.id, width: 300), title: item.name,
                        symbol: item.type == .movie ? "film" : "tv", status: nil) {
                 Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)
             }
