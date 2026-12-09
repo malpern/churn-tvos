@@ -43,6 +43,7 @@ struct MoviePreviewPage: View {
             similar = ((try? await s)?.results ?? []).filter { $0.key != result.key }
             collection = (try? await c)?.collection
         }
+        .watchesDownloads()
     }
 
     @ViewBuilder private var header: some View {
