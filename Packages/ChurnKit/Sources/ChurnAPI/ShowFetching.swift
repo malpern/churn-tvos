@@ -229,7 +229,7 @@ public struct ShowFetcher: Sendable {
             do {
                 outcome = try await self.season(season.seasonNumber, of: detail, sonarrId: sonarrId) { await step(season.seasonNumber, $0) }
             } catch {
-                if total == ShowFetchOutcome() { throw error }
+                if total == ShowFetchOutcome() || error is CancellationError { throw error }
                 throw ShowFetchStopped(outcome: total, error: error)
             }
             total.started += outcome.started

@@ -153,6 +153,18 @@ import Testing
         #expect(!getting.busy)
     }
 
+    @Test func allSeasonsStoppingPartwaySaysWhatHadNoDownload() async {
+        let searching = #"{"state":"searching","fetchedAt":"2026-12-06T11:00:00.000Z","groups":[]}"#
+        let empty = #"{"state":"ready","fetchedAt":"2026-12-06T11:00:00.000Z","groups":[]}"#
+        let two = #"{"sonarrId":7,"series":{"title":"Show"},"seasons":[{"seasonNumber":1,"name":"Season 1","episodeCount":1,"availableCount":0},{"seasonNumber":2,"name":"Season 2","episodeCount":1,"availableCount":0}],"episodes":[\#(Self.episode(1)),{"key":"s2","seasonNumber":2,"episodeNumber":1,"title":"S2","availability":"missing","airDate":"2020-01-01"}]}"#
+        // Season 1 has no download at all; season 2's search never finishes.
+        let (getting, _) = getting([two, empty, empty] + Array(repeating: searching, count: 61) + [two])
+        await getting.load()
+        await getting.getAllSeasons()
+        #expect(getting.notice?.hasPrefix("Churn found no download of this episode yet.") == true)
+        #expect(getting.action(for: getting.episodes(in: 1)[0]) == .notFound)
+    }
+
     @Test func stoppingADownloadReloadsThePage() async {
         let (getting, transport) = getting([
             Self.show([Self.episode(2, downloading: 0.3)]), "{}", Self.show([Self.episode(2)]),
