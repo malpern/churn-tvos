@@ -2,7 +2,7 @@ import ChurnAPI
 import SwiftUI
 
 /// A movie the household doesn't have yet, before anything downloads: its
-/// poster and story, Download, then its series and more like it.
+/// poster with Download under it, its story, then its series and more like it.
 struct MoviePreviewPage: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.discoverMetrics) private var metrics
@@ -47,18 +47,25 @@ struct MoviePreviewPage: View {
     }
 
     @ViewBuilder private var header: some View {
-        let poster = Poster(url: model.image(result.imageUrl), title: result.title, symbol: "film")
-            .clipShape(.rect(cornerRadius: 12))
         if wide {
             HStack(alignment: .top, spacing: 24) {
-                poster.frame(width: 220)
+                posterAndAction.frame(width: 220)
                 facts
             }
         } else {
             VStack(alignment: .leading, spacing: 16) {
-                poster.frame(width: 200).frame(maxWidth: .infinity)
+                posterAndAction.frame(width: 200).frame(maxWidth: .infinity)
                 facts
             }
+        }
+    }
+
+    /// The poster, with Download right under it.
+    private var posterAndAction: some View {
+        VStack(spacing: 12) {
+            Poster(url: model.image(result.imageUrl), title: result.title, symbol: "film")
+                .clipShape(.rect(cornerRadius: 12))
+            GetMovieButton(result: result)
         }
     }
 
@@ -69,7 +76,6 @@ struct MoviePreviewPage: View {
             if let year = result.year {
                 Text(verbatim: String(year)).font(.subheadline).foregroundStyle(.secondary)
             }
-            GetMovieButton(result: result)
             if let overview = result.overview, !overview.isEmpty {
                 Text(verbatim: overview).font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
@@ -91,23 +97,27 @@ private struct GetMovieButton: View {
         if let item = model.library.item(for: result) {
             NavigationLink(value: Page.title(item)) {
                 Label("Open in Your Library", systemImage: "play.fill")
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
         } else if let status, !status.canRetry {
             status.text.font(.callout).foregroundStyle(status.tint)
+                .multilineTextAlignment(.center)
         } else if model.canGet(result) {
             Button {
                 asked += 1
                 Task { await model.get(result) }
             } label: {
                 Label(status == nil ? "Download" : "Try Again", systemImage: "arrow.down.circle.fill")
-                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .tint(Brand.accent)
             .sensoryFeedback(.success, trigger: asked)
             Text("Churn finds the best copy for your Apple TV and downloads it.")
                 .font(.footnote).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         } else if result.inLibrary == true {
             Text("Requested").font(.callout).foregroundStyle(.secondary)
         }

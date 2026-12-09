@@ -2,7 +2,7 @@ import ChurnAPI
 import SwiftUI
 
 /// A movie the household doesn't have yet, before anything downloads: its
-/// poster and story, Download, then its series and more like it.
+/// poster with Download under it, its story, then its series and more like it.
 struct MoviePreviewView: View {
     @Environment(AppModel.self) private var model
     let result: SearchResult
@@ -18,14 +18,17 @@ struct MoviePreviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 56) {
                 HStack(alignment: .top, spacing: 60) {
-                    Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) }, symbol: "film",
-                            width: CardSize.posterWidth * 1.4, height: CardSize.posterHeight * 1.4)
+                    VStack(alignment: .leading, spacing: 28) {
+                        Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) }, symbol: "film",
+                                width: CardSize.posterWidth * 1.4, height: CardSize.posterHeight * 1.4)
+                        action
+                    }
+                    .frame(width: CardSize.posterWidth * 1.4)
                     VStack(alignment: .leading, spacing: 20) {
                         Text(verbatim: result.title).font(.system(size: 56, weight: .bold))
                         if let year = result.year {
                             Text(verbatim: String(year)).font(.callout).foregroundStyle(.secondary)
                         }
-                        action
                         if let overview = result.overview, !overview.isEmpty {
                             Text(verbatim: overview).font(.body).lineLimit(6)
                                 .frame(maxWidth: 1100, alignment: .leading)
@@ -64,7 +67,7 @@ struct MoviePreviewView: View {
         } else if let status, !status.canRetry {
             VStack(alignment: .leading, spacing: 8) {
                 status.text.font(.callout)
-                ArrivalProgress(status: status).frame(width: 400)
+                ArrivalProgress(status: status)
             }
         } else if model.canRequest(result) {
             Button { confirming = true } label: {

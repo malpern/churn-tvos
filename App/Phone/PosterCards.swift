@@ -151,13 +151,11 @@ struct PosterCard<Line: View>: View {
     }
 }
 
-/// A title from search or Discover. Tap it to open its page; a movie can also
-/// be downloaded straight from the card.
+/// A title from search or Discover. Tap it to open its page; downloading
+/// happens there.
 struct ResultCard: View {
     @Environment(PhoneModel.self) private var model
     let result: SearchResult
-    @State private var confirming = false
-    @State private var asked = 0
 
     var body: some View {
         if result.kind == .series, model.library.item(for: result) == nil {
@@ -177,62 +175,28 @@ struct ResultCard: View {
         }
     }
 
-    /// A movie: the poster opens its page (the library's, once it's here),
-    /// and Download under it gets it without opening anything.
-    @ViewBuilder private var movieCard: some View {
+    /// A movie opens its page (the library's, once it's here), where it can
+    /// be downloaded.
+    private var movieCard: some View {
         let status = model.status(of: result)
         let item = model.library.item(for: result)
-        let canGet = model.canGet(result) && item == nil
-        VStack(alignment: .leading, spacing: 6) {
-            NavigationLink(value: item.map(Page.title) ?? Page.movie(result)) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Poster(url: model.image(result.imageUrl), title: result.title,
-                           symbol: result.kind == .movie ? "film" : "tv")
-                        .overlay { PosterBadge(status: status, inLibrary: item != nil) }
-                    Text(verbatim: result.title)
-                        .font(.footnote.weight(.semibold))
-                        .lineLimit(1)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .pointerHover()
-            .accessibilityElement(children: .combine)
-            .accessibilityHint(Text("Opens its page"))
-            Group {
+        return NavigationLink(value: item.map(Page.title) ?? Page.movie(result)) {
+            PosterCard(url: model.image(result.imageUrl), title: result.title,
+                       symbol: result.kind == .movie ? "film" : "tv",
+                       status: status, inLibrary: item != nil) {
                 if let status {
                     status.text.foregroundStyle(status.tint)
                 } else if item != nil {
                     Text("In your library").foregroundStyle(.secondary)
-                } else if canGet {
-                    Button { confirming = true } label: {
-                        Label("Download", systemImage: "arrow.down.circle")
-                            .foregroundStyle(Brand.accent)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .pointerHover()
-                    .accessibilityLabel(Text("Download \(result.title)"))
                 } else {
                     Text(result.year.map(String.init) ?? "").foregroundStyle(.secondary)
                 }
             }
-            .font(.caption)
-            .lineLimit(1)
         }
-        .sensoryFeedback(.success, trigger: asked)
-        .confirmationDialog(Text(verbatim: name), isPresented: $confirming, titleVisibility: .visible) {
-            Button("Download") {
-                asked += 1
-                Task { await model.get(result) }
-            }
-        } message: {
-            Text("Churn finds the best copy for your Apple TV and downloads it.")
-        }
-    }
-
-    private var name: String {
-        [result.title, result.year.map { "(\($0))" }].compactMap { $0 }.joined(separator: " ")
+        .buttonStyle(.plain)
+        .pointerHover()
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(Text("Opens its page"))
     }
 }
 
