@@ -84,14 +84,28 @@ public extension ReleaseList {
         }
     }
 
-    /// The best download of a single episode, for an Apple TV.
+    /// The best download of a single episode, for an Apple TV. A download
+    /// Churn couldn't match to episodes may be a whole season, so it's left out.
     func bestEpisode(screen4K: Bool = true) -> Release? {
-        best(screen4K: screen4K) { ($0.mappedEpisodeCount ?? 1) == 1 && $0.multiSeason != true }
+        best(screen4K: screen4K) { $0.mappedEpisodeCount == 1 && $0.multiSeason != true }
     }
 
     private func best(screen4K: Bool, where keep: (Release) -> Bool) -> Release? {
         let kept = groups.map { Group(tier: $0.tier, label: $0.label, releases: $0.releases.filter(keep)) }
         return AppleTVPick.choose(from: kept, screen4K: screen4K)
+    }
+}
+
+/// Why getting a season or episode stopped.
+public enum ShowFetchError: Error, Equatable, LocalizedError {
+    /// Churn's search was still going when the fetcher stopped waiting.
+    case stillSearching
+
+    public var errorDescription: String? {
+        switch self {
+        case .stillSearching:
+            String(localized: "Churn is still searching for downloads. Try again in a few minutes.", bundle: .module)
+        }
     }
 }
 
@@ -165,15 +179,17 @@ public struct ShowFetcher: Sendable {
         guard !wanted.isEmpty else { return ShowFetchOutcome() }
 
         await step(.finding)
-        let list = try await settled(sonarrId: sonarrId, season: number, episode: nil) {
-            $0.bestWholeSeason(episodeCount: aired.count, screen4K: screen4K)
-        }
         // A whole season only when none of it is here or on its way, so
         // nothing downloads twice.
-        if wanted.count == aired.count, let pack = list.bestWholeSeason(episodeCount: aired.count, screen4K: screen4K) {
-            await step(.starting(done: 0, total: 1))
-            try await client.grabShowRelease(sonarrId: sonarrId, season: number, release: pack)
-            return ShowFetchOutcome(wholeSeason: true, started: wanted.map(\.key))
+        if wanted.count == aired.count {
+            let list = try await settled(sonarrId: sonarrId, season: number, episode: nil) {
+                $0.bestWholeSeason(episodeCount: aired.count, screen4K: screen4K)
+            }
+            if let pack = list.bestWholeSeason(episodeCount: aired.count, screen4K: screen4K) {
+                await step(.starting(done: 0, total: 1))
+                try await client.grabShowRelease(sonarrId: sonarrId, season: number, release: pack)
+                return ShowFetchOutcome(wholeSeason: true, started: wanted.map(\.key))
+            }
         }
 
         var outcome = ShowFetchOutcome()
@@ -226,7 +242,9 @@ public struct ShowFetcher: Sendable {
     }
 
     /// The downloads for a season or episode once Churn's search has finished,
-    /// searching again if an old search found nothing usable.
+    /// searching again if an old search found nothing usable. Throws
+    /// `stillSearching` rather than wait past `patience`, so one slow search
+    /// stops the rest instead of each waiting in turn.
     private func settled(sonarrId: Int, season: Int, episode: Int?,
                          usable: (ReleaseList) -> ReleaseList.Release?) async throws -> ReleaseList {
         var list = try await poll(client.showReleases(sonarrId: sonarrId, season: season, episode: episode),
@@ -247,6 +265,7 @@ public struct ShowFetcher: Sendable {
             waited += interval
             list = try await client.showReleases(sonarrId: sonarrId, season: season, episode: episode)
         }
+        if list.state == .searching { throw ShowFetchError.stillSearching }
         return list
     }
 }

@@ -20,12 +20,14 @@ private func show(_ episodes: [String], seasons: [Int] = [1]) throws -> ShowDeta
 }
 
 /// A release: whole-season ones map `episodes` episodes.
-private func release(_ id: String, episodes: Int = 1, multiSeason: Bool = false, seeders: Int = 20) -> String {
-    #"{"id":"\#(id)","title":"Show S01 1080p WEB-DL x264","canGrab":true,"seeders":\#(seeders),"mappedEpisodeCount":\#(episodes),"multiSeason":\#(multiSeason),"searchSeasonNumber":1}"#
+private func release(_ id: String, episodes: Int? = 1, multiSeason: Bool = false, seeders: Int = 20) -> String {
+    let count = episodes.map { #""mappedEpisodeCount":\#($0),"# } ?? ""
+    return #"{"id":"\#(id)","title":"Show S01 1080p WEB-DL x264","canGrab":true,"seeders":\#(seeders),\#(count)"multiSeason":\#(multiSeason),"searchSeasonNumber":1}"#
 }
 
-private func releases(_ items: [String], state: String = "ready") -> FakeTransport.Canned {
-    ok(#"{"state":"\#(state)","fetchedAt":"2026-12-06T11:00:00.000Z","groups":[{"tier":2,"label":"1080p","releases":[\#(items.joined(separator: ","))]}]}"#)
+private func releases(_ items: [String], state: String = "ready",
+                      fetchedAt: String = "2026-12-06T11:00:00.000Z") -> FakeTransport.Canned {
+    ok(#"{"state":"\#(state)","fetchedAt":"\#(fetchedAt)","groups":[{"tier":2,"label":"1080p","releases":[\#(items.joined(separator: ","))]}]}"#)
 }
 
 private let grabbed = ok(#"{"status":"grabbed","title":"Show"}"#)
@@ -91,13 +93,45 @@ private func grab(_ request: URLRequest?) throws -> String {
 
     @Test func aPartlyHereSeasonOnlyGetsWhatIsMissing() async throws {
         // Episode 1 is downloaded and 2 on its way: a whole season would download them twice.
+        // So it doesn't search for one at all.
         let detail = try show([episode(1, 1, "jellyfin"), episode(1, 2, downloading: true), episode(1, 3)])
-        let transport = FakeTransport([
-            releases([release("pack", episodes: 3)]),
-            releases([release("three")]), grabbed,
-        ])
+        let transport = FakeTransport([releases([release("three")]), grabbed])
         let outcome = try await fetcher(transport).season(1, of: detail, sonarrId: 7)
         #expect(outcome == ShowFetchOutcome(started: ["s1e3"]))
+        #expect(calls(transport).first == "GET /api/v1/library/shows/sonarr/7/releases?season=1&episode=3")
+    }
+
+    @Test func aSearchThatNeverFinishesStopsEverything() async throws {
+        // Patience is 10 s at 2 s a poll: the first answer and five more, all still searching.
+        let detail = try show([episode(1, 1), episode(1, 2), episode(1, 3)])
+        let transport = FakeTransport(Array(repeating: releases([], state: "searching"), count: 6))
+        await #expect(throws: ShowFetchError.stillSearching) {
+            try await fetcher(transport).season(1, of: detail, sonarrId: 7)
+        }
+        #expect(transport.requests.count == 6)
+        #expect(!calls(transport).contains { $0.contains("episode=") })
+    }
+
+    @Test func anOldSearchThatFoundNothingIsDoneAgain() async throws {
+        let detail = try show([episode(1, 1)])
+        let transport = FakeTransport([
+            releases([], fetchedAt: "2026-12-05T00:00:00.000Z"),
+            releases([release("pack", episodes: 1)]), grabbed,
+        ])
+        let outcome = try await fetcher(transport).season(1, of: detail, sonarrId: 7)
+        #expect(outcome.wholeSeason)
+        #expect(calls(transport).prefix(2) == [
+            "GET /api/v1/library/shows/sonarr/7/releases?season=1",
+            "POST /api/v1/library/shows/sonarr/7/releases/refresh?season=1",
+        ])
+    }
+
+    @Test func aRecentSearchThatFoundNothingIsNotDoneAgain() async throws {
+        let detail = try show([episode(1, 1)])
+        let transport = FakeTransport([releases([]), releases([])])
+        let outcome = try await fetcher(transport).season(1, of: detail, sonarrId: 7)
+        #expect(outcome == ShowFetchOutcome(notFound: ["s1e1"]))
+        #expect(!calls(transport).contains { $0.contains("refresh") })
     }
 
     @Test func episodesNotAiredYetAreLeftAndDontStopAWholeSeason() async throws {
@@ -136,6 +170,15 @@ private func grab(_ request: URLRequest?) throws -> String {
         let outcome = try await fetcher(transport).episode(detail.episodes[0], sonarrId: 7)
         #expect(outcome == ShowFetchOutcome(started: ["s1e2"]))
         #expect(body(transport.requests.last).contains(#""releaseId":"two""#))
+    }
+
+    @Test func aDownloadChurnCouldntMatchIsNeverTakenForAnEpisode() async throws {
+        // It may be a whole season.
+        let detail = try show([episode(1, 2)])
+        let transport = FakeTransport([releases([release("unknown", episodes: nil, seeders: 99)])])
+        let outcome = try await fetcher(transport).episode(detail.episodes[0], sonarrId: 7)
+        #expect(outcome == ShowFetchOutcome(notFound: ["s1e2"]))
+        #expect(transport.requests.count == 1)
     }
 
     @Test func cancellingStopsTheDownload() async throws {
