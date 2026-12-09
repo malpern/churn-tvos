@@ -107,7 +107,9 @@ Churn stays private, as it is on TestFlight now. The options:
   "limited distribution" account covers up to 20 devices for personal use, which fits a
   household. Installing with `adb` is exempt.
 
-Recommendation: Play internal testing, which gives automatic updates. A scheduled job like
+Recommendation, given no payment to Google: direct APK installs under the free
+limited-distribution account, with the app checking a Churn server route for updates. If the
+$25 becomes acceptable, Play internal testing adds automatic updates, and a scheduled job like
 `churn-tvos-testflight` can upload with a service account.
 
 ## Phases
