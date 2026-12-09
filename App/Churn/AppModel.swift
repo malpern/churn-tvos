@@ -718,7 +718,11 @@ final class AppModel {
     }
 
     func imageURL(_ itemId: String, _ kind: ChurnClient.ImageKind = .primary, width: Int) -> URL? {
-        client?.imageURL(itemId: itemId, kind: kind, maxWidth: width)
+        #if DEBUG
+        // The demo's titles have their real artwork, straight from TMDB and TheTVDB.
+        if let demo = transport as? DemoServer, demo.artwork { return demo.artworkURL(itemId: itemId, kind: kind) }
+        #endif
+        return client?.imageURL(itemId: itemId, kind: kind, maxWidth: width)
     }
 }
 

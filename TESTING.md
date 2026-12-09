@@ -29,7 +29,9 @@ IPHONE_SIM="iPhone 18 Pro" Scripts/test.sh apps
   (`PhoneServices`, `AppServices`), so a test gives them an in-memory Keychain, cookie jar,
   notifications and Live Activity; the app hosting the tests starts nothing. UI tests launch a Debug build
   with `CHURN_DEMO=1`, which talks to the demo Churn in memory (`App/Shared/DemoServer.swift`).
-  Each launch starts unpaired with a fresh library.
+  Each launch starts unpaired with a fresh library. The demo's titles are real films and shows
+  (`App/Shared/DemoCatalogue.swift`) whose posters, backdrops and cast photos load live from TMDB
+  and TheTVDB; UI tests also set `CHURN_DEMO_IMAGES=0`, so they stay offline.
 - **A bug fix brings its test.** A regression found by hand gets a test that would have caught
   it (see `testThePhoneTabBarHasFourTabs`).
 

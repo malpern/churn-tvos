@@ -43,6 +43,8 @@ final class TVUITests: XCTestCase {
     private func launched() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CHURN_DEMO"] = "1"
+        // The demo's real artwork comes from the internet; tests stay offline.
+        app.launchEnvironment["CHURN_DEMO_IMAGES"] = "0"
         app.launch()
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch
         if !resume.waitForExistence(timeout: 20) {

@@ -23,25 +23,46 @@ final class DemoServer: HTTPTransport {
         var positions: [String: Int] = ["j1": Ticks.ticks(150)]
     }
     private let state = Mutex(State())
+    /// Whether to hand out the titles' real artwork, loaded live from TMDB and
+    /// TheTVDB. Off in tests, which never touch the network.
+    let artwork: Bool
 
-    private static var library: [[String: Any]] { [
-        ["id": "j1", "name": "Arrival", "type": "Movie", "year": 2016, "tmdbId": 329_865],
-        ["id": "j2", "name": "Paddington 2", "type": "Movie", "year": 2017, "tmdbId": 346_648],
-        ["id": "j3", "name": "The Bear", "type": "Series", "year": 2022, "tvdbId": 400_001],
-    ] }
+    init(artwork: Bool = false) { self.artwork = artwork }
 
-    private static let catalogue: [(title: String, year: Int, kind: String, id: Int)] = [
-        ("Arrival", 2016, "movie", 329_865),
-        ("Dune: Part Two", 2024, "movie", 693_134),
-        ("Dune", 2021, "movie", 438_631),
-        ("Past Lives", 2023, "movie", 666_277),
-        ("The Grand Budapest Hotel", 2014, "movie", 120_467),
-        ("Severance", 2022, "series", 371_980),
-        ("Slow Horses", 2022, "series", 388_401),
-        ("Paddington 2", 2017, "movie", 346_648),
-        ("Spirited Away", 2001, "movie", 129),
-        ("Perfect Days", 2023, "movie", 976_893),
-    ]
+    /// The library: its Jellyfin ids and titles.
+    private static let owned: [(id: String, title: String)] = [("j1", "Arrival"), ("j2", "Paddington 2"), ("j3", "The Bear")]
+
+    private static var library: [[String: Any]] { owned.map { libraryEntry(id: $0.id, DemoTitle.named($0.title)!) } }
+
+    /// What can be found and got: everything but the show already in the library.
+    private static let catalogue = DemoTitle.all.filter { $0.title != "The Bear" }
+
+    private static func libraryEntry(id: String, _ title: DemoTitle) -> [String: Any] {
+        var entry: [String: Any] = ["id": id, "name": title.title, "type": title.kind == "movie" ? "Movie" : "Series",
+                                    "year": title.year, "overview": title.overview, "rating": title.rating,
+                                    "runtimeMinutes": title.runtime]
+        entry["officialRating"] = title.certificate
+        entry[title.kind == "movie" ? "tmdbId" : "tvdbId"] = title.id
+        return entry
+    }
+
+    /// The title a library or download id stands for.
+    private func title(forItem id: String) -> DemoTitle? {
+        if let owned = Self.owned.first(where: { $0.id == id }) { return DemoTitle.named(owned.title) }
+        if DemoTitle.episodes.contains(where: { $0.id == id }) { return DemoTitle.named("The Bear") }
+        guard id.hasPrefix("d"), let number = Int(id.dropFirst()) else { return nil }
+        let added = state.withLock { $0.added }
+        guard let key = added.first(where: { $0.value == number })?.key else { return nil }
+        return Self.catalogue.first { $0.key == key }
+    }
+
+    /// The real picture for a library item, where the apps would ask Churn for one.
+    func artworkURL(itemId: String, kind: ChurnClient.ImageKind) -> URL? {
+        guard artwork else { return nil }
+        if let episode = DemoTitle.episodes.first(where: { $0.id == itemId }) { return URL(string: episode.still) }
+        guard let title = title(forItem: itemId) else { return nil }
+        return URL(string: kind == .backdrop ? title.backdrop : title.poster)
+    }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         try await Task.sleep(for: .milliseconds(250))
@@ -64,6 +85,15 @@ final class DemoServer: HTTPTransport {
             json = ["authenticated": true, "user": Self.user]
         case (_, "library"):
             json = ["state": "ok", "items": Self.library + arrived()]
+        case let (_, p) where p.hasPrefix("library/images/"):
+            let id = String(p.dropFirst("library/images/".count))
+            let kind = ChurnClient.ImageKind(rawValue: query.first { $0.name == "type" }?.value ?? "") ?? .primary
+            guard let real = artworkURL(itemId: id, kind: kind),
+                  let (data, response) = try? await URLSession.shared.data(from: real),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else {
+                return try respond(url, status: 404, ["error": ["code": "not_found", "message": "No picture."]])
+            }
+            return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/jpeg"])!)
         case (_, "library/resume"):
             json = ["state": "ok", "items": continueWatching()]
         case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):
@@ -115,17 +145,10 @@ final class DemoServer: HTTPTransport {
             json = ["state": "ok", "subject": ["id": id, "label": id.capitalized],
                     "rows": [["id": "learn:\(id)", "title": "Worth an evening", "results": results(movies: false)]]]
         case let (_, p) where p.hasPrefix("cast/"):
-            json = ["state": "ok", "cast": [["id": "p1", "name": "Amy Adams", "role": "Louise Banks"],
-                                            ["id": "p2", "name": "Jeremy Renner", "role": "Ian Donnelly"]],
-                    "crew": [["id": "p3", "name": "Denis Villeneuve", "role": "Director"]]]
+            let title = title(forItem: String(p.dropFirst("cast/".count)))
+            json = ["state": "ok", "cast": (title?.cast ?? []).map(credit), "crew": (title?.crew ?? []).map(credit)]
         case let (_, p) where p.hasPrefix("person/"):
-            let id = String(p.dropFirst("person/".count))
-            let people: [String: (String, String)] = ["p1": ("Amy Adams", "An actor in the demo."),
-                                                      "p2": ("Jeremy Renner", "An actor in the demo.")]
-            let (name, overview) = people[id] ?? ("Denis Villeneuve", "A director in the demo.")
-            json = ["person": ["id": id, "name": name, "overview": overview],
-                    "library": [Self.library[0]],
-                    "more": ["state": "ok", "results": dunes()]]
+            json = person(String(p.dropFirst("person/".count)))
         case ("POST", "requests"):
             let key = "\(body["kind"] ?? "")-\(body["tmdbId"] ?? body["tvdbId"] ?? "")"
             let id = state.withLock { s -> Int in
@@ -160,19 +183,16 @@ final class DemoServer: HTTPTransport {
     /// Paddington 2 plays a public 10-second, 30 MB MP4 instead, so a plain file download can be tried too.
     private static let file = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/720/Big_Buck_Bunny_720_10s_30MB.mp4"
 
-    private static let episodes: [(id: String, season: Int, number: Int, title: String)] = [
-        ("e101", 1, 1, "System"), ("e102", 1, 2, "Hands"), ("e103", 1, 3, "Brigade"),
-        ("e201", 2, 1, "Beef"), ("e202", 2, 2, "Pasta"), ("e203", 2, 3, "Sundae"),
-    ]
-
     private static var show: [String: Any] {
-        ["series": ["title": "The Bear", "year": 2022],
+        let bear = DemoTitle.named("The Bear")!
+        return ["series": ["title": bear.title, "year": bear.year, "overview": bear.overview, "network": bear.network ?? "",
+                           "rating": bear.rating],
          "defaultSeason": 2,
          "seasons": [1, 2].map { ["seasonNumber": $0, "name": "Season \($0)", "episodeCount": 3, "availableCount": 3] },
-         "episodes": episodes.map { e in
+         "episodes": DemoTitle.episodes.map { e in
              ["key": e.id, "seasonNumber": e.season, "episodeNumber": e.number, "title": e.title,
-              "runtimeMinutes": 10, "availability": "jellyfin", "jellyfinId": e.id,
-              "played": e.season == 1, "overview": "An episode of the demo show."] as [String: Any]
+              "runtimeMinutes": e.runtime, "availability": "jellyfin", "jellyfinId": e.id,
+              "played": e.season == 1, "overview": e.overview] as [String: Any]
          }]
     }
 
@@ -184,7 +204,7 @@ final class DemoServer: HTTPTransport {
                 return ["id": id, "kind": "movie", "title": movie["name"]!, "positionTicks": ticks,
                         "runtimeTicks": Self.runtime, "playedPercentage": Double(ticks) / Double(Self.runtime) * 100]
             }
-            guard let e = Self.episodes.first(where: { $0.id == id }) else { return nil }
+            guard let e = DemoTitle.episodes.first(where: { $0.id == id }) else { return nil }
             return ["id": id, "kind": "episode", "title": "The Bear", "episodeTitle": e.title, "seasonNumber": e.season,
                     "episodeNumber": e.number, "seriesId": "j3", "positionTicks": ticks, "runtimeTicks": Self.runtime,
                     "playedPercentage": Double(ticks) / Double(Self.runtime) * 100]
@@ -201,15 +221,15 @@ final class DemoServer: HTTPTransport {
         var item: [String: Any] = ["id": id, "type": "Movie", "streamUrl": Self.stream, "playbackMethod": "hls",
                                    "quality": "max", "runtimeTicks": Self.runtime, "subtitles": [] as [Any],
                                    "positionTicks": state.withLock { $0.positions[id] ?? 0 }]
-        if let index = Self.episodes.firstIndex(where: { $0.id == id }) {
-            let e = Self.episodes[index]
+        if let index = DemoTitle.episodes.firstIndex(where: { $0.id == id }) {
+            let e = DemoTitle.episodes[index]
             item["name"] = e.title
             item["type"] = "Episode"
             item["seriesName"] = "The Bear"
             item["seasonNumber"] = e.season
             item["episodeNumber"] = e.number
-            if index + 1 < Self.episodes.count {
-                let n = Self.episodes[index + 1]
+            if index + 1 < DemoTitle.episodes.count {
+                let n = DemoTitle.episodes[index + 1]
                 item["nextEpisode"] = ["id": n.id, "name": n.title, "seasonNumber": n.season, "episodeNumber": n.number]
             }
         } else {
@@ -247,27 +267,46 @@ final class DemoServer: HTTPTransport {
     /// The catalogue's movies, or all of it, as Discover's results.
     private func results(movies: Bool) -> [[String: Any]] {
         let added = state.withLock { $0.added }
-        return Self.catalogue.filter { ($0.kind == "movie") == movies || !movies }.map { item in
-            let owned = Self.library.contains { ($0["name"] as? String) == item.title }
-            let wasAdded = added["\(item.kind)-\(item.id)"] != nil
-            var result: [String: Any] = ["key": "\(item.kind):\(item.id)", "kind": item.kind, "title": item.title,
-                                         "year": item.year, "inLibrary": owned || wasAdded, "available": owned]
-            result[item.kind == "movie" ? "tmdbId" : "tvdbId"] = item.id
-            return result
+        return Self.catalogue.filter { ($0.kind == "movie") == movies || !movies }.map { result($0, added: added) }
+    }
+
+    private func result(_ item: DemoTitle, added: [String: Int]) -> [String: Any] {
+        let owned = Self.owned.contains { $0.title == item.title }
+        var result: [String: Any] = ["key": "\(item.kind):\(item.id)", "kind": item.kind, "title": item.title,
+                                     "year": item.year, "overview": item.overview, "genres": item.genres,
+                                     "inLibrary": owned || added[item.key] != nil, "available": owned]
+        result[item.kind == "movie" ? "tmdbId" : "tvdbId"] = item.id
+        if artwork { result["imageUrl"] = item.poster }
+        return result
+    }
+
+    private func credit(_ person: DemoTitle.Person) -> [String: Any] {
+        var credit: [String: Any] = ["id": person.id, "name": person.name, "role": person.role]
+        if artwork { credit["imageUrl"] = person.photo }
+        return credit
+    }
+
+    /// Someone in the demo's titles: what of theirs is in the library, and the rest.
+    private func person(_ id: String) -> [String: Any] {
+        let titles = DemoTitle.all.filter { $0.people.contains { $0.id == id } }
+        guard let someone = titles.first?.people.first(where: { $0.id == id }) else {
+            return ["person": ["id": id, "name": "Someone"], "library": [] as [Any], "more": ["state": "ok", "results": [] as [Any]]]
         }
+        let added = state.withLock { $0.added }
+        let library = Self.owned.filter { owned in titles.contains { $0.title == owned.title } }
+            .map { Self.libraryEntry(id: $0.id, DemoTitle.named($0.title)!) }
+        let more = titles.filter { title in !Self.owned.contains { $0.title == title.title } }.map { result($0, added: added) }
+        var details: [String: Any] = ["id": id, "name": someone.name,
+                                      "overview": "Known for " + titles.map(\.title).formatted(.list(type: .and)) + "."]
+        if artwork { details["imageUrl"] = someone.photo }
+        return ["person": details, "library": library, "more": ["state": "ok", "results": more]]
     }
 
     private func search(_ text: String) -> [String: Any] {
         let needle = text.lowercased()
         let added = state.withLock { $0.added }
-        let results: [[String: Any]] = Self.catalogue.filter { $0.title.lowercased().contains(needle) }.map { item in
-            let owned = Self.library.contains { ($0["name"] as? String) == item.title }
-            let wasAdded = added["\(item.kind)-\(item.id)"] != nil
-            var result: [String: Any] = ["key": "\(item.kind):\(item.id)", "kind": item.kind, "title": item.title,
-                                         "year": item.year, "inLibrary": owned || wasAdded, "available": owned]
-            result[item.kind == "movie" ? "tmdbId" : "tvdbId"] = item.id
-            return result
-        }
+        let results: [[String: Any]] = Self.catalogue.filter { $0.title.lowercased().contains(needle) }
+            .map { result($0, added: added) }
         return ["query": text, "results": results, "services": [["id": "radarr", "state": "ok"], ["id": "sonarr", "state": "ok"]]]
     }
 
@@ -280,11 +319,8 @@ final class DemoServer: HTTPTransport {
         return started.compactMap { id, date in
             guard Date.now.timeIntervalSince(date) >= Self.downloadTime,
                   let key = added.first(where: { $0.value == id })?.key,
-                  let item = Self.catalogue.first(where: { "\($0.kind)-\($0.id)" == key }) else { return nil }
-            var entry: [String: Any] = ["id": "d\(id)", "name": item.title, "year": item.year,
-                                        "type": item.kind == "movie" ? "Movie" : "Series"]
-            entry[item.kind == "movie" ? "tmdbId" : "tvdbId"] = item.id
-            return entry
+                  let item = Self.catalogue.first(where: { $0.key == key }) else { return nil }
+            return Self.libraryEntry(id: "d\(id)", item)
         }
     }
 
@@ -294,12 +330,14 @@ final class DemoServer: HTTPTransport {
         return started.compactMap { id, date in
             guard Date.now.timeIntervalSince(date) < Self.downloadTime,
                   let key = added.first(where: { $0.value == id })?.key,
-                  let item = Self.catalogue.first(where: { "\($0.kind)-\($0.id)" == key }) else { return nil }
+                  let item = Self.catalogue.first(where: { $0.key == key }) else { return nil }
             let progress = min(5 + Date.now.timeIntervalSince(date) / 1.25, 99)
             let left = Int((100 - progress) * 1.2 * 60)
-            return ["key": "d\(id)", "kind": item.kind, "title": item.title, "year": item.year, "tmdbId": item.id,
-                    "status": "downloading", "progress": progress,
-                    "timeLeft": String(format: "%02d:%02d:%02d", left / 3600, left / 60 % 60, left % 60)]
+            var download: [String: Any] = ["key": "d\(id)", "kind": item.kind, "title": item.title, "year": item.year,
+                                           "tmdbId": item.id, "status": "downloading", "progress": progress,
+                                           "timeLeft": String(format: "%02d:%02d:%02d", left / 3600, left / 60 % 60, left % 60)]
+            if artwork { download["imageUrl"] = item.poster }
+            return download
         }
     }
 

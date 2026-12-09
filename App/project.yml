@@ -23,6 +23,7 @@ targets:
       # The made-up Churn for Debug builds launched with CHURN_DEMO=1, shared
       # with the iPhone app, so the UI tests need no real server.
       - Shared/DemoServer.swift
+      - Shared/DemoCatalogue.swift
       # What the model reaches outside itself, so unit tests can replace it.
       - Shared/Services.swift
       # The captions choice, shared with the iPhone and Mac apps.
@@ -161,6 +162,7 @@ targets:
       - Churn/Captions.swift
       - Shared/OnItsWayAttributes.swift
       - Shared/DemoServer.swift
+      - Shared/DemoCatalogue.swift
       - Shared/Services.swift
       - Shared/CaptionPreference.swift
       - Shared/CloudSettings.swift
@@ -450,6 +452,7 @@ targets:
       - Churn/Intro.swift
       - Churn/Format.swift
       - Shared/DemoServer.swift
+      - Shared/DemoCatalogue.swift
       - Shared/Services.swift
       - Shared/CaptionPreference.swift
       - Shared/CloudSettings.swift

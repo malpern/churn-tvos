@@ -126,6 +126,8 @@ final class PhoneUITests: XCTestCase {
         XCUIDevice.shared.orientation = orientation
         let app = XCUIApplication()
         app.launchEnvironment["CHURN_DEMO"] = "1"
+        // The demo's real artwork comes from the internet; tests stay offline.
+        app.launchEnvironment["CHURN_DEMO_IMAGES"] = "0"
         app.launch()
         let signIn = app.buttons["Sign In with Passkey"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 20))
