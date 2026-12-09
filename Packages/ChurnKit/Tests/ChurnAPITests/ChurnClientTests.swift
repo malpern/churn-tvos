@@ -73,6 +73,14 @@ let base = URL(string: "https://churn.example.net")!
         #expect(result.segments?.intro == SegmentRange(startSec: 1, endSec: 29.3))
     }
 
+    @Test(arguments: [(500, "500"), (2000, "2000"), (2560, "2000"), (0, "1")])
+    func imageWidthStaysWithinWhatChurnServes(asked: Int, sent: String) throws {
+        let url = ChurnClient(baseURL: base).imageURL(itemId: "m1", kind: .backdrop, maxWidth: asked)
+        let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(query.first { $0.name == "maxWidth" }?.value == sent)
+        #expect(query.first { $0.name == "type" }?.value == "Backdrop")
+    }
+
     @Test func playbackWithoutAnItemIsAnError() async {
         let fake = FakeTransport([ok(#"{"state":"unreachable","detail":"Jellyfin is down"}"#)])
         await #expect(throws: ChurnError.http(status: 200, code: "unreachable", message: "Jellyfin is down")) {

@@ -131,11 +131,17 @@ public struct ChurnClient: Sendable, Equatable {
 
     public enum ImageKind: String, Sendable { case primary = "Primary", backdrop = "Backdrop" }
 
-    /// A poster, still or backdrop for a Jellyfin item, at the width it is drawn.
+    /// The widest image Churn will serve. It refuses a larger `maxWidth`
+    /// with a 400, which left the Mac's 2560-wide backdrops blank.
+    public static let largestImageWidth = 2000
+
+    /// A poster, still or backdrop for a Jellyfin item, at the width it is drawn
+    /// (no wider than Churn serves).
     public func imageURL(itemId: String, kind: ImageKind = .primary, maxWidth: Int) -> URL {
-        url("library/images/\(itemId)", query: [
+        let width = min(max(maxWidth, 1), Self.largestImageWidth)
+        return url("library/images/\(itemId)", query: [
             URLQueryItem(name: "type", value: kind.rawValue),
-            URLQueryItem(name: "maxWidth", value: String(maxWidth)),
+            URLQueryItem(name: "maxWidth", value: String(width)),
         ])
     }
 
