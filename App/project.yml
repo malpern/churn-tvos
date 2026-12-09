@@ -438,6 +438,7 @@ targets:
       - Phone/ReadyNotifications.swift
       - Phone/WebApproval.swift
       - Phone/WaitingDevicePrompt.swift
+      - Phone/WaitingForPhoneView.swift
       - Phone/Accent.swift
       - Phone/PosterCards.swift
       - Phone/CaptionsButton.swift

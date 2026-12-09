@@ -26,6 +26,8 @@ final class PhoneModel {
         case signIn(URL)
         /// Waiting for the approval in Churn's own page.
         case approving(URL)
+        /// Showing this code until the person's iPhone signs this device in.
+        case waitingForPhone(URL, code: String)
         case ready
     }
 
@@ -231,20 +233,7 @@ final class PhoneModel {
                     }
                     throw CancellationError()
                 }
-                // Abandoned (another address chosen) as the approval came in:
-                // don't sign in behind the person's back.
-                try Task.checkCancellation()
-                let signedIn = client.signedIn(with: approved.token)
-                var user = approved.user
-                if user == nil { user = try await signedIn.session().user }
-                var household = Household(baseURL: baseURL)
-                let userId = user?.id ?? UUID().uuidString
-                household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
-                personId = userId
-                if !demo { try store.save(household) }
-                server.remember(baseURL.absoluteString)
-                self.user = user
-                await open(signedIn, checking: false)
+                try await finishSigningIn(client, approved)
             } catch is CancellationError {
                 if case .approving = phase { phase = .signIn(baseURL) }
             } catch {
@@ -252,6 +241,63 @@ final class PhoneModel {
                 message = error.localizedDescription
             }
         }
+    }
+
+    /// Signs this device in from the person's iPhone: Churn makes a code, and
+    /// asks their phones to sign it in (an alert, where Churn can send one).
+    /// The code shows here until a phone allows it, so the person can check
+    /// the two match. A phone that gets no alert finds it when its app opens.
+    func signInFromPhone() {
+        guard case let .signIn(baseURL) = phase else { return }
+        message = nil
+        pairingTask?.cancel()
+        pairingTask = Task {
+            let client = ChurnClient(baseURL: baseURL, transport: transport)
+            do {
+                let start = try await client.startPairing(deviceName: String(localized: "Churn on \(ThisDevice.name)"),
+                                                          kind: Self.deviceKind, askPhones: true)
+                try Task.checkCancellation()
+                phase = .waitingForPhone(baseURL, code: start.code)
+                let approved = try await client.waitForApproval(start, sleep: wait)
+                try await finishSigningIn(client, approved)
+            } catch where Task.isCancelled || error is CancellationError {
+                // Cancel, another address or a passkey sign-in stopped it and
+                // set the phase already; a newer sign-in may be under way.
+            } catch ChurnError.pairingDenied {
+                phase = .signIn(baseURL)
+                message = String(localized: "Your iPhone didn't allow this \(ThisDevice.name).")
+            } catch {
+                phase = .signIn(baseURL)
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    /// Stops waiting for the iPhone. The code expires by itself on Churn.
+    func stopWaitingForPhone() {
+        guard case let .waitingForPhone(baseURL, _) = phase else { return }
+        pairingTask?.cancel()
+        pairingTask = nil
+        phase = .signIn(baseURL)
+    }
+
+    /// Approved: saves the sign-in and opens the library.
+    private func finishSigningIn(_ client: ChurnClient, _ approved: (token: String, user: AuthUser?)) async throws {
+        // Abandoned (another address chosen) as the approval came in:
+        // don't sign in behind the person's back.
+        try Task.checkCancellation()
+        let baseURL = client.baseURL
+        let signedIn = client.signedIn(with: approved.token)
+        var user = approved.user
+        if user == nil { user = try await signedIn.session().user }
+        var household = Household(baseURL: baseURL)
+        let userId = user?.id ?? UUID().uuidString
+        household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
+        personId = userId
+        if !demo { try store.save(household) }
+        server.remember(baseURL.absoluteString)
+        self.user = user
+        await open(signedIn, checking: false)
     }
 
     /// - Parameter checking: ask Churn whether the saved token still works.

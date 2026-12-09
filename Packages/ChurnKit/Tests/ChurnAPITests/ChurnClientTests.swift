@@ -203,6 +203,15 @@ let base = URL(string: "https://churn.example.net")!
         #expect(body == ["deviceName": "Churn on Sam's iPhone", "deviceKind": "phone"])
     }
 
+    @Test func aMacCanAskThePersonsPhonesToSignItIn() async throws {
+        let fake = FakeTransport([ok(#"{"code":"ABCD","pollToken":"p","approvePath":"/#/pair","pollIntervalSeconds":3,"expiresAt":"2099-01-01T00:00:00Z"}"#)])
+        _ = try await ChurnClient(baseURL: base, transport: fake)
+            .startPairing(deviceName: "Churn on Sam's Mac", kind: .computer, askPhones: true)
+        let body = try JSONSerialization.jsonObject(with: try #require(fake.requests.first?.httpBody)) as? [String: Any]
+        #expect(body?["deviceKind"] as? String == "computer")
+        #expect(body?["askPhones"] as? Bool == true)
+    }
+
     @Test func listsWaitingDevicesAndApprovesOrDeniesThem() async throws {
         let fake = FakeTransport([
             ok(#"{"pairings":[{"code":"ABC123","deviceName":"Living Room TV","expiresAt":"2099-01-01T00:00:00Z"}]}"#),

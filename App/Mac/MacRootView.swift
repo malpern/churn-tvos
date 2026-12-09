@@ -78,6 +78,8 @@ struct MacSignInView: View {
                 signIn(url, waiting: true)
                 Text("Continue in Churn's page to finish.")
                     .font(.callout).foregroundStyle(.secondary)
+            case let .waitingForPhone(_, code):
+                WaitingForPhoneView(code: code)
             }
         }
     }
@@ -101,6 +103,15 @@ struct MacSignInView: View {
             .foregroundStyle(Brand.night)
             .controlSize(.extraLarge)
             .keyboardShortcut(.defaultAction)
+            .disabled(waiting)
+            // No passkey on this Mac: the person's iPhone signs it in instead.
+            Button {
+                model.signInFromPhone()
+            } label: {
+                Label("Sign In with iPhone", systemImage: "iphone").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass)
+            .controlSize(.extraLarge)
             .disabled(waiting)
             HStack(spacing: 4) {
                 Image(systemName: "server.rack").imageScale(.small)

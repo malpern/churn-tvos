@@ -277,6 +277,90 @@ import Testing
 }
 
 @MainActor
+@Suite struct SignInFromPhoneTests {
+    private func rigAtSignIn() -> PhoneRig {
+        let rig = PhoneRig()
+        rig.model.phase = .signIn(StubChurn.baseURL)
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("GET tv/pair/ABC123", ["status": "pending"])
+        return rig
+    }
+
+    @Test func itAsksThePhonesAndShowsTheCodeUntilOneAllowsIt() async {
+        let rig = rigAtSignIn()
+        rig.model.signInFromPhone()
+        #expect(await eventually { rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "ABC123") })
+        #expect(rig.churn.body(of: "POST tv/pair/start")?["askPhones"] as? Bool == true)
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        #expect(await eventually { rig.model.phase == .ready })
+        #expect(rig.store.saved?.current?.token == "new-token")
+        #expect(rig.model.user?.name == "Sam")
+    }
+
+    @Test func aRefusalSaysTheIPhoneDidNotAllowIt() async {
+        let rig = rigAtSignIn()
+        rig.churn.answer("GET tv/pair/ABC123", ["status": "denied"])
+        rig.model.signInFromPhone()
+        #expect(await eventually { rig.model.message != nil })
+        #expect(rig.model.phase == .signIn(StubChurn.baseURL))
+        #expect(rig.model.message?.contains("didn't allow") == true)
+        #expect(rig.store.saved == nil)
+    }
+
+    @Test func anExpiredCodeSaysSo() async {
+        let rig = rigAtSignIn()
+        rig.churn.answer("GET tv/pair/ABC123", status: 410, ["error": ["code": "expired", "message": "Gone."]])
+        rig.model.signInFromPhone()
+        #expect(await eventually { rig.model.message != nil })
+        #expect(rig.model.message == ChurnError.pairingExpired.localizedDescription)
+        #expect(rig.model.phase == .signIn(StubChurn.baseURL))
+    }
+
+    @Test func cancellingStopsWaitingAndAnApprovalLaterSignsNothingIn() async {
+        let rig = rigAtSignIn()
+        rig.model.signInFromPhone()
+        #expect(await eventually { rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "ABC123") })
+        rig.model.stopWaitingForPhone()
+        #expect(rig.model.phase == .signIn(StubChurn.baseURL))
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(rig.model.phase == .signIn(StubChurn.baseURL))
+        #expect(rig.store.saved == nil)
+        #expect(rig.model.message == nil)
+    }
+
+    @Test func cancellingAndTryingAgainAtOnceKeepsWaiting() async {
+        let rig = rigAtSignIn()
+        rig.model.signInFromPhone()
+        #expect(await eventually { rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "ABC123") })
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing("XYZ789"))
+        rig.churn.answer("GET tv/pair/XYZ789", ["status": "pending"])
+        rig.model.stopWaitingForPhone()
+        rig.model.signInFromPhone()
+        #expect(await eventually { rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "XYZ789") })
+        // The first attempt unwinding later doesn't take the screen back.
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "XYZ789"))
+        #expect(rig.model.message == nil)
+    }
+
+    @Test func itOnlyStartsFromSignIn() async {
+        let rig = PhoneRig()
+        rig.model.phase = .address
+        rig.model.signInFromPhone()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(!rig.churn.requested("POST tv/pair/start"))
+    }
+
+    @Test func signingInWithAPasskeyDoesNotAskThePhones() async {
+        let rig = rigAtSignIn()
+        rig.model.signIn(presenting: FakeApprovalPage())
+        #expect(await eventually { rig.churn.requested("POST tv/pair/start") })
+        #expect(rig.churn.body(of: "POST tv/pair/start")?["askPhones"] == nil)
+    }
+}
+
+@MainActor
 @Suite struct PhoneSignOutTests {
     @Test func signingOutForgetsEverything() async {
         let rig = await PhoneRig.ready()
