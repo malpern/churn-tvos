@@ -78,12 +78,11 @@ struct MoviePage: View {
 struct ShowPage: View {
     @Environment(AppModel.self) private var model
     let item: LibraryItem
-    @State private var detail: ShowDetail?
-    /// Seasons with something to watch (all of them if none has), worked out once on load.
-    @State private var seasons: [ShowSeason] = []
-    @State private var firstSeason: Int?
-    @State private var problem: String?
+    /// The show's seasons and episodes, and getting the ones not here yet.
+    @State private var getting: ShowGetting?
     @FocusState private var playFocused: Bool
+
+    private var detail: ShowDetail? { getting?.detail }
 
     /// What Play does: the episode in progress or up next, else the first one available.
     private var next: (request: PlayRequest, label: LocalizedStringResource, spoken: LocalizedStringResource)? {
@@ -118,10 +117,11 @@ struct ShowPage: View {
                         .focused($playFocused)
                     }
                 }
-                if let problem { Text(problem).foregroundStyle(.red) }
-                if let detail {
+                if let problem = getting?.problem { Text(problem).foregroundStyle(.red) }
+                if let getting, getting.detail != nil {
                     // Its own view, so choosing a season redraws only the seasons and episodes.
-                    SeasonBrowser(seasons: seasons, episodes: detail.episodes, initialSeason: firstSeason,
+                    SeasonBrowser(getting: getting,
+                                  initialSeason: getting.startingSeason(preferring: model.resumeItem(forSeries: item.id)?.seasonNumber),
                                   resumeId: model.resumeItem(forSeries: item.id)?.id)
                 }
                 CreditsShelf(itemId: item.id)
@@ -130,44 +130,76 @@ struct ShowPage: View {
         .defaultFocus($playFocused, true)
         .task(id: item.id) {
             model.markSeen(item)
-            await load()
-        }
-    }
-
-    private func load() async {
-        guard let client = model.client else { return }
-        do {
-            let detail = try await client.show(jellyfinId: item.id)
-            let watchable = detail.seasons.filter { $0.availableCount > 0 }
-            seasons = watchable.isEmpty ? detail.seasons : watchable
-            let resumeSeason = model.resumeItem(forSeries: item.id)?.seasonNumber
-            firstSeason = resumeSeason ?? detail.defaultSeason ?? seasons.last?.seasonNumber
-            self.detail = detail
-        } catch {
-            problem = error.localizedDescription
+            if getting?.source != .jellyfin(item.id) { getting = model.showGetting(.jellyfin(item.id)) }
+            await getting?.load()
         }
     }
 }
 
-/// Season tabs and the chosen season's episodes, opened at the episode to
-/// watch next: moving down onto the row lands on it.
+/// A show from search: added to Churn when it opens, so its seasons and
+/// episodes can be got a season or an episode at a time.
+struct RequestedShowPage: View {
+    @Environment(AppModel.self) private var model
+    let route: ShowRoute
+    @State private var getting: ShowGetting?
+
+    private var result: SearchResult { route.result }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 48) {
+                VStack(alignment: .leading, spacing: 20) {
+                    Spacer(minLength: 260)
+                    Text(result.title).font(.system(size: 64, weight: .bold)).lineLimit(2)
+                    let facts = [result.year.map(String.init), getting?.detail?.series.network].compactMap { $0 }
+                    if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary) }
+                    if let overview = getting?.detail?.series.overview ?? result.overview {
+                        Text(overview).font(.body).lineLimit(4).frame(maxWidth: 1100, alignment: .leading)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 560, alignment: .bottomLeading)
+                .background(alignment: .top) {
+                    Backdrop(url: (getting?.detail?.series.imageUrl ?? result.imageUrl).flatMap { model.client?.resolve($0) })
+                }
+                if let getting {
+                    if let problem = getting.problem {
+                        Text(problem).foregroundStyle(.secondary)
+                    } else if getting.detail == nil {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else {
+                        SeasonBrowser(getting: getting, initialSeason: getting.startingSeason(preferring: nil), resumeId: nil)
+                    }
+                }
+            }
+        }
+        .task(id: route) {
+            guard let made = model.showGetting(.search(result)) else { return }
+            getting = made
+            await made.load()
+        }
+    }
+}
+
+/// Season tabs, Get Season, and the chosen season's episodes, opened at the
+/// episode to watch next: moving down onto the row lands on it.
 struct SeasonBrowser: View {
-    let seasons: [ShowSeason]
-    let episodes: [ShowEpisode]
+    let getting: ShowGetting
     /// The show's episode in progress or up next.
     let resumeId: String?
     @State private var season: Int?
+    @State private var confirmingAll = false
     @FocusState private var focusedEpisode: String?
 
-    init(seasons: [ShowSeason], episodes: [ShowEpisode], initialSeason: Int?, resumeId: String?) {
-        self.seasons = seasons
-        self.episodes = episodes
+    init(getting: ShowGetting, initialSeason: Int?, resumeId: String?) {
+        self.getting = getting
         self.resumeId = resumeId
         _season = State(initialValue: initialSeason)
     }
 
-    private func shown(_ season: Int?) -> [ShowEpisode] { episodes.filter { $0.seasonNumber == season } }
+    private var seasons: [ShowSeason] { getting.shownSeasons }
+    private func shown(_ season: Int?) -> [ShowEpisode] { getting.episodes(in: season ?? -1) }
     private func start(_ season: Int?) -> ShowEpisode? { ShowEpisode.start(in: shown(season), resumeId: resumeId) }
+    private var current: ShowSeason? { seasons.first { $0.seasonNumber == season } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
@@ -176,11 +208,15 @@ struct SeasonBrowser: View {
             } else if let only = seasons.first {
                 Text(verbatim: only.name).font(.title3).fontWeight(.semibold)
             }
+            seasonActions
+            if let notice = getting.notice {
+                Text(verbatim: notice).font(.callout).foregroundStyle(.secondary)
+            }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 40) {
                         ForEach(shown(season)) { episode in
-                            EpisodeCard(episode: episode).focused($focusedEpisode, equals: episode.id)
+                            EpisodeCard(episode: episode, getting: getting).focused($focusedEpisode, equals: episode.id)
                         }
                     }
                 }
@@ -190,6 +226,47 @@ struct SeasonBrowser: View {
                 .onAppear { scroll(proxy) }
                 .onChange(of: season) { scroll(proxy) }
             }
+        }
+        .task(id: season) {
+            getting.clearNotice()
+            if let season { await getting.prepare(season: season) }
+        }
+        .task { await getting.watch() }
+        .confirmationDialog(Text("Get Every Season?"), isPresented: $confirmingAll, titleVisibility: .visible) {
+            Button("Get All Seasons") { Task { await getting.getAllSeasons() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let offer = getting.allSeasonsOffer
+            Text(verbatim: String(localized: "Churn downloads \(ShowGetting.amount(episodes: offer.episodes, bytes: offer.bytes)) for this Apple TV."))
+        }
+    }
+
+    /// Get Season and Get All Seasons, when there's anything to get.
+    @ViewBuilder private var seasonActions: some View {
+        let button = current.flatMap { getting.seasonButton(for: $0) }
+        let all = seasons.count > 1 && getting.allSeasonsOffer.episodes > 0
+        if button != nil || all {
+            HStack(spacing: 24) {
+                if let current, let button {
+                    Button {
+                        Task { await getting.getSeason(current.seasonNumber) }
+                    } label: {
+                        Label {
+                            Text(verbatim: "\(button.title) · \(button.detail)")
+                        } icon: {
+                            if case .working = getting.action(for: current.seasonNumber) {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "arrow.down.circle")
+                            }
+                        }
+                    }
+                }
+                if all {
+                    Button("Get All Seasons", systemImage: "square.stack.3d.down.right") { confirmingAll = true }
+                }
+            }
+            .focusSection()
         }
     }
 
@@ -255,51 +332,74 @@ struct SeasonTabStyle: ButtonStyle {
 struct EpisodeCard: View {
     @Environment(AppModel.self) private var model
     let episode: ShowEpisode
+    let getting: ShowGetting
+    @State private var confirmingGet = false
+    @State private var confirmingStop = false
 
     private var playable: String? { episode.playable ? episode.jellyfinId : nil }
 
-    private func play() {
-        if let id = playable { model.play(PlayRequest(itemId: id, title: episode.title)) }
+    /// Plays it, or offers to get it or stop its download.
+    private func press() {
+        if let id = playable {
+            model.play(PlayRequest(itemId: id, title: episode.title))
+            return
+        }
+        switch getting.action(for: episode) {
+        case .get: confirmingGet = true
+        case .downloading: confirmingStop = true
+        default: break
+        }
     }
 
     var body: some View {
-        Button(action: play) {
+        let action = getting.action(for: episode)
+        Button(action: press) {
             VStack(alignment: .leading, spacing: 10) {
-                Artwork(url: playable.flatMap { model.imageURL($0, width: 800) }, symbol: "tv",
-                        width: CardSize.stillWidth, height: CardSize.stillHeight)
+                Artwork(url: playable.flatMap { model.imageURL($0, width: 800) } ?? episode.imageUrl.flatMap { model.client?.resolve($0) },
+                        symbol: "tv", width: CardSize.stillWidth, height: CardSize.stillHeight)
                     .opacity(playable == nil ? 0.4 : 1)
                     .overlay(alignment: .bottom) {
-                        if let percent = episode.progressPercent, percent > 0, episode.played != true {
+                        if case let .downloading(progress) = action {
+                            ProgressView(value: progress).tint(Brand.peach).padding(16)
+                        } else if let percent = episode.progressPercent, percent > 0, episode.played != true {
                             ProgressView(value: min(percent, 100), total: 100).padding(16).accessibilityHidden(true)
                         }
                     }
+                    .overlay {
+                        switch action {
+                        case .get: Image(systemName: "arrow.down.circle").font(.system(size: 54)).foregroundStyle(.white.opacity(0.85))
+                        case .working: ProgressView()
+                        default: EmptyView()
+                        }
+                    }
                 Text("\(episode.episodeNumber). \(episode.title)").font(.caption).lineLimit(1)
-                status.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(verbatim: getting.statusLine(for: episode, runtime: Format.duration(minutes:)))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: CardSize.stillWidth, alignment: .leading)
         }
         // Not .disabled: a disabled card can't take focus, which stops the
-        // row scrolling past it. Pressing one we don't have does nothing.
+        // row scrolling past it. Pressing one that can't be got does nothing.
         .buttonStyle(.borderless)
-        .onPlayPauseCommand(perform: play)
+        .onPlayPauseCommand(perform: press)
         .accessibilityLabel(Text("Episode \(episode.episodeNumber), \(episode.title)"))
         .accessibilityValue(spokenStatus)
+        .confirmationDialog(Text("Get Episode \(episode.episodeNumber)?"), isPresented: $confirmingGet, titleVisibility: .visible) {
+            Button("Get Episode") { Task { await getting.getEpisode(episode) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Churn finds the best copy for this Apple TV and downloads it.")
+        }
+        .confirmationDialog(Text("Stop downloading this episode?"), isPresented: $confirmingStop, titleVisibility: .visible) {
+            Button("Stop Download", role: .destructive) { Task { await getting.cancel(episode) } }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
     private var spokenStatus: Text {
         if episode.playable, episode.played != true, let percent = episode.progressPercent, percent > 0 {
             return Text(verbatim: Format.watched(percent: percent))
         }
-        return status
-    }
-
-    private var status: Text {
-        switch episode.availability {
-        case .jellyfin:
-            if episode.played == true { Text("Watched") }
-            else { Text(verbatim: episode.runtimeMinutes.map(Format.duration(minutes:)) ?? "") }
-        case .missing: Text("Not downloaded")
-        case .upcoming: Text("Coming soon")
-        }
+        return Text(verbatim: getting.statusLine(for: episode, runtime: Format.duration(minutes:)))
     }
 }

@@ -600,6 +600,16 @@ final class AppModel {
 
     private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
 
+    /// A show's page: its seasons and episodes, and getting them for this TV.
+    func showGetting(_ source: ShowGetting.Source) -> ShowGetting? {
+        guard let client else { return nil }
+        let fetcher = demo
+            ? ShowFetcher(client: client, screen4K: screen4K(), sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
+            : ShowFetcher(client: client, screen4K: screen4K())
+        return ShowGetting(source: source, client: client, screen4K: screen4K(), fetcher: fetcher,
+                           started: { [weak self] in await self?.refreshDownloads() })
+    }
+
     /// Debug builds launched with CHURN_DEMO_ARRIVALS=1 fill On its way with
     /// made-up entries in every state, from the library's own posters, and
     /// save, request and download nothing.
