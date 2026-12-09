@@ -232,11 +232,15 @@ struct DiscoverPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.spacing) {
-                LearnBanner().padding(.horizontal, metrics.margin)
+                let rows = rowsAroundLearn(discover?.rows ?? [])
                 if let recommended {
                     TitleRow("Recommended for You", results: recommended.results)
                 }
-                ForEach(discover?.rows ?? []) { row in
+                ForEach(rows.above) { row in
+                    TitleRow(title: Text(verbatim: row.title), subtitle: row.subtitle, results: row.results)
+                }
+                LearnBanner().padding(.horizontal, metrics.margin)
+                ForEach(rows.below) { row in
                     TitleRow(title: Text(verbatim: row.title), subtitle: row.subtitle, results: row.results)
                 }
                 LoadState(loading: recommended == nil && discover == nil, problem: problem)

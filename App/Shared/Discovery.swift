@@ -70,3 +70,10 @@ func serviceNote(_ state: String, detail: String?) -> String? {
     }
 }
 
+
+/// Discover's rows split around the Learn banner, which sits just below
+/// Trending. With no Trending row it comes after Recommended, before the rest.
+func rowsAroundLearn(_ rows: [DiscoverRow]) -> (above: ArraySlice<DiscoverRow>, below: ArraySlice<DiscoverRow>) {
+    let cut = rows.firstIndex { $0.id == "trending" }.map { $0 + 1 } ?? 0
+    return (rows[..<cut], rows[cut...])
+}
