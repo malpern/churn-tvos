@@ -154,6 +154,8 @@ public struct ShowSeason: Decodable, Sendable, Hashable, Identifiable {
     public let name: String
     public let episodeCount: Int
     public let availableCount: Int
+    /// Episodes downloading now. Missing from older Churn.
+    public let downloadingCount: Int?
     public var id: Int { seasonNumber }
 }
 
@@ -170,10 +172,26 @@ public struct ShowEpisode: Decodable, Sendable, Hashable, Identifiable {
     public let imageUrl: String?
     public let played: Bool?
     public let progressPercent: Double?
+    /// First aired, as `YYYY-MM-DD` or a full ISO 8601 time. Missing for a show
+    /// Sonarr doesn't have.
+    public let airDate: String?
+    /// Downloading now.
+    public let download: EpisodeDownload?
     public var id: String { key }
 }
 
+/// An episode's download, as `/api/library/shows/…` reports it.
+public struct EpisodeDownload: Decodable, Sendable, Hashable {
+    /// `queued`, `downloading`, `importing` or `warning`.
+    public let status: String
+    /// 0 to 1.
+    public let progress: Double
+    public let timeLeft: String?
+}
+
 public struct ShowDetail: Decodable, Sendable {
+    /// Sonarr's id for the show, when Sonarr has it: what getting episodes needs.
+    public let sonarrId: Int?
     public let series: SeriesSummary
     public let defaultSeason: Int?
     public let seasons: [ShowSeason]
