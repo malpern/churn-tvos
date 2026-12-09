@@ -28,6 +28,7 @@ targets:
       - Shared/Services.swift
       # The captions choice, shared with the iPhone and Mac apps.
       - Shared/CaptionPreference.swift
+      - Shared/WebSettings.swift
       - Shared/CloudSettings.swift
       - Shared/WatchTogether.swift
       # Bonjour: tells iPhones and Macs nearby which code it shows.
@@ -166,6 +167,7 @@ targets:
       - Shared/DemoCatalogue.swift
       - Shared/Services.swift
       - Shared/CaptionPreference.swift
+      - Shared/WebSettings.swift
       - Shared/CloudSettings.swift
       - Shared/WatchTogether.swift
       - Shared/PlayRequest.swift
@@ -457,6 +459,7 @@ targets:
       - Shared/DemoCatalogue.swift
       - Shared/Services.swift
       - Shared/CaptionPreference.swift
+      - Shared/WebSettings.swift
       - Shared/CloudSettings.swift
       - Shared/WatchTogether.swift
       - Shared/PlayRequest.swift

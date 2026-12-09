@@ -40,6 +40,16 @@ private struct AccountSettings: View {
                 Text("While something is on its way. Churn tells you when it's ready to watch.")
                     .foregroundStyle(.secondary)
             }
+            if model.user?.isAdmin == true, let base = model.client?.baseURL, let web = WebSettings.url(for: base) {
+                Section {
+                    LabeledContent("Churn on the web") {
+                        Link("Open Churn Settings", destination: web)
+                    }
+                } footer: {
+                    Text("Settings for the whole household, like the TMDB key that finds more from an actor, are changed on the web by an admin.")
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
         .formStyle(.grouped)
     }

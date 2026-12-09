@@ -55,12 +55,29 @@ struct MainView: View {
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @State private var captions = CaptionsChoice.shared
 
     var body: some View {
         Form {
             Section("Churn") {
                 LabeledContent("Server", value: model.client?.baseURL.absoluteString ?? "–")
                 LabeledContent("Watching as", value: model.watching?.name ?? "–")
+            }
+            Section {
+                Toggle("Captions", isOn: captions.binding)
+            } header: {
+                Text("Playback")
+            } footer: {
+                Text("In your preferred language when there's a choice. Changing captions while something plays changes them for what plays next too.")
+            }
+            if model.user?.isAdmin == true, let base = model.client?.baseURL, let address = WebSettings.shortAddress(for: base) {
+                Section {
+                    LabeledContent("Churn Settings", value: address)
+                } header: {
+                    Text("Churn on the Web")
+                } footer: {
+                    Text("Settings for the whole household, like the TMDB key that finds more from an actor, are changed on the web by an admin, from a phone or computer.")
+                }
             }
             Section {
                 Button(role: .destructive) { model.signOut() } label: {
