@@ -12,6 +12,8 @@ enum Page: Hashable {
     case person(id: String, name: String)
     case learn
     case subject(LearnSubject)
+    /// A show from search or Discover: its seasons and episodes, to get.
+    case show(ShowRoute)
 }
 
 /// What every NavigationStack in the app opens a `Page` with.
@@ -29,6 +31,12 @@ struct PageView: View {
         case let .person(id, name): PersonPage(id: id, name: name)
         case .learn: LearnPage()
         case let .subject(subject): LearnSubjectPage(subject: subject)
+        case let .show(route):
+            #if os(macOS)
+            MacShowPage(route: route)
+            #else
+            ShowPage(route: route)
+            #endif
         }
     }
 }
