@@ -73,7 +73,7 @@ struct MacTitlePage: View {
             // Pinned to the top: a picture taller than the space loses its
             // foot, under the shade and text, not people's heads.
             .overlay(alignment: .top) {
-                AsyncImage(url: model.image(item.id, .backdrop, width: 2560)) { phase in
+                AsyncImage(url: model.image(item.id, .backdrop, width: ChurnClient.largestImageWidth)) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                     } else {
