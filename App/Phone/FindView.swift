@@ -140,6 +140,7 @@ struct LibraryCard: View {
 /// Who is signed in, and signing out.
 struct AccountMenu: View {
     @Environment(PhoneModel.self) private var model
+    @State private var showingSettings = false
 
     var body: some View {
         Menu {
@@ -150,6 +151,7 @@ struct AccountMenu: View {
                 Text(verbatim: host)
             }
             Toggle("Captions", systemImage: "captions.bubble", isOn: CaptionsChoice.shared.binding)
+            Button("Settings…", systemImage: "gearshape") { showingSettings = true }
             Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                 model.signOut()
             }
@@ -157,5 +159,6 @@ struct AccountMenu: View {
             Image(systemName: "person.crop.circle")
                 .accessibilityLabel(Text("Account"))
         }
+        .sheet(isPresented: $showingSettings) { PhoneSettings() }
     }
 }
