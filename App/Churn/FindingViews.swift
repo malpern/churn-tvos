@@ -12,6 +12,8 @@ struct TitleCard: View {
     var body: some View {
         if let item = model.library.item(for: result) {
             PosterCard(item: item)
+        } else if result.kind == .series {
+            ShowResultCard(result: result)
         } else {
             RequestCard(result: result)
         }
@@ -95,6 +97,30 @@ struct RequestCard: View {
                  ? "Churn finds the best copy and downloads it. Follow it in On its way on Home; it moves to your library when it's ready."
                  : "Churn adds the show. Choose which seasons to download in Churn on the web.")
         }
+    }
+}
+
+/// A show the household doesn't have: opens its page, where seasons and
+/// episodes are got.
+struct ShowResultCard: View {
+    @Environment(AppModel.self) private var model
+    let result: SearchResult
+
+    private var name: String {
+        [result.title, result.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        NavigationLink(value: ShowRoute(result: result)) {
+            VStack(alignment: .leading, spacing: 12) {
+                Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) }, symbol: "tv",
+                        width: CardSize.posterWidth, height: CardSize.posterHeight)
+                Text(verbatim: name).font(.caption).lineLimit(1)
+                Text("Choose seasons").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(width: CardSize.posterWidth, alignment: .leading)
+        }
+        .buttonStyle(.borderless)
     }
 }
 

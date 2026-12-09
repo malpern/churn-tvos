@@ -159,6 +159,24 @@ struct ResultCard: View {
     @State private var asked = 0
 
     var body: some View {
+        if result.kind == .series, model.library.item(for: result) == nil {
+            // A show opens its page, where seasons and episodes are got.
+            NavigationLink(value: Page.show(ShowRoute(result: result))) {
+                PosterCard(url: model.image(result.imageUrl), title: result.title, symbol: "tv",
+                           status: model.status(of: result), inLibrary: false) {
+                    Label("View Seasons", systemImage: "rectangle.stack").foregroundStyle(Brand.accent)
+                }
+            }
+            .buttonStyle(.plain)
+            .pointerHover()
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(Text("Opens the show to choose seasons or episodes"))
+        } else {
+            movieCard
+        }
+    }
+
+    @ViewBuilder private var movieCard: some View {
         let status = model.status(of: result)
         let owned = model.library.item(for: result) != nil
         let canGet = model.canGet(result) && !owned
@@ -172,7 +190,7 @@ struct ResultCard: View {
                 } else if owned {
                     Text("In your library").foregroundStyle(.secondary)
                 } else if canGet {
-                    Label(result.kind == .movie ? "Download" : "Request", systemImage: "arrow.down.circle")
+                    Label("Download", systemImage: "arrow.down.circle")
                         .foregroundStyle(Brand.accent)
                 } else {
                     Text(result.year.map(String.init) ?? "").foregroundStyle(.secondary)
@@ -182,17 +200,15 @@ struct ResultCard: View {
         .buttonStyle(.plain)
         .pointerHover()
         .accessibilityElement(children: .combine)
-        .accessibilityHint(canGet ? Text(result.kind == .movie ? "Downloads it" : "Requests it") : Text(""))
+        .accessibilityHint(canGet ? Text("Downloads it") : Text(""))
         .sensoryFeedback(.success, trigger: asked)
         .confirmationDialog(Text(verbatim: name), isPresented: $confirming, titleVisibility: .visible) {
-            Button(result.kind == .movie ? "Download" : "Request") {
+            Button("Download") {
                 asked += 1
                 Task { await model.get(result) }
             }
         } message: {
-            Text(result.kind == .movie
-                 ? "Churn finds the best copy for your Apple TV and downloads it."
-                 : "Churn adds the show. Choose seasons in Churn on the web.")
+            Text("Churn finds the best copy for your Apple TV and downloads it.")
         }
     }
 

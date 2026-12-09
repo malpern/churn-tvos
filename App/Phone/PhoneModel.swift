@@ -732,6 +732,19 @@ final class PhoneModel {
 
     private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
 
+    /// A show's page: its seasons and episodes, and getting them. Anything
+    /// started shows in On Its Way at once.
+    func showGetting(_ source: ShowGetting.Source) -> ShowGetting? {
+        guard let client else { return nil }
+        let fetcher = demo
+            ? ShowFetcher(client: client, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
+            : ShowFetcher(client: client)
+        return ShowGetting(source: source, client: client, fetcher: fetcher, started: { [weak self] in
+            await self?.refreshDownloads()
+            await self?.updateActivity()
+        })
+    }
+
     func image(_ path: String?) -> URL? { path.flatMap { client?.resolve($0) } }
 
     func image(_ itemId: String, _ kind: ChurnClient.ImageKind = .primary, width: Int) -> URL? {

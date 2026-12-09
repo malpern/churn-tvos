@@ -17,9 +17,16 @@ public struct ReleaseList: Decodable, Sendable, Equatable {
         public let seeders: Int?
         public let sizeBytes: Double?
         public let protocolName: String?
+        /// A show's release: how many of the season's episodes it holds.
+        public let mappedEpisodeCount: Int?
+        /// A show's release that spans several seasons.
+        public let multiSeason: Bool?
+        /// A show's release: which season's search found it, for grabbing it.
+        public let searchSeasonNumber: Int?
 
         private enum CodingKeys: String, CodingKey {
             case id, title, canGrab, seeders, sizeBytes, protocolName = "protocol"
+            case mappedEpisodeCount, multiSeason, searchSeasonNumber
         }
     }
     public struct Group: Decodable, Sendable, Equatable {

@@ -1,0 +1,176 @@
+import ChurnAPI
+import Foundation
+import Synchronization
+import Testing
+@testable import Churn
+
+/// What a show page offers: Get, a download's progress, Play or an air date,
+/// and Get Season with its size, from Churn's answers.
+@MainActor
+@Suite struct ShowGettingTests {
+    private static let noon = Date(timeIntervalSince1970: 1_796_558_400) // 2026-12-06T12:00:00Z
+    private static let base = URL(string: "https://churn.example.net")!
+
+    /// Answers each request from a list, in order, and keeps the requests.
+    private final class Answers: HTTPTransport {
+        private let state: Mutex<(answers: [String], seen: [URLRequest])>
+        init(_ answers: [String]) { state = Mutex((answers, [])) }
+        var seen: [URLRequest] { state.withLock { $0.seen } }
+
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let body = state.withLock { s -> String? in
+                s.seen.append(request)
+                return s.answers.isEmpty ? nil : s.answers.removeFirst()
+            }
+            guard let body else { throw URLError(.cannotConnectToHost) }
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
+    private static func episode(_ number: Int, _ availability: String = "missing", air: String = "2020-01-01",
+                                downloading: Double? = nil, jellyfin: Bool = false) -> String {
+        let download = downloading.map { #","download":{"status":"downloading","progress":\#($0)}"# } ?? ""
+        let id = jellyfin ? #","jellyfinId":"j\#(number)""# : ""
+        return #"{"key":"e\#(number)","seasonNumber":1,"episodeNumber":\#(number),"title":"E\#(number)","availability":"\#(availability)","airDate":"\#(air)"\#(download)\#(id)}"#
+    }
+
+    private static func show(_ episodes: [String], sonarrId: Int? = 7) -> String {
+        let id = sonarrId.map { #""sonarrId":\#($0),"# } ?? ""
+        return #"{\#(id)"series":{"title":"Show"},"seasons":[{"seasonNumber":1,"name":"Season 1","episodeCount":\#(episodes.count),"availableCount":0}],"episodes":[\#(episodes.joined(separator: ","))]}"#
+    }
+
+    private static let wholeSeason = #"{"state":"ready","fetchedAt":"2026-12-06T11:00:00.000Z","groups":[{"tier":2,"label":"1080p","releases":[{"id":"pack","title":"Show.S01.1080p.WEB-DL.x264","canGrab":true,"seeders":40,"sizeBytes":8000000000,"mappedEpisodeCount":3,"multiSeason":false,"searchSeasonNumber":1}]}]}"#
+
+    private func getting(_ answers: [String], source: ShowGetting.Source = .jellyfin("s"),
+                         screen4K: Bool = true) -> (ShowGetting, Answers) {
+        let transport = Answers(answers)
+        let client = ChurnClient(baseURL: Self.base, token: "t", transport: transport)
+        let noon = Self.noon
+        let fetcher = ShowFetcher(client: client, screen4K: screen4K, sleep: { _ in }, now: { noon })
+        return (ShowGetting(source: source, client: client, screen4K: screen4K, fetcher: fetcher, now: { noon }), transport)
+    }
+
+    @Test func eachEpisodeOffersWhatItCan() async {
+        let (getting, _) = getting([Self.show([
+            Self.episode(1, "jellyfin", jellyfin: true), Self.episode(2, downloading: 0.4),
+            Self.episode(3), Self.episode(4, "upcoming", air: "2027-03-01"),
+        ])])
+        await getting.load()
+        #expect(getting.episodes(in: 1).map(getting.action(for:)) == [.play, .downloading(0.4), .get, .upcoming("2027-03-01")])
+        let lines = getting.episodes(in: 1).map { getting.statusLine(for: $0, runtime: { "\($0) min" }) }
+        #expect(lines[1] == "Downloading · 40%")
+        #expect(lines[2] == "Not downloaded")
+        #expect(lines[3].hasPrefix("Airs "))
+    }
+
+    @Test func aShowSonarrDoesntHaveOffersNothingToGet() async {
+        let (getting, _) = getting([Self.show([Self.episode(1)], sonarrId: nil)])
+        await getting.load()
+        #expect(!getting.canGet)
+        #expect(getting.action(for: getting.episodes(in: 1)[0]) == .notFound)
+        #expect(getting.action(for: 1) == .none)
+    }
+
+    @Test func aWholeSeasonShowsItsSizeOnlyWhileOneDownloadWouldGetIt() async {
+        let (getting, _) = getting([Self.show([Self.episode(1), Self.episode(2), Self.episode(3)]), Self.wholeSeason])
+        await getting.load()
+        await getting.prepare(season: 1)
+        #expect(getting.action(for: 1) == .get(count: 3, bytes: 8_000_000_000))
+        #expect(getting.seasonButton(for: getting.seasons[0])?.detail.hasPrefix("3 episodes · 8") == true)
+
+        let (partly, _) = self.getting([Self.show([Self.episode(1, downloading: 0.1), Self.episode(2), Self.episode(3)])])
+        await partly.load()
+        await partly.prepare(season: 1)
+        #expect(partly.action(for: 1) == .get(count: 2, bytes: nil))
+    }
+
+    @Test func gettingASeasonStartsItAndReloads() async {
+        let (getting, transport) = getting([
+            Self.show([Self.episode(1), Self.episode(2), Self.episode(3)]),
+            Self.wholeSeason, #"{"status":"grabbed","title":"Show"}"#,
+            Self.show([Self.episode(1, downloading: 0), Self.episode(2, downloading: 0), Self.episode(3, downloading: 0)]),
+        ])
+        await getting.load()
+        await getting.getSeason(1)
+        #expect(transport.seen.map { $0.url!.path }.contains("/api/v1/library/shows/sonarr/7/releases/grab"))
+        #expect(getting.action(for: 1) == .none)
+        #expect(getting.notice == nil)
+    }
+
+    @Test func episodesWithNoDownloadSaySo() async {
+        let empty = #"{"state":"ready","fetchedAt":"2026-12-06T11:00:00.000Z","groups":[]}"#
+        let (getting, _) = getting([Self.show([Self.episode(1)]), empty, Self.show([Self.episode(1)])])
+        await getting.load()
+        await getting.getEpisode(getting.episodes(in: 1)[0])
+        #expect(getting.action(for: getting.episodes(in: 1)[0]) == .notFound)
+        #expect(getting.notice != nil)
+    }
+
+    private static let found = try! JSONDecoder().decode(SearchResult.self, from: Data(
+        #"{"key":"tvdb:5","kind":"series","title":"Show","tvdbId":5}"#.utf8))
+
+    @Test func aShowFromSearchIsAddedThenOpened() async {
+        let (getting, transport) = getting([#"{"status":"added","title":"Show","id":9}"#, Self.show([Self.episode(1)], sonarrId: 9)],
+                                           source: .search(Self.found))
+        await getting.load()
+        #expect(transport.seen.map { "\($0.httpMethod ?? "") \($0.url!.path)" } == [
+            "POST /api/v1/requests", "GET /api/v1/library/shows/sonarr/9",
+        ])
+        #expect(getting.sonarrId == 9)
+        #expect(getting.problem == nil)
+        #expect(getting.canGet)
+    }
+
+    @Test func aShowChurnCouldntAddSaysSo() async {
+        let (getting, transport) = getting([#"{"status":"added","title":"Show"}"#], source: .search(Self.found))
+        await getting.load()
+        #expect(getting.detail == nil)
+        #expect(getting.problem != nil)
+        #expect(transport.seen.count == 1)
+    }
+
+    @Test func allSeasonsAreGotAndThePageReloads() async {
+        let (getting, transport) = getting([
+            Self.show([Self.episode(1)]), Self.wholeSeason, #"{"status":"grabbed","title":"Show"}"#,
+            Self.show([Self.episode(1, downloading: 0)]),
+        ])
+        await getting.load()
+        await getting.getAllSeasons()
+        #expect(transport.seen.map { $0.url!.path }.filter { $0.hasSuffix("/grab") }.count == 1)
+        #expect(getting.action(for: getting.episodes(in: 1)[0]) == .downloading(0))
+    }
+
+    @Test func stoppingADownloadReloadsThePage() async {
+        let (getting, transport) = getting([
+            Self.show([Self.episode(2, downloading: 0.3)]), "{}", Self.show([Self.episode(2)]),
+        ])
+        await getting.load()
+        await getting.cancel(getting.episodes(in: 1)[0])
+        #expect(transport.seen[1].httpMethod == "DELETE")
+        #expect(transport.seen[1].url!.path == "/api/v1/library/shows/sonarr/7/episodes/1/2/download")
+        #expect(getting.action(for: getting.episodes(in: 1)[0]) == .get)
+    }
+
+    /// A season's 1080p and 4K downloads, 8 GB and 15 GB.
+    private static let twoSizes = #"{"state":"ready","fetchedAt":"2026-12-06T11:00:00.000Z","groups":[{"tier":3,"label":"2160p","releases":[{"id":"uhd","title":"Show.S01.2160p.WEB-DL.DDP5.1.H.265","canGrab":true,"seeders":40,"sizeBytes":15000000000,"mappedEpisodeCount":3,"multiSeason":false,"searchSeasonNumber":1}]},{"tier":2,"label":"1080p","releases":[{"id":"hd","title":"Show.S01.1080p.WEB-DL.x264","canGrab":true,"seeders":40,"sizeBytes":8000000000,"mappedEpisodeCount":3,"multiSeason":false,"searchSeasonNumber":1}]}]}"#
+
+    @Test func theSeasonSizeIsTheDownloadThisScreenWouldGet() async {
+        let three = Self.show([Self.episode(1), Self.episode(2), Self.episode(3)])
+        let (hd, _) = getting([three, Self.twoSizes], screen4K: false)
+        await hd.load()
+        await hd.prepare(season: 1)
+        #expect(hd.action(for: 1) == .get(count: 3, bytes: 8_000_000_000))
+
+        let (uhd, _) = getting([three, Self.twoSizes], screen4K: true)
+        await uhd.load()
+        await uhd.prepare(season: 1)
+        #expect(uhd.action(for: 1) == .get(count: 3, bytes: 15_000_000_000))
+    }
+
+    @Test func specialsComeLast() {
+        let decode = { (n: Int) in
+            try! JSONDecoder().decode(ShowSeason.self, from: Data(#"{"seasonNumber":\#(n),"name":"S\#(n)","episodeCount":1,"availableCount":0}"#.utf8))
+        }
+        #expect(ShowFetcher.seasonOrder([decode(0), decode(2), decode(1)]).map(\.seasonNumber) == [1, 2, 0])
+    }
+}

@@ -21,6 +21,8 @@ final class DemoServer: HTTPTransport {
         var added: [String: Int] = [:]
         /// Where playback stopped, by item, from the player's reports.
         var positions: [String: Int] = ["j1": Ticks.ticks(150)]
+        /// Show episodes got, by "sonarrId-season-episode", with when their download started.
+        var episodes: [String: Date] = [:]
     }
     private let state = Mutex(State())
     /// Whether to hand out the titles' real artwork, loaded live from TMDB and
@@ -98,6 +100,16 @@ final class DemoServer: HTTPTransport {
             json = ["state": "ok", "items": continueWatching()]
         case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):
             json = Self.show
+        case let ("POST", p) where p.hasPrefix("library/shows/sonarr/") && p.hasSuffix("/releases/grab"):
+            json = grabEpisodes(sonarrId: Int(p.split(separator: "/")[3]) ?? 0, body)
+        case let (_, p) where p.hasPrefix("library/shows/sonarr/") && p.contains("/releases"):
+            json = showReleases(query)
+        case let ("DELETE", p) where p.hasPrefix("library/shows/sonarr/") && p.hasSuffix("/download"):
+            let parts = p.split(separator: "/")
+            state.withLock { _ = $0.episodes.removeValue(forKey: "\(parts[3])-\(parts[5])-\(parts[6])") }
+            json = [:] as [String: Any]
+        case let (_, p) where p.hasPrefix("library/shows/sonarr/"):
+            json = sonarrShow(Int(p.split(separator: "/")[3]) ?? 0)
         case _ where url.path.hasPrefix("/api/playback/items/") && url.path.contains("/subtitles/"):
             // Plain text, not JSON: made-up captions for the demo's 10-second file.
             let language = url.path.hasSuffix("/3") ? "es" : "en"
@@ -339,6 +351,76 @@ final class DemoServer: HTTPTransport {
             if artwork { download["imageUrl"] = item.poster }
             return download
         }
+    }
+
+    // MARK: Getting shows
+
+    /// A show added from search: three aired seasons of four episodes, and a
+    /// fourth still to come. Got episodes download over two minutes, then play.
+    private func sonarrShow(_ sonarrId: Int) -> [String: Any] {
+        let (added, got) = state.withLock { ($0.added, $0.episodes) }
+        let key = added.first { $0.value == sonarrId }?.key
+        let title = Self.catalogue.first { "\($0.kind)-\($0.id)" == key }?.title ?? "A Demo Show"
+        let titles = ["Pilot", "The Meeting", "Lost and Found", "Homecoming"]
+        var episodes: [[String: Any]] = []
+        var seasons: [[String: Any]] = []
+        for season in 1...4 {
+            var available = 0
+            var downloading = 0
+            for number in 1...4 {
+                let id = "\(sonarrId)-\(season)-\(number)"
+                var episode: [String: Any] = [
+                    "key": id, "seasonNumber": season, "episodeNumber": number, "title": titles[number - 1],
+                    "runtimeMinutes": 50, "overview": "An episode of the demo show.",
+                    "airDate": season == 4 ? "2027-0\(number + 2)-01" : "202\(season)-0\(number)-01",
+                    "availability": season == 4 ? "upcoming" : "missing",
+                ]
+                if let started = got[id] {
+                    let elapsed = Date.now.timeIntervalSince(started)
+                    if elapsed >= Self.downloadTime {
+                        episode["availability"] = "jellyfin"
+                        episode["jellyfinId"] = "x\(id)"
+                        available += 1
+                    } else {
+                        episode["download"] = ["status": "downloading", "progress": min(0.05 + elapsed / Self.downloadTime, 0.99)]
+                        downloading += 1
+                    }
+                }
+                episodes.append(episode)
+            }
+            seasons.append(["seasonNumber": season, "name": "Season \(season)", "episodeCount": 4,
+                            "availableCount": available, "downloadingCount": downloading])
+        }
+        return ["sonarrId": sonarrId, "series": ["title": title, "year": 2022, "overview": "A show from the demo's search."],
+                "defaultSeason": 1, "seasons": seasons, "episodes": episodes]
+    }
+
+    /// A season's downloads: one holding the whole season, and one per episode.
+    private func showReleases(_ query: [URLQueryItem]) -> [String: Any] {
+        let season = Int(query.first { $0.name == "season" }?.value ?? "") ?? 1
+        let episode = query.first { $0.name == "episode" }?.value.flatMap(Int.init)
+        func release(_ id: String, _ title: String, episodes: Int, size: Double) -> [String: Any] {
+            ["id": id, "title": title, "canGrab": true, "seeders": 80, "sizeBytes": size, "protocol": "torrent",
+             "mappedEpisodeCount": episodes, "multiSeason": false, "searchSeasonNumber": season]
+        }
+        var releases: [[String: Any]] = []
+        if let episode {
+            releases.append(release("e\(season)-\(episode)", "Demo.S0\(season)E0\(episode).1080p.WEB-DL.H.264", episodes: 1, size: 2_000_000_000))
+        } else if season != 3 {
+            // Season 3 has no single download, so its episodes are got one by one.
+            releases.append(release("s\(season)", "Demo.S0\(season).1080p.WEB-DL.H.264", episodes: 4, size: 8_000_000_000))
+        }
+        return ["state": "ready", "fetchedAt": ISO8601DateFormatter().string(from: .now),
+                "groups": [["tier": 2, "label": "1080p", "releases": releases]]]
+    }
+
+    private func grabEpisodes(sonarrId: Int, _ body: [String: Any]) -> [String: Any] {
+        let season = body["seasonNumber"] as? Int ?? 1
+        let numbers = (body["episodeNumber"] as? Int).map { [$0] } ?? Array(1...4)
+        state.withLock { s in
+            for number in numbers { s.episodes["\(sonarrId)-\(season)-\(number)"] = .now }
+        }
+        return ["status": "grabbed", "title": "Demo"]
     }
 
     private func respond(_ url: URL, status: Int, _ json: Any) throws -> (Data, HTTPURLResponse) {
