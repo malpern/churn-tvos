@@ -149,7 +149,7 @@ import Testing
             + Array(repeating: searching, count: 61) + [two])
         await getting.load()
         await getting.getAllSeasons()
-        #expect(getting.notice?.hasPrefix("1 episodes on their way.") == true)
+        #expect(getting.notice?.hasPrefix("1 episode on its way.") == true)
         #expect(!getting.busy)
     }
 
