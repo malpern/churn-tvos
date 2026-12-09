@@ -169,6 +169,7 @@ struct MacMainView: View {
             List(selection: $navigator.section) {
                 Section {
                     row(.home)
+                    row(.discover)
                     row(.onItsWay).badge(model.activeCount)
                     row(.find)
                 }
@@ -183,7 +184,7 @@ struct MacMainView: View {
         } detail: {
             NavigationStack(path: navigator.path(for: navigator.current)) {
                 page(navigator.current)
-                    .navigationDestination(for: ChurnAPI.LibraryItem.self) { MacTitlePage(item: $0) }
+                    .opensPages()
             }
             // Each section keeps its own pages.
             .id(navigator.current)
@@ -243,6 +244,7 @@ struct MacMainView: View {
     @ViewBuilder private func page(_ section: MacNavigator.Section) -> some View {
         switch section {
         case .home: MacHomePage()
+        case .discover: DiscoverPage()
         case .movies: MacLibraryPage(kind: .movie)
         case .shows: MacLibraryPage(kind: .series)
         case .onItsWay: MacOnItsWayPage()

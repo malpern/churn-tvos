@@ -379,6 +379,8 @@ final class PhoneModel {
         continueWatching = []
         playing = nil
         arrivals = ArrivalList()
+        hidden = []
+        favourites = []
         notices.clear()
         notices.scheduleCheck(waiting: false)
         Task { await activity.endAll() }
@@ -664,6 +666,27 @@ final class PhoneModel {
         if let status = status(of: result) { return status.canRetry }
         if result.canRequest { return true }
         return result.kind == .movie && result.inLibrary == true && result.available != true && result.tmdbId != nil
+    }
+
+    /// Movies marked Not interested since signing in, hidden from every row at once.
+    private(set) var hidden: Set<String> = []
+    /// Movies favourited since signing in.
+    private(set) var favourites: Set<String> = []
+
+    /// Not interested: Churn stops suggesting it, for the whole household.
+    func hide(_ movie: SearchResult) async {
+        guard let client else { return }
+        hidden.insert(movie.key)
+        guard !demo else { return }
+        do { try await client.hide(movie) } catch { hidden.remove(movie.key) }
+    }
+
+    /// A favourite steers this person's recommendations towards films like it.
+    func favourite(_ movie: SearchResult) async {
+        guard let client else { return }
+        favourites.insert(movie.key)
+        guard !demo else { return }
+        do { try await client.favourite(movie) } catch { favourites.remove(movie.key) }
     }
 
     /// Titles still on their way, for the tab's badge.

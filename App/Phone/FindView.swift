@@ -37,7 +37,7 @@ struct FindView: View {
                 }
             }
             .navigationTitle("Search")
-            .navigationDestination(for: ChurnAPI.LibraryItem.self) { TitlePage(item: $0) }
+            .opensPages()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
@@ -124,7 +124,7 @@ struct LibraryCard: View {
     let item: ChurnAPI.LibraryItem
 
     var body: some View {
-        NavigationLink(value: item) {
+        NavigationLink(value: Page.title(item)) {
             PosterCard(url: model.image(item.imageUrl), title: item.name,
                        symbol: item.type == .movie ? "film" : "tv", status: nil) {
                 Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)

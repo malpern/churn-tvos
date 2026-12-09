@@ -64,13 +64,13 @@ struct PhoneTabs: View {
     @State private var tab: PhoneTab = .home
     @State private var focusSearch = false
     @State private var player = PhonePlayer()
-    @State private var homePath: [ChurnAPI.LibraryItem] = []
+    @State private var homePath: [Page] = []
     @State private var query = ""
     /// The sidebar's order and what's hidden, as the person arranged it.
     @AppStorage("sidebarCustomization") private var customization: TabViewCustomization
     private let notifications = ReadyNotifications.shared
 
-    enum PhoneTab: Hashable { case home, onItsWay, downloads, search, movies, shows }
+    enum PhoneTab: Hashable { case home, discover, onItsWay, downloads, search, movies, shows }
 
     var body: some View {
         TabView(selection: $tab) {
@@ -79,6 +79,18 @@ struct PhoneTabs: View {
             }
             .customizationID("home")
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
+            Tab("Discover", systemImage: "sparkles", value: .discover) {
+                NavigationStack {
+                    DiscoverPage()
+                        .opensPages()
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
+                        }
+                }
+                .discoverMetrics()
+                .screenLayout()
+            }
+            .customizationID("discover")
             Tab("On Its Way", systemImage: "shippingbox", value: .onItsWay) {
                 OnItsWayView(findSomething: {
                     tab = .search
@@ -176,7 +188,7 @@ struct PhoneTabs: View {
 private struct Arrivals: ViewModifier {
     @Environment(PhoneModel.self) private var model
     @Binding var tab: PhoneTabs.PhoneTab
-    @Binding var homePath: [ChurnAPI.LibraryItem]
+    @Binding var homePath: [Page]
     @Binding var query: String
 
     func body(content: Content) -> some View {
@@ -206,7 +218,7 @@ private struct Arrivals: ViewModifier {
         switch destination {
         case let .page(item):
             tab = .home
-            homePath = [item]
+            homePath = [.title(item)]
         case let .search(term):
             query = term
             tab = .search

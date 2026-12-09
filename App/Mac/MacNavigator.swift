@@ -8,13 +8,14 @@ import SwiftUI
 @MainActor @Observable
 final class MacNavigator {
     enum Section: String, Hashable, CaseIterable, Identifiable, Codable {
-        case home, onItsWay, find, movies, shows
+        case home, discover, onItsWay, find, movies, shows
 
         var id: Self { self }
 
         var title: LocalizedStringResource {
             switch self {
             case .home: "Home"
+            case .discover: "Discover"
             case .movies: "Movies"
             case .shows: "Shows"
             case .onItsWay: "On Its Way"
@@ -25,6 +26,7 @@ final class MacNavigator {
         var symbol: String {
             switch self {
             case .home: "house"
+            case .discover: "sparkles"
             case .movies: "film"
             case .shows: "tv"
             case .onItsWay: "shippingbox"
@@ -32,7 +34,7 @@ final class MacNavigator {
             }
         }
 
-        /// ⌘1 to ⌘5, in the sidebar's order.
+        /// ⌘1 to ⌘6, in the sidebar's order.
         var key: KeyEquivalent {
             KeyEquivalent(Character(String((Self.allCases.firstIndex(of: self) ?? 0) + 1)))
         }
@@ -41,7 +43,7 @@ final class MacNavigator {
     /// The sidebar's selection. Optional because a List's selection is.
     var section: Section? = .home
     /// The pages opened in each section, so going back to one finds it as it was left.
-    var paths: [Section: [ChurnAPI.LibraryItem]] = [:]
+    var paths: [Section: [Page]] = [:]
     /// What Find is looking for.
     var query = ""
     /// Counts asks to put the cursor in Find's field.
@@ -49,7 +51,7 @@ final class MacNavigator {
 
     var current: Section { section ?? .home }
 
-    func path(for section: Section) -> Binding<[ChurnAPI.LibraryItem]> {
+    func path(for section: Section) -> Binding<[Page]> {
         Binding(get: { self.paths[section] ?? [] }, set: { self.paths[section] = $0 })
     }
 
@@ -61,13 +63,13 @@ final class MacNavigator {
     /// Opens a page, in the section showing if it has pages, else in Home.
     func open(_ item: ChurnAPI.LibraryItem) {
         let target: Section = switch current {
-        case .home, .movies, .shows, .find: current
+        case .home, .discover, .movies, .shows, .find: current
         case .onItsWay: .home
         }
         section = target
         var path = paths[target] ?? []
         // Already showing it: stay, rather than open it twice.
-        if path.last != item { path.append(item) }
+        if path.last != .title(item) { path.append(.title(item)) }
         paths[target] = path
     }
 

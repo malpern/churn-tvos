@@ -140,16 +140,6 @@ private struct DownloadWatcher: ViewModifier {
     }
 }
 
-/// What a page shows when Churn has nothing for it.
-func serviceNote(_ state: String, detail: String?) -> String? {
-    switch state {
-    case "ok": nil
-    case "no_key": String(localized: "Add a TMDB key in Churn's settings on the web for more.")
-    case "invalid_key": String(localized: "Churn's TMDB key was refused. Check it in Churn's settings on the web.")
-    default: detail ?? String(localized: "Churn couldn't reach Radarr (\(state)).")
-    }
-}
-
 // MARK: Discover
 
 /// Radarr's suggestions for this person, then Discover's rows. Learn is the

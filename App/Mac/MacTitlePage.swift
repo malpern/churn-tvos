@@ -32,6 +32,9 @@ struct MacTitlePage: View {
                     .padding(.horizontal, 32)
                     .padding(.vertical, 24)
                 }
+                // Cast and crew, then for a movie its series and "More like this".
+                TitleExtras(item: item)
+                    .padding(.vertical, 24)
             }
         }
         .ignoresSafeArea(edges: .top)
@@ -308,6 +311,7 @@ struct MacTitleWindow: View {
         NavigationStack {
             if let item = model.library.first(where: { $0.id == itemId }) {
                 MacTitlePage(item: item, inOwnWindow: true)
+                    .opensPages()
             } else if model.phase != .ready {
                 ProgressView()
             } else {
