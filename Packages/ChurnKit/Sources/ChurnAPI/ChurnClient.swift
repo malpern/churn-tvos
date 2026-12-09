@@ -246,9 +246,14 @@ public struct ChurnClient: Sendable, Equatable {
     /// later sign in other devices, such as a TV.
     public enum DeviceKind: String, Sendable { case tv, phone, computer }
 
-    public func startPairing(deviceName: String, kind: DeviceKind = .tv) async throws -> PairingStart {
-        try await send(request(url("tv/pair/start"), method: "POST",
-                               body: ["deviceName": deviceName, "deviceKind": kind.rawValue]))
+    /// - Parameter askPhones: ask the person's phones to sign this device in
+    ///   (Churn sends them an alert), as a TV always does. A Churn that
+    ///   doesn't know the field ignores it; the phone still finds the device
+    ///   waiting when its app is opened.
+    public func startPairing(deviceName: String, kind: DeviceKind = .tv, askPhones: Bool = false) async throws -> PairingStart {
+        struct Body: Encodable { var deviceName: String; var deviceKind: String; var askPhones: Bool? }
+        let body = Body(deviceName: deviceName, deviceKind: kind.rawValue, askPhones: askPhones ? true : nil)
+        return try await send(request(url("tv/pair/start"), method: "POST", body: body))
     }
 
     public func pairingStatus(_ start: PairingStart) async throws -> PairingStatus {

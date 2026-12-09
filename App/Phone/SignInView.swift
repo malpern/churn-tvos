@@ -67,6 +67,8 @@ struct SignInView: View {
                     Text("Continue in Churn's page to finish.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+            case let .waitingForPhone(_, code):
+                WaitingForPhoneView(code: code)
             }
         }
     }

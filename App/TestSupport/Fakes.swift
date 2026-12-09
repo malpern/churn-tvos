@@ -15,6 +15,7 @@ final class StubChurn: HTTPTransport {
     private struct State {
         var answers: [String: Answer] = [:]
         var seen: [String] = []
+        var bodies: [String: Data] = [:]
         var offline = false
         var unreachable: Set<String> = []
     }
@@ -67,12 +68,19 @@ final class StubChurn: HTTPTransport {
 
     func requested(_ route: String) -> Bool { requests.contains(route) }
 
+    /// The JSON body last sent to `route`, if any.
+    func body(of route: String) -> [String: Any]? {
+        guard let data = state.withLock({ $0.bodies[route] }) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
         let path = url.path.replacingOccurrences(of: "/api/v1/", with: "")
         let route = "\(request.httpMethod ?? "GET") \(path)"
         let (answer, offline) = state.withLock { s -> (Answer?, Bool) in
             s.seen.append(route)
+            if let body = request.httpBody { s.bodies[route] = body }
             return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""))
         }
         if offline { throw URLError(.notConnectedToInternet) }
