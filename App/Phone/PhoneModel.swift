@@ -256,11 +256,13 @@ final class PhoneModel {
             do {
                 let start = try await client.startPairing(deviceName: String(localized: "Churn on \(ThisDevice.name)"),
                                                           kind: Self.deviceKind, askPhones: true)
+                try Task.checkCancellation()
                 phase = .waitingForPhone(baseURL, code: start.code)
                 let approved = try await client.waitForApproval(start, sleep: wait)
                 try await finishSigningIn(client, approved)
-            } catch is CancellationError {
-                if case .waitingForPhone = phase { phase = .signIn(baseURL) }
+            } catch where Task.isCancelled || error is CancellationError {
+                // Cancel, another address or a passkey sign-in stopped it and
+                // set the phase already; a newer sign-in may be under way.
             } catch ChurnError.pairingDenied {
                 phase = .signIn(baseURL)
                 message = String(localized: "Your iPhone didn't allow this \(ThisDevice.name).")

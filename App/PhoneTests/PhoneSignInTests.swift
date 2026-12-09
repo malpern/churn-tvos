@@ -329,6 +329,21 @@ import Testing
         #expect(rig.model.message == nil)
     }
 
+    @Test func cancellingAndTryingAgainAtOnceKeepsWaiting() async {
+        let rig = rigAtSignIn()
+        rig.model.signInFromPhone()
+        #expect(await eventually { rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "ABC123") })
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing("XYZ789"))
+        rig.churn.answer("GET tv/pair/XYZ789", ["status": "pending"])
+        rig.model.stopWaitingForPhone()
+        rig.model.signInFromPhone()
+        #expect(await eventually { rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "XYZ789") })
+        // The first attempt unwinding later doesn't take the screen back.
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "XYZ789"))
+        #expect(rig.model.message == nil)
+    }
+
     @Test func itOnlyStartsFromSignIn() async {
         let rig = PhoneRig()
         rig.model.phase = .address
