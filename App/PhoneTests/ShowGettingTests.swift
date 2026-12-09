@@ -140,6 +140,19 @@ import Testing
         #expect(getting.action(for: getting.episodes(in: 1)[0]) == .downloading(0))
     }
 
+    @Test func allSeasonsStoppingPartwaySaysWhatStarted() async {
+        let searching = #"{"state":"searching","fetchedAt":"2026-12-06T11:00:00.000Z","groups":[]}"#
+        let two = #"{"sonarrId":7,"series":{"title":"Show"},"seasons":[{"seasonNumber":1,"name":"Season 1","episodeCount":1,"availableCount":0},{"seasonNumber":2,"name":"Season 2","episodeCount":1,"availableCount":0}],"episodes":[\#(Self.episode(1)),{"key":"s2","seasonNumber":2,"episodeNumber":1,"title":"S2","availability":"missing","airDate":"2020-01-01"}]}"#
+        let single = #"{"state":"ready","fetchedAt":"2026-12-06T11:00:00.000Z","groups":[{"tier":2,"label":"1080p","releases":[{"id":"one","title":"Show.S01E01.1080p.WEB-DL.x264","canGrab":true,"seeders":40,"sizeBytes":2000000000,"mappedEpisodeCount":1,"multiSeason":false,"searchSeasonNumber":1}]}]}"#
+        // Patience is 120 s at 2 s a poll: 61 answers still searching.
+        let (getting, _) = getting([two, single, #"{"status":"grabbed","title":"Show"}"#]
+            + Array(repeating: searching, count: 61) + [two])
+        await getting.load()
+        await getting.getAllSeasons()
+        #expect(getting.notice?.hasPrefix("1 episodes on their way.") == true)
+        #expect(!getting.busy)
+    }
+
     @Test func stoppingADownloadReloadsThePage() async {
         let (getting, transport) = getting([
             Self.show([Self.episode(2, downloading: 0.3)]), "{}", Self.show([Self.episode(2)]),
