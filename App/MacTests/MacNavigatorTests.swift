@@ -19,7 +19,7 @@ import Testing
     }
 
     @Test func shortcutsFollowTheSidebarOrder() {
-        #expect(MacNavigator.Section.allCases.map(\.key) == ["1", "2", "3", "4", "5"])
+        #expect(MacNavigator.Section.allCases.map(\.key) == ["1", "2", "3", "4", "5", "6"])
         #expect(MacNavigator.Section.allCases.first == .home)
     }
 
@@ -37,9 +37,9 @@ import Testing
         nav.show(.movies)
         nav.open(movie)
         nav.open(movie)
-        #expect(nav.paths[.movies] == [movie])
+        #expect(nav.paths[.movies] == [.title(movie)])
         nav.open(show)
-        #expect(nav.paths[.movies] == [movie, show])
+        #expect(nav.paths[.movies] == [.title(movie), .title(show)])
         #expect(nav.paths[.home] == nil)
     }
 
@@ -48,7 +48,7 @@ import Testing
         nav.show(.onItsWay)
         nav.open(movie)
         #expect(nav.current == .home)
-        #expect(nav.paths[.home] == [movie])
+        #expect(nav.paths[.home] == [.title(movie)])
     }
 
     @Test func eachSectionKeepsItsPages() {
@@ -57,10 +57,10 @@ import Testing
         nav.show(.shows)
         nav.open(show)
         nav.show(.home)
-        #expect(nav.path(for: .home).wrappedValue == [movie])
+        #expect(nav.path(for: .home).wrappedValue == [.title(movie)])
         nav.popToTop()
         #expect(nav.paths[.home] == [])
-        #expect(nav.paths[.shows] == [show])
+        #expect(nav.paths[.shows] == [.title(show)])
     }
 
     @Test func goingToADestination() {
@@ -72,6 +72,6 @@ import Testing
         #expect(nav.current == .onItsWay)
         nav.go(.page(show))
         #expect(nav.current == .home)
-        #expect(nav.paths[.home] == [show])
+        #expect(nav.paths[.home] == [.title(show)])
     }
 }

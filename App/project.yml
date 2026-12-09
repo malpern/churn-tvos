@@ -31,6 +31,8 @@ targets:
       - Shared/WatchTogether.swift
       # Bonjour: tells iPhones and Macs nearby which code it shows.
       - Shared/NearbyTVs.swift
+      # Learn's subjects, shared with the iPhone and Mac apps.
+      - Shared/Discovery.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -165,6 +167,7 @@ targets:
       - Shared/WatchTogether.swift
       - Shared/PlayRequest.swift
       - Shared/NearbyTVs.swift
+      - Shared/Discovery.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -439,6 +442,7 @@ targets:
       - Phone/WebApproval.swift
       - Phone/WaitingDevicePrompt.swift
       - Phone/WaitingForPhoneView.swift
+      - Phone/DiscoverViews.swift
       - Phone/Accent.swift
       - Phone/PosterCards.swift
       - Phone/CaptionsButton.swift
@@ -452,6 +456,7 @@ targets:
       - Shared/WatchTogether.swift
       - Shared/PlayRequest.swift
       - Shared/NearbyTVs.swift
+      - Shared/Discovery.swift
     dependencies:
       - package: ChurnKit
         product: ChurnAPI

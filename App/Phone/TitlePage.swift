@@ -32,7 +32,12 @@ struct TitlePage: View {
 
     var body: some View {
         ScrollView {
-            content.padding(.bottom, 24)
+            VStack(alignment: .leading, spacing: 28) {
+                content
+                // Cast and crew, then for a movie its series and "More like this".
+                TitleExtras(item: item)
+            }
+            .padding(.bottom, 24)
         }
         // The page's own frame, where the fold is measured: under the status
         // bar, so a picture can run to the top of the screen.

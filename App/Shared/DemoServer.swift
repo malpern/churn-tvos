@@ -86,6 +86,46 @@ final class DemoServer: HTTPTransport {
             json = ["items": downloads()]
         case (_, "search"):
             json = search(query.first { $0.name == "q" }?.value ?? "")
+        // Finding something new: the catalogue in a few rows.
+        case (_, "recommendations/movies"):
+            json = ["state": "ok", "results": Array(results(movies: true).reversed())]
+        case (_, "discover/movies"):
+            json = ["state": "ok", "rows": [
+                ["id": "trending", "title": "Trending", "results": results(movies: true)],
+                ["id": "popular", "title": "Popular", "results": Array(results(movies: true).reversed())],
+            ]]
+        case let (_, p) where p.hasPrefix("recommendations/similar/"):
+            let id = Int(p.split(separator: "/").last ?? "")
+            let others: [[String: Any]] = results(movies: true).filter { ($0["tmdbId"] as? Int) != id }
+            json = ["state": "ok", "results": others]
+        case let (_, p) where p.hasPrefix("recommendations/collection/"):
+            if p.hasSuffix("/438631") || p.hasSuffix("/693134") {
+                json = ["state": "ok", "collection": ["tmdbId": 726_871, "name": "Dune Collection", "results": dunes()]]
+            } else {
+                json = ["state": "ok"]
+            }
+        case ("POST", "recommendations/hidden"), (_, _) where path.hasPrefix("recommendations/favorites/"):
+            json = [:] as [String: Any]
+        case (_, "learn"):
+            json = ["state": "ok", "interests": ["set": true, "topics": ["space", "cooking"]],
+                    "subjects": [["id": "space", "label": "Space"], ["id": "food", "label": "Food"], ["id": "music", "label": "Music"]],
+                    "rows": [["id": "learn:popular", "title": "Popular documentaries", "results": results(movies: false)]]]
+        case let (_, p) where p.hasPrefix("learn/subjects/"):
+            let id = String(p.split(separator: "/").last ?? "")
+            json = ["state": "ok", "subject": ["id": id, "label": id.capitalized],
+                    "rows": [["id": "learn:\(id)", "title": "Worth an evening", "results": results(movies: false)]]]
+        case let (_, p) where p.hasPrefix("cast/"):
+            json = ["state": "ok", "cast": [["id": "p1", "name": "Amy Adams", "role": "Louise Banks"],
+                                            ["id": "p2", "name": "Jeremy Renner", "role": "Ian Donnelly"]],
+                    "crew": [["id": "p3", "name": "Denis Villeneuve", "role": "Director"]]]
+        case let (_, p) where p.hasPrefix("person/"):
+            let id = String(p.dropFirst("person/".count))
+            let people: [String: (String, String)] = ["p1": ("Amy Adams", "An actor in the demo."),
+                                                      "p2": ("Jeremy Renner", "An actor in the demo.")]
+            let (name, overview) = people[id] ?? ("Denis Villeneuve", "A director in the demo.")
+            json = ["person": ["id": id, "name": name, "overview": overview],
+                    "library": [Self.library[0]],
+                    "more": ["state": "ok", "results": dunes()]]
         case ("POST", "requests"):
             let key = "\(body["kind"] ?? "")-\(body["tmdbId"] ?? body["tvdbId"] ?? "")"
             let id = state.withLock { s -> Int in
@@ -198,6 +238,24 @@ final class DemoServer: HTTPTransport {
     }
 
     private static var user: [String: Any] { ["id": "demo", "name": "Sam", "isAdmin": false] }
+
+    /// The two Dune films, a series in the demo.
+    private func dunes() -> [[String: Any]] {
+        results(movies: true).filter { ($0["title"] as? String ?? "").hasPrefix("Dune") }
+    }
+
+    /// The catalogue's movies, or all of it, as Discover's results.
+    private func results(movies: Bool) -> [[String: Any]] {
+        let added = state.withLock { $0.added }
+        return Self.catalogue.filter { ($0.kind == "movie") == movies || !movies }.map { item in
+            let owned = Self.library.contains { ($0["name"] as? String) == item.title }
+            let wasAdded = added["\(item.kind)-\(item.id)"] != nil
+            var result: [String: Any] = ["key": "\(item.kind):\(item.id)", "kind": item.kind, "title": item.title,
+                                         "year": item.year, "inLibrary": owned || wasAdded, "available": owned]
+            result[item.kind == "movie" ? "tmdbId" : "tvdbId"] = item.id
+            return result
+        }
+    }
 
     private func search(_ text: String) -> [String: Any] {
         let needle = text.lowercased()

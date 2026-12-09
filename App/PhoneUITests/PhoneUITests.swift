@@ -33,12 +33,12 @@ final class PhoneUITests: XCTestCase {
 
     // MARK: Navigation
 
-    /// The iPhone's tab bar has its four tabs and no more: Movies and Shows
+    /// The iPhone's tab bar has its five tabs and no more: Movies and Shows
     /// belong to the iPad's sidebar (they once leaked into the tab bar).
-    func testThePhoneTabBarHasFourTabs() throws {
+    func testThePhoneTabBarHasFiveTabs() throws {
         try XCTSkipIf(isPad, "The iPad has a sidebar; see testTheIPadSidebarHasTheLibrary.")
         let app = signedIn()
-        for tab in ["Home", "On Its Way", "Downloads", "Search"] {
+        for tab in ["Home", "Discover", "On Its Way", "Downloads", "Search"] {
             XCTAssertTrue(app.tabBars.buttons[tab].exists, "\(tab) is missing from the tab bar")
         }
         XCTAssertFalse(app.tabBars.buttons["Movies"].exists)

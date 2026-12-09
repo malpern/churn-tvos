@@ -31,7 +31,7 @@ struct LibraryView: View {
             }
             .refreshable { await model.refresh() }
             .navigationTitle(kind == .movies ? "Movies" : "Shows")
-            .navigationDestination(for: ChurnAPI.LibraryItem.self) { TitlePage(item: $0) }
+            .opensPages()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }

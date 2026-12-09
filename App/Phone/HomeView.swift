@@ -6,7 +6,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(PhoneModel.self) private var model
     /// The pages opened from Home, so a link or Siri can open one.
-    @Binding var path: [ChurnAPI.LibraryItem]
+    @Binding var path: [Page]
     let showDownloads: () -> Void
 
     var body: some View {
@@ -50,7 +50,7 @@ struct HomeView: View {
             }
             .refreshable { await model.refresh() }
             .navigationTitle("Home")
-            .navigationDestination(for: ChurnAPI.LibraryItem.self) { TitlePage(item: $0) }
+            .opensPages()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
@@ -186,7 +186,7 @@ struct ShelfPoster: View {
     let item: ChurnAPI.LibraryItem
 
     var body: some View {
-        NavigationLink(value: item) {
+        NavigationLink(value: Page.title(item)) {
             VStack(alignment: .leading, spacing: 6) {
                 Poster(url: model.image(item.id, width: 300), title: item.name,
                        symbol: item.type == .movie ? "film" : "tv")

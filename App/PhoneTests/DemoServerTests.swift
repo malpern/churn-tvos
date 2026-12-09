@@ -29,6 +29,26 @@ import Testing
         #expect(store.saved == nil)
     }
 
+    @Test func theDemoAnswersEveryDiscoveryCall() async throws {
+        let client = ChurnClient(baseURL: URL(string: "https://churn.demo.invalid")!, token: "demo-token", transport: DemoServer())
+        let recommended = try await client.recommendations()
+        let discover = try await client.discover()
+        let learn = try await client.learn()
+        let subject = try await client.learnSubject("space")
+        let similar = try await client.similar(tmdbId: 438_631)
+        let collection = try await client.collection(tmdbId: 438_631)
+        let credits = try await client.credits(itemId: "j1")
+        let person = try await client.person("p3")
+        #expect(!recommended.results.isEmpty)
+        #expect(discover.rows.map(\.id) == ["trending", "popular"])
+        #expect(!learn.subjects.isEmpty && !learn.rows.isEmpty)
+        #expect(subject.subject.id == "space")
+        #expect(!similar.results.contains { $0.tmdbId == 438_631 })
+        #expect(collection.collection?.results.count == 2)
+        #expect(credits.crew.first?.name == "Denis Villeneuve")
+        #expect(person.library.first?.name == "Arrival")
+    }
+
     @Test func gettingAMovieInTheDemoStartsADownload() async throws {
         let (model, _) = demoRig()
         await model.start()

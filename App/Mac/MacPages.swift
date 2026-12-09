@@ -157,7 +157,7 @@ struct MacPosterTile: View {
     let item: ChurnAPI.LibraryItem
 
     var body: some View {
-        NavigationLink(value: item) {
+        NavigationLink(value: Page.title(item)) {
             PosterCard(url: model.image(item.id, width: 360), title: item.name,
                        symbol: item.type == .movie ? "film" : "tv", status: nil) {
                 Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)
