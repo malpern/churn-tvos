@@ -228,9 +228,24 @@ final class ShowGetting {
         }
         do {
             let outcome = try await fetcher.allSeasons(of: detail, sonarrId: sonarrId) { season, step in
-                await MainActor.run { self.seasonWork[season] = step }
+                // One season at a time: earlier ones are done.
+                await MainActor.run { self.seasonWork = [season: step] }
             }
             record(outcome)
+        } catch let stopped as ShowFetchStopped {
+            record(stopped.outcome)
+            let count = stopped.outcome.started.count
+            // What did start, and any episodes with no download yet.
+            let started: String? = if let summary = Self.describe(stopped.outcome) {
+                summary
+            } else {
+                switch count {
+                case 0: nil
+                case 1: String(localized: "1 episode on its way.")
+                default: String(localized: "\(count) episodes on their way.")
+                }
+            }
+            notice = [started, stopped.error.localizedDescription].compactMap { $0 }.joined(separator: " ")
         } catch {
             notice = error.localizedDescription
         }

@@ -205,6 +205,30 @@ private func grab(_ request: URLRequest?) throws -> String {
     }
 }
 
+@Suite struct GettingSeveralSeasons {
+    @Test func aSeasonThatFailsKeepsWhatEarlierSeasonsStarted() async throws {
+        let detail = try show([episode(1, 1), episode(2, 1)], seasons: [1, 2])
+        // Season 1 starts; season 2's search never finishes (six polls at 2 s, patience 10 s).
+        let transport = FakeTransport([releases([release("s1", episodes: 1)]), grabbed]
+            + Array(repeating: releases([], state: "searching"), count: 6))
+        do {
+            _ = try await fetcher(transport).allSeasons(of: detail, sonarrId: 7)
+            Issue.record("expected it to stop")
+        } catch let stopped as ShowFetchStopped {
+            #expect(stopped.outcome.started == ["s1e1"])
+            #expect(stopped.error as? ShowFetchError == .stillSearching)
+        }
+    }
+
+    @Test func aFirstSeasonThatFailsThrowsItsOwnError() async throws {
+        let detail = try show([episode(1, 1)])
+        let transport = FakeTransport(Array(repeating: releases([], state: "searching"), count: 6))
+        await #expect(throws: ShowFetchError.stillSearching) {
+            try await fetcher(transport).allSeasons(of: detail, sonarrId: 7)
+        }
+    }
+}
+
 @Suite struct EpisodeState {
     @Test func gettableMeansAiredMissingAndNotOnItsWay() throws {
         let detail = try show([

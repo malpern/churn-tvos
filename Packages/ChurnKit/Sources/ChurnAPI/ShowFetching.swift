@@ -109,6 +109,12 @@ public enum ShowFetchError: Error, Equatable, LocalizedError {
     }
 }
 
+/// Getting several seasons stopped partway: what it started before `error`.
+public struct ShowFetchStopped: Error {
+    public let outcome: ShowFetchOutcome
+    public let error: any Error
+}
+
 /// Where getting a season or episode has got to.
 public enum ShowFetchStep: Sendable, Equatable {
     /// Adding the show to Churn.
@@ -213,12 +219,19 @@ public struct ShowFetcher: Sendable {
             : ShowFetchOutcome(notFound: [episode.key])
     }
 
-    /// Every season, oldest first, specials last.
+    /// Every season, oldest first, specials last. If one fails after others
+    /// started, throws `ShowFetchStopped` with what did start.
     public func allSeasons(of detail: ShowDetail, sonarrId: Int,
                            step: @Sendable (Int, ShowFetchStep) async -> Void = { _, _ in }) async throws -> ShowFetchOutcome {
         var total = ShowFetchOutcome()
         for season in Self.seasonOrder(detail.seasons) {
-            let outcome = try await self.season(season.seasonNumber, of: detail, sonarrId: sonarrId) { await step(season.seasonNumber, $0) }
+            let outcome: ShowFetchOutcome
+            do {
+                outcome = try await self.season(season.seasonNumber, of: detail, sonarrId: sonarrId) { await step(season.seasonNumber, $0) }
+            } catch {
+                if total == ShowFetchOutcome() || error is CancellationError { throw error }
+                throw ShowFetchStopped(outcome: total, error: error)
+            }
             total.started += outcome.started
             total.notFound += outcome.notFound
         }
