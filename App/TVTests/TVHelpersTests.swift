@@ -91,6 +91,23 @@ import Testing
     @Test func subjectsAreUnique() {
         #expect(Set(Topic.all.map(\.id)).count == Topic.all.count)
     }
+
+    private func rows(_ ids: [String]) throws -> [DiscoverRow] {
+        let json = "[" + ids.map { #"{"id":"\#($0)","title":"\#($0)","results":[]}"# }.joined(separator: ",") + "]"
+        return try JSONDecoder().decode([DiscoverRow].self, from: Data(json.utf8))
+    }
+
+    @Test func learnSitsJustBelowTrending() throws {
+        let split = rowsAroundLearn(try rows(["trending", "popular", "list:1"]))
+        #expect(split.above.map(\.id) == ["trending"])
+        #expect(split.below.map(\.id) == ["popular", "list:1"])
+    }
+
+    @Test func withoutTrendingLearnComesFirst() throws {
+        let split = rowsAroundLearn(try rows(["popular"]))
+        #expect(split.above.isEmpty)
+        #expect(split.below.map(\.id) == ["popular"])
+    }
 }
 
 @MainActor

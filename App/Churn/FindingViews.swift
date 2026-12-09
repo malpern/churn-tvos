@@ -142,8 +142,8 @@ private struct DownloadWatcher: ViewModifier {
 
 // MARK: Discover
 
-/// Radarr's suggestions for this person, then Discover's rows. Learn is the
-/// first thing on the page.
+/// Radarr's suggestions for this person, then Discover's rows, with Learn
+/// just below Trending.
 struct DiscoverView: View {
     @Environment(AppModel.self) private var model
     @State private var recommended: RecommendationsResponse?
@@ -153,16 +153,18 @@ struct DiscoverView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 56) {
-                // Full width and its own focus section, so moving down from the
-                // tab bar lands here rather than on the nearest poster.
-                LearnBanner()
-                    .focusSection()
-                    .padding(.top, 20)
+                let rows = rowsAroundLearn(discover?.rows ?? [])
                 if let problem { Text(problem).foregroundStyle(.secondary) }
                 if let recommended {
                     TitleShelf("Recommended for you", results: recommended.results)
                 }
-                ForEach(discover?.rows ?? []) { row in
+                ForEach(rows.above) { row in
+                    TitleShelf(title: Text(verbatim: row.title), results: row.results)
+                }
+                // Full width and its own focus section, so moving up or down
+                // lands on it rather than on the nearest poster.
+                LearnBanner().focusSection()
+                ForEach(rows.below) { row in
                     TitleShelf(title: Text(verbatim: row.title), results: row.results)
                 }
                 if recommended == nil && discover == nil && problem == nil {
