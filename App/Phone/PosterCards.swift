@@ -151,12 +151,11 @@ struct PosterCard<Line: View>: View {
     }
 }
 
-/// A title from search. Tap one the household doesn't have to get it.
+/// A title from search or Discover. Tap it to open its page; downloading
+/// happens there.
 struct ResultCard: View {
     @Environment(PhoneModel.self) private var model
     let result: SearchResult
-    @State private var confirming = false
-    @State private var asked = 0
 
     var body: some View {
         if result.kind == .series, model.library.item(for: result) == nil {
@@ -176,22 +175,19 @@ struct ResultCard: View {
         }
     }
 
-    @ViewBuilder private var movieCard: some View {
+    /// A movie opens its page (the library's, once it's here), where it can
+    /// be downloaded.
+    private var movieCard: some View {
         let status = model.status(of: result)
-        let owned = model.library.item(for: result) != nil
-        let canGet = model.canGet(result) && !owned
-        Button {
-            if canGet { confirming = true }
-        } label: {
+        let item = model.library.item(for: result)
+        return NavigationLink(value: item.map(Page.title) ?? Page.movie(result)) {
             PosterCard(url: model.image(result.imageUrl), title: result.title,
-                       symbol: result.kind == .movie ? "film" : "tv", status: status, inLibrary: owned) {
+                       symbol: result.kind == .movie ? "film" : "tv",
+                       status: status, inLibrary: item != nil) {
                 if let status {
                     status.text.foregroundStyle(status.tint)
-                } else if owned {
+                } else if item != nil {
                     Text("In your library").foregroundStyle(.secondary)
-                } else if canGet {
-                    Label("Download", systemImage: "arrow.down.circle")
-                        .foregroundStyle(Brand.accent)
                 } else {
                     Text(result.year.map(String.init) ?? "").foregroundStyle(.secondary)
                 }
@@ -200,20 +196,7 @@ struct ResultCard: View {
         .buttonStyle(.plain)
         .pointerHover()
         .accessibilityElement(children: .combine)
-        .accessibilityHint(canGet ? Text("Downloads it") : Text(""))
-        .sensoryFeedback(.success, trigger: asked)
-        .confirmationDialog(Text(verbatim: name), isPresented: $confirming, titleVisibility: .visible) {
-            Button("Download") {
-                asked += 1
-                Task { await model.get(result) }
-            }
-        } message: {
-            Text("Churn finds the best copy for your Apple TV and downloads it.")
-        }
-    }
-
-    private var name: String {
-        [result.title, result.year.map { "(\($0))" }].compactMap { $0 }.joined(separator: " ")
+        .accessibilityHint(Text("Opens its page"))
     }
 }
 
