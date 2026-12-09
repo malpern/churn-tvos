@@ -451,6 +451,7 @@ targets:
       - Phone/DiscoverViews.swift
       - Phone/Accent.swift
       - Phone/PosterCards.swift
+      - Phone/MoviePreview.swift
       - Phone/CaptionsButton.swift
       # The brand, wordmark and intro, and formatting, shared with the TV app.
       - Churn/Intro.swift

@@ -48,6 +48,7 @@ struct MainView: View {
                 case .person(let id, let name): PersonView(id: id, name: name)
                 case .learn: LearnView()
                 case .subject(let subject): LearnSubjectView(subject: subject)
+                case .movie(let result): MoviePreviewView(result: result)
                 }
             }
     }

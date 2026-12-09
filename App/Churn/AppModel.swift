@@ -746,4 +746,24 @@ enum Route: Hashable {
     case person(id: String, name: String)
     case learn
     case subject(LearnSubject)
+    /// A movie from search or Discover, before it's downloaded.
+    case movie(SearchResult)
+}
+
+extension AppModel {
+    /// What a title from search has got to: asked for on this Apple TV, or
+    /// downloading in Churn.
+    func requestStatus(for result: SearchResult) -> Arrival.Status? {
+        if let arrival = arrival(for: result) { return status(of: arrival) }
+        guard let download = downloads.download(for: result) else { return nil }
+        return Arrival(result, at: .now).status(step: nil, download: download, inLibrary: false)
+    }
+
+    /// Nobody has asked for it, or a movie was asked for (perhaps on the web)
+    /// and never downloaded, or the last try here didn't work.
+    func canRequest(_ result: SearchResult) -> Bool {
+        if let status = requestStatus(for: result) { return status.canRetry }
+        if result.canRequest { return true }
+        return result.kind == .movie && result.inLibrary == true && result.available != true && result.tmdbId != nil
+    }
 }

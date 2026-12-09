@@ -151,7 +151,8 @@ struct PosterCard<Line: View>: View {
     }
 }
 
-/// A title from search. Tap one the household doesn't have to get it.
+/// A title from search or Discover. Tap it to open its page; a movie can also
+/// be downloaded straight from the card.
 struct ResultCard: View {
     @Environment(PhoneModel.self) private var model
     let result: SearchResult
@@ -176,31 +177,49 @@ struct ResultCard: View {
         }
     }
 
+    /// A movie: the poster opens its page (the library's, once it's here),
+    /// and Download under it gets it without opening anything.
     @ViewBuilder private var movieCard: some View {
         let status = model.status(of: result)
-        let owned = model.library.item(for: result) != nil
-        let canGet = model.canGet(result) && !owned
-        Button {
-            if canGet { confirming = true }
-        } label: {
-            PosterCard(url: model.image(result.imageUrl), title: result.title,
-                       symbol: result.kind == .movie ? "film" : "tv", status: status, inLibrary: owned) {
+        let item = model.library.item(for: result)
+        let canGet = model.canGet(result) && item == nil
+        VStack(alignment: .leading, spacing: 6) {
+            NavigationLink(value: item.map(Page.title) ?? Page.movie(result)) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Poster(url: model.image(result.imageUrl), title: result.title,
+                           symbol: result.kind == .movie ? "film" : "tv")
+                        .overlay { PosterBadge(status: status, inLibrary: item != nil) }
+                    Text(verbatim: result.title)
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .pointerHover()
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(Text("Opens its page"))
+            Group {
                 if let status {
                     status.text.foregroundStyle(status.tint)
-                } else if owned {
+                } else if item != nil {
                     Text("In your library").foregroundStyle(.secondary)
                 } else if canGet {
-                    Label("Download", systemImage: "arrow.down.circle")
-                        .foregroundStyle(Brand.accent)
+                    Button { confirming = true } label: {
+                        Label("Download", systemImage: "arrow.down.circle")
+                            .foregroundStyle(Brand.accent)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .pointerHover()
+                    .accessibilityLabel(Text("Download \(result.title)"))
                 } else {
                     Text(result.year.map(String.init) ?? "").foregroundStyle(.secondary)
                 }
             }
+            .font(.caption)
+            .lineLimit(1)
         }
-        .buttonStyle(.plain)
-        .pointerHover()
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(canGet ? Text("Downloads it") : Text(""))
         .sensoryFeedback(.success, trigger: asked)
         .confirmationDialog(Text(verbatim: name), isPresented: $confirming, titleVisibility: .visible) {
             Button("Download") {
