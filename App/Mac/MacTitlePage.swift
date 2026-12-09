@@ -9,10 +9,10 @@ struct MacTitlePage: View {
     let item: ChurnAPI.LibraryItem
     /// In a window of its own, which has no "Open in New Window".
     var inOwnWindow = false
-    @State private var detail: ShowDetail?
-    @State private var seasons: [ShowSeason] = []
-    @State private var season: Int?
-    @State private var problem: String?
+    /// A show's seasons and episodes, and getting the ones not here yet.
+    @State private var getting: ShowGetting?
+    private var detail: ShowDetail? { getting?.detail }
+    private var problem: String? { getting?.problem }
     /// The window's content area, which sizes the picture across the top.
     @State private var viewport = CGSize(width: 1000, height: 700)
 
@@ -195,36 +195,19 @@ struct MacTitlePage: View {
 
     // MARK: Seasons and episodes
 
-    private var shown: [ShowEpisode] { detail?.episodes.filter { $0.seasonNumber == season } ?? [] }
-
-    private var episodes: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                ShelfTitle("Episodes")
-                if seasons.count > 1 {
-                    Picker("Season", selection: $season) {
-                        ForEach(seasons) { Text(verbatim: $0.name).tag(Optional($0.seasonNumber)) }
-                    }
-                    .fixedSize()
-                }
-            }
-            LazyVStack(spacing: 4) {
-                ForEach(shown) { MacEpisodeRow(episode: $0) }
-            }
+    @ViewBuilder private var episodes: some View {
+        if let getting {
+            MacShowEpisodes(getting: getting, preferredSeason: model.resumeItem(forSeries: item.id)?.seasonNumber)
+                .id(item.id)
         }
     }
 
     private func load() async {
-        guard item.type == .series, detail == nil, let client = model.client else { return }
-        do {
-            let detail = try await client.show(jellyfinId: item.id)
-            let watchable = detail.seasons.filter { $0.availableCount > 0 }
-            seasons = watchable.isEmpty ? detail.seasons : watchable
-            season = model.resumeItem(forSeries: item.id)?.seasonNumber ?? detail.defaultSeason ?? seasons.last?.seasonNumber
-            self.detail = detail
-        } catch {
-            problem = error.localizedDescription
+        guard item.type == .series else { return }
+        if getting?.source != .jellyfin(item.id) {
+            getting = model.showGetting(.jellyfin(item.id))
         }
+        await getting?.load()
     }
 }
 
@@ -242,63 +225,6 @@ private struct CaptionsToggle: View {
         .tint(choice.on ? Brand.accent : nil)
         .controlSize(.extraLarge)
         .help(choice.on ? "Captions are on for what plays next" : "Captions are off for what plays next")
-    }
-}
-
-/// An episode: its still, number and title, how far it's watched. A click plays it.
-struct MacEpisodeRow: View {
-    @Environment(PhoneModel.self) private var model
-    let episode: ShowEpisode
-
-    private var playable: String? { episode.playable ? episode.jellyfinId : nil }
-
-    var body: some View {
-        Button {
-            if let id = playable { model.play(PlayRequest(itemId: id, title: episode.title)) }
-        } label: {
-            HStack(alignment: .top, spacing: 14) {
-                MacStill(url: playable.flatMap { model.image($0, width: 480) })
-                    .frame(width: 200)
-                    .opacity(playable == nil ? 0.4 : 1)
-                    .overlay(alignment: .bottom) {
-                        if let percent = episode.progressPercent, percent > 0, episode.played != true {
-                            ProgressView(value: min(percent, 100), total: 100).tint(.white).padding(8)
-                        }
-                    }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: "\(episode.episodeNumber). \(episode.title)").font(.headline)
-                    status.font(.callout).foregroundStyle(.secondary)
-                    if let overview = episode.overview {
-                        Text(verbatim: overview).font(.callout).foregroundStyle(.secondary).lineLimit(3)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(8)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .pointerHover()
-        .disabled(playable == nil)
-        .contextMenu {
-            if let id = playable {
-                Button("Play", systemImage: "play.fill") { model.play(PlayRequest(itemId: id, title: episode.title)) }
-                Button("Play from Beginning", systemImage: "arrow.counterclockwise") {
-                    model.play(PlayRequest(itemId: id, title: episode.title, startSeconds: 0))
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var status: Text {
-        switch episode.availability {
-        case .jellyfin:
-            if episode.played == true { Text("Watched") }
-            else { Text(verbatim: episode.runtimeMinutes.map(Format.duration(minutes:)) ?? "") }
-        case .missing: Text("Not downloaded")
-        case .upcoming: Text("Coming soon")
-        }
     }
 }
 
