@@ -1,9 +1,50 @@
 import AppKit
 import AVFoundation
+import AVKit
 import Testing
 @testable import Churn
 
 @Suite struct PlayerSeekTests {
+    @MainActor @Test func controlsAreAttachedBeforeTheFirstItemLoads() {
+        let playback = MacPlayback()
+        let host = PlayerHost(player: playback.player, notifications: NotificationCenter())
+        #expect(host.video.player === playback.player)
+        #expect(host.video.player?.currentItem == nil)
+        #expect(host.video.controlsStyle == .inline)
+
+        let item = AVPlayerItem(asset: AVMutableComposition())
+        playback.player.replaceCurrentItem(with: item)
+        #expect(host.video.player?.currentItem === item)
+        playback.player.replaceCurrentItem(with: nil)
+    }
+
+    @MainActor @Test func idleButtonsHideBeforeTheExitAnimationStarts() throws {
+        let notifications = NotificationCenter()
+        let host = PlayerHost(player: AVPlayer(), notifications: notifications)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: true)
+        window.contentView = host
+        defer {
+            host.stopListening()
+            window.contentView = nil
+        }
+        let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        let buttons = try kinds.map { kind in try #require(window.standardWindowButton(kind)) }
+        #expect(window.backgroundColor == NSColor.black)
+
+        // Simulate AppKit owning the buttons while the pointer is idle.
+        for button in buttons { button.isHidden = false }
+        notifications.post(name: NSWindow.willExitFullScreenNotification, object: window)
+        #expect(buttons.allSatisfy { $0.isHidden })
+        // A pointer move during the transition wins over the previous idle state.
+        host.showControls = true
+        notifications.post(name: NSWindow.didExitFullScreenNotification, object: window)
+        #expect(buttons.allSatisfy { !$0.isHidden })
+        host.showControls = false
+        #expect(buttons.allSatisfy { $0.isHidden })
+    }
+
     @Test func arrowKeysUseTenSecondSteps() {
         // AppKit adds function and numericPad flags to arrow events.
         #expect(PlayerSeek.offset(key: .leftArrow, modifiers: [.function, .numericPad]) == -10)
