@@ -61,7 +61,8 @@ struct MacApp: App {
             }
         }
         .defaultSize(width: 1280, height: 720)
-        .windowToolbarStyle(.unifiedCompact)
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
         .handlesExternalEvents(matching: [])
         .commandsRemoved()
 

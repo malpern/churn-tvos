@@ -10,14 +10,15 @@ import SwiftUI
 /// on to its next episode. Closing the window stops it.
 struct MacPlayerWindow: View {
     @Environment(PhoneModel.self) private var model
-    @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.dismiss) private var dismiss
     let request: PlayRequest
     @State private var playback = MacPlayback()
     @State private var problem: String?
+    @State private var showControls = false
+    @State private var hideControls: Task<Void, Never>?
 
     var body: some View {
-        PlayerSurface(player: playback.player)
+        PlayerSurface(player: playback.player, showControls: showControls)
             .overlay(alignment: .bottom) {
                 if let line = playback.caption {
                     Text(verbatim: line)
@@ -36,13 +37,28 @@ struct MacPlayerWindow: View {
             .background(.black)
             .navigationTitle(playback.title ?? request.title)
             .frame(minWidth: 480, minHeight: 270)
-            // AirPlay, always in reach: the floating controls show it only
-            // while the pointer is over the video.
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
+            .overlay(alignment: .topTrailing) {
+                if showControls {
                     AirPlayButton(player: playback.player)
-                        .frame(width: 28, height: 22)
+                        .frame(width: 32, height: 28)
+                        .background(.black.opacity(0.55), in: .capsule)
+                        .padding(8)
                         .help("AirPlay")
+                }
+            }
+            .ignoresSafeArea()
+            .onContinuousHover { phase in
+                hideControls?.cancel()
+                guard case let .active(point) = phase else {
+                    showControls = false
+                    return
+                }
+                showControls = true
+                // Keep the window buttons reachable while choosing one.
+                guard point.y > 48 else { return }
+                hideControls = Task {
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    showControls = false
                 }
             }
             // Handoff: pick it up on the iPhone or iPad at the same moment.
@@ -65,6 +81,7 @@ struct MacPlayerWindow: View {
                 await playback.start(request, client: model.client)
             }
             .onDisappear {
+                hideControls?.cancel()
                 playback.close()
                 Task { await model.refresh() }
             }
@@ -75,19 +92,107 @@ struct MacPlayerWindow: View {
 private struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer?
 
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.controlsStyle = .floating
-        view.showsFullScreenToggleButton = true
-        view.allowsPictureInPicturePlayback = true
-        view.showsSharingServiceButton = false
-        // Now Playing and the media keys are MacPlayback's, which knows the title.
-        view.updatesNowPlayingInfoCenter = false
-        return view
+    let showControls: Bool
+
+    func makeNSView(context: Context) -> PlayerHost { PlayerHost() }
+
+    func updateNSView(_ host: PlayerHost, context: Context) {
+        if host.video.player !== player { host.video.player = player }
+        host.showControls = showControls
     }
 
-    func updateNSView(_ view: AVPlayerView, context: Context) {
-        if view.player !== player { view.player = player }
+    static func dismantleNSView(_ host: PlayerHost, coordinator: ()) {
+        host.stopListening()
+    }
+}
+
+private final class PlayerHost: NSView, @MainActor AVPlayerViewDelegate {
+    let video = AVPlayerView()
+    private weak var fullScreenWindow: NSWindow?
+    private var monitor: Any?
+    var showControls = false {
+        didSet { if oldValue != showControls { updateButtons() } }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        video.frame = bounds
+        video.autoresizingMask = [.width, .height]
+        video.delegate = self
+        video.controlsStyle = .floating
+        video.showsFullScreenToggleButton = true
+        video.allowsPictureInPicturePlayback = true
+        video.showsSharingServiceButton = false
+        video.updatesNowPlayingInfoCenter = false
+        addSubview(video)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stopListening()
+        guard let window else { return }
+        window.titlebarSeparatorStyle = .none
+        updateButtons()
+        // AVKit's focused controls otherwise turn arrows into one-second steps.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let target = event.window, target.isKeyWindow,
+                  target === (self.fullScreenWindow ?? self.video.window), target.attachedSheet == nil,
+                  !(target.firstResponder is NSTextView),
+                  let offset = PlayerSeek.offset(key: event.specialKey, modifiers: event.modifierFlags),
+                  let player = self.video.player, PlayerSeek.jump(player, by: offset) else { return event }
+            return nil
+        }
+    }
+
+    // AVKit can present the movie in a separate window while the original
+    // AVPlayerView stays behind. Route keys only to the active presentation.
+    func playerViewDidEnterFullScreen(_ playerView: AVPlayerView) {
+        fullScreenWindow = NSApp.keyWindow
+    }
+
+    func playerViewDidExitFullScreen(_ playerView: AVPlayerView) {
+        fullScreenWindow = nil
+        updateButtons()
+    }
+
+    func stopListening() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    private func updateButtons() {
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(button)?.isHidden = !showControls
+        }
+    }
+}
+
+enum PlayerSeek {
+    static func offset(key: NSEvent.SpecialKey?, modifiers: NSEvent.ModifierFlags) -> Double? {
+        guard modifiers.intersection([.command, .control, .option, .shift]).isEmpty else { return nil }
+        switch key {
+        case .leftArrow: return -10
+        case .rightArrow: return 10
+        default: return nil
+        }
+    }
+
+    static func target(position: Double, offset: Double, duration: Double) -> Double? {
+        guard position.isFinite, offset.isFinite else { return nil }
+        let seconds = max(0, position + offset)
+        return duration.isFinite && duration > 0 ? min(seconds, duration) : seconds
+    }
+
+    @MainActor static func jump(_ player: AVPlayer, by seconds: Double) -> Bool {
+        guard let item = player.currentItem, item.status == .readyToPlay,
+              let time = target(position: player.currentTime().seconds, offset: seconds,
+                                duration: item.duration.seconds) else { return false }
+        player.seek(to: CMTime(seconds: time, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+        return true
     }
 }
 
@@ -367,9 +472,7 @@ private final class NowPlaying {
 
     private func jump(by seconds: Double) -> Bool {
         guard let player else { return false }
-        let to = max(player.currentTime().seconds + seconds, 0)
-        player.seek(to: CMTime(seconds: to, preferredTimescale: 600))
-        return true
+        return PlayerSeek.jump(player, by: seconds)
     }
 
     /// Where playback is, and whether it's paused; the system counts on from there.
