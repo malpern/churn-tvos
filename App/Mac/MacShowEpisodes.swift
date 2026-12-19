@@ -37,6 +37,7 @@ struct MacShowEpisodes: View {
                     .help("More")
                 }
             }
+            if getting.detail?.scanning == true { ProgressView("Scanning for episodes…") }
             if let notice = getting.notice {
                 Label(notice, systemImage: "info.circle").foregroundStyle(.secondary)
             }
@@ -123,7 +124,7 @@ struct MacEpisodeRow: View {
             Button("Get", systemImage: "arrow.down.circle") { Task { await getting.getEpisode(episode) } }
                 .buttonStyle(.glass)
                 .help("Get this episode")
-        case .working:
+        case .working, .importing:
             ProgressView().controlSize(.small).frame(width: 60)
         case let .downloading(progress):
             Button {

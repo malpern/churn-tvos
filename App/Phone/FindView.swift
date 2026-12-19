@@ -26,7 +26,7 @@ struct FindView: View {
         let matches = matches
         NavigationStack {
             Group {
-                if trimmed.count < 2 {
+                if trimmed.isEmpty {
                     ContentUnavailableView {
                         Label("Find Something New", systemImage: "sparkle.magnifyingglass")
                     } description: {
@@ -95,7 +95,7 @@ struct FindView: View {
     }
 
     private func search(_ text: String) async {
-        guard let client = model.client, text.count >= 2 else {
+        guard let client = model.client, !text.isEmpty else {
             response = nil
             problem = nil
             return

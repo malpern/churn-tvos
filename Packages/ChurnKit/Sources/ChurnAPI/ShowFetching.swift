@@ -65,7 +65,7 @@ public extension ShowEpisode {
 
     /// Worth getting: aired, and neither downloaded nor on its way.
     func gettable(now: Date) -> Bool {
-        availability == .missing && !downloading && aired(on: now)
+        availability == .missing && imported != true && !downloading && aired(on: now)
     }
 
     private static func date(_ value: String) -> Date? {
@@ -213,6 +213,7 @@ public struct ShowFetcher: Sendable {
     /// Gets one episode.
     public func episode(_ episode: ShowEpisode, sonarrId: Int,
                         step: @Sendable (ShowFetchStep) async -> Void = { _ in }) async throws -> ShowFetchOutcome {
+        guard episode.gettable(now: now()) else { return ShowFetchOutcome() }
         await step(.finding)
         return try await startEpisode(episode, sonarrId: sonarrId)
             ? ShowFetchOutcome(started: [episode.key])

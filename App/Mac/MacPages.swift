@@ -282,7 +282,7 @@ struct MacFindPage: View {
         let results = response?.query == trimmed ? response?.results ?? [] : []
         let matches = SearchMatches(query: trimmed, library: model.library, results: results)
         Group {
-            if trimmed.count < 2 {
+            if trimmed.isEmpty {
                 ContentUnavailableView {
                     Label("Find Something New", systemImage: "sparkle.magnifyingglass")
                 } description: {
@@ -329,7 +329,7 @@ struct MacFindPage: View {
     }
 
     private func search(_ text: String) async {
-        guard let client = model.client, text.count >= 2 else {
+        guard let client = model.client, !text.isEmpty else {
             response = nil
             problem = nil
             return

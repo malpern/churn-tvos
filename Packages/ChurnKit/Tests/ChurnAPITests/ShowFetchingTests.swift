@@ -9,7 +9,7 @@ private let noon = Date(timeIntervalSince1970: 1_796_558_400) // 2026-12-06T12:0
 private func episode(_ season: Int, _ number: Int, _ availability: String = "missing",
                      airDate: String? = "2020-01-01", downloading: Bool = false) -> String {
     let air = airDate.map { #","airDate":"\#($0)""# } ?? ""
-    let download = downloading ? #","download":{"status":"downloading","progress":0.4}"# : ""
+    let download = downloading ? #","download":{"status":"downloading","progress":40}"# : ""
     return #"{"key":"s\#(season)e\#(number)","seasonNumber":\#(season),"episodeNumber":\#(number),"title":"E\#(number)","availability":"\#(availability)"\#(air)\#(download)}"#
 }
 
@@ -236,6 +236,18 @@ private func grab(_ request: URLRequest?) throws -> String {
             episode(1, 4, "upcoming"), episode(1, 5, airDate: "2027-01-01"), episode(1, 6, airDate: nil),
         ])
         #expect(detail.episodes.map { $0.gettable(now: noon) } == [true, false, false, false, false, true])
+    }
+
+    @Test func importedEpisodesAreNotRequestedAgain() async throws {
+        let detail = try show([#"{"key":"s1e1","seasonNumber":1,"episodeNumber":1,"title":"E1","availability":"missing","imported":true}"#])
+        let transport = FakeTransport([])
+        let getter = fetcher(transport)
+        let episode = try #require(detail.episodes.first)
+        #expect(!episode.playable)
+        #expect(!episode.gettable(now: noon))
+        #expect(try await getter.episode(episode, sonarrId: 7) == ShowFetchOutcome())
+        #expect(try await getter.allSeasons(of: detail, sonarrId: 7) == ShowFetchOutcome())
+        #expect(transport.requests.isEmpty)
     }
 
     @Test func showsFromOlderChurnStillDecode() throws {

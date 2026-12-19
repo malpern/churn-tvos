@@ -46,13 +46,23 @@ private func results(_ items: [(String, Int?)]) throws -> [SearchResult] {
         #expect(matches.inLibrary.isEmpty)
     }
 
-    @Test(arguments: ["a", " b ", String(repeating: "x", count: 121)])
-    func tooShortOrLongNeverReachesTheServer(_ query: String) async throws {
+    @Test(arguments: ["", " \n ", String(repeating: "x", count: 121), String(repeating: "🎬", count: 61)])
+    func emptyOrOverlongSearchStaysLocal(_ query: String) async throws {
         let fake = FakeTransport([])
         let response = try await ChurnClient(baseURL: URL(string: "https://churn.example.net")!, token: "t",
                                              transport: fake).search(query)
         #expect(response.results.isEmpty)
         #expect(fake.requests.isEmpty)
+    }
+
+    @Test(arguments: ["M", "9", String(repeating: "🎬", count: 60)])
+    func searchesThroughTheServerLimit(_ title: String) async throws {
+        let fake = FakeTransport([ok(#"{"query":"\#(title)","results":[],"services":[]}"#)])
+        let client = ChurnClient(baseURL: URL(string: "https://churn.example.net")!, transport: fake)
+        let response = try await client.search(" \(title) ")
+        let url = try #require(fake.requests.first?.url)
+        #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == [URLQueryItem(name: "q", value: title)])
+        #expect(response.query == title)
     }
 
     @Test func searchAsksChurnWithTheTrimmedQuery() async throws {

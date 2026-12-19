@@ -52,7 +52,7 @@ import Testing
 
     @Test func eachEpisodeOffersWhatItCan() async {
         let (getting, _) = getting([Self.show([
-            Self.episode(1, "jellyfin", jellyfin: true), Self.episode(2, downloading: 0.4),
+            Self.episode(1, "jellyfin", jellyfin: true), Self.episode(2, downloading: 40),
             Self.episode(3), Self.episode(4, "upcoming", air: "2027-03-01"),
         ])])
         await getting.load()
@@ -61,6 +61,35 @@ import Testing
         #expect(lines[1] == "Downloading · 40%")
         #expect(lines[2] == "Not downloaded")
         #expect(lines[3].hasPrefix("Airs "))
+    }
+
+    @Test func downloadPercentagesAreConvertedExactlyOnce() async {
+        let (getting, _) = getting([Self.show([
+            Self.episode(1, downloading: 1), Self.episode(2, downloading: 80),
+            Self.episode(3, downloading: 100),
+        ])])
+        await getting.load()
+        #expect(getting.episodes(in: 1).map(getting.action(for:)) == [.downloading(0.01), .downloading(0.8), .downloading(1)])
+    }
+
+    @Test func aScanKeepsRefreshingUntilTheImportedEpisodeCanPlay() async throws {
+        let scanning = #"{"series":{"title":"Show"},"scanning":true,"seasons":[],"episodes":[]}"#
+        let importing = #"{"key":"e1","seasonNumber":1,"episodeNumber":1,"title":"E1","availability":"missing","download":{"status":"importing","progress":100}}"#
+        let imported = #"{"key":"e1","seasonNumber":1,"episodeNumber":1,"title":"E1","availability":"missing","imported":true}"#
+        let (getting, _) = getting([scanning, Self.show([importing]), Self.show([imported]),
+                                    Self.show([Self.episode(1, "jellyfin", jellyfin: true)])])
+        await getting.load()
+        #expect(getting.busy)
+        for _ in 0..<2 {
+            await getting.load()
+            let episode = try #require(getting.episodes(in: 1).first)
+            #expect(getting.action(for: episode) == .importing)
+            #expect(getting.action(for: 1) == .none)
+            #expect(getting.busy)
+        }
+        await getting.load()
+        #expect(getting.episodes(in: 1).map(getting.action(for:)) == [.play])
+        #expect(!getting.busy)
     }
 
     @Test func aShowSonarrDoesntHaveOffersNothingToGet() async {
@@ -78,7 +107,7 @@ import Testing
         #expect(getting.action(for: 1) == .get(count: 3, bytes: 8_000_000_000))
         #expect(getting.seasonButton(for: getting.seasons[0])?.detail.hasPrefix("3 episodes · 8") == true)
 
-        let (partly, _) = self.getting([Self.show([Self.episode(1, downloading: 0.1), Self.episode(2), Self.episode(3)])])
+        let (partly, _) = self.getting([Self.show([Self.episode(1, downloading: 10), Self.episode(2), Self.episode(3)])])
         await partly.load()
         await partly.prepare(season: 1)
         #expect(partly.action(for: 1) == .get(count: 2, bytes: nil))
@@ -167,7 +196,7 @@ import Testing
 
     @Test func stoppingADownloadReloadsThePage() async {
         let (getting, transport) = getting([
-            Self.show([Self.episode(2, downloading: 0.3)]), "{}", Self.show([Self.episode(2)]),
+            Self.show([Self.episode(2, downloading: 30)]), "{}", Self.show([Self.episode(2)]),
         ])
         await getting.load()
         await getting.cancel(getting.episodes(in: 1)[0])
