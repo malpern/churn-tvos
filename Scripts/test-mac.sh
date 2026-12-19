@@ -9,7 +9,15 @@ RESULT="$(mktemp -d "$DERIVED/playback.XXXXXX")/Mac.xcresult"
 
 echo "== ChurnMacTests on this Mac"
 xcodebuild test -project "$ROOT/App/Churn.xcodeproj" -scheme ChurnMac \
-  -destination "platform=macOS" -derivedDataPath "$DERIVED" -resultBundlePath "$RESULT" -quiet
+  -destination "platform=macOS" -derivedDataPath "$DERIVED" -resultBundlePath "$RESULT" -quiet || {
+  status=$?
+  # Parallel xcodebuild output often lists just the case names. Include
+  # the actual assertion or test host failure in the CI and release logs.
+  if [ -d "$RESULT" ]; then
+    xcrun xcresulttool get test-results summary --path "$RESULT" || true
+  fi
+  exit "$status"
+}
 
 # xcodebuild can return success if a suite is skipped or left out of the target.
 # Check this run's result bundle before allowing a Mac archive.
