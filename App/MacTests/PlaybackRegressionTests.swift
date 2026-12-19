@@ -138,23 +138,29 @@ import Testing
 
     private func expectClock(_ view: AVPlayerView, seconds: Int) async throws {
         let expected = Duration.seconds(seconds).formatted(.time(pattern: .hourMinuteSecond(padHourToLength: 2)))
-        func displaysTime(_ node: NSView) -> Bool {
-            guard !node.isHidden else { return false }
-            if let field = node as? NSTextField, field.stringValue == expected { return true }
-            return node.subviews.contains { displaysTime($0) }
+        func labels(_ node: NSView) -> [String] {
+            guard !node.isHidden else { return [] }
+            if let field = node as? NSTextField { return [field.stringValue] }
+            return node.subviews.flatMap { labels($0) }
         }
-        try await waitFor("Expected native elapsed time \(expected)") {
-            guard let time = view.player?.currentTime().seconds else { return false }
-            return time.rounded() == Double(seconds) && displaysTime(view)
+        let player = try #require(view.player)
+        try await waitFor {
+            // Give an offscreen view the layout pass a visible window gets
+            // when AVKit refreshes the timeline after a paused seek.
+            view.window?.layoutIfNeeded()
+            view.window?.displayIfNeeded()
+            return player.currentTime().seconds.rounded() == Double(seconds) && labels(view).contains(expected)
+        } failure: {
+            "Expected \(expected), player at \(player.currentTime().seconds)s, AVKit labels \(labels(view))"
         }
     }
 
-    private func waitFor(_ message: Comment = "Playback did not advance", _ ready: () -> Bool) async throws {
+    private func waitFor(_ ready: () -> Bool, failure: () -> String = { "Playback did not advance" }) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while !ready() && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(15))
         }
-        try #require(ready(), message)
+        try #require(ready(), Comment(rawValue: failure()))
     }
 }
 
