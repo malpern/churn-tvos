@@ -18,7 +18,7 @@ struct MacPlayerWindow: View {
     @State private var hideControls: Task<Void, Never>?
 
     var body: some View {
-        PlayerSurface(player: playback.player, showControls: showControls)
+        PlayerSurface(player: playback.player, showControls: showControls, pointerMoved: pointerMoved)
             .overlay(alignment: .bottom) {
                 if let line = playback.caption {
                     Text(verbatim: line)
@@ -47,20 +47,6 @@ struct MacPlayerWindow: View {
                 }
             }
             .ignoresSafeArea()
-            .onContinuousHover { phase in
-                hideControls?.cancel()
-                guard case let .active(point) = phase else {
-                    showControls = false
-                    return
-                }
-                showControls = true
-                // Keep the window buttons reachable while choosing one.
-                guard point.y > 48 else { return }
-                hideControls = Task {
-                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                    showControls = false
-                }
-            }
             // Handoff: pick it up on the iPhone or iPad at the same moment.
             .userActivity(ChurnActivity.watchingType, isActive: playback.current != nil) { activity in
                 guard let current = playback.current,
@@ -86,23 +72,34 @@ struct MacPlayerWindow: View {
                 Task { await model.refresh() }
             }
     }
+
+    private func pointerMoved() {
+        hideControls?.cancel()
+        showControls = true
+        hideControls = Task {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            showControls = false
+        }
+    }
 }
 
 /// AVPlayerView in SwiftUI: the Mac's own controls, floating over the video.
 private struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer?
-
     let showControls: Bool
+    let pointerMoved: () -> Void
 
     func makeNSView(context: Context) -> PlayerHost { PlayerHost() }
 
     func updateNSView(_ host: PlayerHost, context: Context) {
         if host.video.player !== player { host.video.player = player }
+        host.pointerMoved = pointerMoved
         host.showControls = showControls
     }
 
     static func dismantleNSView(_ host: PlayerHost, coordinator: ()) {
         host.stopListening()
+        host.pointerMoved = nil
     }
 }
 
@@ -110,6 +107,7 @@ private final class PlayerHost: NSView, @MainActor AVPlayerViewDelegate {
     let video = AVPlayerView()
     private weak var fullScreenWindow: NSWindow?
     private var monitor: Any?
+    var pointerMoved: (() -> Void)?
     var showControls = false {
         didSet { if oldValue != showControls { updateButtons() } }
     }
@@ -134,12 +132,19 @@ private final class PlayerHost: NSView, @MainActor AVPlayerViewDelegate {
         stopListening()
         guard let window else { return }
         window.titlebarSeparatorStyle = .none
+        window.acceptsMouseMovedEvents = true
         updateButtons()
-        // AVKit's focused controls otherwise turn arrows into one-second steps.
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        // AVKit handles pointer tracking over its own view and treats arrow
+        // keys as one-second steps. Observe events in this player window only.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .mouseMoved]) { [weak self] event in
             guard let self, let target = event.window, target.isKeyWindow,
-                  target === (self.fullScreenWindow ?? self.video.window), target.attachedSheet == nil,
-                  !(target.firstResponder is NSTextView),
+                  target === (self.fullScreenWindow ?? self.video.window),
+                  target.attachedSheet == nil else { return event }
+            if event.type == .mouseMoved {
+                if target === self.window { self.pointerMoved?() }
+                return event
+            }
+            guard !(target.firstResponder is NSTextView),
                   let offset = PlayerSeek.offset(key: event.specialKey, modifiers: event.modifierFlags),
                   let player = self.video.player, PlayerSeek.jump(player, by: offset) else { return event }
             return nil
