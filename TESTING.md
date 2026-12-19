@@ -96,7 +96,7 @@ When renaming a case, update the expected identifiers in `Scripts/test-mac.sh`.
 Each playback test uses its own offscreen window. Each seek test copies the tiny silent
 `PlaybackClock.mp4` fixture into its own temporary directory. Its synthetic black frames
 cover the resume position without requiring a video encoder on CI. The tests read
-AVKit’s elapsed label before any input, send the four arrow seeks through the player’s
+AVKit’s elapsed label immediately after resume, send the four arrow seeks through the player’s
 event handler, and verify that Space resumes and pauses with focus on the window.
 The full-screen test simulates AppKit’s transition notifications and checks the buttons
 at both ends of the animation. Keep the manual display checks below for real Spaces,

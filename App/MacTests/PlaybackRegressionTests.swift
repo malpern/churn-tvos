@@ -45,28 +45,25 @@ import Testing
         }
         let handle = try #require(handler)
         let item = AVPlayerItem(url: url)
+        // Start with visible controls, then leave them untouched until
+        // the first clock check. Revealing them after resume masks the bug.
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        try movePointer(over: host.video, in: window)
         player.replaceCurrentItem(with: item)
         try await playback.resume(item, requested: nil, saved: Ticks.ticks(4187), runtimeTicks: Ticks.ticks(8006))
 
         // The timeline and Churn's seek bubble could both be right while
-        // AVKit's actual elapsed label still said 00:00. Check before input.
+        // AVKit's actual elapsed label still said 00:00. Check before any further input.
         try await expectClock(host.video, seconds: 4187)
         if fullScreen { window.simulateFullScreen = true }
-
-        // Keep AVKit's transport visible during the keyboard sequence.
-        // The offscreen window never receives real pointer events.
-        let move = try #require(NSEvent.mouseEvent(
-            with: .mouseMoved, location: window.mouseLocationOutsideOfEventStream,
-            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
-        host.video.mouseMoved(with: move)
 
         func press(_ key: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = []) throws {
             let event = try #require(NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
                 windowNumber: window.windowNumber, context: nil, characters: characters,
                 charactersIgnoringModifiers: characters, isARepeat: false, keyCode: key))
-            host.video.mouseMoved(with: move)
+            try movePointer(over: host.video, in: window)
             let unhandled = handle(event)
             #expect(unhandled == nil)
         }
@@ -90,6 +87,7 @@ import Testing
         #expect(player.currentTime() == paused)
 
         // A timeline scrub while paused must update the same clock.
+        try movePointer(over: host.video, in: window)
         await player.seek(to: CMTime(value: 4211, timescale: 1), toleranceBefore: .zero, toleranceAfter: .zero)
         try await expectClock(host.video, seconds: 4211)
         #expect(player.timeControlStatus == .paused)
@@ -145,10 +143,27 @@ import Testing
         #expect(buttons.allSatisfy { !$0.isHidden })
     }
 
+    // AVKit stops refreshing its text when the transport fades out. A
+    // private window gets no system mouse events, so deliver movement to
+    // the tracking areas in this view only. Never post to the app or OS.
+    private func movePointer(over view: AVPlayerView, in window: NSWindow) throws {
+        let event = try #require(NSEvent.mouseEvent(
+            with: .mouseMoved, location: NSPoint(x: view.bounds.midX, y: 20),
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+        func deliver(_ node: NSView) {
+            for area in node.trackingAreas where area.options.contains(.mouseMoved) {
+                (area.owner as? NSResponder)?.mouseMoved(with: event)
+            }
+            for child in node.subviews { deliver(child) }
+        }
+        deliver(view)
+    }
+
     private func expectClock(_ view: AVPlayerView, seconds: Int) async throws {
         let expected = Duration.seconds(seconds).formatted(.time(pattern: .hourMinuteSecond(padHourToLength: 2)))
         func labels(_ node: NSView) -> [String] {
-            guard !node.isHidden else { return [] }
+            guard !node.isHidden, node.alphaValue > 0 else { return [] }
             if let field = node as? NSTextField { return [field.stringValue] }
             return node.subviews.flatMap { labels($0) }
         }
@@ -178,8 +193,6 @@ private final class TestPlayerWindow: NSWindow {
     // transition local, without entering a Space or sending global events.
     override var isVisible: Bool { true }
     override var isKeyWindow: Bool { true }
-    override var isMainWindow: Bool { true }
-    override var mouseLocationOutsideOfEventStream: NSPoint { NSPoint(x: 480, y: 20) }
     override var occlusionState: NSWindow.OcclusionState { [.visible] }
     var simulateFullScreen = false
     override var styleMask: NSWindow.StyleMask {
