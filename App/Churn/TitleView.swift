@@ -209,7 +209,10 @@ struct SeasonBrowser: View {
                 Text(verbatim: only.name).font(.title3).fontWeight(.semibold)
             }
             seasonActions
-            if getting.detail?.scanning == true { ProgressView("Scanning for episodes…") }
+            if getting.scanning { ProgressView("Scanning for episodes…") }
+            if getting.libraryDelayed {
+                Button("Check Library Again") { Task { await getting.checkLibraryAgain() } }
+            }
             if let notice = getting.notice {
                 Text(verbatim: notice).font(.callout).foregroundStyle(.secondary)
             }

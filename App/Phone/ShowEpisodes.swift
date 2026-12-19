@@ -23,7 +23,10 @@ struct ShowEpisodes: View {
             if let current, let button = getting.seasonButton(for: current) {
                 seasonButton(current, title: button.title, detail: button.detail)
             }
-            if getting.detail?.scanning == true { ProgressView("Scanning for episodes…") }
+            if getting.scanning { ProgressView("Scanning for episodes…") }
+            if getting.libraryDelayed {
+                Button("Check Library Again") { Task { await getting.checkLibraryAgain() } }
+            }
             if let notice = getting.notice {
                 Label(notice, systemImage: "info.circle")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -164,7 +167,7 @@ struct EpisodeRow: View {
             .confirmationDialog(Text("Stop downloading this episode?"), isPresented: $confirmingCancel, titleVisibility: .visible) {
                 Button("Stop Download", role: .destructive) { Task { await getting.cancel(episode) } }
             }
-        case .play, .upcoming, .notFound:
+        case .play, .upcoming, .notFound, .delayed:
             EmptyView()
         }
     }

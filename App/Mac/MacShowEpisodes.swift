@@ -37,7 +37,10 @@ struct MacShowEpisodes: View {
                     .help("More")
                 }
             }
-            if getting.detail?.scanning == true { ProgressView("Scanning for episodes…") }
+            if getting.scanning { ProgressView("Scanning for episodes…") }
+            if getting.libraryDelayed {
+                Button("Check Library Again") { Task { await getting.checkLibraryAgain() } }
+            }
             if let notice = getting.notice {
                 Label(notice, systemImage: "info.circle").foregroundStyle(.secondary)
             }
@@ -139,7 +142,7 @@ struct MacEpisodeRow: View {
             .buttonStyle(.plain)
             .help("Downloading. Click to stop.")
             .accessibilityLabel(Text("Stop Downloading"))
-        case .play, .upcoming, .notFound:
+        case .play, .upcoming, .notFound, .delayed:
             EmptyView()
         }
     }

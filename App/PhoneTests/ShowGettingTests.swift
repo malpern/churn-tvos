@@ -92,6 +92,57 @@ import Testing
         #expect(!getting.busy)
     }
 
+    @Test func stalledImportStopsCheckingAndCanBeRetriedWithoutDownloadingAgain() async throws {
+        let importing = Self.show([#"{"key":"e1","seasonNumber":1,"episodeNumber":1,"title":"E1","availability":"missing","download":{"status":"importing","progress":100}}"#])
+        let imported = Self.show([#"{"key":"e1","seasonNumber":1,"episodeNumber":1,"title":"E1","availability":"missing","imported":true}"#])
+        let ready = Self.show([Self.episode(1, "jellyfin", jellyfin: true)])
+        let (getting, transport) = getting([importing] + Array(repeating: imported, count: 30) + [ready])
+        await getting.load()
+        for _ in 0..<29 { await getting.pollIfNeeded() }
+        #expect(getting.busy)
+        #expect(!getting.libraryDelayed)
+        await getting.pollIfNeeded()
+        #expect(getting.libraryDelayed)
+        #expect(!getting.busy)
+        let episode = try #require(getting.episodes(in: 1).first)
+        #expect(getting.action(for: episode) == .delayed)
+        #expect(getting.action(for: 1) == .none)
+        await getting.pollIfNeeded()
+        #expect(transport.seen.count == 31)
+        await getting.checkLibraryAgain()
+        #expect(transport.seen.count == 32)
+        #expect(transport.seen.allSatisfy { $0.httpMethod == "GET" })
+        #expect(getting.episodes(in: 1).map(getting.action(for:)) == [.play])
+        #expect(!getting.libraryDelayed)
+        #expect(!getting.busy)
+    }
+
+    @Test func scanStopsEvenWhenRefreshesFail() async {
+        let scanning = #"{"series":{"title":"Show"},"scanning":true,"seasons":[],"episodes":[]}"#
+        let (getting, transport) = getting([scanning])
+        await getting.load()
+        #expect(getting.scanning)
+        for _ in 0..<31 { await getting.pollIfNeeded() }
+        #expect(transport.seen.count == 31)
+        #expect(!getting.scanning)
+        #expect(getting.libraryDelayed)
+        #expect(!getting.busy)
+    }
+
+    @Test func aStalledImportDoesNotStopOtherDownloadsOrNewImports() async {
+        let first = #"{"key":"e1","seasonNumber":1,"episodeNumber":1,"title":"E1","availability":"missing","imported":true}"#
+        let second = #"{"key":"e2","seasonNumber":1,"episodeNumber":2,"title":"E2","availability":"missing","imported":true}"#
+        let active = Self.show([first, Self.episode(2, downloading: 1)])
+        let (getting, _) = getting(Array(repeating: active, count: 31) + [Self.show([first, second])])
+        await getting.load()
+        for _ in 0..<30 { await getting.pollIfNeeded() }
+        #expect(getting.episodes(in: 1).map(getting.action(for:)) == [.delayed, .downloading(0.01)])
+        #expect(getting.busy)
+        await getting.pollIfNeeded()
+        #expect(getting.episodes(in: 1).map(getting.action(for:)) == [.delayed, .importing])
+        #expect(getting.busy)
+    }
+
     @Test func aShowSonarrDoesntHaveOffersNothingToGet() async {
         let (getting, _) = getting([Self.show([Self.episode(1)], sonarrId: nil)])
         await getting.load()
