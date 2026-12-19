@@ -45,6 +45,24 @@ import Testing
         #expect(buttons.allSatisfy { $0.isHidden })
     }
 
+    @MainActor @Test func spaceTogglesOnlyWhenTheWindowOwnsFocus() throws {
+        var toggles = 0
+        func handle(focused: Bool, modifiers: NSEvent.ModifierFlags = [], repeating: Bool = false) throws -> Bool {
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: 0, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                isARepeat: repeating, keyCode: 49))
+            return PlayerSeek.handleWindowSpace(event, windowHasFocus: focused) { toggles += 1 }
+        }
+        #expect(try handle(focused: true))
+        #expect(try handle(focused: true, repeating: true))
+        #expect(try !handle(focused: false))
+        for modifier in [NSEvent.ModifierFlags.command, .control, .shift, .option, .function] {
+            #expect(try !handle(focused: true, modifiers: modifier))
+        }
+        #expect(toggles == 1)
+    }
+
     @Test func arrowKeysUseTenSecondSteps() {
         // AppKit adds function and numericPad flags to arrow events.
         #expect(PlayerSeek.offset(key: .leftArrow, modifiers: [.function, .numericPad]) == -10)

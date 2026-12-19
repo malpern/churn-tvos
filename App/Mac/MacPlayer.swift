@@ -181,6 +181,12 @@ final class PlayerHost: NSView {
                 target.toggleFullScreen(nil)
                 return nil
             }
+            if let player = self.video.player, player.currentItem?.status == .readyToPlay,
+               PlayerSeek.handleWindowSpace(event, windowHasFocus: target.firstResponder === target, toggle: {
+                   player.timeControlStatus == .paused ? player.play() : player.pause()
+               }) {
+                return nil
+            }
             return PlayerSeek.handleKey(event, editingText: target.firstResponder is NSTextView) { offset in
                 guard let player = self.video.player else { return false }
                 return PlayerSeek.jump(player, by: offset)
@@ -221,6 +227,17 @@ enum PlayerSeek {
         guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else { return nil }
         // Match the native elapsed label at fractional seconds.
         return Format.clock(seconds.rounded())
+    }
+
+    // A seek can move focus off AVKit's play button and onto the window.
+    // Focused controls and text fields must keep their own Space behavior.
+    @MainActor static func handleWindowSpace(_ event: NSEvent, windowHasFocus: Bool, toggle: () -> Void) -> Bool {
+        guard windowHasFocus, event.charactersIgnoringModifiers == " ",
+              event.modifierFlags.intersection([.command, .control, .option, .shift, .function]).isEmpty else {
+            return false
+        }
+        if !event.isARepeat { toggle() }
+        return true
     }
 
     @MainActor static func handleKey(_ event: NSEvent, editingText: Bool, jump: (Double) -> Bool) -> NSEvent? {
