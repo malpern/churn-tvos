@@ -93,8 +93,9 @@ Run `Scripts/test.sh mac` to reproduce the Mac release checks. The Mac CI job an
 any of the three playback cases stops the Mac archive before distribution signing.
 When renaming a case, update the expected identifiers in `Scripts/test-mac.sh`.
 
-Each playback test uses its own offscreen window. A tiny silent movie generated in a
-temporary directory has frames around the one-hour resume position. The tests read
+Each playback test uses its own offscreen window. Each seek test copies the tiny silent
+`PlaybackClock.mp4` fixture into its own temporary directory. Its synthetic black frames
+cover the resume position without requiring a video encoder on CI. The tests read
 AVKit’s elapsed label before any input, send the four arrow seeks through the player’s
 event handler, and verify that Space resumes and pauses with focus on the window.
 The full-screen test simulates AppKit’s transition notifications and checks the buttons

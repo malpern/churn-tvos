@@ -17,11 +17,16 @@ import Testing
     }
 
     private func resumeSeekAndToggleSpace(fullScreen: Bool) async throws {
+        // Silent black H.264 frames at 0, 4140...4240 and 8005 seconds.
+        // Keep the clip in the test bundle so CI doesn't need a video encoder.
+        let fixture = try #require(Bundle(for: TestPlayerWindow.self)
+            .url(forResource: "PlaybackClock", withExtension: "mp4"))
+
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appending(path: "movie.mp4")
-        try await makeVideo(url)
+        try FileManager.default.copyItem(at: fixture, to: url)
 
         let playback = MacPlayback()
         let player = playback.player
@@ -106,10 +111,13 @@ import Testing
         #expect(buttons.allSatisfy { !$0.isHidden })
 
         window.simulateFullScreen = true
-        window.setContentSize(NSSize(width: 1470, height: 923))
+        // Fit small virtual displays as well as a laptop. AppKit can clamp
+        // requested window sizes to the screen even for an offscreen window.
+        let size = NSSize(width: 800, height: 503)
+        window.setContentSize(size)
         window.layoutIfNeeded()
         #expect(host.video.frame == host.bounds)
-        #expect(host.video.frame.size == NSSize(width: 1470, height: 923))
+        #expect(host.video.frame.size == size)
         #expect(window.titlebarSeparatorStyle == .none)
         #expect(!host.video.showsFullScreenToggleButton)
         await last.value
@@ -169,28 +177,4 @@ private final class TestPlayerWindow: NSWindow {
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
     }
-}
-
-/// A silent, synthetic movie with sparse frames outside the seek range.
-private func makeVideo(_ url: URL) async throws {
-    let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 160, AVVideoHeightKey: 90,
-    ])
-    let frames = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
-    try writer.start()
-    writer.startSession(atSourceTime: .zero)
-    var buffer = try CVMutablePixelBuffer(.init(pixelFormatType: .init(rawValue: kCVPixelFormatType_32BGRA),
-                                                size: .init(width: 160, height: 90)))
-    buffer.accessUnsafeMutableRawPlaneBytes { planes in
-        for plane in planes { plane.bytes.initializeMemory(as: UInt8.self, repeating: 0) }
-    }
-    let black = CVReadOnlyPixelBuffer(buffer)
-    for second in [0] + Array(4140...4240) + [8005] {
-        try await frames.append(black, with: CMTime(value: Int64(second), timescale: 1))
-    }
-    frames.finish()
-    writer.endSession(atSourceTime: CMTime(value: 8006, timescale: 1))
-    await writer.finishWriting()
-    if let error = writer.error { throw error }
 }
