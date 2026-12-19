@@ -31,7 +31,9 @@ IPHONE_SIM="iPhone 18 Pro" Scripts/test.sh apps
   with `CHURN_DEMO=1`, which talks to the demo Churn in memory (`App/Shared/DemoServer.swift`).
   Each launch starts unpaired with a fresh library. The demo's titles are real films and shows
   (`App/Shared/DemoCatalogue.swift`) whose posters, backdrops and cast photos load live from TMDB
-  and TheTVDB; UI tests also set `CHURN_DEMO_IMAGES=0`, so they stay offline.
+  and TheTVDB. For manual checks and screenshots, keep real artwork on
+  (`CHURN_DEMO_IMAGES=1`) and check that both movie and TV posters load.
+  Reserve `CHURN_DEMO_IMAGES=0` for automated UI tests that must stay offline.
 - **A bug fix brings its test.** A regression found by hand gets a test that would have caught
   it (see `testThePhoneTabBarHasFourTabs`).
 
@@ -152,7 +154,18 @@ household's Churn.
 - [ ] Sign in from the web approval page. The account at the foot of the sidebar shows who is signed in and opens Settings and Sign Out.
 - [ ] Sidebar, ⌘1 to ⌘5, ⌘F, ⌘R and ⇧⌘↑; View ▸ Hide Sidebar.
 - [ ] Right-click a poster: Open in New Window. Two windows browse separately.
-- [ ] Play in its own window; Space, the arrow keys, full screen, Picture in Picture, AirPlay.
+- [ ] Play in its own window. With the pointer idle over the video, check that the title bar,
+      window buttons and playback controls disappear. Move the pointer to reveal the buttons.
+- [ ] In both windowed and full-screen playback, pause with Space. Check that Left and Right
+      each seek ten seconds and leave playback paused. Hold Shift for thirty seconds.
+      Check that the timestamp shows the new position briefly and disappears after the last seek.
+- [ ] Resume Arrival in the demo. Compare elapsed time with the sample video’s timecode
+      while playing, after pausing, and after scrubbing. Both should advance from the resume point.
+- [ ] Double-click the video to enter and leave full screen. Check Escape, the full-screen
+      button and Space. Make sure the timeline and window buttons still respond normally.
+      Enter full screen while the window buttons are visible, wait for the controls to hide,
+      then press Escape without moving the pointer. The buttons should stay hidden.
+- [ ] Check Picture in Picture and AirPlay.
 - [ ] The keyboard's play key and Control Center's Now Playing control the player.
 - [ ] Drag a poster to Notes (a `churn://` link); drop it back on Churn to open it.
 - [ ] Get something; On Its Way appears in the menu bar and leaves when nothing is coming. The

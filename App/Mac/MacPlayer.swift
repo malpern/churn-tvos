@@ -10,14 +10,15 @@ import SwiftUI
 /// on to its next episode. Closing the window stops it.
 struct MacPlayerWindow: View {
     @Environment(PhoneModel.self) private var model
-    @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.dismiss) private var dismiss
     let request: PlayRequest
     @State private var playback = MacPlayback()
     @State private var problem: String?
+    @State private var showControls = false
+    @State private var hideControls: Task<Void, Never>?
 
     var body: some View {
-        PlayerSurface(player: playback.player)
+        PlayerSurface(player: playback.player, showControls: showControls, pointerMoved: pointerMoved)
             .overlay(alignment: .bottom) {
                 if let line = playback.caption {
                     Text(verbatim: line)
@@ -33,18 +34,37 @@ struct MacPlayerWindow: View {
             .overlay {
                 if playback.player == nil, problem == nil { ProgressView().controlSize(.large) }
             }
+            .overlay(alignment: .top) {
+                if let time = playback.seekTimestamp {
+                    Text(verbatim: time)
+                        .font(.title2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background(.black.opacity(0.7), in: .capsule)
+                        .padding(.top, 16)
+                        .allowsHitTesting(false)
+                }
+            }
             .background(.black)
             .navigationTitle(playback.title ?? request.title)
             .frame(minWidth: 480, minHeight: 270)
-            // AirPlay, always in reach: the floating controls show it only
-            // while the pointer is over the video.
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    AirPlayButton(player: playback.player)
-                        .frame(width: 28, height: 22)
-                        .help("AirPlay")
+            .overlay(alignment: .topTrailing) {
+                if showControls {
+                    Button {
+                        NSApp.sendAction(#selector(NSWindow.toggleFullScreen(_:)), to: nil, from: nil)
+                    } label: {
+                        Label("Toggle Full Screen", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 32, height: 28)
+                            .background(.black.opacity(0.55), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Toggle Full Screen")
+                    .padding(.trailing, 8)
+                    .padding(.top, 6)
                 }
             }
+            .ignoresSafeArea()
             // Handoff: pick it up on the iPhone or iPad at the same moment.
             .userActivity(ChurnActivity.watchingType, isActive: playback.current != nil) { activity in
                 guard let current = playback.current,
@@ -65,46 +85,167 @@ struct MacPlayerWindow: View {
                 await playback.start(request, client: model.client)
             }
             .onDisappear {
+                hideControls?.cancel()
                 playback.close()
                 Task { await model.refresh() }
             }
     }
+
+    private func pointerMoved() {
+        hideControls?.cancel()
+        showControls = true
+        hideControls = Task {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            showControls = false
+        }
+    }
 }
 
-/// AVPlayerView in SwiftUI: the Mac's own controls, floating over the video.
+/// The inline player tracks elapsed time even after a resume seek.
 private struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer?
+    let showControls: Bool
+    let pointerMoved: () -> Void
 
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.controlsStyle = .floating
-        view.showsFullScreenToggleButton = true
-        view.allowsPictureInPicturePlayback = true
-        view.showsSharingServiceButton = false
-        // Now Playing and the media keys are MacPlayback's, which knows the title.
-        view.updatesNowPlayingInfoCenter = false
-        return view
+    func makeNSView(context: Context) -> PlayerHost { PlayerHost() }
+
+    func updateNSView(_ host: PlayerHost, context: Context) {
+        if host.video.player !== player { host.video.player = player }
+        host.pointerMoved = pointerMoved
+        host.showControls = showControls
     }
 
-    func updateNSView(_ view: AVPlayerView, context: Context) {
-        if view.player !== player { view.player = player }
+    static func dismantleNSView(_ host: PlayerHost, coordinator: ()) {
+        host.stopListening()
+        host.pointerMoved = nil
     }
 }
 
-/// The system AirPlay picker, sending this player's video to an Apple TV
-/// or other AirPlay receiver.
-private struct AirPlayButton: NSViewRepresentable {
-    let player: AVPlayer?
-
-    func makeNSView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.isRoutePickerButtonBordered = false
-        view.setAccessibilityLabel(String(localized: "AirPlay"))
-        return view
+private final class PlayerHost: NSView {
+    let video = AVPlayerView()
+    private var monitor: Any?
+    var pointerMoved: (() -> Void)?
+    var showControls = false {
+        didSet { if oldValue != showControls { updateButtons() } }
     }
 
-    func updateNSView(_ view: AVRoutePickerView, context: Context) {
-        if view.player !== player { view.player = player }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        video.frame = bounds
+        video.autoresizingMask = [.width, .height]
+        video.controlsStyle = .inline
+        // Keep video, captions and timestamps in one window in full screen.
+        // AVKit's own button would move just the video to a second window.
+        video.showsFullScreenToggleButton = false
+        video.allowsPictureInPicturePlayback = true
+        video.showsSharingServiceButton = false
+        video.updatesNowPlayingInfoCenter = false
+        addSubview(video)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stopListening()
+        guard let window else { return }
+        window.titlebarSeparatorStyle = .none
+        window.acceptsMouseMovedEvents = true
+        // The idle timer can fire while AppKit owns the full-screen buttons.
+        // Restore the latest visibility as soon as this window comes back.
+        NotificationCenter.default.addObserver(self, selector: #selector(didExitFullScreen),
+                                               name: NSWindow.didExitFullScreenNotification, object: window)
+        updateButtons()
+        // AVKit handles pointer tracking over its own view and treats arrow
+        // keys as one-second steps. Observe events in this player window only.
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .mouseMoved, .leftMouseDown]) { [weak self] event in
+            guard let self, let target = event.window, target.isKeyWindow,
+                  target === self.window,
+                  target.attachedSheet == nil else { return event }
+            if event.type == .mouseMoved {
+                self.pointerMoved?()
+                return event
+            }
+            if event.type == .leftMouseDown {
+                guard event.clickCount == 2,
+                      PlayerSeek.isVideoPoint(self.video.convert(event.locationInWindow, from: nil),
+                                              bounds: self.video.bounds, video: self.video.videoBounds) else { return event }
+                target.toggleFullScreen(nil)
+                return nil
+            }
+            return PlayerSeek.handleKey(event, editingText: target.firstResponder is NSTextView) { offset in
+                guard let player = self.video.player else { return false }
+                return PlayerSeek.jump(player, by: offset)
+            }
+        }
+    }
+
+    @objc private func didExitFullScreen(_ notification: Notification) {
+        updateButtons()
+    }
+
+    func stopListening() {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    private func updateButtons() {
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(button)?.isHidden = !showControls
+        }
+    }
+}
+
+enum PlayerSeek {
+    // Leave the top window buttons and the bottom transport controls alone.
+    static func isVideoPoint(_ point: CGPoint, bounds: CGRect, video: CGRect) -> Bool {
+        video.contains(point) && bounds.insetBy(dx: 0, dy: 60).contains(point)
+    }
+
+    static func clock(_ seconds: Double) -> String? {
+        guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else { return nil }
+        // Match the native elapsed label at fractional seconds.
+        return Format.clock(seconds.rounded())
+    }
+
+    @MainActor static func handleKey(_ event: NSEvent, editingText: Bool, jump: (Double) -> Bool) -> NSEvent? {
+        guard !editingText, let seconds = offset(key: event.specialKey, modifiers: event.modifierFlags),
+              jump(seconds) else { return event }
+        return nil
+    }
+
+    static func offset(key: NSEvent.SpecialKey?, modifiers: NSEvent.ModifierFlags) -> Double? {
+        guard modifiers.intersection([.command, .control, .option]).isEmpty else { return nil }
+        let step = modifiers.contains(.shift) ? 30.0 : 10.0
+        switch key {
+        case .leftArrow: return -step
+        case .rightArrow: return step
+        default: return nil
+        }
+    }
+
+    static func target(position: Double, offset: Double, duration: Double) -> Double? {
+        guard position.isFinite, offset.isFinite else { return nil }
+        let seconds = max(0, position + offset)
+        return duration.isFinite && duration > 0 ? min(seconds, duration) : seconds
+    }
+
+    @MainActor static func jump(_ player: AVPlayer, by seconds: Double) -> Bool {
+        guard let item = player.currentItem else { return false }
+        return jump(by: seconds, status: item.status, position: player.currentTime().seconds,
+                    duration: item.duration.seconds) { time in
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+
+    static func jump(by seconds: Double, status: AVPlayerItem.Status, position: Double,
+                     duration: Double, seek: (CMTime) -> Void) -> Bool {
+        guard status == .readyToPlay,
+              let time = target(position: position, offset: seconds, duration: duration) else { return false }
+        seek(CMTime(seconds: time, preferredTimescale: 600))
+        return true
     }
 }
 
@@ -121,6 +262,8 @@ final class MacPlayback {
     /// Where playback is, to the nearest ten seconds: enough for Handoff,
     /// and changing rarely enough not to redraw the window every second.
     private(set) var handoffSeconds = 0.0
+    private(set) var seekTimestamp: String?
+    @ObservationIgnored private var hideTimestamp: Task<Void, Never>?
 
     var ended: () -> Void = {}
     var failed: (String) -> Void = { _ in }
@@ -208,6 +351,8 @@ final class MacPlayback {
     }
 
     private func stopObserving() {
+        hideTimestamp?.cancel()
+        seekTimestamp = nil
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         timeObserver = nil
         tokens.forEach(NotificationCenter.default.removeObserver)
@@ -253,6 +398,9 @@ final class MacPlayback {
         tokens = [
             center.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: item, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    if let seconds = self?.player?.currentTime().seconds {
+                        self?.showSeekTimestamp(at: seconds)
+                    }
                     self?.nowPlaying?.update()
                     self?.reportNow()
                 }
@@ -261,6 +409,23 @@ final class MacPlayback {
                 MainActor.assumeIsolated { self?.reachedEnd() }
             },
         ]
+    }
+
+    // Observe jumps after the initial resume seek. Read the actual landing
+    // time so keyboard, media keys and scrubbing all give the same feedback.
+    @discardableResult
+    func showSeekTimestamp(at seconds: Double, sleep: @escaping @MainActor (Duration) async throws -> Void = {
+        try await Task.sleep(for: $0)
+    }) -> Task<Void, Never>? {
+        guard let clock = PlayerSeek.clock(seconds) else { return nil }
+        hideTimestamp?.cancel()
+        seekTimestamp = clock
+        hideTimestamp = Task { [weak self] in
+            do { try await sleep(.milliseconds(1250)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.seekTimestamp = nil
+        }
+        return hideTimestamp
     }
 
     private var lastTick = 0.0
@@ -367,9 +532,7 @@ private final class NowPlaying {
 
     private func jump(by seconds: Double) -> Bool {
         guard let player else { return false }
-        let to = max(player.currentTime().seconds + seconds, 0)
-        player.seek(to: CMTime(seconds: to, preferredTimescale: 600))
-        return true
+        return PlayerSeek.jump(player, by: seconds)
     }
 
     /// Where playback is, and whether it's paused; the system counts on from there.
