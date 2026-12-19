@@ -222,7 +222,7 @@ final class PhoneModel {
                             }
                             // Back from the sheet: give the next poll a moment
                             // to see the approval, then stop waiting.
-                            try await Task.sleep(for: .seconds(max(start.pollIntervalSeconds, 1) * 2 + 1))
+                            try await pollWait(.seconds(max(start.pollIntervalSeconds, 1) * 2 + 1))
                             if pageSignedIn { throw unfinished }
                             throw CancellationError()
                         }

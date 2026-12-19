@@ -103,7 +103,7 @@ struct PhoneServices {
     var builtInServer: String?
     /// The made-up Churn in memory (CHURN_DEMO=1, Debug builds only).
     var demo = false
-    /// How long to wait between asks whether a pairing was approved.
+    /// Sleeps between pairing polls and during the grace period after the page closes.
     var wait: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// Face ID, Touch ID or the passcode, before this app signs in another
     /// device. Says no unless the app passes the real check.

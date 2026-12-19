@@ -194,21 +194,49 @@ import Testing
         #expect(rig.model.message == ChurnError.pairingExpired.localizedDescription)
     }
 
-    @Test func closingThePageGoesBackToSignIn() async {
-        let rig = rigAtSignIn()
+    // Fixture.pairing polls every second. Advance one poll and the
+    // three-second grace period independently, without a busy polling loop.
+    private struct PairingClock: Sendable {
+        let poll = AsyncStream.makeStream(of: Void.self)
+        let deadline = AsyncStream.makeStream(of: Void.self)
+
+        func wait(_ delay: Duration) async throws {
+            #expect(delay == .seconds(1) || delay == .seconds(3))
+            let ticks = delay == .seconds(1) ? poll.stream : deadline.stream
+            for await _ in ticks { return }
+            throw CancellationError()
+        }
+    }
+
+    private func pendingApproval(_ page: FakeApprovalPage) async -> PhoneRig {
+        let clock = PairingClock()
+        let rig = PhoneRig(wait: clock.wait)
+        rig.model.phase = .signIn(StubChurn.baseURL)
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
         rig.churn.answer("GET tv/pair/ABC123", ["status": "pending"])
+        rig.model.signIn(presenting: page)
+        clock.poll.continuation.yield()
+        #expect(await eventually {
+            !page.opened.isEmpty && rig.churn.requested("GET tv/pair/ABC123")
+        })
+        #expect(rig.model.phase == .approving(StubChurn.baseURL))
+        clock.deadline.continuation.yield()
+        #expect(await eventually { rig.model.phase == .signIn(StubChurn.baseURL) })
+        return rig
+    }
+
+    @Test func closingThePageGoesBackToSignIn() async {
         let page = FakeApprovalPage()
         page.closes = true
-        rig.model.signIn(presenting: page)
-        #expect(await eventually { rig.model.phase == .approving(StubChurn.baseURL) })
-        // Closed: it waits a moment for an approval made just before, then gives up.
-        #expect(await eventually(.seconds(15)) { rig.model.phase == .signIn(StubChurn.baseURL) })
+        let rig = await pendingApproval(page)
         #expect(rig.model.message == nil)
         #expect(rig.store.saved == nil)
     }
 
     @Test func churnsOneStepPageSignsInWithTheTokenInTheFragment() async {
-        let rig = PhoneRig()
+        let clock = PairingClock()
+        let rig = PhoneRig(wait: clock.wait)
+        clock.poll.continuation.yield()
         rig.model.phase = .signIn(StubChurn.baseURL)
         var start = Fixture.pairing()
         start["signInPath"] = "/#/sign-in-device?code=ABC123"
@@ -223,14 +251,10 @@ import Testing
     }
 
     @Test func signedInByThePageButNeverApprovedSaysSo() async {
-        let rig = rigAtSignIn()
-        rig.churn.answer("GET tv/pair/ABC123", ["status": "pending"])
         let page = FakeApprovalPage()
         page.signsIn = true
-        rig.model.signIn(presenting: page)
-        // It waits a moment for the poll, then stops instead of spinning until the code expires.
-        #expect(await eventually(.seconds(15)) { rig.model.message != nil })
-        #expect(rig.model.phase == .signIn(StubChurn.baseURL))
+        let rig = await pendingApproval(page)
+        #expect(rig.model.message != nil)
         #expect(rig.store.saved == nil)
     }
 
