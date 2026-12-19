@@ -157,7 +157,12 @@ household's Churn.
 - [ ] Play in its own window. With the pointer idle over the video, check that the title bar,
       window buttons and playback controls disappear. Move the pointer to reveal the buttons.
 - [ ] In both windowed and full-screen playback, pause with Space. Check that Left and Right
-      each seek ten seconds and leave playback paused. Resume with Space and seek while playing.
+      each seek ten seconds and leave playback paused. Hold Shift for thirty seconds.
+      Check that the timestamp shows the new position briefly and disappears after the last seek.
+- [ ] Resume Arrival in the demo. Compare elapsed time with the sample video’s timecode
+      while playing, after pausing, and after scrubbing. Both should advance from the resume point.
+- [ ] Double-click the video to enter and leave full screen. Check Escape, the full-screen
+      button and Space. Make sure the timeline and window buttons still respond normally.
 - [ ] Check Picture in Picture and AirPlay.
 - [ ] The keyboard's play key and Control Center's Now Playing control the player.
 - [ ] Drag a poster to Notes (a `churn://` link); drop it back on Churn to open it.
