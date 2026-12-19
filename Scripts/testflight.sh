@@ -37,6 +37,17 @@ if [ -z "${DEVELOPER_DIR:-}" ]; then
   done
 fi
 echo "using $(xcodebuild -version | head -1)"
+# Run the same checks as CI before touching distribution credentials.
+# The release wrapper holds the build slot for this entire script.
+if [ "$PLATFORM" = macos ]; then
+  (cd "$ROOT/App" && xcodegen generate -q)
+  (
+    unset SIGN_KEYCHAIN SIGN_KEYCHAIN_PASSWORD_FILE ASC_KEY_ID ASC_ISSUER_ID CHURN_SERVER
+    "$ROOT/Scripts/test-mac.sh" "$ROOT/build-test"
+  )
+else
+  command -v xcodegen >/dev/null && (cd "$ROOT/App" && xcodegen -q)
+fi
 SIGN_FLAGS=() PKG_FLAGS=()
 if [ -n "${SIGN_KEYCHAIN:-}" ]; then
   security unlock-keychain -p "$(cat "${SIGN_KEYCHAIN_PASSWORD_FILE:?}")" "$SIGN_KEYCHAIN"
@@ -44,7 +55,6 @@ if [ -n "${SIGN_KEYCHAIN:-}" ]; then
   SIGN_FLAGS=(OTHER_CODE_SIGN_FLAGS="--keychain $SIGN_KEYCHAIN")
   PKG_FLAGS=(--keychain "$SIGN_KEYCHAIN")
 fi
-command -v xcodegen >/dev/null && (cd "$ROOT/App" && xcodegen -q)
 rm -rf "$OUT"; mkdir -p "$OUT"
 echo "archiving $PLATFORM build ${BUILD}…"
 # Signing settings for the app are in project.yml's Release configuration; the
