@@ -382,7 +382,7 @@ final class DemoServer: HTTPTransport {
                         episode["jellyfinId"] = "x\(id)"
                         available += 1
                     } else {
-                        episode["download"] = ["status": "downloading", "progress": min(0.05 + elapsed / Self.downloadTime, 0.99)]
+                        episode["download"] = ["status": "downloading", "progress": min(5 + 100 * elapsed / Self.downloadTime, 99)]
                         downloading += 1
                     }
                 }

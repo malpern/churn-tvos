@@ -209,6 +209,10 @@ struct SeasonBrowser: View {
                 Text(verbatim: only.name).font(.title3).fontWeight(.semibold)
             }
             seasonActions
+            if getting.scanning { ProgressView("Scanning for episodes…") }
+            if getting.libraryDelayed {
+                Button("Check Library Again") { Task { await getting.checkLibraryAgain() } }
+            }
             if let notice = getting.notice {
                 Text(verbatim: notice).font(.callout).foregroundStyle(.secondary)
             }
@@ -226,6 +230,9 @@ struct SeasonBrowser: View {
                 .onAppear { scroll(proxy) }
                 .onChange(of: season) { scroll(proxy) }
             }
+        }
+        .onChange(of: seasons.map(\.seasonNumber)) {
+            if current == nil { season = getting.startingSeason(preferring: nil) }
         }
         .task(id: season) {
             getting.clearNotice()
@@ -368,7 +375,7 @@ struct EpisodeCard: View {
                     .overlay {
                         switch action {
                         case .get: Image(systemName: "arrow.down.circle").font(.system(size: 54)).foregroundStyle(.white.opacity(0.85))
-                        case .working: ProgressView()
+                        case .working, .importing: ProgressView()
                         default: EmptyView()
                         }
                     }

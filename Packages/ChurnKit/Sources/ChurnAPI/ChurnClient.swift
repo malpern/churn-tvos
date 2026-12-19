@@ -199,10 +199,10 @@ public struct ChurnClient: Sendable, Equatable {
         try await send(request(url("library/shows/jellyfin/\(jellyfinId)")))
     }
 
-    /// Titles Sonarr and Radarr know about. Churn wants 2 to 120 characters.
+    /// Titles Sonarr and Radarr know about. Churn counts up to 120 UTF-16 code units after trimming.
     public func search(_ query: String) async throws -> SearchResponse {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (2...120).contains(trimmed.count) else {
+        guard (1...120).contains(trimmed.utf16.count) else {
             return SearchResponse(query: trimmed, results: [], services: [])
         }
         return try await send(request(url("search", query: [URLQueryItem(name: "q", value: trimmed)])))

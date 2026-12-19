@@ -41,9 +41,7 @@ appunit() {
 }
 
 mac() {
-  echo "== ChurnMacTests on: this Mac"
-  slot xcodebuild test -project "$ROOT/App/Churn.xcodeproj" -scheme ChurnMac \
-    -destination "platform=macOS" -derivedDataPath "$DERIVED" -quiet
+  slot "$ROOT/Scripts/test-mac.sh" "$DERIVED"
 }
 
 ui() {

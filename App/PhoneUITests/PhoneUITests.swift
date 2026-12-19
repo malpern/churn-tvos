@@ -142,7 +142,8 @@ final class PhoneUITests: XCTestCase {
 
     /// A tab, from the tab bar on a phone or in iPad portrait, or the sidebar.
     private func openTab(_ name: String, in app: XCUIApplication) {
-        let tab = app.tabBars.buttons[name]
+        // The iPad's floating tab buttons aren't inside an accessibility tab bar.
+        let tab = isPad ? app.buttons[name].firstMatch : app.tabBars.buttons[name]
         if tab.exists, tab.isHittable { tab.tap() } else { app.cells[name].tap() }
     }
 }

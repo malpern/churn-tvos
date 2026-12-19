@@ -10,7 +10,7 @@ Scripts/test.sh unit     # ChurnKit unit tests only, in seconds
 Scripts/test.sh apps     # the apps' own unit tests, iPhone, Mac and Apple TV
 Scripts/test.sh phone    # iPhone and iPad: unit and UI tests
 Scripts/test.sh tv       # Apple TV: unit and UI tests
-Scripts/test.sh mac      # Mac: unit tests, on this Mac
+Scripts/test.sh mac      # Mac app tests, including the playback release checks
 ```
 
 Simulators are chosen by name. If a name is missing on your Mac, override it, for example:
@@ -31,7 +31,9 @@ IPHONE_SIM="iPhone 18 Pro" Scripts/test.sh apps
   with `CHURN_DEMO=1`, which talks to the demo Churn in memory (`App/Shared/DemoServer.swift`).
   Each launch starts unpaired with a fresh library. The demo's titles are real films and shows
   (`App/Shared/DemoCatalogue.swift`) whose posters, backdrops and cast photos load live from TMDB
-  and TheTVDB; UI tests also set `CHURN_DEMO_IMAGES=0`, so they stay offline.
+  and TheTVDB. For manual checks and screenshots, keep real artwork on
+  (`CHURN_DEMO_IMAGES=1`) and check that both movie and TV posters load.
+  Reserve `CHURN_DEMO_IMAGES=0` for automated UI tests that must stay offline.
 - **A bug fix brings its test.** A regression found by hand gets a test that would have caught
   it (see `testThePhoneTabBarHasFourTabs`).
 
@@ -74,6 +76,7 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | | The demo Churn | `DemoServerTests` |
 | | Links, Siri, Spotlight and Handoff: where they go, another Churn's refused | `DestinationTests` |
 | Mac | The window's sidebar, pages per section, ⌘1 to ⌘5, Find | `MacNavigatorTests` |
+| Mac | Native elapsed time, keyboard focus after seeks, full-screen exit and idle controls | `PlaybackRegressionTests`, `PlayerSeekTests` |
 | Apple TV | Start-up, discovery, typed addresses, Home from last time | `TVStartTests` |
 | | Pairing, adding people, Who's Watching, signing out, unpairing | `TVPairingTests` |
 | | Refresh, Home's rows, the Top Shelf | `TVLibraryTests` |
@@ -82,6 +85,22 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | | Formatting, captions labels, the player's helpers, the QR code | `TVHelpersTests` |
 
 `PhoneModel` is 97% covered. Views are covered by the UI tests below, not by unit tests.
+
+### Mac playback before TestFlight
+
+Run `Scripts/test.sh mac` to reproduce the Mac release checks. The Mac CI job and
+`Scripts/testflight.sh` use the same suite. A failed test or missing passing result for
+any of the three playback cases stops the Mac archive before distribution signing.
+When renaming a case, update the expected identifiers in `Scripts/test-mac.sh`.
+
+Each playback test uses its own offscreen window. Each seek test copies the tiny silent
+`PlaybackClock.mp4` fixture into its own temporary directory. Its synthetic black frames
+cover the resume position without requiring a video encoder on CI. The tests read
+AVKit’s elapsed label immediately after resume, send the four arrow seeks through the player’s
+event handler, and verify that Space resumes and pauses with focus on the window.
+The full-screen test simulates AppKit’s transition notifications and checks the buttons
+at both ends of the animation. Keep the manual display checks below for real Spaces,
+screen edges, pointer movement and focus handoff.
 
 ### iPhone and iPad UI tests (`App/PhoneUITests`)
 
@@ -152,7 +171,24 @@ household's Churn.
 - [ ] Sign in from the web approval page. The account at the foot of the sidebar shows who is signed in and opens Settings and Sign Out.
 - [ ] Sidebar, ⌘1 to ⌘5, ⌘F, ⌘R and ⇧⌘↑; View ▸ Hide Sidebar.
 - [ ] Right-click a poster: Open in New Window. Two windows browse separately.
-- [ ] Play in its own window; Space, the arrow keys, full screen, Picture in Picture, AirPlay.
+- [ ] Play in its own window. With the pointer idle over the video, check that the title bar,
+      window buttons and playback controls disappear. Move the pointer to reveal the buttons.
+- [ ] In both windowed and full-screen playback, pause with Space. Check that Left and Right
+      each seek ten seconds and leave playback paused. Hold Shift for thirty seconds.
+      Check that the timestamp shows the new position briefly and disappears after the last seek.
+      Without clicking Play or pressing Tab, press Space to resume, then Space to pause again.
+- [ ] Resume Arrival in a fresh demo. Leave the pointer still and do not press a key.
+      On the first appearance of the controls, the lower-left elapsed clock should start
+      near 2:30 and advance with the sample video’s timecode. A correct timeline thumb
+      or seek timestamp alone can mask a clock stuck at zero. Pause, scrub, and resume,
+      then close and reopen the player and check the initial clock again.
+- [ ] Double-click the video to enter and leave full screen. Check Escape, the full-screen
+      button and Space. Make sure the timeline and window buttons still respond normally.
+      Enter full screen while the window buttons are visible, wait for the controls to hide,
+      then press Escape without moving the pointer. The buttons should stay hidden
+      throughout the exit animation and reappear on pointer movement. Check all four
+      full-screen edges with screen sharing off, including on a display with a camera cutout.
+- [ ] Check Picture in Picture and AirPlay.
 - [ ] The keyboard's play key and Control Center's Now Playing control the player.
 - [ ] Drag a poster to Notes (a `churn://` link); drop it back on Churn to open it.
 - [ ] Get something; On Its Way appears in the menu bar and leaves when nothing is coming. The
@@ -180,15 +216,12 @@ household's Churn.
    desktop viewport. Start with five flows: sign in, open a title and Play, Request, approve a
    pairing (the TV and iPhone apps depend on it), and On Its Way. Run them in
    `dashboard-image.yml`.
-2. **The app UI tests run only on a Mac.** GitHub's hosted runners don't have the Xcode this
-   project needs, so CI runs ChurnKit alone. Until a runner can build the apps,
-   `Scripts/test.sh` is the gate before merging.
-3. **The app unit tests run only on a Mac,** for the same reason as the UI tests. Not yet unit
-   tested: the player (`PhonePlayer`, `PlayerScreen`'s loading, which need AVPlayer), the
-   Keychain stores, `CaptionPreference` (it reads the real preferences) and the SwiftUI views.
-4. **Playback is not automated.** The demo streams Apple's public sample, so a UI test could
-   start playback and check that time advances. It needs network access, and it isn't written
-   yet.
+2. **The phone and TV UI tests need simulators.** Run `Scripts/test.sh phone` and
+   `Scripts/test.sh tv` locally. CI runs ChurnKit and the Mac app tests.
+3. **Phone and TV app tests** still need local runs for platform-specific code.
+   The Keychain stores, `CaptionPreference` and many SwiftUI views need additional coverage.
+4. **Playback beyond the Mac** still needs manual checks. The demo streams Apple's
+   public sample, whereas the Mac regression tests use only generated media.
 5. **The Live Activity and Top Shelf extensions** are covered only by their ChurnKit logic
    (`OnItsWaySummary`, `TopShelf`) and the manual checks.
 

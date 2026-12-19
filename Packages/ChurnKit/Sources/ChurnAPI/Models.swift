@@ -175,7 +175,8 @@ public struct ShowEpisode: Decodable, Sendable, Hashable, Identifiable {
     /// First aired, as `YYYY-MM-DD` or a full ISO 8601 time. Missing for a show
     /// Sonarr doesn't have.
     public let airDate: String?
-    /// Downloading now.
+    /// Sonarr already has the file, but Jellyfin hasn't indexed it yet.
+    public let imported: Bool?
     public let download: EpisodeDownload?
     public var id: String { key }
 }
@@ -184,7 +185,7 @@ public struct ShowEpisode: Decodable, Sendable, Hashable, Identifiable {
 public struct EpisodeDownload: Decodable, Sendable, Hashable {
     /// `queued`, `downloading`, `importing` or `warning`.
     public let status: String
-    /// 0 to 1.
+    /// Churn reports a percentage from 0 to 100, like the activity feed.
     public let progress: Double
     public let timeLeft: String?
 }
@@ -193,6 +194,8 @@ public struct ShowDetail: Decodable, Sendable {
     /// Sonarr's id for the show, when Sonarr has it: what getting episodes needs.
     public let sonarrId: Int?
     public let series: SeriesSummary
+    /// Jellyfin is scanning a show that has no indexed episodes yet.
+    public let scanning: Bool?
     public let defaultSeason: Int?
     public let seasons: [ShowSeason]
     public let episodes: [ShowEpisode]

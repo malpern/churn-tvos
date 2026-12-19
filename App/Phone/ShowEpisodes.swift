@@ -23,6 +23,10 @@ struct ShowEpisodes: View {
             if let current, let button = getting.seasonButton(for: current) {
                 seasonButton(current, title: button.title, detail: button.detail)
             }
+            if getting.scanning { ProgressView("Scanning for episodes…") }
+            if getting.libraryDelayed {
+                Button("Check Library Again") { Task { await getting.checkLibraryAgain() } }
+            }
             if let notice = getting.notice {
                 Label(notice, systemImage: "info.circle")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -140,7 +144,7 @@ struct EpisodeRow: View {
             .buttonStyle(.plain)
             .foregroundStyle(Brand.accent)
             .accessibilityLabel(Text("Get Episode \(episode.episodeNumber)"))
-        case .working:
+        case .working, .importing:
             ProgressView().frame(width: 44, height: 44)
         case let .downloading(progress):
             Button {
@@ -163,7 +167,7 @@ struct EpisodeRow: View {
             .confirmationDialog(Text("Stop downloading this episode?"), isPresented: $confirmingCancel, titleVisibility: .visible) {
                 Button("Stop Download", role: .destructive) { Task { await getting.cancel(episode) } }
             }
-        case .play, .upcoming, .notFound:
+        case .play, .upcoming, .notFound, .delayed:
             EmptyView()
         }
     }

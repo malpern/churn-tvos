@@ -1,8 +1,8 @@
 name: Tests
 
-# ChurnKit's unit tests on every push and pull request.
+# ChurnKit and Mac app tests on main and every pull request.
 #
-# They run on the Mac mini's runner ("churn-mini", as the clawd account) for
+# ChurnKit runs on the Mac mini's runner ("churn-mini", as the clawd account) for
 # pushes and for pull requests from this repo's own branches: it starts at once
 # and keeps its build cache. A pull request from a fork never runs on the mini,
 # since this repo is public and the mini holds signing keys; it runs on GitHub's
@@ -26,3 +26,15 @@ jobs:
       - name: Unit tests (parallel, random order)
         working-directory: Packages/ChurnKit
         run: swift test --parallel
+
+  mac-playback:
+    # The mini's CI service has no login session for an app-hosted test.
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate and test the Mac app (parallel, random order)
+        run: |
+          xcodebuild -version
+          command -v xcodegen >/dev/null || brew install xcodegen
+          Scripts/test.sh mac

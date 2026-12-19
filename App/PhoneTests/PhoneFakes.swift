@@ -80,7 +80,11 @@ struct PhoneRig {
     let model: PhoneModel
 
     init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
-         defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil) {
+         defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
+         wait: @escaping @Sendable (Duration) async throws -> Void = { _ in
+             try Task.checkCancellation()
+             await Task.yield()
+         }) {
         self.defaults = defaults
         if let cloudAddress { cloud.set(cloudAddress, forKey: "serverAddress") }
         store = MemoryPairingStore(signedIn)
@@ -91,11 +95,7 @@ struct PhoneRig {
             activity: activity, offline: offline, spotlight: spotlight,
             widgets: widgets, reloadWidgets: { [widgetReloads] in widgetReloads.count += 1 },
             builtInServer: builtInServer, demo: demo,
-            // No waiting between polls, but stopped like Task.sleep when cancelled.
-            wait: { _ in
-                try Task.checkCancellation()
-                await Task.yield()
-            },
+            wait: wait,
             confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby))
     }
 

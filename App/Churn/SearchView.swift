@@ -29,7 +29,7 @@ struct SearchView: View {
                 if let problem {
                     Text(problem).foregroundStyle(.secondary)
                 }
-                if trimmed.count >= 2, matches.inLibrary.isEmpty, matches.elsewhere.isEmpty,
+                if !trimmed.isEmpty, matches.inLibrary.isEmpty, matches.elsewhere.isEmpty,
                    response?.query == trimmed {
                     ContentUnavailableView.search(text: trimmed)
                 }
@@ -46,7 +46,7 @@ struct SearchView: View {
     }
 
     private func search(_ text: String) async {
-        guard let client = model.client, text.count >= 2 else {
+        guard let client = model.client, !text.isEmpty else {
             response = nil
             problem = nil
             return

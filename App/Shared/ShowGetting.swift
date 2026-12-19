@@ -20,6 +20,8 @@ final class ShowGetting {
         case working
         /// Downloading, 0 to 1.
         case downloading(Double)
+        case importing
+        case delayed
         /// Not aired yet; its air date when known.
         case upcoming(String?)
         /// Churn found no download of it.
@@ -108,9 +110,40 @@ final class ShowGetting {
         detail?.episodes.filter { $0.seasonNumber == season }.sorted { $0.episodeNumber < $1.episodeNumber } ?? []
     }
 
-    /// Anything downloading or being got, so the page keeps itself current.
+    /// Limit each library wait to 30 automatic checks (about five minutes).
+    /// A stalled file must not prevent newer episodes from getting their own checks.
+    private enum LibraryWait: Hashable {
+        case scan
+        case episode(String)
+    }
+    private static let pollLimit = 30
+    private var polls: [LibraryWait: Int] = [:]
+
+    private func trackLibraryWaits(_ detail: ShowDetail) {
+        var next: [LibraryWait: Int] = [:]
+        if detail.scanning == true { next[.scan] = polls[.scan] ?? 0 }
+        for episode in detail.episodes {
+            guard episode.download?.status == "importing"
+                    || (episode.download == nil && !episode.playable && episode.imported == true) else { continue }
+            let key = LibraryWait.episode(episode.key)
+            next[key] = polls[key] ?? 0
+        }
+        polls = next
+    }
+
+    var scanning: Bool { polls[.scan].map { $0 < Self.pollLimit } ?? false }
+    var libraryDelayed: Bool { polls.values.contains(Self.pollLimit) }
+
+    func checkLibraryAgain() async {
+        guard libraryDelayed else { return }
+        polls = polls.mapValues { $0 == Self.pollLimit ? 0 : $0 }
+        await load()
+    }
+
     var busy: Bool {
-        allWork || !seasonWork.isEmpty || !episodeWork.isEmpty || (detail?.episodes.contains(where: \.downloading) ?? false)
+        allWork || !seasonWork.isEmpty || !episodeWork.isEmpty
+            || polls.values.contains { $0 < Self.pollLimit }
+            || detail?.episodes.contains { $0.downloading && $0.download?.status != "importing" } == true
     }
 
     func load() async {
@@ -128,6 +161,7 @@ final class ShowGetting {
                 detail = try await client.show(sonarrId: addedId)
             }
             guard !Task.isCancelled else { return }
+            trackLibraryWaits(detail)
             self.detail = detail
             problem = nil
         } catch {
@@ -140,8 +174,19 @@ final class ShowGetting {
     /// `interval`, for as long as the page is open.
     func watch(every interval: Duration = .seconds(10)) async {
         while !Task.isCancelled {
-            try? await Task.sleep(for: interval)
-            if busy { await load() }
+            do { try await Task.sleep(for: interval) } catch { return }
+            await pollIfNeeded()
+        }
+    }
+
+    func pollIfNeeded() async {
+        guard busy, !Task.isCancelled else { return }
+        let waiting = polls.keys
+        await load()
+        guard !Task.isCancelled else { return }
+        // Count failed refreshes too. A new wait discovered by load starts at zero.
+        for key in waiting {
+            if let count = polls[key], count < Self.pollLimit { polls[key] = count + 1 }
         }
     }
 
@@ -149,8 +194,15 @@ final class ShowGetting {
         if episodeWork.contains(episode.key) || (seasonWork[episode.seasonNumber] != nil && episode.gettable(now: now())) {
             return .working
         }
-        if let download = episode.download { return .downloading(download.progress) }
+        if polls[.episode(episode.key)] == Self.pollLimit { return .delayed }
+        if let download = episode.download {
+            if download.status == "importing" { return .importing }
+            // Churn 0.3.1, 0.3.3 and 0.4.1 all round the torrent fraction
+            // to a percentage on the server. A wire value of 1 means 1%.
+            return .downloading(min(max(download.progress / 100, 0), 1))
+        }
         if episode.playable { return .play }
+        if episode.imported == true { return .importing }
         if !episode.aired(on: now()) { return .upcoming(episode.airDate) }
         if missingDownloads.contains(episode.key) { return .notFound }
         return canGet && episode.availability == .missing ? .get : .notFound
@@ -298,6 +350,8 @@ extension ShowGetting {
             if episode.played == true { return String(localized: "Watched") }
             return episode.runtimeMinutes.map(runtime) ?? ""
         case .get: return String(localized: "Not downloaded")
+        case .importing: return String(localized: "Adding to library…")
+        case .delayed: return String(localized: "Still waiting for the library")
         case .working: return String(localized: "Finding a download…")
         case let .downloading(progress):
             return String(localized: "Downloading · \(Int((progress * 100).rounded()))%")

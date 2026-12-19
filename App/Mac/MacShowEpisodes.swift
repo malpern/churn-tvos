@@ -37,6 +37,10 @@ struct MacShowEpisodes: View {
                     .help("More")
                 }
             }
+            if getting.scanning { ProgressView("Scanning for episodes…") }
+            if getting.libraryDelayed {
+                Button("Check Library Again") { Task { await getting.checkLibraryAgain() } }
+            }
             if let notice = getting.notice {
                 Label(notice, systemImage: "info.circle").foregroundStyle(.secondary)
             }
@@ -123,7 +127,7 @@ struct MacEpisodeRow: View {
             Button("Get", systemImage: "arrow.down.circle") { Task { await getting.getEpisode(episode) } }
                 .buttonStyle(.glass)
                 .help("Get this episode")
-        case .working:
+        case .working, .importing:
             ProgressView().controlSize(.small).frame(width: 60)
         case let .downloading(progress):
             Button {
@@ -138,7 +142,7 @@ struct MacEpisodeRow: View {
             .buttonStyle(.plain)
             .help("Downloading. Click to stop.")
             .accessibilityLabel(Text("Stop Downloading"))
-        case .play, .upcoming, .notFound:
+        case .play, .upcoming, .notFound, .delayed:
             EmptyView()
         }
     }
