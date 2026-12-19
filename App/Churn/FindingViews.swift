@@ -20,37 +20,22 @@ struct TitleCard: View {
     }
 }
 
-/// A title the household doesn't have. Pressing it gets it: a movie
-/// downloads, a show is added to Churn. Press and hold a movie for Not
-/// interested and Favourite. Once asked for, it shows how far it has got,
-/// here and in On its way on Home, until it is in the library.
+/// A title the household doesn't have. Pressing a movie opens its page;
+/// pressing and holding offers Download, Favourite and Not interested. Once
+/// asked for, it shows how far it has got, here and in On its way on Home,
+/// until it is in the library.
 struct RequestCard: View {
     @Environment(AppModel.self) private var model
     let result: SearchResult
     @State private var confirming = false
 
-    private var arrival: Arrival? { model.arrival(for: result) }
-    private var download: Download? { model.downloads.download(for: result) }
-
-    /// Asked for on this Apple TV: what the app knows. Otherwise what Churn says.
-    private var status: Arrival.Status? {
-        if let arrival { return model.status(of: arrival) }
-        guard let download else { return nil }
-        return Arrival(result, at: .now).status(step: nil, download: download, inLibrary: false)
-    }
-
-    /// Nobody has asked for it, or a movie was asked for (perhaps on the web)
-    /// and never downloaded, or the last try here didn't work.
-    private var canGet: Bool {
-        if let status { return status.canRetry }
-        if result.canRequest { return true }
-        return result.kind == .movie && result.inLibrary == true && result.available != true && result.tmdbId != nil
-    }
+    private var status: Arrival.Status? { model.requestStatus(for: result) }
+    private var canGet: Bool { model.canRequest(result) }
 
     private var line: Text {
         if let status { return status.text }
         if result.available == true { return Text("Downloaded, on its way to the library") }
-        if canGet { return Text(result.kind == .movie ? "Press to download" : "Press to request") }
+        if canGet { return Text(result.kind == .movie ? "Hold to download" : "Press to request") }
         return Text(result.inLibrary == true ? "Requested" : "Not available")
     }
 
@@ -59,28 +44,18 @@ struct RequestCard: View {
     }
 
     var body: some View {
-        Button {
-            if canGet { confirming = true }
-        } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) },
-                        symbol: result.kind == .movie ? "film" : "tv",
-                        width: CardSize.posterWidth, height: CardSize.posterHeight)
-                    .overlay(alignment: .bottom) { ArrivalProgress(status: status) }
-                    .overlay(alignment: .topTrailing) {
-                        if model.favourites.contains(result.key) {
-                            Image(systemName: "heart.fill").padding(14).foregroundStyle(.pink)
-                                .accessibilityLabel(Text("Favourite"))
-                        }
-                    }
-                Text(verbatim: name).font(.caption).lineLimit(1)
-                line.font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        Group {
+            if result.kind == .movie {
+                NavigationLink(value: Route.movie(result)) { card }
+            } else {
+                Button { if canGet { confirming = true } } label: { card }
             }
-            .frame(width: CardSize.posterWidth, alignment: .leading)
         }
         .buttonStyle(.borderless)
         .contextMenu {
+            if result.kind == .movie, canGet {
+                Button("Download", systemImage: "arrow.down.circle") { confirming = true }
+            }
             if result.kind == .movie, result.tmdbId != nil {
                 if !model.favourites.contains(result.key) {
                     Button("Favourite", systemImage: "heart") { Task { await model.favourite(result) } }
@@ -97,6 +72,25 @@ struct RequestCard: View {
                  ? "Churn finds the best copy and downloads it. Follow it in On its way on Home; it moves to your library when it's ready."
                  : "Churn adds the show. Choose which seasons to download in Churn on the web.")
         }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) },
+                    symbol: result.kind == .movie ? "film" : "tv",
+                    width: CardSize.posterWidth, height: CardSize.posterHeight)
+                .overlay(alignment: .bottom) { ArrivalProgress(status: status) }
+                .overlay(alignment: .topTrailing) {
+                    if model.favourites.contains(result.key) {
+                        Image(systemName: "heart.fill").padding(14).foregroundStyle(.pink)
+                            .accessibilityLabel(Text("Favourite"))
+                    }
+                }
+            Text(verbatim: name).font(.caption).lineLimit(1)
+            line.font(.caption).foregroundStyle(.secondary)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: CardSize.posterWidth, alignment: .leading)
     }
 }
 
