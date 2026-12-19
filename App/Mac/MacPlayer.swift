@@ -14,11 +14,10 @@ struct MacPlayerWindow: View {
     let request: PlayRequest
     @State private var playback = MacPlayback()
     @State private var problem: String?
-    @State private var showControls = false
-    @State private var hideControls: Task<Void, Never>?
+    @State private var controls = PlayerControls()
 
     var body: some View {
-        PlayerSurface(player: playback.player, showControls: showControls, pointerMoved: pointerMoved)
+        PlayerSurface(player: playback.player, showControls: controls.visible) { controls.pointerMoved() }
             .overlay(alignment: .bottom) {
                 if let line = playback.caption {
                     Text(verbatim: line)
@@ -49,7 +48,7 @@ struct MacPlayerWindow: View {
             .navigationTitle(playback.title ?? request.title)
             .frame(minWidth: 480, minHeight: 270)
             .overlay(alignment: .topTrailing) {
-                if showControls {
+                if controls.visible {
                     Button {
                         NSApp.sendAction(#selector(NSWindow.toggleFullScreen(_:)), to: nil, from: nil)
                     } label: {
@@ -85,19 +84,39 @@ struct MacPlayerWindow: View {
                 await playback.start(request, client: model.client)
             }
             .onDisappear {
-                hideControls?.cancel()
+                controls.stop()
                 playback.close()
                 Task { await model.refresh() }
             }
     }
+}
 
-    private func pointerMoved() {
-        hideControls?.cancel()
-        showControls = true
-        hideControls = Task {
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            showControls = false
+/// One idle timer per player window, shared by the window buttons and
+/// the full-screen toggle. Movement invalidates the previous deadline.
+@MainActor @Observable
+final class PlayerControls {
+    private(set) var visible = false
+    @ObservationIgnored private var hide: Task<Void, Never>?
+
+    @discardableResult
+    func pointerMoved(sleep: @escaping @MainActor (Duration) async throws -> Void = {
+        try await Task.sleep(for: $0)
+    }) -> Task<Void, Never> {
+        hide?.cancel()
+        visible = true
+        let task = Task { [weak self] in
+            do { try await sleep(.seconds(2)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.visible = false
         }
+        hide = task
+        return task
+    }
+
+    func stop() {
+        hide?.cancel()
+        hide = nil
+        visible = false
     }
 }
 
@@ -125,14 +144,20 @@ private struct PlayerSurface: NSViewRepresentable {
 final class PlayerHost: NSView {
     let video = AVPlayerView()
     private let notifications: NotificationCenter
+    typealias InstallMonitor = (@escaping (NSEvent) -> NSEvent?) -> Any?
+    private let installMonitor: InstallMonitor
     private var monitor: Any?
     var pointerMoved: (() -> Void)?
     var showControls = false {
         didSet { if oldValue != showControls { updateButtons() } }
     }
 
-    init(player: AVPlayer, notifications: NotificationCenter = .default) {
+    init(player: AVPlayer, notifications: NotificationCenter = .default,
+         installMonitor: @escaping InstallMonitor = { handler in
+             NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .mouseMoved, .leftMouseDown], handler: handler)
+         }) {
         self.notifications = notifications
+        self.installMonitor = installMonitor
         super.init(frame: .zero)
         video.frame = bounds
         video.autoresizingMask = [.width, .height]
@@ -166,7 +191,7 @@ final class PlayerHost: NSView {
         updateButtons()
         // AVKit handles pointer tracking over its own view and treats arrow
         // keys as one-second steps. Observe events in this player window only.
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .mouseMoved, .leftMouseDown]) { [weak self] event in
+        monitor = installMonitor { [weak self] event in
             guard let self, let target = event.window, target.isKeyWindow,
                   target === self.window,
                   target.attachedSheet == nil else { return event }
@@ -348,15 +373,8 @@ final class MacPlayback {
             next = item.nextEpisode
             player.replaceCurrentItem(with: playerItem)
             SharePlay.shared.coordinate(player, playing: request)
-            try await Self.waitUntilReady(playerItem)
-            guard !closed else { return }
-            let start = StartPosition.seconds(requested: request.startSeconds, saved: item.positionTicks,
-                                              runtimeTicks: item.runtimeTicks)
-            if start > 0 {
-                let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
-                await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
-                                  toleranceBefore: tolerance, toleranceAfter: tolerance)
-            }
+            try await resume(playerItem, requested: request.startSeconds, saved: item.positionTicks,
+                             runtimeTicks: item.runtimeTicks)
             guard !closed else { return }
             isLoading = false
             nowPlaying?.begin(player)
@@ -368,6 +386,18 @@ final class MacPlayback {
         } catch {
             guard !closed else { return }
             failed(error.localizedDescription)
+        }
+    }
+
+    /// Called after installing the item, before playback and progress reporting start.
+    func resume(_ item: AVPlayerItem, requested: Double?, saved: Int?, runtimeTicks: Int?) async throws {
+        try await Self.waitUntilReady(item)
+        guard !closed else { return }
+        let start = StartPosition.seconds(requested: requested, saved: saved, runtimeTicks: runtimeTicks)
+        if start > 0 {
+            let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
+            await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
+                              toleranceBefore: tolerance, toleranceAfter: tolerance)
         }
     }
 

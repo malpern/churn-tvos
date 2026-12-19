@@ -20,7 +20,7 @@ import Testing
 
     @MainActor @Test func idleButtonsHideBeforeTheExitAnimationStarts() throws {
         let notifications = NotificationCenter()
-        let host = PlayerHost(player: AVPlayer(), notifications: notifications)
+        let host = PlayerHost(player: AVPlayer(), notifications: notifications, installMonitor: { _ in nil })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: true)
