@@ -151,6 +151,10 @@ private final class PlayerHost: NSView {
         guard let window else { return }
         window.titlebarSeparatorStyle = .none
         window.acceptsMouseMovedEvents = true
+        // The idle timer can fire while AppKit owns the full-screen buttons.
+        // Restore the latest visibility as soon as this window comes back.
+        NotificationCenter.default.addObserver(self, selector: #selector(didExitFullScreen),
+                                               name: NSWindow.didExitFullScreenNotification, object: window)
         updateButtons()
         // AVKit handles pointer tracking over its own view and treats arrow
         // keys as one-second steps. Observe events in this player window only.
@@ -169,14 +173,19 @@ private final class PlayerHost: NSView {
                 target.toggleFullScreen(nil)
                 return nil
             }
-            guard !(target.firstResponder is NSTextView),
-                  let offset = PlayerSeek.offset(key: event.specialKey, modifiers: event.modifierFlags),
-                  let player = self.video.player, PlayerSeek.jump(player, by: offset) else { return event }
-            return nil
+            return PlayerSeek.handleKey(event, editingText: target.firstResponder is NSTextView) { offset in
+                guard let player = self.video.player else { return false }
+                return PlayerSeek.jump(player, by: offset)
+            }
         }
     }
 
+    @objc private func didExitFullScreen(_ notification: Notification) {
+        updateButtons()
+    }
+
     func stopListening() {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
     }
@@ -201,6 +210,12 @@ enum PlayerSeek {
         return Format.clock(seconds.rounded())
     }
 
+    @MainActor static func handleKey(_ event: NSEvent, editingText: Bool, jump: (Double) -> Bool) -> NSEvent? {
+        guard !editingText, let seconds = offset(key: event.specialKey, modifiers: event.modifierFlags),
+              jump(seconds) else { return event }
+        return nil
+    }
+
     static func offset(key: NSEvent.SpecialKey?, modifiers: NSEvent.ModifierFlags) -> Double? {
         guard modifiers.intersection([.command, .control, .option]).isEmpty else { return nil }
         let step = modifiers.contains(.shift) ? 30.0 : 10.0
@@ -218,11 +233,18 @@ enum PlayerSeek {
     }
 
     @MainActor static func jump(_ player: AVPlayer, by seconds: Double) -> Bool {
-        guard let item = player.currentItem, item.status == .readyToPlay,
-              let time = target(position: player.currentTime().seconds, offset: seconds,
-                                duration: item.duration.seconds) else { return false }
-        player.seek(to: CMTime(seconds: time, preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+        guard let item = player.currentItem else { return false }
+        return jump(by: seconds, status: item.status, position: player.currentTime().seconds,
+                    duration: item.duration.seconds) { time in
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+
+    static func jump(by seconds: Double, status: AVPlayerItem.Status, position: Double,
+                     duration: Double, seek: (CMTime) -> Void) -> Bool {
+        guard status == .readyToPlay,
+              let time = target(position: position, offset: seconds, duration: duration) else { return false }
+        seek(CMTime(seconds: time, preferredTimescale: 600))
         return true
     }
 }
@@ -376,7 +398,9 @@ final class MacPlayback {
         tokens = [
             center.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: item, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.showSeekTimestamp()
+                    if let seconds = self?.player?.currentTime().seconds {
+                        self?.showSeekTimestamp(at: seconds)
+                    }
                     self?.nowPlaying?.update()
                     self?.reportNow()
                 }
@@ -389,15 +413,19 @@ final class MacPlayback {
 
     // Observe jumps after the initial resume seek. Read the actual landing
     // time so keyboard, media keys and scrubbing all give the same feedback.
-    private func showSeekTimestamp() {
-        guard let seconds = player?.currentTime().seconds,
-              let clock = PlayerSeek.clock(seconds) else { return }
+    @discardableResult
+    func showSeekTimestamp(at seconds: Double, sleep: @escaping @MainActor (Duration) async throws -> Void = {
+        try await Task.sleep(for: $0)
+    }) -> Task<Void, Never>? {
+        guard let clock = PlayerSeek.clock(seconds) else { return nil }
         hideTimestamp?.cancel()
         seekTimestamp = clock
         hideTimestamp = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(1250)) } catch { return }
+            do { try await sleep(.milliseconds(1250)) } catch { return }
+            guard !Task.isCancelled else { return }
             self?.seekTimestamp = nil
         }
+        return hideTimestamp
     }
 
     private var lastTick = 0.0

@@ -163,6 +163,8 @@ household's Churn.
       while playing, after pausing, and after scrubbing. Both should advance from the resume point.
 - [ ] Double-click the video to enter and leave full screen. Check Escape, the full-screen
       button and Space. Make sure the timeline and window buttons still respond normally.
+      Enter full screen while the window buttons are visible, wait for the controls to hide,
+      then press Escape without moving the pointer. The buttons should stay hidden.
 - [ ] Check Picture in Picture and AirPlay.
 - [ ] The keyboard's play key and Control Center's Now Playing control the player.
 - [ ] Drag a poster to Notes (a `churn://` link); drop it back on Churn to open it.
