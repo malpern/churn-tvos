@@ -53,11 +53,20 @@ import Testing
         try await expectClock(host.video, seconds: 4187)
         if fullScreen { window.simulateFullScreen = true }
 
+        // Keep AVKit's transport visible during the keyboard sequence.
+        // The offscreen window never receives real pointer events.
+        let move = try #require(NSEvent.mouseEvent(
+            with: .mouseMoved, location: window.mouseLocationOutsideOfEventStream,
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+        host.video.mouseMoved(with: move)
+
         func press(_ key: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = []) throws {
             let event = try #require(NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
                 windowNumber: window.windowNumber, context: nil, characters: characters,
                 charactersIgnoringModifiers: characters, isARepeat: false, keyCode: key))
+            host.video.mouseMoved(with: move)
             let unhandled = handle(event)
             #expect(unhandled == nil)
         }
@@ -169,6 +178,8 @@ private final class TestPlayerWindow: NSWindow {
     // transition local, without entering a Space or sending global events.
     override var isVisible: Bool { true }
     override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+    override var mouseLocationOutsideOfEventStream: NSPoint { NSPoint(x: 480, y: 20) }
     override var occlusionState: NSWindow.OcclusionState { [.visible] }
     var simulateFullScreen = false
     override var styleMask: NSWindow.StyleMask {
