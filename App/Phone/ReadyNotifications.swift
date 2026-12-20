@@ -131,9 +131,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
-/// The app's own push token, for "Sign in Living Room TV?" alerts that Churn
-/// sends when a TV starts signing in. iPhone and iPad only: the Mac app is
-/// open when someone uses it, and hears TVs nearby by itself.
+/// Churn uses the app token for VPN alerts and, on iOS, TV sign-in prompts.
 @MainActor
 final class RemotePush: RemotePushing {
     static let shared = RemotePush()
@@ -184,6 +182,8 @@ final class RemotePush: RemotePushing {
         #if os(iOS)
         // iOS answers through the app delegate, every launch.
         UIApplication.shared.registerForRemoteNotifications()
+        #elseif os(macOS) && !DEBUG
+        NSApplication.shared.registerForRemoteNotifications()
         #endif
     }
 

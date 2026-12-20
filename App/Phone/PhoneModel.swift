@@ -114,6 +114,7 @@ final class PhoneModel {
     /// Waiting devices the person answered or put off, by code.
     @ObservationIgnored private var answeredDevices: Set<String> = []
     @ObservationIgnored private let push: any RemotePushing
+    @ObservationIgnored private var needsPushRegistration = false
     @ObservationIgnored private let nearby: any NearbyFinding
 
     init(services: PhoneServices = .live()) {
@@ -323,13 +324,18 @@ final class PhoneModel {
             _ = try? await client.registerLiveActivity(
                 LiveActivityRegistration(token: token, environment: .thisBuild, bundleId: bundleId))
         }
-        // Churn alerts this iPhone when a TV starts signing in. Notices are
-        // asked for once Churn says it can send them.
+        // Register for VPN alerts. Only phones also get TV sign-in prompts.
+        needsPushRegistration = true
+        let generation = signOuts
         push.tokenChanged = { [weak self] token in
+            guard let self, generation == self.signOuts else { return }
+            self.needsPushRegistration = true
             let bundleId = Bundle.main.bundleIdentifier ?? "com.malpern.churn"
             let registration = PushRegistration(token: token, environment: .thisBuild, bundleId: bundleId)
             guard (try? await client.registerSignInAlerts(registration)) == true else { return }
-            await self?.notices.askIfNeeded()
+            guard generation == self.signOuts else { return }
+            self.needsPushRegistration = false
+            await self.notices.askIfNeeded()
         }
         // Posters come from Churn, which wants the device token; AsyncImage
         // can't send a header, so the token goes as Churn's session cookie.
@@ -513,6 +519,7 @@ final class PhoneModel {
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
         guard phase == .ready else { return }
+        if !demo && needsPushRegistration { push.register() }
         await checkWaitingDevices()
         guard Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
         await refresh()

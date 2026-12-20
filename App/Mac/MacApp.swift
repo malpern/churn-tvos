@@ -131,6 +131,10 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         UNUserNotificationCenter.current().delegate = ReadyNotifications.shared
     }
 
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        RemotePush.shared.received(deviceToken)
+    }
+
     /// Closing the last window leaves Churn running, for the menu bar and
     /// notifications, as Music and TV do.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
