@@ -33,7 +33,7 @@ struct PlayerScreen: View {
         .ignoresSafeArea()
         .task {
             guard let client = model.client else { return }
-            await session.load(client: client) { model.imageURL($0, width: 1120) }
+            await session.load(client: client, movies: model.movies) { model.imageURL($0, width: 1120) }
         }
         .onChange(of: session.finished) { _, finished in
             if finished { model.playing = nil }
@@ -103,14 +103,14 @@ final class PlayerSession {
     }
 
     /// - Parameter stillURL: where to fetch an episode's still, for the next-episode offer.
-    func load(client: ChurnClient, stillURL: @escaping (String) -> URL?) async {
+    func load(client: ChurnClient, movies: [LibraryItem], stillURL: @escaping (String) -> URL?) async {
         do {
             let item = try await client.playback(itemId: request.itemId)
             guard let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
             let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
             let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
             let playerItem = AVPlayerItem(asset: asset)
-            playerItem.externalMetadata = Self.metadata(for: item)
+            playerItem.externalMetadata = Self.metadata(for: item, movies: movies)
             let player = AVPlayer(playerItem: playerItem)
             self.item = item
             self.player = player
@@ -369,7 +369,7 @@ final class PlayerSession {
         throw ChurnError.http(status: 0, code: "timeout", message: "The video took more than a minute to start.")
     }
 
-    static func metadata(for item: PlaybackItem) -> [AVMetadataItem] {
+    static func metadata(for item: PlaybackItem, movies: [LibraryItem]) -> [AVMetadataItem] {
         func entry(_ identifier: AVMetadataIdentifier, _ value: String?) -> AVMetadataItem? {
             guard let value, !value.isEmpty else { return nil }
             let metadata = AVMutableMetadataItem()
@@ -378,11 +378,17 @@ final class PlayerSession {
             metadata.extendedLanguageTag = "und"
             return metadata.copy() as? AVMetadataItem
         }
-        let subtitle = [item.seriesName, Format.episode(item.seasonNumber, item.episodeNumber)]
+        // Prefer the catalog year to the date embedded by the file encoder.
+        // The transport bar uses the subtitle, while Now Playing can use the date.
+        let year = item.type == "Movie"
+            ? movies.first { $0.id == item.id }?.year.flatMap { (1000...9999).contains($0) ? String($0) : nil }
+            : nil
+        let episode = [item.seriesName, Format.episode(item.seasonNumber, item.episodeNumber)]
             .compactMap { $0 }.joined(separator: " · ")
         return [
             entry(.commonIdentifierTitle, item.name),
-            entry(.iTunesMetadataTrackSubTitle, subtitle),
+            entry(.iTunesMetadataTrackSubTitle, year ?? episode),
+            entry(.commonIdentifierCreationDate, year),
             entry(.commonIdentifierDescription, item.overview),
         ].compactMap { $0 }
     }

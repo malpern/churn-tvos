@@ -40,7 +40,7 @@ IPHONE_SIM="iPhone 18 Pro" Scripts/test.sh apps
 ## Test movies for shared screens
 
 Use a kid-friendly Christmas movie for playback, screenshots and device automation.
-Prefer *The Muppet Christmas Carol* (1992). Its title also exercises wrapping on narrow cards.
+Use *The Muppet Christmas Carol* (1992) on Apple TV, iPhone and Mac. Its title also exercises wrapping on narrow cards.
 For a live smoke test, check that the movie is already in the library and has no saved
 progress to disturb. If it is unavailable, check for another kid-friendly Christmas movie.
 Keep preview checks separate from playback and leave the download queue unchanged.
@@ -155,9 +155,12 @@ household's Churn.
 ### Apple TV
 - [ ] First launch finds Churn without typing; the QR code and the code both pair.
 - [ ] Who's Watching: switching people keeps each person's Continue Watching.
+- [ ] Check the movie year on both the detail page and the paused player. Focus
+      the first Search poster and check both edges and the space above its label.
+      Check the gap above Find something new and the Home artwork after playback.
 - [ ] Play, Resume, Play from Beginning; the next episode follows; captions on and off.
 - [ ] The Top Shelf shows Continue Watching and opens the title.
-- [ ] Siri: "Play Arrival in Churn" (PlayIntent).
+- [ ] Siri: "Play The Muppet Christmas Carol in Churn" (PlayIntent).
 - [ ] Get something new from Search; it appears in On Its Way, then plays when ready.
 
 ### iPhone
@@ -168,7 +171,7 @@ household's Churn.
       with "Ready". The Dynamic Island and Lock Screen both show it.
 - [ ] The ready notification opens On Its Way.
 - [ ] iPhone Duo: folded, half open (tabletop and book) and open.
-- [ ] Spotlight finds a library title; "Play Arrival in Churn" with Siri; a `churn://title/…`
+- [ ] Spotlight finds a library title; "Play The Muppet Christmas Carol in Churn" with Siri; a `churn://title/…`
       link opens the page.
 
 ### iPad

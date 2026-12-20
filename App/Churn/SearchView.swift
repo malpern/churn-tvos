@@ -19,7 +19,7 @@ struct SearchView: View {
         @Bindable var model = model
         let matches = matches
         ScrollView {
-            VStack(alignment: .leading, spacing: 56) {
+            SearchResults {
                 if !matches.inLibrary.isEmpty {
                     Shelf("In your library") { ForEach(matches.inLibrary) { PosterCard(item: $0) } }
                 }
@@ -66,5 +66,16 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
             problem = error.localizedDescription
         }
+    }
+}
+
+/// The keyboard splits Search into two panes. Keep the focus lift and shadow
+/// inside the results pane even when the first or last poster is selected.
+struct SearchResults<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 56) { content }
+            .padding(.horizontal, 40)
     }
 }

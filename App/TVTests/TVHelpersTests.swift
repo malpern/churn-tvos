@@ -163,7 +163,7 @@ import Testing
     @Test func anEpisodeIsTitledWithItsShowAndNumber() async throws {
         let item = try playback(["seriesName": "The Bear", "seasonNumber": 2, "episodeNumber": 2,
                                  "overview": "Lunch rush."])
-        let metadata = PlayerSession.metadata(for: item)
+        let metadata = PlayerSession.metadata(for: item, movies: [])
         var values: [AVMetadataIdentifier: String] = [:]
         for entry in metadata {
             if let id = entry.identifier { values[id] = try await entry.load(.stringValue) }
@@ -173,9 +173,24 @@ import Testing
         #expect(values[.commonIdentifierDescription] == "Lunch rush.")
     }
 
-    @Test func aMovieHasNoSubtitleOrEmptyDescription() throws {
-        let item = try playback(["name": "Arrival", "type": "Movie", "overview": ""])
-        let ids = PlayerSession.metadata(for: item).compactMap(\.identifier)
+    @Test func movieMetadataUsesTheMatchingLibraryYear() async throws {
+        let title = "The Muppet Christmas Carol"
+        let item = try playback(["name": title, "type": "Movie"])
+        let movies = try decode([LibraryItem].self, [
+            ["id": "other", "name": title, "type": "Movie", "year": 2019],
+            ["id": "e1", "name": title, "type": "Movie", "year": 1992],
+        ] as [[String: Any]])
+        let metadata = PlayerSession.metadata(for: item, movies: movies)
+        for key in [AVMetadataIdentifier.iTunesMetadataTrackSubTitle, .commonIdentifierCreationDate] {
+            let entry = try #require(metadata.first { $0.identifier == key })
+            let value = try await entry.load(.stringValue)
+            #expect(value == "1992")
+        }
+    }
+
+    @Test func aMovieWithoutAYearOmitsEmptyMetadata() throws {
+        let item = try playback(["name": "The Muppet Christmas Carol", "type": "Movie", "overview": ""])
+        let ids = PlayerSession.metadata(for: item, movies: []).compactMap(\.identifier)
         #expect(ids == [.commonIdentifierTitle])
     }
 }
