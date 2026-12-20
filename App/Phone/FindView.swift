@@ -1,8 +1,7 @@
 import ChurnAPI
 import SwiftUI
 
-/// Search: titles in the library first, then ones Churn can get, each with a
-/// Get button that does what the TV's press does.
+/// Search shows the library first, followed by movies and shows available to request.
 struct FindView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.screenLayout) private var layout
@@ -30,7 +29,7 @@ struct FindView: View {
                     ContentUnavailableView {
                         Label("Find Something New", systemImage: "sparkle.magnifyingglass")
                     } description: {
-                        Text("Search for a movie or show. Tap one and Churn downloads the best copy for your Apple TV.")
+                        Text("Tap a movie to preview it or a show to choose seasons and episodes.")
                     }
                 } else {
                     results(matches)

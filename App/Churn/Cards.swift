@@ -9,6 +9,22 @@ enum CardSize {
     static let stillHeight: CGFloat = 225
 }
 
+/// Let long titles wrap within the card without compressing the status below.
+struct ShelfTitleLabel: View {
+    let title: String
+
+    var body: some View {
+        Text(verbatim: title)
+            .font(.caption)
+            .lineLimit(3)
+            .minimumScaleFactor(0.85)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Leave room for the focused poster to grow below its frame.
+            .padding(.top, 12)
+    }
+}
+
 /// A poster that opens the title page.
 struct PosterCard: View {
     @Environment(AppModel.self) private var model
@@ -19,12 +35,12 @@ struct PosterCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Artwork(url: model.imageURL(item.id, width: 520), symbol: item.type == .movie ? "film" : "tv",
                         width: CardSize.posterWidth, height: CardSize.posterHeight)
-                Text(item.name).font(.caption).lineLimit(1)
+                ShelfTitleLabel(title: item.name)
                     .frame(width: CardSize.posterWidth, alignment: .leading)
             }
         }
         .buttonStyle(.borderless)
-        .showsArtWhenFocused(model.imageURL(item.id, .backdrop, width: 1920))
+        .focusedValue(\.shelfBackdrop, model.imageURL(item.id, .backdrop, width: 1920))
         .accessibilityAction(named: Text("Play"), play)
         // Play/Pause on the remote plays it without opening its page: a movie
         // from where it was left, a show from the episode in progress or up next.
@@ -62,7 +78,7 @@ struct ContinueCard: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                Text(item.title).font(.caption).lineLimit(1)
+                ShelfTitleLabel(title: item.title)
                 if let line = [Format.episode(item.seasonNumber, item.episodeNumber), item.episodeTitle]
                     .compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
                     Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -71,7 +87,7 @@ struct ContinueCard: View {
             .frame(width: CardSize.stillWidth, alignment: .leading)
         }
         .buttonStyle(.borderless)
-        .showsArtWhenFocused(model.imageURL(item.seriesId ?? item.id, .backdrop, width: 1920))
+        .focusedValue(\.shelfBackdrop, model.imageURL(item.seriesId ?? item.id, .backdrop, width: 1920))
         .onPlayPauseCommand(perform: play)
         .accessibilityLabel(Text(verbatim: [item.title, Format.spokenEpisode(item.seasonNumber, item.episodeNumber), item.episodeTitle]
             .compactMap { $0 }.joined(separator: ", ")))

@@ -81,6 +81,7 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | Apple TV | Start-up, discovery, typed addresses, Home from last time | `TVStartTests` |
 | | Pairing, adding people, Who's Watching, signing out, unpairing | `TVPairingTests` |
 | | Refresh, Home's rows, the Top Shelf | `TVLibraryTests` |
+| | Poster title wrapping and Home backdrop selection as focus changes | `HomePresentationTests` |
 | | Deep links, Siri, search, resume | `TVLinksTests` |
 | | Getting titles, On Its Way, arrivals, hide and favourite | `TVGettingTests` |
 | | Formatting, captions labels, the player's helpers, the QR code | `TVHelpersTests` |
@@ -121,7 +122,7 @@ clone per test. Tests for one kind of device skip on the other.
 | A movie page offers Play or Resume | `testAMoviePageOffersPlay` | both |
 | A show page lists its seasons and episodes | `testAShowPageListsItsEpisodes` | both |
 | In two columns, episodes start below the back button | `testAShowPageInLandscapeKeepsItsEpisodesBelowTheBackButton` | iPad |
-| Search finds titles Churn can get | `testSearchFindsTitlesChurnCanGet` | both |
+| Search explains previews and opens a movie with Download available | `testSearchFindsTitlesChurnCanGet` | both |
 
 ### Apple TV UI tests (`App/TVUITests`)
 
