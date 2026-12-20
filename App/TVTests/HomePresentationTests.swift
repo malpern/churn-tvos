@@ -35,8 +35,9 @@ import Testing
                                       count: image.width)
         let left = try #require(row.firstIndex { $0 > 128 })
         let right = try #require(row.lastIndex { $0 > 128 })
-        #expect(left >= 32)
-        #expect(image.width - right - 1 >= 32)
+        // A 40 pt inset still clipped the shadow beyond the focused poster on Apple TV 4K.
+        #expect(left >= 72)
+        #expect(image.width - right - 1 >= 72)
     }
 
     @Test func findSomethingNewLeavesRoomForTheLiftedTile() throws {
