@@ -379,7 +379,7 @@ final class PlayerSession {
             return metadata.copy() as? AVMetadataItem
         }
         // Prefer the catalog year to the date embedded by the file encoder.
-        // The transport bar uses the subtitle, while Now Playing can use the date.
+        // tvOS displays the date alongside the subtitle, so only episodes get a subtitle.
         let year = item.type == "Movie"
             ? movies.first { $0.id == item.id }?.year.flatMap { (1000...9999).contains($0) ? String($0) : nil }
             : nil
@@ -387,7 +387,7 @@ final class PlayerSession {
             .compactMap { $0 }.joined(separator: " · ")
         return [
             entry(.commonIdentifierTitle, item.name),
-            entry(.iTunesMetadataTrackSubTitle, year ?? episode),
+            entry(.iTunesMetadataTrackSubTitle, item.type == "Episode" ? episode : nil),
             entry(.commonIdentifierCreationDate, year),
             entry(.commonIdentifierDescription, item.overview),
         ].compactMap { $0 }

@@ -76,6 +76,6 @@ struct SearchResults<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 56) { content }
-            .padding(.horizontal, 40)
+            .padding(.horizontal, 80)
     }
 }

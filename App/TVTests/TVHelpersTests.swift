@@ -182,11 +182,12 @@ import Testing
         ]
         let movies: [ChurnAPI.LibraryItem] = try decode(fixtures)
         let metadata = PlayerSession.metadata(for: item, movies: movies)
-        for key in [AVMetadataIdentifier.iTunesMetadataTrackSubTitle, .commonIdentifierCreationDate] {
-            let entry = try #require(metadata.first { $0.identifier == key })
-            let value = try await entry.load(.stringValue)
-            #expect(value == "1992")
-        }
+        let dates = metadata.filter { $0.identifier == .commonIdentifierCreationDate }
+        #expect(dates.count == 1)
+        let date = try #require(dates.first)
+        let value = try await date.load(.stringValue)
+        #expect(value == "1992")
+        #expect(!metadata.contains { $0.identifier == .iTunesMetadataTrackSubTitle })
     }
 
     @Test func aMovieWithoutAYearOmitsEmptyMetadata() throws {
