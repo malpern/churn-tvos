@@ -4,20 +4,15 @@ import SwiftUI
 /// Watching first: what's in progress, at the top, with Resume focused.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
-    /// The picture behind the page, which follows focus.
-    @State private var art = FocusedArt()
+    @FocusedValue(\.shelfBackdrop) private var shelfBackdrop
 
     var body: some View {
-        ZStack {
-            PageBackdrop(art: art)
-            page
+        let hero = model.continueWatching.first.flatMap {
+            model.imageURL($0.seriesId ?? $0.id, .backdrop, width: 1920)
         }
-        .environment(art)
-        .task(id: model.continueWatching.first?.id) {
-            // Until anything is focused, the hero's picture.
-            if art.url == nil, let hero = model.continueWatching.first {
-                art.show(model.imageURL(hero.seriesId ?? hero.id, .backdrop, width: 1920), dimmed: false)
-            }
+        ZStack {
+            PageBackdrop(art: FocusedArt(hero: hero, shelf: shelfBackdrop))
+            page
         }
     }
 
@@ -48,18 +43,15 @@ struct HomeView: View {
                 }
             }
         }
-                .task { await model.refresh() }
+        .task { await model.refresh() }
     }
 }
 
 /// The most recent thing in progress, over its backdrop.
 struct Hero: View {
     @Environment(AppModel.self) private var model
-    @Environment(FocusedArt.self) private var art
     let item: ContinueWatchingItem
     @FocusState private var resumeFocused: Bool
-
-    private var backdropId: String { item.seriesId ?? item.id }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -78,9 +70,6 @@ struct Hero: View {
                       systemImage: "play.fill")
             }
             .focused($resumeFocused)
-            .onChange(of: resumeFocused) { _, focused in
-                if focused { art.show(model.imageURL(backdropId, .backdrop, width: 1920), dimmed: false) }
-            }
             .padding(.top, 8)
             .task {
                 // tvOS focuses the tab bar at launch whatever the default

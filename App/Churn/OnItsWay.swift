@@ -121,7 +121,7 @@ struct ArrivalCard: View {
         if let item = model.library.item(for: arrival) {
             NavigationLink(value: item) { label(status) }
                 .buttonStyle(.borderless)
-                .showsArtWhenFocused(model.imageURL(item.id, .backdrop, width: 1920))
+                .focusedValue(\.shelfBackdrop, model.imageURL(item.id, .backdrop, width: 1920))
         } else {
             Button {
                 if status.canRetry { Task { await model.get(arrival.result) } }
@@ -136,7 +136,7 @@ struct ArrivalCard: View {
                     symbol: arrival.kind == .movie ? "film" : "tv",
                     width: CardSize.posterWidth, height: CardSize.posterHeight)
                 .overlay(alignment: .bottom) { ArrivalProgress(status: status) }
-            Text(verbatim: arrival.title).font(.caption).lineLimit(1)
+            ShelfTitleLabel(title: arrival.title)
             status.text.font(.caption).foregroundStyle(status == .ready ? .primary : .secondary)
                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }

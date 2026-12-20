@@ -110,12 +110,16 @@ final class PhoneUITests: XCTestCase {
     func testSearchFindsTitlesChurnCanGet() {
         let app = signedIn()
         openTab("Search", in: app)
+        XCTAssertTrue(app.staticTexts["Tap a movie to preview it or a show to choose seasons and episodes."].waitForExistence(timeout: 5))
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("dune")
         let result = app.staticTexts.matching(NSPredicate(format: "label == 'Dune: Part Two'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        XCTAssertTrue(app.buttons["Download"].firstMatch.waitForExistence(timeout: 10),
+                      "Selecting a movie should offer Download on its preview.")
     }
 
     // MARK: Helpers

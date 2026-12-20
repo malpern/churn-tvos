@@ -86,7 +86,7 @@ struct RequestCard: View {
                             .accessibilityLabel(Text("Favourite"))
                     }
                 }
-            Text(verbatim: name).font(.caption).lineLimit(1)
+            ShelfTitleLabel(title: name)
             line.font(.caption).foregroundStyle(.secondary)
                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
@@ -109,7 +109,7 @@ struct ShowResultCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) }, symbol: "tv",
                         width: CardSize.posterWidth, height: CardSize.posterHeight)
-                Text(verbatim: name).font(.caption).lineLimit(1)
+                ShelfTitleLabel(title: name)
                 Text("Choose seasons").font(.caption).foregroundStyle(.secondary)
             }
             .frame(width: CardSize.posterWidth, alignment: .leading)

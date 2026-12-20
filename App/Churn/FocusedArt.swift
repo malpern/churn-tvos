@@ -3,41 +3,18 @@ import SwiftUI
 // The picture behind a page that follows focus, as on Apple's TV app: move
 // to a card and, after a moment, its backdrop fades in behind everything.
 
-/// Which backdrop the page shows, and whether focus has left the top of the page.
-@MainActor @Observable
-final class FocusedArt {
-    private(set) var url: URL?
-    /// Focus is down in the rows, where the picture sits behind cards and text.
-    private(set) var dimmed = false
-
-    func show(_ url: URL?, dimmed: Bool) {
-        if let url { self.url = url }
-        self.dimmed = dimmed
-    }
+extension FocusedValues {
+    /// SwiftUI removes this value when the card loses focus or disappears.
+    @Entry var shelfBackdrop: URL?
 }
 
-extension View {
-    /// When this is focused, the page's backdrop becomes `url`. Not for a view
-    /// that already has a `.focused` binding: call `FocusedArt.show` from that.
-    /// - Parameter dimmed: dim the picture, as for cards in rows; not for the
-    ///   hero at the top, which sits on the picture by design.
-    func showsArtWhenFocused(_ url: URL?, dimmed: Bool = true) -> some View {
-        modifier(ArtOnFocus(url: url, dimmed: dimmed))
-    }
-}
-
-private struct ArtOnFocus: ViewModifier {
-    @Environment(FocusedArt.self) private var art: FocusedArt?
+struct FocusedArt {
     let url: URL?
     let dimmed: Bool
-    @FocusState private var focused: Bool
 
-    func body(content: Content) -> some View {
-        content
-            .focused($focused)
-            .onChange(of: focused) { _, focused in
-                if focused { art?.show(url, dimmed: dimmed) }
-            }
+    init(hero: URL?, shelf: URL?) {
+        url = shelf ?? hero
+        dimmed = shelf != nil
     }
 }
 
@@ -66,13 +43,21 @@ struct PageBackdrop: View {
         .ignoresSafeArea()
         .accessibilityHidden(true)
         .task(id: art.url) {
-            guard let url = art.url, url != shown?.url else { return }
+            guard let url = art.url else {
+                shown = nil
+                return
+            }
+            guard url != shown?.url else { return }
             // Wait for focus to settle, so sweeping along a row doesn't load every card's picture.
             try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled,
-                  let (data, _) = try? await ImageCache.session.data(from: url),
-                  let image = UIImage(data: data), !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.6)) { shown = (url, Image(uiImage: image)) }
+            guard !Task.isCancelled else { return }
+            let response = try? await ImageCache.session.data(from: url)
+            guard !Task.isCancelled else { return }
+            // A missing image must not leave another title's backdrop on screen.
+            let image = response.flatMap { UIImage(data: $0.0) }
+            withAnimation(.easeInOut(duration: 0.6)) {
+                shown = image.map { (url, Image(uiImage: $0)) }
+            }
         }
     }
 }
