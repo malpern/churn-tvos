@@ -176,10 +176,11 @@ import Testing
     @Test func movieMetadataUsesTheMatchingLibraryYear() async throws {
         let title = "The Muppet Christmas Carol"
         let item = try playback(["name": title, "type": "Movie"])
-        let movies = try decode([LibraryItem].self, [
+        let fixtures: [[String: Any]] = [
             ["id": "other", "name": title, "type": "Movie", "year": 2019],
             ["id": "e1", "name": title, "type": "Movie", "year": 1992],
-        ] as [[String: Any]])
+        ]
+        let movies: [ChurnAPI.LibraryItem] = try decode(fixtures)
         let metadata = PlayerSession.metadata(for: item, movies: movies)
         for key in [AVMetadataIdentifier.iTunesMetadataTrackSubTitle, .commonIdentifierCreationDate] {
             let entry = try #require(metadata.first { $0.identifier == key })
