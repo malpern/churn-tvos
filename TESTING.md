@@ -37,6 +37,14 @@ IPHONE_SIM="iPhone 18 Pro" Scripts/test.sh apps
 - **A bug fix brings its test.** A regression found by hand gets a test that would have caught
   it (see `testThePhoneTabBarHasFourTabs`).
 
+## Test movies for shared screens
+
+Use a kid-friendly Christmas movie for playback, screenshots and device automation.
+Prefer *The Muppet Christmas Carol* (1992). Its title also exercises wrapping on narrow cards.
+For a live smoke test, check that the movie is already in the library and has no saved
+progress to disturb. If it is unavailable, check for another kid-friendly Christmas movie.
+Keep preview checks separate from playback and leave the download queue unchanged.
+
 ## 1. Automated
 
 ### ChurnKit unit tests: all platforms (`Packages/ChurnKit/Tests`)

@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 @Suite struct HomePresentationTests {
-    @Test(arguments: ["Night of the Living Dead", "The Grand Budapest Hotel · 2014"])
+    @Test(arguments: ["The Muppet Christmas Carol", "The Muppet Christmas Carol · 1992"])
     func longTitlesWrapAtPosterWidth(_ title: String) throws {
         func height(_ view: some View) throws -> Int {
             let label = view.frame(width: CardSize.posterWidth)

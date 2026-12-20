@@ -8,10 +8,10 @@ import Testing
 @Suite struct MoviePreviewTests {
     @Test func aPhonePosterFitsTheFullTitleAndYear() throws {
         let width = ScreenLayout(width: 390, regularWidth: false).gridPosterWidth.lowerBound
-        let title = "Night of the Living Dead"
+        let title = "The Muppet Christmas Carol"
         func height(_ name: String) throws -> Int {
             let card = PosterCard(url: nil, title: name, symbol: "film", status: nil) {
-                Text(verbatim: "1968")
+                Text(verbatim: "1992")
             }
             .frame(width: width)
             .environment(\.dynamicTypeSize, .large)
