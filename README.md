@@ -1,15 +1,48 @@
-# Churn for Apple TV
+# Churn Home for Apple TV, iPhone, iPad and Mac
 
-A native tvOS app for [Churn](https://github.com/Git-Monke/churn): browse the library, keep
-watching, and play with Apple's own player. The plan is [docs/PLAN.md](docs/PLAN.md); the
-playback spike that came first is in `Spike/` and [docs/SPIKE-RESULTS.md](docs/SPIKE-RESULTS.md).
+Churn Home is an independent set of native apps for [Churn](https://github.com/Git-Monke/churn).
+Browse a shared library, request movies, track downloads and pick up playback on another device.
+All three apps use the same Swift client, [ChurnKit](Packages/ChurnKit).
+See the [app tour](https://malpern.github.io/churn-tvos/) or [try the demo](#try-the-demo)
+without a server or TestFlight invitation.
 
-The landing page, with what the apps do and how to get them, is at
-[malpern.github.io/churn-tvos](https://malpern.github.io/churn-tvos/). Its source is in `site/`;
-a change there that lands on main publishes it.
+## Server compatibility
 
-It needs a Churn server with API version 1 and the `device-pairing` and `playback-client-tvos`
-features (Git-Monke/churn PRs #11–#14).
+| Server | What works |
+| --- | --- |
+| Built-in demo | All three Debug apps can browse a sample library and simulate requests. Pairing is simulated. |
+| [Churn Home fork, deploy/linux-v0.4.1](https://github.com/malpern/churn/tree/deploy/linux-v0.4.1) | Reference server for pairing, library access and playback. The custom deployment branch contains the client API. |
+| [Upstream Churn v0.4.3](https://github.com/Git-Monke/churn/tree/v0.4.3) | The stock release lacks the pairing and playback API these builds require. |
+
+To check a server, open `/api/v1/meta` on that server. The [compatibility check](Packages/ChurnKit/Sources/ChurnAPI/ChurnClient.swift)
+looks for `1` in `api.versions` and both `device-pairing` and `playback-client-tvos` in `features`.
+The playback flag applies to all three apps. Server release numbers alone don't tell you which capabilities are available.
+
+Upstream discussions cover [API discovery](https://github.com/Git-Monke/churn/pull/12),
+[device pairing](https://github.com/Git-Monke/churn/pull/13) and
+[playback](https://github.com/Git-Monke/churn/pull/14).
+
+## Try the demo
+
+1. With Xcode and XcodeGen installed, run `(cd App && xcodegen)` from the repository root.
+   Open `App/Churn.xcodeproj` and choose a scheme and destination.
+
+   | Scheme | Destination |
+   | --- | --- |
+   | `Churn` | Apple TV simulator |
+   | `ChurnPhone` | iPhone or iPad simulator |
+   | `ChurnMac` | My Mac |
+
+2. Under **Edit Scheme → Run → Arguments → Environment Variables**, add `CHURN_DEMO=1`
+   and `CHURN_DEMO_IMAGES=1`. Run the Debug build.
+3. Apple TV pairs automatically. On iPhone, iPad or Mac, choose **Sign In with Passkey**
+   to enter the demo. Open *Paddington 2* in the library or search for *Dune* to try a request.
+   The [in-memory server](App/Shared/DemoServer.swift) simulates approval and downloads.
+   Each launch starts with a fresh demo library.
+
+Real posters load from TMDB and TheTVDB. Playback uses a public sample stream.
+For offline UI tests, set `CHURN_DEMO_IMAGES=0` and avoid starting playback.
+To use your own server, remove the demo variables and relaunch.
 
 ## Layout
 
@@ -20,27 +53,27 @@ features (Git-Monke/churn PRs #11–#14).
   and the Mac app (`App/Mac`, scheme `ChurnMac`, which reuses the iPhone's model). All have the
   bundle id `com.malpern.churn`, so they are one App Store app on three platforms.
   [ECOSYSTEM.md](ECOSYSTEM.md) covers what the apps do together (Handoff, Siri, Spotlight).
+- `site/` contains the app tour. The original Apple TV [plan](docs/PLAN.md) and
+  [playback experiment](docs/SPIKE-RESULTS.md) document the early prototype.
 
 ## Build and test
 
+Start at the repository root and substitute installed simulator names as needed. See [TESTING.md](TESTING.md) for the full suites.
+
 ```bash
-cd Packages/ChurnKit && swift test --parallel
-cd App && xcodegen && xcodebuild -project Churn.xcodeproj -scheme Churn \
+(cd Packages/ChurnKit && swift test --parallel)
+cd App
+xcodegen
+xcodebuild -project Churn.xcodeproj -scheme Churn \
   -destination 'platform=tvOS Simulator,name=Apple TV 4K (4th generation)' build
-cd App && xcodebuild -project Churn.xcodeproj -scheme ChurnPhone \
+xcodebuild -project Churn.xcodeproj -scheme ChurnPhone \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build
-cd App && xcodebuild -project Churn.xcodeproj -scheme ChurnMac -destination 'platform=macOS' build
+xcodebuild -project Churn.xcodeproj -scheme ChurnMac -destination 'platform=macOS' build
 ```
 
-A Debug iPhone or Mac build launched with `CHURN_DEMO=1` (`open -n --env CHURN_DEMO=1 Churn.app` on the Mac) (`SIMCTL_CHILD_CHURN_DEMO=1` with
-`simctl launch`) talks to a made-up Churn in memory, so every screen can be tried without a
-server and without requesting anything; its player plays Apple's public sample stream, and
-its downloads are saved apart from real ones.
+## App features
 
-## Status (2026-12-08)
-
-All three apps are in TestFlight (invitation only; see [ECOSYSTEM.md](ECOSYSTEM.md) for the
-builds and what the apps do together).
+TestFlight access is by invitation. See [ECOSYSTEM.md](ECOSYSTEM.md) for cross-device features.
 
 - **Apple TV:** pairing with a code or QR code, or from a signed-in iPhone or Mac nearby; Who's watching, with each person paired from
   their own phone; Home (Continue watching, Up next, Movies, Shows); Movies and Shows; Discover,
@@ -55,7 +88,3 @@ builds and what the apps do together).
   windows, the player in its own window with AirPlay, On Its Way in the menu bar, desktop
   widgets, and signing in an Apple TV nearby.
 - **Everywhere:** Handoff, Siri and Spotlight (iPhone, iPad, Mac), iCloud settings, SharePlay.
-
-Not yet: "Recently added" needs Churn to return when each title was added (the library comes
-sorted by name); "ready to watch" notices only arrive while the app runs, until Churn can push
-them; Focus filters.
