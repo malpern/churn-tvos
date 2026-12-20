@@ -89,24 +89,30 @@ struct FindSomethingNewCard: View {
 
     var body: some View {
         Button { model.showSearch() } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(.regularMaterial)
-                    .frame(width: CardSize.posterWidth, height: CardSize.posterHeight)
-                    .overlay {
-                        Image(systemName: "magnifyingglass").font(.system(size: 72)).foregroundStyle(.secondary)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    // Lift the whole tile when focused, as posters do, not the symbol.
-                    .hoverEffect(.highlight)
-                Text("Find something new").font(.caption).lineLimit(1)
-                Text("Search, or ask Siri").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .frame(width: CardSize.posterWidth, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint(Text("Opens Search"))
+            FindSomethingNewLabel()
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(Text("Opens Search"))
         }
         .buttonStyle(.borderless)
+    }
+}
+
+struct FindSomethingNewLabel: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(.regularMaterial)
+                .frame(width: CardSize.posterWidth, height: CardSize.posterHeight)
+                .overlay {
+                    Image(systemName: "magnifyingglass").font(.system(size: 72)).foregroundStyle(.secondary)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                // Lift the whole tile when focused, as posters do, not the symbol.
+                .hoverEffect(.highlight)
+            ShelfTitleLabel(title: String(localized: "Find something new"))
+            Text("Search, or ask Siri").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(width: CardSize.posterWidth, alignment: .leading)
     }
 }
 

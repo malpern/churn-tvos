@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 @Suite struct HomePresentationTests {
-    @Test(arguments: ["Night of the Living Dead", "The Grand Budapest Hotel · 2014"])
+    @Test(arguments: ["The Muppet Christmas Carol", "The Muppet Christmas Carol · 1992"])
     func longTitlesWrapAtPosterWidth(_ title: String) throws {
         func height(_ view: some View) throws -> Int {
             let label = view.frame(width: CardSize.posterWidth)
@@ -18,6 +18,40 @@ import Testing
         let longCard = try height(ShelfTitleLabel(title: title))
         #expect(wrapped > single)
         #expect(longCard - shortCard >= wrapped - single - 1)
+    }
+
+    @Test func searchReservesSpaceForFocusOnBothSides() throws {
+        let results = SearchResults {
+            Color.white.frame(width: CardSize.posterWidth, height: 10)
+        }
+        let renderer = ImageRenderer(content: results)
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let context = try #require(CGContext(data: nil, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let row = UnsafeBufferPointer(start: try #require(context.data).assumingMemoryBound(to: UInt8.self),
+                                      count: image.width)
+        let left = try #require(row.firstIndex { $0 > 128 })
+        let right = try #require(row.lastIndex { $0 > 128 })
+        #expect(left >= 32)
+        #expect(image.width - right - 1 >= 32)
+    }
+
+    @Test func findSomethingNewLeavesRoomForTheLiftedTile() throws {
+        func height(_ view: some View) throws -> CGFloat {
+            let renderer = ImageRenderer(content: view.frame(width: CardSize.posterWidth)
+                .environment(\.dynamicTypeSize, .large))
+            renderer.scale = 1
+            return CGFloat(try #require(renderer.cgImage).height)
+        }
+        let labels = VStack(alignment: .leading, spacing: 12) {
+            Text("Find something new").font(.caption).lineLimit(1)
+            Text("Search, or ask Siri").font(.caption).lineLimit(1)
+        }
+        let clearance = try height(FindSomethingNewLabel()) - height(labels) - CardSize.posterHeight
+        #expect(clearance >= 23)
     }
 
     @Test func removingTheFocusedCardRevealsTheCurrentHero() throws {
