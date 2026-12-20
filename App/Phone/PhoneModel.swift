@@ -409,9 +409,10 @@ final class PhoneModel {
         // First, where anything watched offline stopped, so Continue
         // Watching (here and on the TV) includes it.
         await sendOfflinePositions(client)
-        async let libraryItems = try? client.library().items
+        async let libraryResponse = try? client.library()
         async let resumeItems = try? client.continueWatching().items
-        let items = await libraryItems
+        let response = await libraryResponse
+        let items = response?.items
         reachable = items != nil
         if let items {
             library = items
@@ -425,9 +426,10 @@ final class PhoneModel {
         if user == nil, items != nil, let session = try? await client.session(), session.authenticated {
             user = session.user
         }
-        if let items = try? await client.requested() { requested = items }
+        let requests = try? await client.requested()
+        if let requests { requested = requests }
         lastLibraryCheck = .now
-        syncWithChurn()
+        syncWithChurn(refreshedLibrary: response?.state == .ok && requests != nil)
         // Until Churn's downloads are known, a title still downloading would
         // look arrived; wait for them.
         let new = downloadsKnown
@@ -493,6 +495,8 @@ final class PhoneModel {
         }
         guard let client, phase == .ready else { return false }
         if let latest = try? await client.downloads() {
+            _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
+                                          at: .now, lastCheck: lastLibraryCheck)
             downloads = latest
             downloadsKnown = true
         }
@@ -620,30 +624,24 @@ final class PhoneModel {
     func refreshDownloads() async {
         await checkWaitingDevices()
         guard let client, let latest = try? await client.downloads() else { return }
-        let waiting = arrivals.items.filter { $0.readyAt == nil }
-        // A download that just finished may be in the library now.
-        let finishing = waiting.contains { arrival in
-            let now = latest.download(for: arrival)
-            return now?.status == .importing || (now == nil && downloads.download(for: arrival) != nil)
-        }
+        let now = Date.now
+        let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
+                                            at: now, lastCheck: lastLibraryCheck)
         if latest != downloads { downloads = latest }
-        // The first answer since launch: what arrived meanwhile can be marked now.
-        let first = !downloadsKnown
         downloadsKnown = true
         syncWithChurn()
-        let since = Date.now.timeIntervalSince(lastLibraryCheck)
-        let waitingDue = !waiting.isEmpty && (first || (finishing && since > 20) || since > 120)
-        if waitingDue || since > Self.libraryMaxAge {
+        if due || now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge {
+            lastLibraryCheck = now
             await refresh()
         } else {
             await updateActivity()
         }
     }
 
-    private func syncWithChurn() {
+    private func syncWithChurn(refreshedLibrary: Bool = false) {
         guard let requested, downloadsKnown else { return }
         if arrivals.sync(requested: requested, downloads: downloads.items, at: .now,
-                         inLibrary: { library.item(for: $0) != nil }) {
+                         refreshedLibrary: refreshedLibrary, inLibrary: { library.item(for: $0) != nil }) {
             saveArrivals()
         }
     }
