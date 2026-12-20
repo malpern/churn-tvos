@@ -64,7 +64,7 @@ GitHub Actions runs these on every push and pull request (`.github/workflows/tes
 Swift Testing, hosted in each app, in parallel and in random order. Shared fakes are in
 `App/TestSupport/Fakes.swift`. They run on a Mac with `Scripts/test.sh apps`. The Mac app
 shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as well as its own
-(the Live Activity tests are iPhone only).
+(Live Activity and rendered preview tests run on iOS only).
 
 | App | Area | Tests |
 | --- | --- | --- |
@@ -72,6 +72,7 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | | Signing in by pairing, refusal, expiry, closing the page, signing out | `PhonePairingTests`, `PhoneSignOutTests` |
 | | Library, Continue Watching, offline positions, the Live Activity token | `PhoneLibraryTests` |
 | | Getting movies and shows, On Its Way, ready notices, background checks | `PhoneGettingTests`, `PhoneOnItsWayTests`, `PhoneBackgroundTests` |
+| | Preview action contrast in both appearances and wrapped titles at the minimum grid width | `MoviePreviewTests` |
 | | Downloads for offline, when to update the Live Activity | `OfflineLibraryTests`, `LiveActivityTests` |
 | | The demo Churn | `DemoServerTests` |
 | | Links, Siri, Spotlight and Handoff: where they go, another Churn's refused | `DestinationTests` |
@@ -84,7 +85,10 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | | Getting titles, On Its Way, arrivals, hide and favourite | `TVGettingTests` |
 | | Formatting, captions labels, the player's helpers, the QR code | `TVHelpersTests` |
 
-`PhoneModel` is 97% covered. Views are covered by the UI tests below, not by unit tests.
+The preview tests render the SwiftUI views offscreen with a fixed type size and no network.
+The arrival tests cover a movie requested elsewhere leaving activity between library checks.
+They verify immediate refresh, delayed indexing, cancellation, and a single ready notice.
+The UI tests below cover navigation.
 
 ### Mac playback before TestFlight
 

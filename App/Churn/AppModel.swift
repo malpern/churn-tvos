@@ -389,8 +389,9 @@ final class AppModel {
             library = lib.items
             continueWatching = resume.items
             if demoArrivals { seedDemoArrivals() } else {
-                if let requested = try? await client.requested() { lastRequested = requested }
-                syncWithChurn()
+                let requested = try? await client.requested()
+                if let requested { lastRequested = requested }
+                syncWithChurn(refreshedLibrary: lib.state == .ok && requested != nil)
                 checkArrivals()
             }
             updateTopShelf(resume.items)
@@ -659,10 +660,10 @@ final class AppModel {
     /// Brings On its way in line with Churn: everything it is downloading and
     /// everything anyone requested that isn't here yet, however it was started.
     /// Waits until both lists have been read, so nothing is dropped by mistake.
-    private func syncWithChurn() {
+    private func syncWithChurn(refreshedLibrary: Bool = false) {
         guard let lastRequested, downloadsKnown else { return }
         if arrivals.sync(requested: lastRequested, downloads: downloads.items, at: .now,
-                         inLibrary: { library.item(for: $0) != nil }) {
+                         refreshedLibrary: refreshedLibrary, inLibrary: { library.item(for: $0) != nil }) {
             saveArrivals()
         }
     }
@@ -690,22 +691,14 @@ final class AppModel {
 
     func refreshDownloads() async {
         guard !demoArrivals, let client, let latest = try? await client.downloads() else { return }
-        let waiting = arrivals.items.filter { $0.readyAt == nil }
-        // A download that finished, or is being moved into the library, may
-        // have arrived: look at the library, at most every 20 seconds, and
-        // every two minutes while anything is on its way.
-        let finishing = waiting.contains { arrival in
-            let now = latest.download(for: arrival)
-            return now?.status == .importing || (now == nil && downloads.download(for: arrival) != nil)
-        }
+        let now = Date.now
+        let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
+                                            at: now, lastCheck: lastArrivalCheck)
         if latest != downloads { downloads = latest }
-        // The first answer since launch: what arrived meanwhile can be marked now.
-        let first = !downloadsKnown
         downloadsKnown = true
         syncWithChurn()
-        let since = Date.now.timeIntervalSince(lastArrivalCheck)
-        if !waiting.isEmpty, first || (finishing && since > 20) || since > 120 {
-            lastArrivalCheck = .now
+        if due {
+            lastArrivalCheck = now
             await refresh()
         }
     }

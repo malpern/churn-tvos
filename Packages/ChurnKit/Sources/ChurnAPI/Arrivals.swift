@@ -30,6 +30,8 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
     public var started: Bool?
     /// Radarr or Sonarr has the file and the library doesn't list it yet.
     public var imported: Bool?
+    /// Activity can disappear before either the request or library catches up.
+    fileprivate var leftActivityAt: Date?
     /// Radarr's or Sonarr's id, once known: from Churn's requested list, or
     /// from this app starting the download. Matches a download Churn can't
     /// name yet.
@@ -120,7 +122,7 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
         }
         // After the download, so a show getting a new episode shows its progress.
         if inLibrary { return .ready }
-        if imported == true { return .importing }
+        if imported == true || leftActivityAt != nil { return .importing }
         switch problem {
         case .noCopy(let detail): return .noCopy(detail)
         case .failed(let message): return .failed(message)
@@ -166,6 +168,9 @@ public struct ArrivalList: Codable, Sendable, Equatable {
 
     public init(_ items: [Arrival] = []) { self.items = items }
 
+    private static let pollingInterval: TimeInterval = 120
+    private static let importPollingInterval: TimeInterval = 20
+
     /// How long a ready title stays on the list unless it is played first.
     public static let keepReady: TimeInterval = 3 * 86_400
     /// How long a title that never arrives stays on the list.
@@ -184,16 +189,49 @@ public struct ArrivalList: Codable, Sendable, Equatable {
         change(&items[index])
     }
 
+    /// Compare consecutive successful activity reads before syncing with the
+    /// cached requests. Return true when the library should be checked now.
+    public mutating func observeDownloads(from previous: Downloads?, to latest: Downloads,
+                                          at date: Date, lastCheck: Date) -> Bool {
+        let elapsed = date.timeIntervalSince(lastCheck)
+        var check = false
+        for i in items.indices where items[i].readyAt == nil {
+            let current = latest.download(for: items[i])
+            if current != nil {
+                items[i].leftActivityAt = nil
+            } else if let old = previous?.download(for: items[i]) {
+                // Don't throttle the transition itself, even just after a read.
+                check = true
+                if items[i].kind == .movie, old.status == .downloading || old.status == .importing {
+                    items[i].leftActivityAt = date
+                }
+            }
+            let finishing = current?.status == .importing || items[i].leftActivityAt != nil
+            if previous == nil || elapsed >= (finishing ? Self.importPollingInterval : Self.pollingInterval) { check = true }
+        }
+        return check
+    }
+
     /// Brings the list in line with Churn: adds what it is downloading and
     /// what anyone requested that isn't in the library yet, and drops what has
     /// left both lists without arriving (cancelled), unless it was asked for
-    /// here in the last ten minutes. Returns whether anything changed.
+    /// here in the last ten minutes or just left activity. Returns whether anything changed.
+    /// - Parameter refreshedLibrary: both the library and requests were just read successfully.
     /// - Parameter inLibrary: the library already has it, so a request for it
     ///   (a show still getting episodes) is no news.
     @discardableResult
     public mutating func sync(requested: [RequestedItem], downloads: [Download], at date: Date,
-                              inLibrary: (Arrival) -> Bool) -> Bool {
+                              refreshedLibrary: Bool = false, inLibrary: (Arrival) -> Bool) -> Bool {
         let before = items
+        // Give indexing one normal polling interval. Only a fresh answer can
+        // release a cancelled movie for retry, never a stale cache or failed read.
+        if refreshedLibrary {
+            for i in items.indices {
+                guard let left = items[i].leftActivityAt, date.timeIntervalSince(left) >= Self.pollingInterval else { continue }
+                items[i].leftActivityAt = nil
+                items[i].started = nil
+            }
+        }
         var current = Set<String>()
         for download in downloads {
             let arrival = Arrival(download, at: date)
@@ -226,7 +264,7 @@ public struct ArrivalList: Codable, Sendable, Equatable {
             }
         }
         items.removeAll { item in
-            item.readyAt == nil && !current.contains(item.key) && !inLibrary(item)
+            item.readyAt == nil && item.leftActivityAt == nil && !current.contains(item.key) && !inLibrary(item)
                 && date.timeIntervalSince(item.requestedAt) > 600
         }
         return items != before
@@ -238,6 +276,7 @@ public struct ArrivalList: Codable, Sendable, Equatable {
         var arrived: [Arrival] = []
         for index in items.indices where items[index].readyAt == nil && inLibrary(items[index]) {
             items[index].readyAt = date
+            items[index].leftActivityAt = nil
             items[index].problem = nil
             arrived.append(items[index])
         }

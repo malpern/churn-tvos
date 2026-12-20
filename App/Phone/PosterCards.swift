@@ -142,7 +142,12 @@ struct PosterCard<Line: View>: View {
                 .overlay { PosterBadge(status: status, inLibrary: inLibrary) }
             Text(verbatim: title)
                 .font(.footnote.weight(.semibold))
+                #if os(iOS)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                #else
                 .lineLimit(1)
+                #endif
             line
                 .font(.caption)
                 .lineLimit(1)

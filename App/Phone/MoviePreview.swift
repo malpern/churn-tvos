@@ -87,7 +87,7 @@ struct MoviePreviewPage: View {
 
 /// The page's own action: Download, how far a download has got, or the
 /// library's page once it's here.
-private struct GetMovieButton: View {
+struct GetMovieButton: View {
     @Environment(PhoneModel.self) private var model
     let result: SearchResult
     @State private var asked = 0
@@ -97,9 +97,11 @@ private struct GetMovieButton: View {
         if let item = model.library.item(for: result) {
             NavigationLink(value: Page.title(item)) {
                 Label("Open in Your Library", systemImage: "play.fill")
+                    .foregroundStyle(Brand.onAccent)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .tint(Brand.accent)
         } else if let status, !status.canRetry {
             status.text.font(.callout).foregroundStyle(status.tint)
                 .multilineTextAlignment(.center)
@@ -109,6 +111,7 @@ private struct GetMovieButton: View {
                 Task { await model.get(result) }
             } label: {
                 Label(status == nil ? "Download" : "Try Again", systemImage: "arrow.down.circle.fill")
+                    .foregroundStyle(Brand.onAccent)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)

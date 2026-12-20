@@ -323,6 +323,38 @@ import Testing
         #expect(rig.model.activeCount == 1)
     }
 
+    @Test func aMovieFromAnotherDeviceFinishesBetweenLibraryChecks() async throws {
+        let rig = await PhoneRig.ready()
+        let dune = try decode(SearchResult.self, Fixture.dune)
+        rig.churn.answer("GET library/requested", ["items": [
+            ["kind": "movie", "arrId": 42, "title": "Dune", "tmdbId": 438_631, "available": false]
+        ]])
+        await rig.model.refresh()
+        rig.churn.answer("GET activity", ["items": [Fixture.downloading(progress: 100, status: "importing")]])
+        await rig.model.refreshDownloads()
+        let reads = { rig.churn.requests.filter { $0 == "GET library" }.count }
+
+        // Activity ends just after a library read. The next answer still lags behind.
+        let before = reads()
+        rig.churn.answer("GET activity", ["items": [] as [Any]])
+        await rig.model.refreshDownloads()
+        #expect(reads() == before + 1)
+        #expect(rig.model.status(of: dune) == .importing)
+        #expect(!rig.model.canGet(dune))
+        #expect(rig.model.activeCount == 1)
+        #expect(rig.notices.allPosted.isEmpty)
+        await rig.model.refreshDownloads()
+        #expect(reads() == before + 1)
+
+        rig.model.lastLibraryCheck = .now - 21
+        rig.churn.answer("GET library", ["state": "ok", "items": StubChurn.library + [Fixture.duneInLibrary]])
+        await rig.model.refreshDownloads()
+        #expect(rig.model.status(of: dune) == .ready)
+        #expect(rig.model.activeCount == 0)
+        #expect(rig.notices.allPosted.map(\.key) == [Fixture.duneKey])
+        #expect(!rig.churn.requested("POST requests"))
+    }
+
     @Test func aFinishingDownloadWaitsBeforeLookingAgain() async throws {
         let rig = await readyToGetDune()
         rig.churn.answer("GET activity", ["items": [Fixture.downloading(progress: 100, status: "importing")]])

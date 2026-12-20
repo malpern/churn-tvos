@@ -222,6 +222,19 @@ import Testing
         #expect(rig.model.arrivals.items.first?.arrId == 7)
     }
 
+    @Test func leavingActivityChecksForAnArrivalEvenAfterARecentRead() async throws {
+        let rig = await TVRig.ready()
+        let dune = try searchResult(id: Self.dune)
+        rig.churn.answer("GET activity", ["items": [Fixture.downloading(progress: 95)]])
+        await rig.model.refreshDownloads()
+        await rig.model.refreshDownloads()
+        rig.churn.answer("GET library", ["state": "ok", "items": StubChurn.library + [Fixture.duneInLibrary]])
+        rig.churn.answer("GET activity", ["items": [] as [Any]])
+        await rig.model.refreshDownloads()
+        #expect(rig.model.requestStatus(for: dune) == .ready)
+        #expect(rig.model.justArrived?.key == dune.key)
+    }
+
     @Test func aFinishingDownloadRefreshesTheLibraryAtMostEvery20Seconds() async throws {
         let rig = TVRig(signedIn: household()) { setup in
             saveArrivals([try! searchResult(id: Self.dune)], for: "sam", in: setup.defaults)

@@ -187,6 +187,55 @@ private let t0 = Date(timeIntervalSince1970: 1_796_000_000)
         #expect(getting.download(for: try #require(list["movie:5825"])) == nil)
     }
 
+    @Test func aLongDownloadSurvivesTheGapBeforeTheLibraryListsIt() throws {
+        let end = t0 + 900
+        var list = ArrivalList([Arrival(result(), at: t0)])
+        let active = Downloads([download(.downloading, 98)])
+        let finished = list.observeDownloads(from: active, to: Downloads(), at: end, lastCheck: end - 1)
+        #expect(finished)
+        list.sync(requested: [], downloads: [], at: end, inLibrary: { _ in false })
+        let pending = try #require(list["movie:1"])
+        #expect(pending.status(step: nil, download: nil, inLibrary: false) == .importing)
+        let tooSoon = list.observeDownloads(from: Downloads(), to: Downloads(), at: end + 19, lastCheck: end)
+        #expect(!tooSoon)
+        let due = list.observeDownloads(from: Downloads(), to: Downloads(), at: end + 20, lastCheck: end)
+        #expect(due)
+        #expect(list.arrived({ _ in true }, at: end + 20).count == 1)
+        #expect(list.arrived({ _ in true }, at: end + 21).isEmpty)
+    }
+
+    @Test func aCancelledMovieCanBeRetriedOrRemovedAfterTheImportWindow() throws {
+        let end = t0 + 900
+        var movie = Arrival(result(), at: t0)
+        movie.started = true
+        var list = ArrivalList([movie])
+        let active = Downloads([download(.downloading, 35)])
+        let finished = list.observeDownloads(from: active, to: Downloads(), at: end, lastCheck: end)
+        #expect(finished)
+        let asked = try requested(#"{"kind":"movie","arrId":7,"title":"Dune","tmdbId":1,"available":false}"#)
+        list.sync(requested: asked, downloads: [], at: end + 120, inLibrary: { _ in false })
+        #expect(list["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .importing)
+        list.sync(requested: asked, downloads: [], at: end + 121, refreshedLibrary: true, inLibrary: { _ in false })
+        let cancelled = try #require(list["movie:1"])
+        #expect(cancelled.status(step: nil, download: nil, inLibrary: false).canRetry)
+        list.sync(requested: [], downloads: [], at: end + 122, inLibrary: { _ in false })
+        #expect(list.items.isEmpty)
+    }
+
+    @Test func aResumedDownloadReplacesPendingImportAndAWarnedOneCanStillFail() throws {
+        var list = ArrivalList([Arrival(result(), at: t0)])
+        let active = Downloads([download(.importing)])
+        let warning = Downloads([download(.warning)])
+        let finished = list.observeDownloads(from: active, to: Downloads(), at: t0, lastCheck: t0)
+        #expect(finished)
+        let resumed = list.observeDownloads(from: Downloads(), to: warning, at: t0 + 1, lastCheck: t0)
+        #expect(!resumed)
+        let stopped = list.observeDownloads(from: warning, to: Downloads(), at: t0 + 2, lastCheck: t0)
+        #expect(stopped)
+        let movie = try #require(list["movie:1"])
+        #expect(movie.status(step: nil, download: nil, inLibrary: false).canRetry)
+    }
+
     @Test func dropsWhatWasCancelledButNotWhatWasJustAskedFor() throws {
         var list = ArrivalList()
         list.add(result(id: 1), at: t0)                       // cancelled on the web
