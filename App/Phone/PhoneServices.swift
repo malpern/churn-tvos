@@ -135,8 +135,11 @@ struct PhoneServices {
         let activity: any LiveActivityShowing = OnItsWayActivity.shared
         let offline = OfflineLibrary(name: demo ? "Offline-demo" : "Offline")
         #else
-        // The Mac app has no push entitlement; it hears TVs nearby while open.
+        #if DEBUG
         let pushes: any RemotePushing = NoRemotePush()
+        #else
+        let pushes: any RemotePushing = RemotePush.shared
+        #endif
         let activity: any LiveActivityShowing = NoLiveActivity()
         // The Mac streams from Churn; saving titles for offline is iPhone and iPad's.
         let offline = OfflineLibrary(directory: URL.applicationSupportDirectory.appending(path: "Offline-mac"),
