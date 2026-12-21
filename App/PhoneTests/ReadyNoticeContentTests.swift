@@ -12,8 +12,10 @@ import UserNotifications
         return ReadyNotice(Arrival(result, at: Date(timeIntervalSince1970: 0)))
     }
 
-    @Test func getsThroughAFocusThatAllowsTimeSensitiveNotices() throws {
-        #expect(ReadyNotifications.content(try dune()).interruptionLevel == .timeSensitive)
+    @Test func arrivalUsesStandardPriorityAndDefaultSound() throws {
+        let content = ReadyNotifications.content(try dune())
+        #expect(content.interruptionLevel == .active)
+        #expect(content.sound == .default)
     }
 
     @Test func saysWhatArrived() throws {

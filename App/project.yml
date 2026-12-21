@@ -194,7 +194,7 @@ targets:
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
         # SharePlay: watching together.
         com.apple.developer.group-session: true
-        # "Ready to watch" can break through a Focus.
+        # Allow the server to send Time Sensitive VPN warnings.
         com.apple.developer.usernotifications.time-sensitive: true
     info:
       path: Phone/Info.plist
