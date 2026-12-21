@@ -42,16 +42,14 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// What a notice says. Time-sensitive, so it gets through a Focus that
-    /// allows them: someone waiting for a title to start watching wants to
-    /// know now. People can turn that off for Churn in Settings.
+    /// Arrivals respect Focus. Reserve Time Sensitive delivery for VPN warnings.
     static func content(_ notice: ReadyNotice) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = notice.title
         content.body = notice.body
         content.sound = .default
         content.threadIdentifier = ReadyNotice.thread
-        content.interruptionLevel = .timeSensitive
+        content.interruptionLevel = .active
         return content
     }
 

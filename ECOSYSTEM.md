@@ -122,8 +122,9 @@ are in use:
   finds Churn without typing; a device's own address comes first. The latest captions choice
   on any device wins. Not their sign-in (see below). Without iCloud (a Mac Debug build, or
   iCloud off) each device keeps its own.
-- **Time-sensitive notifications**: done. "Ready to watch" notices are time-sensitive, so a
-  Focus that allows them lets them through (iPhone, Mac). People can turn that off in Settings.
+- **Time Sensitive notifications** are reserved for server VPN warnings on iPhone and Mac.
+  A Focus can let those through when enabled in Settings. “Ready to watch” notices use
+  normal priority and the default sound. VPN recovery notices have no sound.
 - **SharePlay**: done (`Shared/WatchTogether.swift`). Watch Together on a title page (iPhone,
   iPad, Mac) starts it in a FaceTime call, or offers to start one. Every device in the call
   opens the title from its own Churn sign-in, and AVKit keeps the players in step; going on to
