@@ -19,6 +19,10 @@ final class OfflineLibrary {
     private(set) var shelf: OfflineShelf
     /// Downloads Churn wouldn't start, by item, until tried again.
     private(set) var problems: [String: String] = [:]
+    private(set) var storagePrompt: OfflineStoragePrompt?
+    @ObservationIgnored private let availableBytes: (() -> Int64?)?
+    @ObservationIgnored private var preparing: Set<String> = []
+    @ObservationIgnored private var downloadGeneration = 0
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let events = SessionEvents()
     @ObservationIgnored private var hlsSession: AVAssetDownloadURLSession?
@@ -43,8 +47,13 @@ final class OfflineLibrary {
     /// - Parameter name: a separate folder and session names for the demo, so
     ///   it never touches real downloads.
     convenience init(name: String = "Offline") {
+        #if os(iOS)
+        let capacity: (() -> Int64?)? = OfflineStorage.availableBytes
+        #else
+        let capacity: (() -> Int64?)? = nil
+        #endif
         self.init(directory: URL.applicationSupportDirectory.appending(path: name, directoryHint: .isDirectory),
-                  sessions: name, artwork: URLSessionTransport())
+                  sessions: name, artwork: URLSessionTransport(), availableBytes: capacity)
     }
 
     /// - Parameters:
@@ -53,9 +62,11 @@ final class OfflineLibrary {
     ///     unit tests: then nothing downloads.
     ///   - artwork: how the poster saved with each download is fetched.
     ///   - fileConfiguration: an isolated direct-download session for tests.
+    ///   - availableBytes: the iPhone's free space, injected for tests.
     init(directory: URL, sessions name: String?, artwork: any HTTPTransport,
-         fileConfiguration: URLSessionConfiguration? = nil) {
+         fileConfiguration: URLSessionConfiguration? = nil, availableBytes: (() -> Int64?)? = nil) {
         self.directory = directory
+        self.availableBytes = availableBytes
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
         events.library = self
@@ -148,11 +159,23 @@ final class OfflineLibrary {
     // MARK: Downloading
 
     /// Asks Churn for the stream at download quality and saves it.
-    func download(_ itemId: String, seriesId: String?, client: ChurnClient) async {
+    func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil) async {
+        if case .downloading = shelf.title(itemId)?.state { return }
+        guard playableURL(itemId) == nil, preparing.insert(itemId).inserted else { return }
+        defer { preparing.remove(itemId) }
+
+        let generation = downloadGeneration
         problems[itemId] = nil
         do {
             let item = try await client.playback(itemId: itemId, quality: Self.quality)
-            guard let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
+            guard generation == downloadGeneration else { return }
+            guard item.id == itemId, let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
+            let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
+                                                       runtimeTicks: item.runtimeTicks)
+            if let prompt = storageWarning(for: request, protecting: playingID) {
+                storagePrompt = storagePrompt ?? prompt
+                return
+            }
             try shelf.add(OfflineTitle(item: item, seriesId: seriesId, addedAt: .now))
             switch item.playbackMethod {
             case .hls:
@@ -173,13 +196,80 @@ final class OfflineLibrary {
             await saveArtwork(itemId, client: client)
             await saveCaptions(item, client: client)
         } catch {
+            guard generation == downloadGeneration else { return }
             if shelf.title(itemId) == nil {
                 // Churn didn't give a stream, so nothing is saved: say so on the button.
-                problems[itemId] = error.localizedDescription
+                problems[itemId] = OfflineStorage.failureMessage(error)
             } else {
-                try? shelf.update(itemId) { $0.state = .failed(error.localizedDescription) }
+                try? shelf.update(itemId) { $0.state = .failed(OfflineStorage.failureMessage(error)) }
             }
         }
+    }
+
+    func dismissStoragePrompt() { storagePrompt = nil }
+
+    /// Recheck the space and the listed copies when the viewer confirms.
+    /// A change in space never authorizes removing additional downloads.
+    func makeRoom(_ approved: OfflineStoragePrompt, client: ChurnClient, protecting playingID: String?) async {
+        guard storagePrompt?.id == approved.id, !approved.removals.isEmpty else { return }
+        let request = approved.request
+        if let current = storageWarning(for: request, protecting: playingID) {
+            guard !current.removals.isEmpty,
+                  current.removals.allSatisfy(approved.removals.contains) else {
+                storagePrompt = current
+                return
+            }
+            do {
+                for removal in current.removals {
+                    guard storageWarning(for: request, protecting: playingID) != nil else { break }
+                    guard let file = playableURL(removal.id) else { continue }
+                    try FileManager.default.removeItem(at: file)
+                    try shelf.remove(removal.id)
+                    removeDownloadDetails(removal.id)
+                }
+            } catch {
+                problems[request.itemID] = OfflineStorage.failureMessage(error)
+                storagePrompt = nil
+                return
+            }
+        }
+        storagePrompt = nil
+        await download(request.itemID, seriesId: request.seriesID, client: client, protecting: playingID)
+    }
+
+    private func storageWarning(for request: OfflineStoragePrompt.Request,
+                                protecting playingID: String? = nil) -> OfflineStoragePrompt? {
+        guard let availableBytes else { return nil }
+        let required = OfflineStorage.mediaBytes(runtimeTicks: request.runtimeTicks) + OfflineStorage.reserve
+        // The volume already accounts for bytes written by other downloads.
+        // Reserve only the estimated bytes those downloads still need.
+        let available = availableBytes().map { free in
+            shelf.titles.reduce(max(0, free)) { space, title in
+                guard title.id != request.itemID, case let .downloading(progress) = title.state else { return space }
+                let fraction = 1 - min(max(progress, 0), 1)
+                let remaining = Int64(Double(OfflineStorage.mediaBytes(runtimeTicks: title.runtimeTicks)) * fraction)
+                return max(0, space - remaining)
+            }
+        }
+        if let available, available >= required { return nil }
+
+        var removals: [OfflineStoragePrompt.Removal] = []
+        if let available {
+            var shortfall = required - available
+            let oldestFirst = shelf.titles.sorted {
+                $0.addedAt == $1.addedAt ? $0.id < $1.id : $0.addedAt < $1.addedAt
+            }
+            for title in oldestFirst where title.id != request.itemID && title.id != playingID && !title.unsent {
+                guard let bytes = title.bytes, bytes > 0, playableURL(title.id) != nil else { continue }
+                let name = [title.seriesName, title.name].compactMap { $0 }.joined(separator: " – ")
+                removals.append(.init(id: title.id, name: name, addedAt: title.addedAt, bytes: bytes))
+                shortfall -= bytes
+                if shortfall <= 0 { break }
+            }
+            if shortfall > 0 { removals = [] }
+        }
+        return OfflineStoragePrompt(request: request, availableBytes: available,
+                                    requiredBytes: required, removals: removals)
     }
 
     /// Stops a download, or deletes a saved title.
@@ -192,6 +282,10 @@ final class OfflineLibrary {
         if let removed = try? shelf.remove(id), let url = fileURL(removed.path) {
             try? FileManager.default.removeItem(at: url)
         }
+        removeDownloadDetails(id)
+    }
+
+    private func removeDownloadDetails(_ id: String) {
         if let art = artwork(id) { try? FileManager.default.removeItem(at: art) }
         try? FileManager.default.removeItem(at: directory.appending(path: "captions/\(id).vtt"))
         problems[id] = nil
@@ -199,6 +293,8 @@ final class OfflineLibrary {
 
     /// Signing out takes the household's downloads with it.
     func removeAll() async {
+        storagePrompt = nil
+        downloadGeneration += 1
         for title in shelf.titles { await remove(title.id) }
     }
 
@@ -236,7 +332,7 @@ final class OfflineLibrary {
             try FileManager.default.moveItem(at: location, to: destination)
             try shelf.update(id) { $0.path = Self.homeRelative(destination) }
         } catch {
-            try? shelf.update(id) { $0.state = .failed(error.localizedDescription) }
+            try? shelf.update(id) { $0.state = .failed(OfflineStorage.failureMessage(error)) }
         }
     }
 
@@ -271,6 +367,15 @@ final class OfflineLibrary {
         } catch {
             finished(id, error: error)
             return
+        }
+
+        if let title = shelf.title(id) {
+            let request = OfflineStoragePrompt.Request(itemID: id, title: title.name, seriesID: title.seriesId,
+                                                       runtimeTicks: title.runtimeTicks)
+            if storageWarning(for: request) != nil {
+                finished(id, error: CocoaError(.fileWriteOutOfSpace))
+                return
+            }
         }
 
         let attempt = UUID()
@@ -316,7 +421,7 @@ final class OfflineLibrary {
         if let error {
             // Cancelled because it was removed: nothing to record.
             if (error as? URLError)?.code == .cancelled { return }
-            try? shelf.update(id) { $0.state = .failed(error.localizedDescription) }
+            try? shelf.update(id) { $0.state = .failed(OfflineStorage.failureMessage(error)) }
             return
         }
         if case .failed = title.state { return }

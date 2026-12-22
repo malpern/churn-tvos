@@ -772,7 +772,12 @@ final class PhoneModel {
     /// Saves a movie or episode on this iPhone.
     func download(_ itemId: String, seriesId: String?) {
         guard let client else { return }
-        Task { await offline.download(itemId, seriesId: seriesId, client: client) }
+        Task { await offline.download(itemId, seriesId: seriesId, client: client, protecting: playing?.itemId) }
+    }
+
+    func makeRoom(for prompt: OfflineStoragePrompt) {
+        guard let client else { return }
+        Task { await offline.makeRoom(prompt, client: client, protecting: playing?.itemId) }
     }
 
     func play(_ request: PlayRequest) { playing = request }
