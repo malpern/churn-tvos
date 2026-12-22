@@ -123,16 +123,17 @@ struct SavedArt: View {
     let symbol: String
 
     var body: some View {
-        Group {
-            if let url, let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                LinearGradient(colors: [Color(white: 0.2), Color(white: 0.12)], startPoint: .top, endPoint: .bottom)
-                    .overlay { Image(systemName: symbol).foregroundStyle(.tertiary) }
+        Color.clear
+            .aspectRatio(symbol == "tv" ? 16 / 9 : 2 / 3, contentMode: .fit)
+            .overlay {
+                if let url, let image = UIImage(contentsOfFile: url.path) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    LinearGradient(colors: [Color(white: 0.2), Color(white: 0.12)], startPoint: .top, endPoint: .bottom)
+                        .overlay { Image(systemName: symbol).foregroundStyle(.tertiary) }
+                }
             }
-        }
-        .aspectRatio(symbol == "tv" ? 16 / 9 : 2 / 3, contentMode: .fit)
-        .clipShape(.rect(cornerRadius: 6))
+            .clipShape(.rect(cornerRadius: 6))
     }
 }
 
