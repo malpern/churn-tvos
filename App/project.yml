@@ -444,6 +444,7 @@ targets:
       - Phone/Destinations.swift
       - Phone/Intents.swift
       - Phone/OfflineLibrary.swift
+      - Phone/OrderedHLSDownload.swift
       - Phone/ReadyNotifications.swift
       - Phone/WebApproval.swift
       - Phone/WaitingDevicePrompt.swift

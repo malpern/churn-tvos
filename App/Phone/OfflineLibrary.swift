@@ -9,8 +9,8 @@ import Observation
 /// Churn sends one of two kinds of stream, and each downloads its own way: a
 /// file the iPhone can play as it is goes through a background download; a
 /// transcoded HLS stream goes through AVAssetDownloadURLSession, Apple's way
-/// of saving HLS. Both carry on while the app is in the background. What's
-/// saved, and where, is ChurnPlayback's OfflineShelf.
+/// of saving HLS. Both can run in the background. An ordered HLS retry runs
+/// in the app process. OfflineShelf records what's saved and where.
 @MainActor @Observable
 final class OfflineLibrary {
     /// 720p, about 2.2 GB an hour: plenty for a phone, and kind to its storage.
@@ -23,6 +23,19 @@ final class OfflineLibrary {
     @ObservationIgnored private let events = SessionEvents()
     @ObservationIgnored private var hlsSession: AVAssetDownloadURLSession?
     @ObservationIgnored private var fileSession: URLSession?
+    @ObservationIgnored private var nativeHLS: [String: NativeHLS] = [:]
+    @ObservationIgnored private var orderedHLS: [String: OrderedAttempt] = [:]
+
+    private struct NativeHLS {
+        let taskID: Int
+        let manifest: URL
+        let client: ChurnClient
+    }
+
+    private struct OrderedAttempt {
+        let id: UUID
+        let task: Task<Void, Never>
+    }
     /// Fetches the poster saved with a download. URLSession.shared sends
     /// Churn's session cookie, which signing in set.
     @ObservationIgnored private let artworkTransport: any HTTPTransport
@@ -39,18 +52,31 @@ final class OfflineLibrary {
     ///   - sessions: the background sessions' name, or nil for none, as in
     ///     unit tests: then nothing downloads.
     ///   - artwork: how the poster saved with each download is fetched.
-    init(directory: URL, sessions name: String?, artwork: any HTTPTransport) {
+    ///   - fileConfiguration: an isolated direct-download session for tests.
+    init(directory: URL, sessions name: String?, artwork: any HTTPTransport,
+         fileConfiguration: URLSessionConfiguration? = nil) {
         self.directory = directory
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
         events.library = self
-        guard let name else { return }
-        let id = Bundle.main.bundleIdentifier ?? "churn"
-        hlsSession = AVAssetDownloadURLSession(configuration: Self.configuration("\(id).\(name).hls"),
-                                               assetDownloadDelegate: events, delegateQueue: .main)
-        fileSession = URLSession(configuration: Self.configuration("\(id).\(name).files"),
-                                 delegate: events, delegateQueue: .main)
-        Task { await reconnect() }
+        if let name {
+            let id = Bundle.main.bundleIdentifier ?? "churn"
+            hlsSession = AVAssetDownloadURLSession(configuration: Self.configuration("\(id).\(name).hls"),
+                                                   assetDownloadDelegate: events, delegateQueue: .main)
+            fileSession = URLSession(configuration: Self.configuration("\(id).\(name).files"),
+                                     delegate: events, delegateQueue: .main)
+            Task { await reconnect() }
+        } else if let fileConfiguration {
+            fileSession = URLSession(configuration: fileConfiguration, delegate: events, delegateQueue: .main)
+        }
+    }
+
+    deinit {
+        // A short-lived foreground session only. Background sessions keep
+        // their identity so they can be reattached on the next launch.
+        if fileSession?.configuration.identifier == nil {
+            fileSession?.finishTasksAndInvalidate()
+        }
     }
 
     private var allTasks: [URLSessionTask] {
@@ -72,7 +98,8 @@ final class OfflineLibrary {
     /// under way when the app was stopped, and have no task now, failed.
     private func reconnect() async {
         let running = await allTasks
-        try? shelf.failInterrupted(running: Set(running.compactMap(\.taskDescription)),
+        let known = Set(running.compactMap(\.taskDescription)).union(nativeHLS.keys).union(orderedHLS.keys)
+        try? shelf.failInterrupted(running: known,
                                    message: String(localized: "The download stopped. Try again."))
     }
 
@@ -133,8 +160,11 @@ final class OfflineLibrary {
                 let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
                 let configuration = AVAssetDownloadConfiguration(asset: asset, title: item.name)
                 let task = hlsSession?.makeAssetDownloadTask(downloadConfiguration: configuration)
-                task?.taskDescription = item.id
-                task?.resume()
+                if let task {
+                    nativeHLS[item.id] = NativeHLS(taskID: task.taskIdentifier, manifest: url, client: client)
+                    task.taskDescription = item.id
+                    task.resume()
+                }
             case .direct:
                 let task = fileSession?.downloadTask(with: url)
                 task?.taskDescription = item.id
@@ -154,6 +184,8 @@ final class OfflineLibrary {
 
     /// Stops a download, or deletes a saved title.
     func remove(_ id: String) async {
+        nativeHLS[id] = nil
+        orderedHLS.removeValue(forKey: id)?.task.cancel()
         for task in await allTasks where task.taskDescription == id {
             task.cancel()
         }
@@ -206,6 +238,77 @@ final class OfflineLibrary {
         } catch {
             try? shelf.update(id) { $0.state = .failed(error.localizedDescription) }
         }
+    }
+
+    func nativeHLSFinished(_ id: String, taskID: Int, error: (any Error)?) {
+        if let request = nativeHLS[id] {
+            guard request.taskID == taskID else { return }
+            nativeHLS[id] = nil
+            finishHLS(id, manifest: request.manifest, client: request.client, error: error)
+        } else {
+            // A background download can outlive the original app process.
+            finished(id, error: error)
+        }
+    }
+
+    func finishHLS(_ id: String, manifest: URL, client: ChurnClient, error: (any Error)?) {
+        guard case .downloading = shelf.title(id)?.state else { return }
+        guard let error, OrderedHLSDownload.isMissingSegment(error),
+              OrderedHLSDownload.isJellyfinPlaylist(manifest, itemID: id, server: client.baseURL) else {
+            finished(id, error: error)
+            return
+        }
+        guard orderedHLS[id] == nil else { return }
+        do {
+            if let incomplete = fileURL(shelf.title(id)?.path) {
+                try? FileManager.default.removeItem(at: incomplete)
+            }
+            try shelf.update(id) {
+                $0.path = nil
+                $0.bytes = nil
+                $0.state = .downloading(progress: 0)
+            }
+        } catch {
+            finished(id, error: error)
+            return
+        }
+
+        let attempt = UUID()
+        let destination = directory.appending(path: "files/\(attempt.uuidString).mp4")
+        let task = Task { [weak self] in
+            do {
+                // Start a fresh Jellyfin session rather than reusing the
+                // partially deleted transcode from the failed native task.
+                let item = try await client.playback(itemId: id, quality: Self.quality)
+                guard item.id == id, item.playbackMethod == .hls, let url = client.resolve(item.streamUrl) else {
+                    throw ChurnError.invalidAddress
+                }
+                try await OrderedHLSDownload.save(url, itemID: id, client: client, to: destination) { [weak self] in
+                    await self?.recordOrderedProgress(id, attempt: attempt, fraction: $0)
+                }
+                guard let self, self.orderedHLS[id]?.id == attempt else {
+                    try? FileManager.default.removeItem(at: destination)
+                    return
+                }
+                try self.shelf.update(id) {
+                    $0.path = Self.homeRelative(destination)
+                    $0.bytes = Self.size(of: destination)
+                    $0.state = .ready
+                }
+                self.orderedHLS[id] = nil
+            } catch {
+                try? FileManager.default.removeItem(at: destination)
+                guard let self, self.orderedHLS[id]?.id == attempt else { return }
+                self.orderedHLS[id] = nil
+                self.finished(id, error: error)
+            }
+        }
+        orderedHLS[id] = OrderedAttempt(id: attempt, task: task)
+    }
+
+    private func recordOrderedProgress(_ id: String, attempt: UUID, fraction: Double) {
+        guard orderedHLS[id]?.id == attempt else { return }
+        progressed(id, fraction)
     }
 
     func finished(_ id: String, error: (any Error)?) {
@@ -320,6 +423,12 @@ private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSession
 
     // Both
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        on(task) { $0.finished($1, error: error) }
+        on(task) { library, id in
+            if task is AVAssetDownloadTask {
+                library.nativeHLSFinished(id, taskID: task.taskIdentifier, error: error)
+            } else {
+                library.finished(id, error: error)
+            }
+        }
     }
 }
