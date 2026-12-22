@@ -52,12 +52,13 @@ jobs:
           xcodebuild -version
           command -v xcodegen >/dev/null || brew install xcodegen
           (cd App && xcodegen generate -q)
-          simulator=$(xcrun simctl list devices available --json | jq -er '
-            .devices | to_entries
-            | map(select(.key | contains(".iOS-")))
-            | sort_by(.key | split(".iOS-")[1] | split("-") | map(tonumber)) | reverse
-            | map(.value[] | select(.name | startswith("iPhone")))
-            | first | .udid')
+          simulator=$(xcrun simctl list --json | jq -er '
+            . as $inventory
+            | [.runtimes[] | select(.platform == "iOS" and .isAvailable)]
+            | sort_by(.version | split(".") | map(tonumber)) | reverse
+            | first(.[] | $inventory.devices[.identifier][]?
+                | select(.isAvailable and (.name | startswith("iPhone"))))
+            | .udid')
           xcrun simctl list devices available | grep -F "$simulator"
           result="$RUNNER_TEMP/ChurnPhone.xcresult"
           if ! xcodebuild test -project App/Churn.xcodeproj -scheme ChurnPhone \
