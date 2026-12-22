@@ -115,9 +115,8 @@ final class OfflineLibrary {
         let saved = shelf.titles
         let running = await allTasks
         for task in running {
-            if let id = itemID(for: task.taskDescription), shelf.title(id)?.removalRequested == true {
-                task.cancel()
-            }
+            if let id = itemID(for: task.taskDescription), shelf.title(id)?.removalRequested != true { continue }
+            task.cancel()
         }
         reconcile(saved, running: Set(running.compactMap(\.taskDescription)))
     }
