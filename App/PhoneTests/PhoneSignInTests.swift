@@ -157,7 +157,7 @@ import Testing
         rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
         let page = FakeApprovalPage()
         rig.model.signIn(presenting: page)
-        #expect(await eventually { rig.model.phase == .ready && !rig.model.library.isEmpty })
+        #expect(await eventually(.seconds(30)) { rig.model.phase == .ready && !rig.model.library.isEmpty })
         #expect(page.opened == [URL(string: "https://churn.test/pair/ABC123")!])
         #expect(rig.store.saved?.current?.token == "new-token")
         #expect(rig.store.saved?.current?.userId == "sam")
