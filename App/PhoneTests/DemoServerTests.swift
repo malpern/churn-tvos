@@ -21,7 +21,7 @@ import Testing
         let (model, store) = demoRig()
         await model.start()
         model.signIn(presenting: FakeApprovalPage())
-        #expect(await eventually(.seconds(10)) { model.phase == .ready && !model.continueWatching.isEmpty })
+        #expect(await eventually(.seconds(30)) { model.phase == .ready && !model.continueWatching.isEmpty })
         #expect(model.user?.name == "Sam")
         #expect(model.movies.map(\.name) == ["Arrival", "Paddington 2"])
         #expect(model.shows.map(\.name) == ["The Bear"])

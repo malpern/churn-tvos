@@ -45,12 +45,16 @@ import Testing
         }
         let handle = try #require(handler)
         let item = AVPlayerItem(url: url)
-        // Start with visible controls, then leave them untouched until
-        // the first clock check. Revealing them after resume masks the bug.
-        window.layoutIfNeeded()
-        window.displayIfNeeded()
-        try movePointer(over: host.video, in: window)
         player.replaceCurrentItem(with: item)
+        try await waitFor(timeout: .seconds(15)) { item.status == .readyToPlay }
+        // AVKit installs its tracking areas and labels after the item is
+        // ready. Reveal them before resume: input afterwards masks the bug.
+        try await waitFor(timeout: .seconds(15), {
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            try? movePointer(over: host.video, in: window)
+            return !clockLabels(in: host.video).isEmpty
+        }, failure: { "AVKit did not show the transport controls before resume" })
         try await playback.resume(item, requested: nil, saved: Ticks.ticks(4187), runtimeTicks: Ticks.ticks(8006))
 
         // The timeline and Churn's seek bubble could both be right while
@@ -162,25 +166,27 @@ import Testing
 
     private func expectClock(_ view: AVPlayerView, seconds: Int) async throws {
         let expected = Duration.seconds(seconds).formatted(.time(pattern: .hourMinuteSecond(padHourToLength: 2)))
-        func labels(_ node: NSView) -> [String] {
-            guard !node.isHidden, node.alphaValue > 0 else { return [] }
-            if let field = node as? NSTextField { return [field.stringValue] }
-            return node.subviews.flatMap { labels($0) }
-        }
         let player = try #require(view.player)
         try await waitFor {
             // Give an offscreen view the layout pass a visible window gets
             // when AVKit refreshes the timeline after a paused seek.
             view.window?.layoutIfNeeded()
             view.window?.displayIfNeeded()
-            return player.currentTime().seconds.rounded() == Double(seconds) && labels(view).contains(expected)
+            return player.currentTime().seconds.rounded() == Double(seconds) && clockLabels(in: view).contains(expected)
         } failure: {
-            "Expected \(expected), player at \(player.currentTime().seconds)s, AVKit labels \(labels(view))"
+            "Expected \(expected), player at \(player.currentTime().seconds)s, AVKit labels \(clockLabels(in: view))"
         }
     }
 
-    private func waitFor(_ ready: () -> Bool, failure: () -> String = { "Playback did not advance" }) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+    private func clockLabels(in view: NSView) -> [String] {
+        guard !view.isHidden, view.alphaValue > 0 else { return [] }
+        if let field = view as? NSTextField { return [field.stringValue] }
+        return view.subviews.flatMap { clockLabels(in: $0) }
+    }
+
+    private func waitFor(timeout: Duration = .seconds(5), _ ready: () -> Bool,
+                         failure: () -> String = { "Playback did not advance" }) async throws {
+        let deadline = ContinuousClock.now + timeout
         while !ready() && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(15))
         }

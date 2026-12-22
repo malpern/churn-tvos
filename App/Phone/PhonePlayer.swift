@@ -131,6 +131,7 @@ final class ItemSession {
     private let client: ChurnClient?
     private let offline: OfflineLibrary
     private let churnPosition: Int?
+    private let coordinate: @MainActor (AVPlayer, PlayRequest) -> Void
     /// The title ended: with the next episode to go on to, or nil to close.
     var ended: (NextEpisode?) -> Void = { _ in }
     var failed: (String) -> Void = { _ in }
@@ -145,11 +146,15 @@ final class ItemSession {
     private var lastPaused: Bool?
     private var closed = false
 
-    init(request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary, churnPosition: Int?) {
+    init(request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary, churnPosition: Int?,
+         coordinate: @escaping @MainActor (AVPlayer, PlayRequest) -> Void = {
+             SharePlay.shared.coordinate($0, playing: $1)
+         }) {
         self.request = request
         self.client = client
         self.offline = offline
         self.churnPosition = churnPosition
+        self.coordinate = coordinate
     }
 
     /// What to play, from either source.
@@ -222,7 +227,7 @@ final class ItemSession {
             reporter = source.reporter
             self.player = player
             controller.player = player
-            SharePlay.shared.coordinate(player, playing: request)
+            coordinate(player, request)
 
             try await Self.waitUntilReady(playerItem)
             guard !closed else { return }
