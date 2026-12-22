@@ -101,18 +101,36 @@ import Testing
         #expect(rig.library.title("another") == nil)
     }
 
-    @Test func anHLSRetryDoesNotStartWhenSpaceHasRunLow() async throws {
+    @Test func anotherBlockedRequestShowsAnErrorWhileTheFirstPromptIsOpen() async throws {
+        let rig = try Rig()
+        defer { rig.cleanup() }
+        await rig.download()
+        let first = try #require(rig.library.storagePrompt)
+        rig.answer("another")
+
+        await rig.library.download("another", seriesId: nil, client: rig.client)
+
+        #expect(rig.library.storagePrompt?.id == first.id)
+        #expect(rig.library.problem("another") == first.failureMessage)
+        #expect(rig.library.title("another") == nil)
+    }
+
+    @Test(arguments: [0 as Int64?, nil])
+    func anHLSRetryDoesNotStartWithoutConfirmedSpace(remainingBytes: Int64?) async throws {
         let rig = try Rig()
         defer { rig.cleanup() }
         rig.capacity.base = 1_500_000_000
         await rig.download()
-        rig.capacity.base = 0
+        rig.capacity.base = remainingBytes
 
         let url = try #require(rig.client.resolve("/api/playback/items/new/hls.m3u8"))
         rig.library.finishHLS("new", manifest: url, client: rig.client,
                               error: NSError(domain: "CoreMediaErrorDomain", code: -12938))
 
-        #expect(rig.library.problem("new") == OfflineStorage.failureMessage(CocoaError(.fileWriteOutOfSpace)))
+        let expected = remainingBytes == nil
+            ? String(localized: "Churn couldn't check the available storage.")
+            : OfflineStorage.failureMessage(CocoaError(.fileWriteOutOfSpace))
+        #expect(rig.library.problem("new") == expected)
         #expect(rig.churn.requests.filter { $0 == "GET playback/items/new" }.count == 1)
         #expect(rig.library.playableURL("new") == nil)
     }

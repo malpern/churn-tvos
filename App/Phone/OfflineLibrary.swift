@@ -173,7 +173,13 @@ final class OfflineLibrary {
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)
             if let prompt = storageWarning(for: request, protecting: playingID) {
-                storagePrompt = storagePrompt ?? prompt
+                if let current = storagePrompt {
+                    if current.request.itemID != itemId {
+                        recordFailure(itemId, message: prompt.failureMessage)
+                    }
+                } else {
+                    storagePrompt = prompt
+                }
                 return
             }
             try shelf.add(OfflineTitle(item: item, seriesId: seriesId, addedAt: .now))
@@ -197,12 +203,15 @@ final class OfflineLibrary {
             await saveCaptions(item, client: client)
         } catch {
             guard generation == downloadGeneration else { return }
-            if shelf.title(itemId) == nil {
-                // Churn didn't give a stream, so nothing is saved: say so on the button.
-                problems[itemId] = OfflineStorage.failureMessage(error)
-            } else {
-                try? shelf.update(itemId) { $0.state = .failed(OfflineStorage.failureMessage(error)) }
-            }
+            recordFailure(itemId, message: OfflineStorage.failureMessage(error))
+        }
+    }
+
+    private func recordFailure(_ id: String, message: String) {
+        if shelf.title(id) == nil {
+            problems[id] = message
+        } else {
+            try? shelf.update(id) { $0.state = .failed(message) }
         }
     }
 
@@ -372,8 +381,8 @@ final class OfflineLibrary {
         if let title = shelf.title(id) {
             let request = OfflineStoragePrompt.Request(itemID: id, title: title.name, seriesID: title.seriesId,
                                                        runtimeTicks: title.runtimeTicks)
-            if storageWarning(for: request) != nil {
-                finished(id, error: CocoaError(.fileWriteOutOfSpace))
+            if let warning = storageWarning(for: request) {
+                recordFailure(id, message: warning.failureMessage)
                 return
             }
         }

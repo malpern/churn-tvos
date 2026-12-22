@@ -58,4 +58,11 @@ struct OfflineStoragePrompt: Identifiable {
     let availableBytes: Int64?
     let requiredBytes: Int64
     let removals: [Removal]
+
+    var failureMessage: String {
+        if availableBytes == nil {
+            return String(localized: "Churn couldn't check the available storage.")
+        }
+        return OfflineStorage.failureMessage(CocoaError(.fileWriteOutOfSpace))
+    }
 }
