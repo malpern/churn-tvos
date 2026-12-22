@@ -28,6 +28,10 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     /// HLS downloads, whose container moves when the app is reinstalled).
     public var path: String?
     public var bytes: Int64?
+    /// Identifies this attempt in the background session across app launches.
+    public var downloadID: UUID?
+    /// Keep tracking a cancelled transfer until its final callback releases its file.
+    public var removalRequested: Bool?
     /// Where playback stopped on this device.
     public var positionTicks: Int
     /// The position hasn't reached Churn yet: watched offline.

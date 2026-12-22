@@ -122,10 +122,116 @@ import Testing
         #expect(library.title("j1")?.state == .failed("The download didn't save."))
     }
 
-    @Test func aCancelledDownloadRecordsNothing() async {
+    @Test(arguments: [URLError.Code.cancelled, .networkConnectionLost])
+    func aStoppedTransferDeletesItsPartialPackage(_ code: URLError.Code) async throws {
         await started()
-        library.finished("j1", error: URLError(.cancelled))
-        #expect(library.title("j1")?.state == .downloading(progress: 0))
+        let partial = try package("partial")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        library.willSave("j1", at: partial)
+        library.finished("j1", error: URLError(code))
+        #expect(library.problem("j1") != nil)
+        #expect(library.title("j1")?.path == nil)
+        #expect(library.downloadingCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+    }
+
+    @Test func aLatePackageLocationIsKeptThroughACancelAndRelaunch() async throws {
+        await started()
+        let partial = try package("late")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var saved = library.shelf
+        // The person cancelled while the OS still listed a background task.
+        try saved.update("j1") { $0.removalRequested = true }
+        let reopened = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
+        let task = OfflineLibrary.taskDescription(for: try #require(reopened.title("j1")))
+        reopened.reconcile(reopened.shelf.titles, running: [task])
+        #expect(reopened.itemID(for: task) == "j1")
+        reopened.willSave("j1", at: partial)
+        reopened.nativeHLSFinished("j1", taskID: 1, error: URLError(.cancelled))
+        #expect(reopened.title("j1") == nil)
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+        #expect(OfflineShelf(directory: folder).title("j1") == nil)
+    }
+
+    @Test func aFailedUnlinkKeepsThePackageRecordedUntilRetryCanCleanIt() async throws {
+        await started()
+        let partial = try package("denied")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        library.willSave("j1", at: partial)
+        let old = try #require(library.title("j1"))
+        let blocked = OfflineLibrary(directory: folder, sessions: nil, artwork: churn, deleteItem: { _ in
+            throw CocoaError(.fileWriteNoPermission)
+        })
+        await blocked.remove("j1")
+        #expect(blocked.problem("j1") != nil)
+        #expect(blocked.title("j1")?.path == old.path)
+        await blocked.download("j1", seriesId: nil, client: client)
+        #expect(blocked.title("j1")?.downloadID == old.downloadID)
+        #expect(OfflineShelf(directory: folder).title("j1")?.path == old.path)
+        #expect(FileManager.default.fileExists(atPath: partial.path))
+
+        let reopened = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
+        await reopened.download("j1", seriesId: nil, client: client)
+        #expect(reopened.title("j1")?.state == .downloading(progress: 0))
+        #expect(reopened.title("j1")?.downloadID != old.downloadID)
+        #expect(reopened.itemID(for: OfflineLibrary.taskDescription(for: old)) == nil)
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+    }
+
+    @Test func reconnectCleansInterruptedFilesAndPreservesActiveAndCompletedDownloads() async throws {
+        await started("j1")
+        await started("j2")
+        await started("j3")
+        let interrupted = try package("interrupted")
+        let active = try package("active")
+        let complete = try package("complete")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        library.willSave("j1", at: interrupted)
+        library.willSave("j2", at: active)
+        library.willSave("j3", at: complete)
+        library.finished("j3", error: nil)
+
+        let reopened = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
+        let activeTask = OfflineLibrary.taskDescription(for: try #require(reopened.title("j2")))
+        reopened.reconcile(reopened.shelf.titles, running: [activeTask])
+        reopened.deleteUntrackedPackage(at: complete)
+        #expect(reopened.problem("j1") != nil)
+        #expect(!FileManager.default.fileExists(atPath: interrupted.path))
+        #expect(reopened.downloadingCount == 1)
+        #expect(FileManager.default.fileExists(atPath: active.path))
+        #expect(reopened.playableURL("j3") != nil)
+    }
+
+    @Test func aLateDirectDownloadAfterRemovalLeavesNoLocalCopy() async throws {
+        await started()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await library.remove("j1")
+        library.fileArrived("j1", at: file(named: "late"), response: nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "files/j1.mp4").path))
+    }
+
+    @Test func reconnectDeletesTheStagingFileOfAnInterruptedOrderedRetry() async throws {
+        await started()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = folder.appending(path: "files", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        let destination = files.appending(path: "\(UUID().uuidString).mp4")
+        let partial = OrderedHLSDownload.partialURL(for: destination)
+        try Data([1]).write(to: partial)
+        library.willSave("j1", at: destination)
+
+        let reopened = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
+        reopened.reconcile(reopened.shelf.titles, running: [])
+        #expect(reopened.problem("j1") != nil)
+        #expect(reopened.title("j1")?.path == nil)
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+    }
+
+    private func package(_ name: String) throws -> URL {
+        let url = folder.appending(path: "\(name).movpkg", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try Data([1]).write(to: url.appending(path: "segment.m4s"))
+        return url
     }
 
     @Test func anHLSDownloadIsSavedWhereItWasPut() async throws {

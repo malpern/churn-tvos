@@ -67,7 +67,7 @@ enum OrderedHLSDownload {
         let files = FileManager.default
         let folder = destination.deletingLastPathComponent()
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        let partial = folder.appending(path: ".\(UUID().uuidString).partial")
+        let partial = partialURL(for: destination)
         defer { try? files.removeItem(at: partial) }
         guard files.createFile(atPath: partial.path, contents: nil) else { throw Failure.incompleteFile }
 
@@ -92,6 +92,11 @@ enum OrderedHLSDownload {
         // The caller gives each attempt a new destination. Never replace a
         // saved copy in place, including after a retry or a cancellation.
         try files.moveItem(at: partial, to: destination)
+    }
+
+    static func partialURL(for destination: URL) -> URL {
+        let name = destination.deletingPathExtension().lastPathComponent
+        return destination.deletingLastPathComponent().appending(path: ".\(name).partial")
     }
 
     // Read top-level MP4 box headers without loading the media into memory.

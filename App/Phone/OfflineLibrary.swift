@@ -21,7 +21,9 @@ final class OfflineLibrary {
     private(set) var problems: [String: String] = [:]
     private(set) var storagePrompt: OfflineStoragePrompt?
     @ObservationIgnored private let availableBytes: (() -> Int64?)?
-    @ObservationIgnored private var preparing: Set<String> = []
+    @ObservationIgnored private let deleteItem: (URL) throws -> Void
+    @ObservationIgnored private var preparing: [String: UUID] = [:]
+    @ObservationIgnored private var removing: Set<String> = []
     @ObservationIgnored private var downloadGeneration = 0
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let events = SessionEvents()
@@ -64,9 +66,11 @@ final class OfflineLibrary {
     ///   - fileConfiguration: an isolated direct-download session for tests.
     ///   - availableBytes: the iPhone's free space, injected for tests.
     init(directory: URL, sessions name: String?, artwork: any HTTPTransport,
-         fileConfiguration: URLSessionConfiguration? = nil, availableBytes: (() -> Int64?)? = nil) {
+         fileConfiguration: URLSessionConfiguration? = nil, availableBytes: (() -> Int64?)? = nil,
+         deleteItem: ((URL) throws -> Void)? = nil) {
         self.directory = directory
         self.availableBytes = availableBytes
+        self.deleteItem = deleteItem ?? { try FileManager.default.removeItem(at: $0) }
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
         events.library = self
@@ -108,10 +112,41 @@ final class OfflineLibrary {
     /// Downloads still running in the background carry on; any that were
     /// under way when the app was stopped, and have no task now, failed.
     private func reconnect() async {
+        let saved = shelf.titles
         let running = await allTasks
-        let known = Set(running.compactMap(\.taskDescription)).union(nativeHLS.keys).union(orderedHLS.keys)
-        try? shelf.failInterrupted(running: known,
-                                   message: String(localized: "The download stopped. Try again."))
+        for task in running {
+            if let id = itemID(for: task.taskDescription), shelf.title(id)?.removalRequested != true { continue }
+            task.cancel()
+        }
+        reconcile(saved, running: Set(running.compactMap(\.taskDescription)))
+    }
+
+    func reconcile(_ saved: [OfflineTitle], running: Set<String>) {
+        for title in saved {
+            guard shelf.title(title.id) == title, !running.contains(Self.taskDescription(for: title)),
+                  nativeHLS[title.id] == nil, orderedHLS[title.id] == nil else { continue }
+            if title.removalRequested == true {
+                completeRemoval(title.id)
+            } else if case .downloading = title.state {
+                failDownload(title.id, message: String(localized: "The download stopped. Try again."))
+            } else if case let .failed(message) = title.state, title.path != nil {
+                failDownload(title.id, message: message)
+            }
+        }
+    }
+
+    static func taskDescription(for title: OfflineTitle) -> String {
+        title.downloadID.map { "\($0.uuidString)|\(title.id)" } ?? title.id
+    }
+
+    func itemID(for taskDescription: String?) -> String? {
+        guard let taskDescription else { return nil }
+        let components = taskDescription.split(separator: "|", maxSplits: 1)
+        let id = components.count == 2 && UUID(uuidString: String(components[0])) != nil
+            ? String(components[1]) : taskDescription
+        guard let title = shelf.title(id), Self.taskDescription(for: title) == taskDescription else { return nil }
+        if case .downloading = title.state { return id }
+        return title.removalRequested == true ? id : nil
     }
 
     // MARK: Asking
@@ -130,7 +165,7 @@ final class OfflineLibrary {
 
     /// The saved video, if it's ready to play.
     func playableURL(_ id: String) -> URL? {
-        guard let title = shelf.title(id), title.isReady, let url = fileURL(title.path),
+        guard let title = shelf.title(id), title.isReady, title.removalRequested != true, let url = fileURL(title.path),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
@@ -161,14 +196,24 @@ final class OfflineLibrary {
     /// Asks Churn for the stream at download quality and saves it.
     func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil) async {
         if case .downloading = shelf.title(itemId)?.state { return }
-        guard playableURL(itemId) == nil, preparing.insert(itemId).inserted else { return }
-        defer { preparing.remove(itemId) }
+        guard !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
+              playableURL(itemId) == nil, preparing[itemId] == nil else { return }
+        let attempt = UUID()
+        preparing[itemId] = attempt
+        defer { if preparing[itemId] == attempt { preparing[itemId] = nil } }
 
         let generation = downloadGeneration
         problems[itemId] = nil
         do {
+            if let previous = shelf.title(itemId) {
+                try deleteVideo(previous)
+                try shelf.update(itemId) {
+                    $0.path = nil
+                    $0.bytes = nil
+                }
+            }
             let item = try await client.playback(itemId: itemId, quality: Self.quality)
-            guard generation == downloadGeneration else { return }
+            guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
             guard item.id == itemId, let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)
@@ -182,7 +227,10 @@ final class OfflineLibrary {
                 }
                 return
             }
-            try shelf.add(OfflineTitle(item: item, seriesId: seriesId, addedAt: .now))
+            var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
+            title.downloadID = attempt
+            try shelf.add(title)
+            let description = Self.taskDescription(for: title)
             switch item.playbackMethod {
             case .hls:
                 let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
@@ -191,18 +239,18 @@ final class OfflineLibrary {
                 let task = hlsSession?.makeAssetDownloadTask(downloadConfiguration: configuration)
                 if let task {
                     nativeHLS[item.id] = NativeHLS(taskID: task.taskIdentifier, manifest: url, client: client)
-                    task.taskDescription = item.id
+                    task.taskDescription = description
                     task.resume()
                 }
             case .direct:
                 let task = fileSession?.downloadTask(with: url)
-                task?.taskDescription = item.id
+                task?.taskDescription = description
                 task?.resume()
             }
-            await saveArtwork(itemId, client: client)
-            await saveCaptions(item, client: client)
+            await saveArtwork(title, client: client)
+            await saveCaptions(item, for: title, client: client)
         } catch {
-            guard generation == downloadGeneration else { return }
+            guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
             recordFailure(itemId, message: OfflineStorage.failureMessage(error))
         }
     }
@@ -231,10 +279,8 @@ final class OfflineLibrary {
             do {
                 for removal in current.removals {
                     guard storageWarning(for: request, protecting: playingID) != nil else { break }
-                    guard let file = playableURL(removal.id) else { continue }
-                    try FileManager.default.removeItem(at: file)
-                    try shelf.remove(removal.id)
-                    removeDownloadDetails(removal.id)
+                    guard playableURL(removal.id) != nil else { continue }
+                    try deleteDownload(removal.id)
                 }
             } catch {
                 problems[request.itemID] = OfflineStorage.failureMessage(error)
@@ -283,14 +329,44 @@ final class OfflineLibrary {
 
     /// Stops a download, or deletes a saved title.
     func remove(_ id: String) async {
+        guard removing.insert(id).inserted else { return }
+        defer { removing.remove(id) }
+        preparing[id] = nil
+        guard let title = shelf.title(id) else { return }
+
+        // Retain the row and any reported package location until the writer
+        // has stopped. AVFoundation can report its URL during cancellation.
+        if case .downloading = title.state {
+            try? shelf.update(id) { $0.removalRequested = true }
+            if let ordered = orderedHLS[id] {
+                ordered.task.cancel()
+                await ordered.task.value
+            }
+            let tasks = await allTasks.filter { $0.taskDescription == Self.taskDescription(for: title) }
+            if !tasks.isEmpty {
+                for task in tasks { task.cancel() }
+                return
+            }
+        }
+        completeRemoval(id)
+    }
+
+    private func completeRemoval(_ id: String) {
         nativeHLS[id] = nil
-        orderedHLS.removeValue(forKey: id)?.task.cancel()
-        for task in await allTasks where task.taskDescription == id {
-            task.cancel()
+        do {
+            try deleteDownload(id)
+        } catch {
+            try? shelf.update(id) {
+                $0.removalRequested = nil
+                $0.state = .failed(String(localized: "Churn couldn't remove the video. Try again."))
+            }
         }
-        if let removed = try? shelf.remove(id), let url = fileURL(removed.path) {
-            try? FileManager.default.removeItem(at: url)
-        }
+    }
+
+    private func deleteDownload(_ id: String) throws {
+        guard let title = shelf.title(id) else { return }
+        try deleteVideo(title)
+        try shelf.remove(id)
         removeDownloadDetails(id)
     }
 
@@ -315,11 +391,12 @@ final class OfflineLibrary {
     // MARK: Session events
 
     func willSave(_ id: String, at location: URL) {
+        guard case .downloading = shelf.title(id)?.state else { return }
         try? shelf.update(id) { $0.path = Self.homeRelative(location) }
     }
 
     func progressed(_ id: String, _ fraction: Double) {
-        guard case .downloading = shelf.title(id)?.state else { return }
+        guard let title = shelf.title(id), case .downloading = title.state, title.removalRequested != true else { return }
         // Saving the list on every tick would be wasteful; whole percents are enough.
         let rounded = (min(max(fraction, 0), 1) * 100).rounded() / 100
         if case let .downloading(current) = shelf.title(id)?.state, current == rounded { return }
@@ -328,9 +405,10 @@ final class OfflineLibrary {
 
     /// A file download finished: move it before the system deletes it.
     func fileArrived(_ id: String, at location: URL, response: URLResponse?) {
+        guard let title = shelf.title(id), case .downloading = title.state, title.removalRequested != true else { return }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         guard (200..<300).contains(status) else {
-            try? shelf.update(id) { $0.state = .failed(String(localized: "Churn answered \(status).")) }
+            failDownload(id, message: String(localized: "Churn answered \(status)."))
             return
         }
         let ext = response?.suggestedFilename.map { ($0 as NSString).pathExtension }.flatMap { $0.isEmpty ? nil : $0 } ?? "mp4"
@@ -341,7 +419,7 @@ final class OfflineLibrary {
             try FileManager.default.moveItem(at: location, to: destination)
             try shelf.update(id) { $0.path = Self.homeRelative(destination) }
         } catch {
-            try? shelf.update(id) { $0.state = .failed(OfflineStorage.failureMessage(error)) }
+            failDownload(id, message: OfflineStorage.failureMessage(error))
         }
     }
 
@@ -357,24 +435,22 @@ final class OfflineLibrary {
     }
 
     func finishHLS(_ id: String, manifest: URL, client: ChurnClient, error: (any Error)?) {
-        guard case .downloading = shelf.title(id)?.state else { return }
-        guard let error, OrderedHLSDownload.isMissingSegment(error),
+        guard let title = shelf.title(id), case .downloading = title.state else { return }
+        guard title.removalRequested != true, let error, OrderedHLSDownload.isMissingSegment(error),
               OrderedHLSDownload.isJellyfinPlaylist(manifest, itemID: id, server: client.baseURL) else {
             finished(id, error: error)
             return
         }
         guard orderedHLS[id] == nil else { return }
         do {
-            if let incomplete = fileURL(shelf.title(id)?.path) {
-                try? FileManager.default.removeItem(at: incomplete)
-            }
+            try deleteVideo(title)
             try shelf.update(id) {
                 $0.path = nil
                 $0.bytes = nil
                 $0.state = .downloading(progress: 0)
             }
         } catch {
-            finished(id, error: error)
+            recordFailure(id, message: String(localized: "Churn couldn't remove the incomplete download. Try again."))
             return
         }
 
@@ -389,6 +465,12 @@ final class OfflineLibrary {
 
         let attempt = UUID()
         let destination = directory.appending(path: "files/\(attempt.uuidString).mp4")
+        do {
+            try shelf.update(id) { $0.path = Self.homeRelative(destination) }
+        } catch {
+            finished(id, error: error)
+            return
+        }
         let task = Task { [weak self] in
             do {
                 // Start a fresh Jellyfin session rather than reusing the
@@ -404,14 +486,13 @@ final class OfflineLibrary {
                     try? FileManager.default.removeItem(at: destination)
                     return
                 }
+                try Task.checkCancellation()
                 try self.shelf.update(id) {
-                    $0.path = Self.homeRelative(destination)
                     $0.bytes = Self.size(of: destination)
                     $0.state = .ready
                 }
                 self.orderedHLS[id] = nil
             } catch {
-                try? FileManager.default.removeItem(at: destination)
                 guard let self, self.orderedHLS[id]?.id == attempt else { return }
                 self.orderedHLS[id] = nil
                 self.finished(id, error: error)
@@ -427,15 +508,17 @@ final class OfflineLibrary {
 
     func finished(_ id: String, error: (any Error)?) {
         guard let title = shelf.title(id) else { return }
-        if let error {
-            // Cancelled because it was removed: nothing to record.
-            if (error as? URLError)?.code == .cancelled { return }
-            try? shelf.update(id) { $0.state = .failed(OfflineStorage.failureMessage(error)) }
+        if title.removalRequested == true {
+            completeRemoval(id)
             return
         }
-        if case .failed = title.state { return }
-        guard let url = fileURL(title.path) else {
-            try? shelf.update(id) { $0.state = .failed(String(localized: "The download didn't save.")) }
+        guard case .downloading = title.state else { return }
+        if let error {
+            failDownload(id, message: OfflineStorage.failureMessage(error))
+            return
+        }
+        guard let url = fileURL(title.path), FileManager.default.fileExists(atPath: url.path) else {
+            failDownload(id, message: String(localized: "The download didn't save."))
             return
         }
         let bytes = Self.size(of: url)
@@ -447,8 +530,48 @@ final class OfflineLibrary {
 
     // MARK: Files
 
+    private func failDownload(_ id: String, message: String) {
+        guard let title = shelf.title(id) else { return }
+        do {
+            try deleteVideo(title)
+            try shelf.update(id) {
+                $0.path = nil
+                $0.bytes = nil
+                $0.state = .failed(message)
+            }
+        } catch {
+            recordFailure(id, message: String(localized: "Churn couldn't remove the incomplete download. Try again."))
+        }
+    }
+
+    private func deleteVideo(_ title: OfflineTitle) throws {
+        guard let url = fileURL(title.path) else { return }
+        // The ordered fallback names its partial file after its unique output.
+        if url.deletingLastPathComponent().standardizedFileURL.path == directory.appending(path: "files").standardizedFileURL.path,
+           url.pathExtension == "mp4", UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil {
+            try deleteIfPresent(OrderedHLSDownload.partialURL(for: url))
+        }
+        try deleteIfPresent(url)
+    }
+
+    // A callback from an old background task can surface a path after its
+    // row went away. Only remove that exact package, and only after completion.
+    func deleteUntrackedPackage(at url: URL) {
+        let path = Self.homeRelative(url)
+        guard !shelf.titles.contains(where: { $0.path == path }) else { return }
+        try? deleteIfPresent(url)
+    }
+
+    private func deleteIfPresent(_ url: URL) throws {
+        do {
+            try deleteItem(url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            // The system may already have removed a cancelled package.
+        }
+    }
+
     private func fileURL(_ path: String?) -> URL? {
-        path.map { URL.homeDirectory.appending(path: $0) }
+        path.map { $0.hasPrefix("/") ? URL(filePath: $0) : URL.homeDirectory.appending(path: $0) }
     }
 
     /// A path under the home directory, kept relative so it survives the
@@ -477,42 +600,57 @@ final class OfflineLibrary {
 
     /// The track in the viewer's language goes with the download, so captions
     /// can be turned on with no connection, whether or not they're on now.
-    private func saveCaptions(_ item: PlaybackItem, client: ChurnClient) async {
+    private func saveCaptions(_ item: PlaybackItem, for title: OfflineTitle, client: ChurnClient) async {
         guard let track = CaptionPreference.best(item.subtitles),
-              let text = try? await client.subtitles(track) else { return }
+              let text = try? await client.subtitles(track), matchesSavedTransfer(title) else { return }
         let destination = directory.appending(path: "captions/\(item.id).vtt")
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Data(text.utf8).write(to: destination, options: .atomic)
     }
 
-    private func saveArtwork(_ id: String, client: ChurnClient) async {
+    private func saveArtwork(_ title: OfflineTitle, client: ChurnClient) async {
+        let id = title.id
         let url = client.imageURL(itemId: id, maxWidth: 400)
         guard let (data, response) = try? await artworkTransport.send(URLRequest(url: url)),
-              response.statusCode == 200 else { return }
+              response.statusCode == 200, matchesSavedTransfer(title) else { return }
         let destination = directory.appending(path: "art/\(id).jpg")
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: destination, options: .atomic)
+    }
+
+    private func matchesSavedTransfer(_ title: OfflineTitle) -> Bool {
+        let current = shelf.title(title.id)
+        return current?.downloadID == title.downloadID && current?.removalRequested != true
     }
 }
 
 /// The sessions' delegate. Both sessions deliver on the main queue.
 private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
     weak var library: OfflineLibrary?
+    @MainActor private var hlsLocations: [Int: URL] = [:]
 
     private func on(_ task: URLSessionTask, _ act: @MainActor (OfflineLibrary, String) -> Void) {
-        guard let id = task.taskDescription else { return }
         MainActor.assumeIsolated {
-            if let library { act(library, id) }
+            if let library, let id = library.itemID(for: task.taskDescription) { act(library, id) }
         }
     }
 
     // HLS
     func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, willDownloadTo location: URL) {
-        on(assetDownloadTask) { $0.willSave($1, at: location) }
+        remember(assetDownloadTask, location: location)
     }
 
     func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didFinishDownloadingTo location: URL) {
-        on(assetDownloadTask) { $0.willSave($1, at: location) }
+        remember(assetDownloadTask, location: location)
+    }
+
+    private func remember(_ task: AVAssetDownloadTask, location: URL) {
+        MainActor.assumeIsolated {
+            hlsLocations[task.taskIdentifier] = location
+            if let library, let id = library.itemID(for: task.taskDescription) {
+                library.willSave(id, at: location)
+            }
+        }
     }
 
     func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didLoad timeRange: CMTimeRange,
@@ -537,12 +675,18 @@ private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSession
 
     // Both
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        on(task) { library, id in
-            if task is AVAssetDownloadTask {
-                library.nativeHLSFinished(id, taskID: task.taskIdentifier, error: error)
-            } else {
-                library.finished(id, error: error)
+        if task is AVAssetDownloadTask {
+            MainActor.assumeIsolated {
+                let location = hlsLocations.removeValue(forKey: task.taskIdentifier)
+                guard let library else { return }
+                if let id = library.itemID(for: task.taskDescription) {
+                    library.nativeHLSFinished(id, taskID: task.taskIdentifier, error: error)
+                } else if let location {
+                    library.deleteUntrackedPackage(at: location)
+                }
             }
+        } else {
+            on(task) { $0.finished($1, error: error) }
         }
     }
 }
