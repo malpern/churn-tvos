@@ -43,6 +43,8 @@ jobs:
     # The iPhone Duo layout uses APIs from the iOS 27.1 SDK.
     runs-on: xcode-27
     timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Generate and test the iPhone app (parallel, random order)
@@ -53,10 +55,15 @@ jobs:
           simulator=$(xcrun simctl list devices available --json | jq -er '
             .devices | to_entries
             | map(select(.key | contains(".iOS-")))
-            | map(.value[]) | map(select(.name | startswith("iPhone")))
-            | ((map(select(.name == "iPhone 17 Pro")) | first) // first)
-            | .udid')
-          xcodebuild test -project App/Churn.xcodeproj -scheme ChurnPhone \
+            | sort_by(.key | split(".iOS-")[1] | split("-") | map(tonumber)) | reverse
+            | map(.value[] | select(.name | startswith("iPhone")))
+            | first | .udid')
+          xcrun simctl list devices available | grep -F "$simulator"
+          result="$RUNNER_TEMP/ChurnPhone.xcresult"
+          if ! xcodebuild test -project App/Churn.xcodeproj -scheme ChurnPhone \
             -destination "platform=iOS Simulator,id=$simulator" \
             -parallel-testing-enabled YES -parallel-testing-worker-count 2 \
-            -only-testing:ChurnPhoneTests -quiet
+            -only-testing:ChurnPhoneTests -resultBundlePath "$result" -quiet; then
+            xcrun xcresulttool get test-results summary --path "$result" || true
+            exit 1
+          fi
