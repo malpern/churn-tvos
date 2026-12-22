@@ -7,6 +7,10 @@ import Testing
 
 @MainActor
 @Suite struct HLSDownloadRetryTests {
+    // The hosted simulator can take several seconds to schedule the loopback
+    // requests when the rest of the suite is running in parallel.
+    private static let downloadDeadline: Duration = .seconds(30)
+
     @Test(.timeLimit(.minutes(1)))
     func nativeMissingSegmentRetriesTheHLSInOrderAndSavesPlayableMedia() async throws {
         let fixture = try await fixture()
@@ -14,7 +18,7 @@ import Testing
         await fixture.library.download("j1", seriesId: nil, client: fixture.client)
         fixture.library.finishHLS("j1", manifest: fixture.manifest, client: fixture.client, error: missingSegment)
 
-        try #require(await eventually(.seconds(12)) { fixture.library.playableURL("j1") != nil },
+        try #require(await eventually(Self.downloadDeadline) { fixture.library.playableURL("j1") != nil },
                      Comment(rawValue: fixture.library.problem("j1") ?? "The ordered download did not finish"))
         #expect(fixture.server.getRequests == Self.expectedRequests)
         #expect(fixture.api.requests.filter { $0 == "GET playback/items/j1" }.count == 2,
@@ -46,7 +50,7 @@ import Testing
         await fixture.library.download("j1", seriesId: nil, client: fixture.client)
         fixture.library.finishHLS("j1", manifest: fixture.manifest, client: fixture.client, error: missingSegment)
 
-        try #require(await eventually(.seconds(8)) { fixture.library.problem("j1") != nil })
+        try #require(await eventually(Self.downloadDeadline) { fixture.library.problem("j1") != nil })
         #expect(fixture.library.problem("j1")?.contains("404") == true)
         #expect(fixture.library.playableURL("j1") == nil)
         #expect(fixture.server.getRequests == Array(Self.expectedRequests.dropLast()))
@@ -60,7 +64,7 @@ import Testing
         await fixture.library.download("j1", seriesId: nil, client: fixture.client)
         fixture.library.finishHLS("j1", manifest: fixture.manifest, client: fixture.client, error: missingSegment)
 
-        try #require(await eventually(.seconds(8)) { fixture.library.problem("j1") != nil })
+        try #require(await eventually(Self.downloadDeadline) { fixture.library.problem("j1") != nil })
         #expect(fixture.library.playableURL("j1") == nil)
         #expect(fixture.server.getRequests == Array(Self.expectedRequests.dropLast()))
         let files = try FileManager.default.contentsOfDirectory(atPath: fixture.folder.appending(path: "files").path)
