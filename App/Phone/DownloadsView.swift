@@ -217,3 +217,58 @@ private struct DownloadButtonStyle: ViewModifier {
         }
     }
 }
+
+/// Lists the specific local copies the viewer is authorizing Churn to remove.
+struct DownloadStorageSheet: View {
+    let prompt: OfflineStoragePrompt
+    let makeRoom: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(verbatim: prompt.request.title)
+                    if let available = prompt.availableBytes {
+                        Text("About \(space(prompt.requiredBytes)) needed · \(space(available)) available for downloads")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Churn couldn't check the available storage. Try the download again in a moment.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if prompt.removals.isEmpty {
+                    if prompt.availableBytes != nil {
+                        Section {
+                            Text("Free up space in Settings or remove other saved downloads, then try again.")
+                        }
+                    }
+                } else {
+                    Section("Oldest Downloads to Remove") {
+                        ForEach(prompt.removals) { download in
+                            LabeledContent {
+                                Text(verbatim: space(download.bytes))
+                            } label: {
+                                Text(verbatim: download.name)
+                            }
+                        }
+                    }
+                    Section {
+                        Button("Remove and Download", role: .destructive, action: makeRoom)
+                    }
+                }
+            }
+            .navigationTitle("Download Storage")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(prompt.removals.isEmpty ? "Close" : "Cancel", action: dismiss)
+                }
+            }
+        }
+    }
+
+    private func space(_ bytes: Int64) -> String {
+        bytes.formatted(.byteCount(style: .file))
+    }
+}

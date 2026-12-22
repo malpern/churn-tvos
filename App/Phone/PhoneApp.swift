@@ -145,6 +145,16 @@ struct PhoneTabs: View {
                 .foregroundStyle(Brand.accent)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .sheet(isPresented: Binding(
+            get: { model.offline.storagePrompt != nil },
+            set: { if !$0 { model.offline.dismissStoragePrompt() } }
+        )) {
+            if let prompt = model.offline.storagePrompt {
+                DownloadStorageSheet(prompt: prompt, makeRoom: { model.makeRoom(for: prompt) }) {
+                    model.offline.dismissStoragePrompt()
+                }
+            }
+        }
         .onChange(of: model.playing) { _, request in
             guard let request else { return }
             player.closed = {
