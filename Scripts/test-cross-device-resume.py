@@ -5,6 +5,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -145,7 +146,16 @@ def simulator(platform, kind):
     try:
         yield f"platform={platform} Simulator,id={device}"
     finally:
-        invoke("xcrun", "simctl", "delete", device)
+        test_failed = sys.exc_info()[0] is not None
+        # Tests can leave the simulator booted. Shutdown also reports an
+        # error when it is already off, so always try deletion afterwards.
+        subprocess.run(["xcrun", "simctl", "shutdown", device], cwd=ROOT, check=False, capture_output=True)
+        try:
+            invoke("xcrun", "simctl", "delete", device)
+        except subprocess.CalledProcessError:
+            if not test_failed:
+                raise
+            print(f"Could not delete test simulator {device}.", file=sys.stderr)
 
 
 def run_platform(directory, scheme, target, destination, server):
