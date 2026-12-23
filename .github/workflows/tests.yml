@@ -101,9 +101,12 @@ jobs:
         run: |
           xcodebuild -version
           command -v xcodegen >/dev/null || brew install xcodegen
-          for platform in iOS tvOS; do
-            if ! xcrun simctl list runtimes --json | jq -e --arg platform "$platform" \
-              'any(.runtimes[]; .isAvailable and .platform == $platform)' >/dev/null; then
+          for target in iOS/iPhone-17-Pro tvOS/Apple-TV-4K-3rd-generation-4K; do
+            platform="${target%%/*}"
+            device="com.apple.CoreSimulator.SimDeviceType.${target#*/}"
+            if ! xcrun simctl list runtimes --json | jq -e --arg platform "$platform" --arg device "$device" '
+              any(.runtimes[]; .isAvailable and .platform == $platform and
+                any(.supportedDeviceTypes[]?; .identifier == $device))' >/dev/null; then
               xcodebuild -downloadPlatform "$platform" -architectureVariant arm64
             fi
           done

@@ -130,16 +130,21 @@ def resume_server():
 
 
 def invoke(*command, capture=False):
-    result = subprocess.run(command, cwd=ROOT, check=True, text=True, capture_output=capture)
+    result = subprocess.run(command, cwd=ROOT, check=True, text=True, stdout=subprocess.PIPE if capture else None)
     return result.stdout if capture else None
 
 
 @contextmanager
 def simulator(platform, kind):
     runtimes = json.loads(invoke("xcrun", "simctl", "list", "runtimes", "--json", capture=True))["runtimes"]
-    available = [r for r in runtimes if r["platform"] == platform and r["isAvailable"]]
+    # A runtime can be available yet support only one specific device model.
+    available = [
+        runtime for runtime in runtimes
+        if runtime["platform"] == platform and runtime["isAvailable"]
+        and any(device["identifier"] == kind for device in runtime.get("supportedDeviceTypes", []))
+    ]
     if not available:
-        raise RuntimeError(f"Install the {platform} simulator runtime before running this suite.")
+        raise RuntimeError(f"Install a {platform} simulator runtime that supports {kind}.")
     runtime = max(available, key=lambda r: tuple(map(int, r["version"].split("."))))
     name = f"Churn Resume {platform} {uuid4().hex[:8]}"
     device = invoke("xcrun", "simctl", "create", name, kind, runtime["identifier"], capture=True).strip()
