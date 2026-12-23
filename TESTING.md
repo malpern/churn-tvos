@@ -142,6 +142,16 @@ XCUITest with the Siri Remote (`XCUIRemote`) against the same demo Churn.
 | The Movies tab shows the library | `testTheMoviesTabShowsTheLibrary` |
 | A show page lists its episodes | `testAShowPageListsItsEpisodes` |
 
+### Offline iPhone resume on Mac and Apple TV
+
+Run `python3 -B Scripts/test-cross-device-resume.py` on a Mac with the iOS and
+tvOS simulator runtimes installed. The runner starts one loopback fixture and
+uses the bundled holiday clip. The iPhone saves a seek with its transport
+disconnected, then submits that seek after reconnecting. The actual Mac and
+Apple TV app models each read the same offset into Continue Watching using
+their own test device tokens. CI runs this scenario in the `cross-device-resume`
+job.
+
 ### Before every TestFlight upload
 
 Run `Scripts/test.sh` on the branch being merged. Uploads build from `main`
