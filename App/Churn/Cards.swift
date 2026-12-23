@@ -97,8 +97,6 @@ struct ContinueCard: View {
 }
 
 /// Remote artwork with a quiet placeholder while it loads or when there is none.
-/// Inside a borderless button, tvOS gives the image its rounded corners and the
-/// focus lift; clipping it here would trap that lift inside the clip.
 struct Artwork: View {
     let url: URL?
     var symbol = "photo"
@@ -108,8 +106,7 @@ struct Artwork: View {
     var body: some View {
         AsyncImage(url: url) { phase in
             if let image = phase.image {
-                image.resizable().aspectRatio(contentMode: .fill)
-                    .frame(width: width, height: height)
+                ArtworkImage(image: image, width: width, height: height)
             } else {
                 Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
                     .frame(width: width, height: height)
@@ -119,6 +116,20 @@ struct Artwork: View {
         .frame(width: width, height: height)
         // Every card names its title in text; the picture adds nothing spoken.
         .accessibilityHidden(true)
+    }
+}
+
+/// Crop the artwork inside its frame. The borderless button owns the focus
+/// effect and can still lift the entire card.
+struct ArtworkImage: View {
+    let image: Image
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        image.resizable().scaledToFill()
+            .frame(width: width, height: height)
+            .clipped()
     }
 }
 

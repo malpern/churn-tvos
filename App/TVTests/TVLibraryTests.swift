@@ -6,6 +6,36 @@ import Testing
 /// Home's lists, the copy kept for next launch, and the Top Shelf.
 @MainActor
 @Suite struct TVLibraryTests {
+    @Test func returningToTheForegroundUpdatesTheOpenMovieResumePosition() async throws {
+        let rig = await TVRig.ready()
+        let movie = try #require(rig.model.movies.first)
+        rig.model.open(.title(itemId: movie.id))
+        let openPage = rig.model.homePath
+        #expect(openPage.count == 1)
+        #expect(rig.model.resumeItem(for: movie.id) == nil)
+
+        let offset = Ticks.ticks(261.218)
+        rig.churn.answer("GET library/resume", ["state": "ok", "items": [
+            JSON.resume(movie.id, title: movie.name, position: offset),
+        ]])
+
+        await rig.model.becameActive()
+
+        #expect(rig.model.homePath == openPage)
+        #expect(rig.model.resumeItem(for: movie.id)?.positionTicks == offset)
+    }
+
+    @Test func returningToTheForegroundDoesNotRefreshOverThePlayer() async throws {
+        let rig = await TVRig.ready()
+        let movie = try #require(rig.model.movies.first)
+        rig.model.play(PlayRequest(itemId: movie.id, title: movie.name))
+        let requests = rig.churn.requests
+
+        await rig.model.becameActive()
+
+        #expect(rig.churn.requests == requests)
+    }
+
     @Test func continueWatchingSplitsIntoInProgressAndUpNext() async {
         let rig = await TVRig.ready()
         rig.churn.answer("GET library/resume", ["state": "ok", "items": [
