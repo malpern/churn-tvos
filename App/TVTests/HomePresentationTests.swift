@@ -1,5 +1,6 @@
 import SwiftUI
 import Testing
+import UIKit
 @testable import Churn
 
 @MainActor
@@ -18,6 +19,51 @@ import Testing
         let longCard = try height(ShelfTitleLabel(title: title))
         #expect(wrapped > single)
         #expect(longCard - shortCard >= wrapped - single - 1)
+    }
+
+    @Test(arguments: [CGSize(width: 160, height: 90), CGSize(width: 90, height: 160)])
+    func artworkFillsItsFrameWithoutBleedingOverTheTile(_ sourceSize: CGSize) throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let source = UIGraphicsImageRenderer(size: sourceSize, format: format).image { context in
+            context.cgContext.setFillColor(UIColor.white.cgColor)
+            context.cgContext.fill(CGRect(origin: .zero, size: sourceSize))
+        }
+        // A wide image overflows a portrait tile horizontally. A tall image
+        // overflows a still vertically. Give both spills room to show up.
+        let isWide = sourceSize.width > sourceSize.height
+        let width = isWide ? CardSize.posterWidth : CardSize.stillWidth
+        let height = isWide ? CardSize.posterHeight : CardSize.stillHeight
+        let padding: CGFloat = 24
+        let tile = ArtworkImage(image: Image(uiImage: source), width: width, height: height)
+            .padding(padding)
+            .background(.black)
+        let renderer = ImageRenderer(content: tile)
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        #expect(image.width == Int(width + 2 * padding))
+        #expect(image.height == Int(height + 2 * padding))
+        let context = try #require(CGContext(data: nil, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        func pixel(x: Int, y: Int) -> UInt8 { pixels[y * image.width + x] }
+
+        let left = Int(padding)
+        let top = Int(padding)
+        let right = left + Int(width) - 1
+        let bottom = top + Int(height) - 1
+        let midX = image.width / 2
+        let midY = image.height / 2
+        #expect(pixel(x: left + 2, y: midY) > 200)
+        #expect(pixel(x: right - 2, y: midY) > 200)
+        #expect(pixel(x: midX, y: top + 2) > 200)
+        #expect(pixel(x: midX, y: bottom - 2) > 200)
+        #expect(pixel(x: left - 2, y: midY) < 55)
+        #expect(pixel(x: right + 2, y: midY) < 55)
+        #expect(pixel(x: midX, y: top - 2) < 55)
+        #expect(pixel(x: midX, y: bottom + 2) < 55)
     }
 
     @Test func searchReservesSpaceForFocusOnBothSides() throws {

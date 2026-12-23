@@ -4,6 +4,7 @@ import SwiftUI
 
 @main
 struct ChurnApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model: AppModel
 
     init() {
@@ -41,6 +42,10 @@ struct ChurnApp: App {
             .environment(model)
             .imageCache()
             .task { if !UnitTests.running { await model.start() } }
+            .task(id: scenePhase) {
+                guard scenePhase == .active, !UnitTests.running else { return }
+                await model.becameActive()
+            }
             .onOpenURL { url in
                 if let link = DeepLink(url: url) { model.open(link) }
             }

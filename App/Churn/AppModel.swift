@@ -380,16 +380,28 @@ final class AppModel {
 
     // MARK: Library
 
+    @ObservationIgnored private var refreshGeneration = 0
+
+    /// A title page can stay open while another device saves progress.
+    func becameActive() async {
+        guard phase == .ready, playing == nil else { return }
+        await refresh()
+    }
+
     func refresh() async {
         guard let client else { return }
+        refreshGeneration += 1
+        let generation = refreshGeneration
         do {
             async let libraryResponse = client.library()
             async let resumeResponse = client.continueWatching()
             let (lib, resume) = try await (libraryResponse, resumeResponse)
+            guard isCurrentRefresh(generation, client: client) else { return }
             library = lib.items
             continueWatching = resume.items
             if demoArrivals { seedDemoArrivals() } else {
                 let requested = try? await client.requested()
+                guard isCurrentRefresh(generation, client: client) else { return }
                 if let requested { lastRequested = requested }
                 syncWithChurn(refreshedLibrary: lib.state == .ok && requested != nil)
                 checkArrivals()
@@ -400,12 +412,19 @@ final class AppModel {
             }
             libraryProblem = lib.state == .ok ? nil
                 : (lib.detail ?? String(localized: "Churn can't read the library (\(lib.state.rawValue))."))
-        } catch let error as ChurnError where error.isUnauthorized {
-            if let person = watching { unpair(person.id, saying: Self.unpairedMessage(person.name)) }
-            else { forgetEveryone(saying: Self.unpairedMessage("")) }
         } catch {
-            libraryProblem = error.localizedDescription
+            guard isCurrentRefresh(generation, client: client) else { return }
+            if (error as? ChurnError)?.isUnauthorized == true {
+                if let person = watching { unpair(person.id, saying: Self.unpairedMessage(person.name)) }
+                else { forgetEveryone(saying: Self.unpairedMessage("")) }
+            } else {
+                libraryProblem = error.localizedDescription
+            }
         }
+    }
+
+    private func isCurrentRefresh(_ generation: Int, client: ChurnClient) -> Bool {
+        !Task.isCancelled && refreshGeneration == generation && self.client == client
     }
 
     /// The saved position of a movie or episode, if it is in Continue watching.
