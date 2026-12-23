@@ -71,6 +71,38 @@ func serviceNote(_ state: String, detail: String?) -> String? {
 }
 
 
+/// Each shelf can refresh independently. Retain its last response if a
+/// network request fails so one unavailable feed never clears another one.
+struct DiscoverShelves {
+    private(set) var recommended: RecommendationsResponse?
+    private(set) var discover: DiscoverResponse?
+    private(set) var problem: String?
+
+    func reloaded(using client: ChurnClient) async throws -> Self {
+        async let recommendations = client.recommendations()
+        async let rows = client.discover()
+        var updated = self
+        do {
+            let response = try await recommendations
+            updated.recommended = response
+            updated.problem = serviceNote(response.state, detail: response.detail)
+        } catch {
+            updated.problem = error.localizedDescription
+        }
+        do {
+            let response = try await rows
+            updated.discover = response
+            if updated.problem == nil {
+                updated.problem = serviceNote(response.state, detail: response.detail)
+            }
+        } catch {
+            if updated.problem == nil { updated.problem = error.localizedDescription }
+        }
+        try Task.checkCancellation()
+        return updated
+    }
+}
+
 /// Discover's rows split around the Learn banner, which sits just below
 /// Trending. With no Trending row it comes after Recommended, before the rest.
 func rowsAroundLearn(_ rows: [DiscoverRow]) -> (above: ArraySlice<DiscoverRow>, below: ArraySlice<DiscoverRow>) {

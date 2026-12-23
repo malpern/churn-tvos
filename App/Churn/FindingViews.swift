@@ -166,16 +166,14 @@ private struct DownloadWatcher: ViewModifier {
 /// just below Trending.
 struct DiscoverView: View {
     @Environment(AppModel.self) private var model
-    @State private var recommended: RecommendationsResponse?
-    @State private var discover: DiscoverResponse?
-    @State private var problem: String?
+    @State private var shelves = DiscoverShelves()
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 56) {
-                let rows = rowsAroundLearn(discover?.rows ?? [])
-                if let problem { Text(problem).foregroundStyle(.secondary) }
-                if let recommended {
+                let rows = rowsAroundLearn(shelves.discover?.rows ?? [])
+                if let problem = shelves.problem { Text(problem).foregroundStyle(.secondary) }
+                if let recommended = shelves.recommended {
                     TitleShelf("Recommended for you", results: recommended.results)
                 }
                 ForEach(rows.above) { row in
@@ -187,7 +185,7 @@ struct DiscoverView: View {
                 ForEach(rows.below) { row in
                     TitleShelf(title: Text(verbatim: row.title), results: row.results)
                 }
-                if recommended == nil && discover == nil && problem == nil {
+                if shelves.recommended == nil && shelves.discover == nil && shelves.problem == nil {
                     ProgressView().frame(maxWidth: .infinity)
                 }
             }
@@ -197,17 +195,10 @@ struct DiscoverView: View {
     }
 
     private func load() async {
-        guard let client = model.client else { return }
-        async let rec = client.recommendations()
-        async let dis = client.discover()
-        do {
-            let (r, d) = try await (rec, dis)
-            recommended = r
-            discover = d
-            problem = serviceNote(r.state == "ok" ? d.state : r.state, detail: r.detail ?? d.detail)
-        } catch {
-            problem = error.localizedDescription
-        }
+        guard let client = model.client,
+              let updated = try? await shelves.reloaded(using: client),
+              model.client == client else { return }
+        shelves = updated
     }
 }
 

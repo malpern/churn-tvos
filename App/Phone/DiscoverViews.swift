@@ -236,15 +236,13 @@ private struct LoadState: View {
 struct DiscoverPage: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.discoverMetrics) private var metrics
-    @State private var recommended: RecommendationsResponse?
-    @State private var discover: DiscoverResponse?
-    @State private var problem: String?
+    @State private var shelves = DiscoverShelves()
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.spacing) {
-                let rows = rowsAroundLearn(discover?.rows ?? [])
-                if let recommended {
+                let rows = rowsAroundLearn(shelves.discover?.rows ?? [])
+                if let recommended = shelves.recommended {
                     TitleRow("Recommended for You", results: recommended.results)
                 }
                 ForEach(rows.above) { row in
@@ -254,7 +252,8 @@ struct DiscoverPage: View {
                 ForEach(rows.below) { row in
                     TitleRow(title: Text(verbatim: row.title), subtitle: row.subtitle, results: row.results)
                 }
-                LoadState(loading: recommended == nil && discover == nil, problem: problem)
+                LoadState(loading: shelves.recommended == nil && shelves.discover == nil,
+                          problem: shelves.problem)
             }
             .padding(.vertical, 16)
         }
@@ -265,19 +264,10 @@ struct DiscoverPage: View {
     }
 
     private func load() async {
-        guard let client = model.client else { return }
-        async let rec = client.recommendations()
-        async let dis = client.discover()
-        do {
-            let (r, d) = try await (rec, dis)
-            recommended = r
-            discover = d
-            problem = serviceNote(r.state == "ok" ? d.state : r.state, detail: r.detail ?? d.detail)
-        } catch is CancellationError {
-            return
-        } catch {
-            problem = error.localizedDescription
-        }
+        guard let client = model.client,
+              let updated = try? await shelves.reloaded(using: client),
+              model.client == client else { return }
+        shelves = updated
     }
 }
 
