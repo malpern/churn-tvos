@@ -139,14 +139,28 @@ private final class OfflinePlaybackServer: HTTPTransport {
 /// Serves synthetic test media on an OS-assigned, loopback-only TCP port.
 final class OfflineFixtureServer: Sendable {
     struct Asset: Sendable {
+        enum Delivery: Sendable {
+            case immediate
+            case delayed(seconds: TimeInterval)
+            case heldOpen
+        }
+
         let bytes: Data
         let type: String
+        let delivery: Delivery
+
+        init(bytes: Data, type: String, delivery: Delivery = .immediate) {
+            self.bytes = bytes
+            self.type = type
+            self.delivery = delivery
+        }
     }
 
     private let listener: NWListener
     private let queue = DispatchQueue(label: "ChurnTests.OfflineFixtureServer")
     private let requests = Mutex<[String]>([])
     private let ready = Mutex<(port: UInt16?, error: String?)>((nil, nil))
+    private let connections = Mutex<(stopped: Bool, open: [ObjectIdentifier: NWConnection])>((false, [:]))
 
     var getRequests: [String] { requests.withLock { $0 } }
     var failure: String? { ready.withLock { $0.error } }
@@ -173,13 +187,32 @@ final class OfflineFixtureServer: Sendable {
         }
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { connection.cancel(); return }
+            let key = ObjectIdentifier(connection)
+            let accepted = self.connections.withLock { state in
+                guard !state.stopped else { return false }
+                state.open[key] = connection
+                return true
+            }
+            guard accepted else { connection.cancel(); return }
+            connection.stateUpdateHandler = { [weak self] state in
+                if case .cancelled = state { self?.connections.withLock { $0.open[key] = nil } }
+            }
             connection.start(queue: self.queue)
             self.readRequest(connection, assets: assets, received: Data())
         }
         listener.start(queue: queue)
     }
 
-    func stop() { listener.cancel() }
+    func stop() {
+        let open = connections.withLock { state -> [NWConnection] in
+            state.stopped = true
+            let open = Array(state.open.values)
+            state.open.removeAll()
+            return open
+        }
+        listener.cancel()
+        for connection in open { connection.cancel() }
+    }
 
     private func readRequest(_ connection: NWConnection, assets: [String: Asset], received: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 8_192) { [weak self] data, _, complete, error in
@@ -203,7 +236,23 @@ final class OfflineFixtureServer: Sendable {
             let type = asset?.type ?? "text/plain"
             var response = Data(("HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\n"
                                 + "Content-Length: \(length)\r\nConnection: close\r\n\r\n").utf8)
-            if method == "GET", let asset { response.append(asset.bytes) }
+            if method == "GET", let asset {
+                if case .heldOpen = asset.delivery {
+                    // Leave the last response short of its Content-Length until teardown.
+                    connection.send(content: response, completion: .contentProcessed { error in
+                        if error != nil { connection.cancel() }
+                    })
+                    return
+                }
+                response.append(asset.bytes)
+                if case let .delayed(seconds) = asset.delivery {
+                    let delayedResponse = response
+                    self.queue.asyncAfter(deadline: .now() + seconds) {
+                        connection.send(content: delayedResponse, completion: .contentProcessed { _ in connection.cancel() })
+                    }
+                    return
+                }
+            }
             connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
         }
     }
