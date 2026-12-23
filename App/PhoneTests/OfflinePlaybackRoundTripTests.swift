@@ -160,7 +160,14 @@ final class OfflineFixtureServer: Sendable {
     private let queue = DispatchQueue(label: "ChurnTests.OfflineFixtureServer")
     private let requests = Mutex<[String]>([])
     private let ready = Mutex<(port: UInt16?, error: String?)>((nil, nil))
-    private let connections = Mutex<(stopped: Bool, open: [ObjectIdentifier: NWConnection])>((false, [:]))
+    private struct Connections {
+        var stopped = false
+        var open: [ObjectIdentifier: NWConnection] = [:]
+        var held: Set<ObjectIdentifier> = []
+        var failHeld = false
+    }
+
+    private let connections = Mutex(Connections())
 
     var getRequests: [String] { requests.withLock { $0 } }
     var failure: String? { ready.withLock { $0.error } }
@@ -195,7 +202,12 @@ final class OfflineFixtureServer: Sendable {
             }
             guard accepted else { connection.cancel(); return }
             connection.stateUpdateHandler = { [weak self] state in
-                if case .cancelled = state { self?.connections.withLock { $0.open[key] = nil } }
+                if case .cancelled = state {
+                    self?.connections.withLock {
+                        $0.open[key] = nil
+                        $0.held.remove(key)
+                    }
+                }
             }
             connection.start(queue: self.queue)
             self.readRequest(connection, assets: assets, received: Data())
@@ -203,11 +215,29 @@ final class OfflineFixtureServer: Sendable {
         listener.start(queue: queue)
     }
 
+    /// Make held media unavailable, including on AVFoundation's internal
+    /// retries. A terminal response keeps the test independent of TCP timeouts.
+    func failHeldRequests() {
+        let waiting = connections.withLock { state in
+            state.failHeld = true
+            let waiting = state.held.compactMap { state.open[$0] }
+            state.held.removeAll()
+            return waiting
+        }
+        for connection in waiting { Self.sendMissingSegment(to: connection) }
+    }
+
+    private static func sendMissingSegment(to connection: NWConnection) {
+        let response = Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+        connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+    }
+
     func stop() {
         let open = connections.withLock { state -> [NWConnection] in
             state.stopped = true
             let open = Array(state.open.values)
             state.open.removeAll()
+            state.held.removeAll()
             return open
         }
         listener.cancel()
@@ -238,10 +268,12 @@ final class OfflineFixtureServer: Sendable {
                                 + "Content-Length: \(length)\r\nConnection: close\r\n\r\n").utf8)
             if method == "GET", let asset {
                 if case .heldOpen = asset.delivery {
-                    // Leave the last response short of its Content-Length until teardown.
-                    connection.send(content: response, completion: .contentProcessed { error in
-                        if error != nil { connection.cancel() }
-                    })
+                    let waiting = self.connections.withLock { state in
+                        guard !state.stopped, !state.failHeld else { return false }
+                        state.held.insert(ObjectIdentifier(connection))
+                        return true
+                    }
+                    if !waiting { Self.sendMissingSegment(to: connection) }
                     return
                 }
                 response.append(asset.bytes)
