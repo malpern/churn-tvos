@@ -206,7 +206,7 @@ public enum PlaybackQuality: String, Codable, Sendable, CaseIterable {
 }
 
 /// One IntroDB range, in seconds from the start of the file.
-public struct SegmentRange: Decodable, Sendable, Hashable {
+public struct SegmentRange: Codable, Sendable, Hashable {
     public let startSec: Double
     public let endSec: Double
     public init(startSec: Double, endSec: Double) {
@@ -216,7 +216,7 @@ public struct SegmentRange: Decodable, Sendable, Hashable {
     public func contains(_ seconds: Double) -> Bool { seconds >= startSec && seconds < endSec }
 }
 
-public struct Segments: Decodable, Sendable, Hashable {
+public struct Segments: Codable, Sendable, Hashable {
     public let intro: SegmentRange?
     public let recap: SegmentRange?
     public let outro: SegmentRange?

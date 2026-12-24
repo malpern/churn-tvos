@@ -151,8 +151,9 @@ struct PhoneTabs: View {
                 }
             }
         }
-        .onChange(of: model.playing) { _, request in
-            guard let request else { return }
+        .onChange(of: model.playCount) {
+            guard let request = model.playing else { return }
+            model.stopPlayer = { [player] in player.stop() }
             player.closed = {
                 model.playing = nil
                 // Churn has the new position: show it in Continue Watching.

@@ -256,9 +256,13 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   keeps playing with the phone locked. Progress goes to Churn through ChurnPlayback's
   `PlaybackReporter`, as on the TV, so either device resumes where the other stopped.
 - **Playback differs from the TV:** iOS has no `contextualActions` or content proposals, so
-  there are no Skip Intro/Credits buttons and no next-episode card yet; an episode goes
-  straight on to the next when it ends. Picture in Picture is off until the player can come
-  back from it. Streams are requested with `client=tvos`; an iPhone decodes the same formats.
+  Skip Intro, Recap and Credits is the app's own button over the player (`SkipButton`), with
+  the TV's rules (`SkipAction`), downloads included. There is no next-episode card yet; an
+  episode goes straight on to the next when it ends, or when its credits are skipped.
+- **Picture in Picture** carries on over Churn and other apps, and on to a show's next
+  episode (`PhonePlayer`). Playing the same title brings it back where it was, another title
+  replaces it, and closing the small window or signing out ends playback.
+- Streams are requested with `client=tvos`; an iPhone decodes the same formats.
 - **Downloads to watch offline.** A movie's page and each episode row have a Download
   button. A stream Churn transcodes (HLS) is saved with `AVAssetDownloadURLSession`; a file
   that plays directly is saved with a background `URLSession`. Both ask for `medium` quality
@@ -280,8 +284,7 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   last chosen language, then the device's languages, then English, preferring SDH/CC and
   never a forced-only track (`CaptionPick`). On Apple TV a Subtitles menu in the player's
   controls does the same for files played as they are.
-- **Next:** Skip Intro/Credits as the phone's own overlay, Picture in Picture, a setting for
-  downloading over cellular (it's allowed now), and "Play on Apple TV" without AirPlay (the
+- **Next:** a setting for downloading over cellular (it's allowed now), and "Play on Apple TV" without AirPlay (the
   TV app opening the title itself).
 - **Not yet tried against a real Churn:** the pairing sheet and the approve page on a phone,
   real artwork, a real stream over cellular, and a real download. The simulator run used

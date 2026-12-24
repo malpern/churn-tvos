@@ -35,6 +35,7 @@ import Testing
         #expect(try await asset.loadTracks(withMediaType: .audio).count == 1)
 
         let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        player.isMuted = true
         defer { player.pause() }
         let target = CMTime(seconds: 4.5, preferredTimescale: 600)
         let seeked = await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)

@@ -309,7 +309,7 @@ enum PlayerSeek {
 /// playback is, with ChurnPlayback's reporter, as the other apps do.
 @MainActor @Observable
 final class MacPlayback {
-    let player = AVPlayer()
+    let player = AVPlayer.forApp()
     private(set) var isLoading = true
     private(set) var current: PlayRequest?
     private(set) var title: String?

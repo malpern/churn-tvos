@@ -48,8 +48,13 @@ final class PhoneModel {
     /// Shared with every device through Churn, so a movie started here
     /// resumes on the TV, and the other way round.
     private(set) var continueWatching: [ContinueWatchingItem] = []
-    /// What's playing, full screen.
+    /// What's playing, full screen or in Picture in Picture.
     var playing: PlayRequest?
+    /// Counts requests to play, so asking again for the title already in
+    /// Picture in Picture brings it back.
+    private(set) var playCount = 0
+    /// Stops the player, which in Picture in Picture outlives its page.
+    @ObservationIgnored var stopPlayer: () -> Void = {}
     /// Counts ⌘F presses; the tabs open Search when it changes.
     var searchRequested = 0
     /// Where a link, Siri, Spotlight or Handoff asked to go. The app's views
@@ -383,6 +388,7 @@ final class PhoneModel {
         answeredDevices = []
         library = []
         continueWatching = []
+        stopPlayer()
         playing = nil
         arrivals = ArrivalList()
         hidden = []
@@ -780,7 +786,10 @@ final class PhoneModel {
         Task { await offline.makeRoom(prompt, client: client, protecting: playing?.itemId) }
     }
 
-    func play(_ request: PlayRequest) { playing = request }
+    func play(_ request: PlayRequest) {
+        playing = request
+        playCount += 1
+    }
 
     /// A movie (or episode) part-watched, to offer Resume.
     func resumeItem(for itemId: String) -> ContinueWatchingItem? {

@@ -238,7 +238,8 @@ struct LibraryMenuItems: View {
             if item.type == .movie {
                 let resume = model.resumeItem(for: item.id)
                 Button {
-                    model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: resume == nil ? 0 : nil))
+                    model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: resume == nil ? 0 : nil,
+                                           bringsBack: true))
                 } label: {
                     resume == nil
                         ? Label("Play", systemImage: "play.fill")

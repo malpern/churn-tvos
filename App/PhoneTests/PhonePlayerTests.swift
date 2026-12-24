@@ -1,0 +1,256 @@
+#if targetEnvironment(simulator) && os(iOS)
+import AVKit
+import ChurnAPI
+import ChurnPlayback
+import Foundation
+import Testing
+import UIKit
+@testable import Churn
+
+/// The skip button and Picture in Picture, with a real player and an
+/// eight-second local film. The simulator can't open the small window itself,
+/// so these call what the system calls.
+@MainActor
+@Suite(.serialized) struct PhonePlayerTests {
+    @Test(.timeLimit(.minutes(1)))
+    func skipIntroJumpsToItsEndAndGoesAway() async throws {
+        let rig = try Rig(segments: ["intro": ["startSec": 0, "endSec": 3]])
+        defer { rig.stop() }
+        let session = try await rig.play()
+        let button = try #require(session.skipButton?.button)
+        #expect(await eventually { !button.isHidden })
+        #expect(button.configuration?.title == "Skip Intro")
+        rig.controller?.view.layoutIfNeeded()
+        // On top of the player's own controls once it has opened, so it can be tapped.
+        let view = try #require(rig.controller?.view)
+        #expect(await eventually {
+            view.hitTest(view.convert(button.bounds.center, from: button), with: nil)?.isDescendant(of: button) == true
+        })
+        button.sendActions(for: .primaryActionTriggered)
+        #expect(await eventually { session.position >= 2.9 && button.isHidden })
+        #expect(rig.closed == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func skippingCreditsThatRunToTheEndGoesOnToTheNextEpisode() async throws {
+        let rig = try Rig(segments: ["outro": ["startSec": 0, "endSec": 8]], next: "j2")
+        defer { rig.stop() }
+        let session = try await rig.play()
+        let first = rig.controller?.player
+        let button = try #require(session.skipButton?.button)
+        #expect(await eventually { !button.isHidden })
+        #expect(button.configuration?.title == "Skip Credits")
+        button.sendActions(for: .primaryActionTriggered)
+        #expect(await eventually { rig.player.session?.request.itemId == "j2" })
+        // The same player, so Picture in Picture carries on across episodes.
+        #expect(await eventually { rig.player.session?.position ?? 0 > 0 })
+        #expect(rig.controller?.player === first)
+        #expect(button.superview == nil)
+        #expect(rig.closed == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func skippingAMoviesCreditsClosesThePlayer() async throws {
+        let rig = try Rig(segments: ["outro": ["startSec": 0, "endSec": 8]])
+        defer { rig.stop() }
+        let session = try await rig.play()
+        let button = try #require(session.skipButton?.button)
+        #expect(await eventually { !button.isHidden })
+        button.sendActions(for: .primaryActionTriggered)
+        #expect(await eventually { rig.closed == 1 })
+        #expect(rig.player.controller == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func pictureInPictureCarriesOnOutsideTheAppAndComesBack() async throws {
+        let rig = try Rig()
+        defer { rig.stop() }
+        let session = try await rig.play()
+        let controller = try #require(rig.controller)
+        #expect(controller.allowsPictureInPicturePlayback)
+        // Tests and the demo are silent; the app on its own isn't.
+        #expect(controller.player?.isMuted == true)
+        #expect(AVPlayer.isSilent(["CHURN_DEMO": "1"]))
+        #expect(!AVPlayer.isSilent([:]))
+        // The app can be left just before the small window starts.
+        session.leftTheApp()
+        #expect(controller.player?.timeControlStatus == .paused)
+        rig.player.playerViewControllerWillStartPictureInPicture(controller)
+        #expect(await eventually { controller.player?.timeControlStatus == .playing })
+        session.leftTheApp()
+        #expect(controller.player?.timeControlStatus != .paused)
+        #expect(rig.closed == 0)
+
+        await rig.dismissFullScreen()
+        var restored: Bool?
+        rig.player.playerViewController(controller) { restored = $0 }
+        #expect(await eventually { restored == true })
+        rig.player.playerViewControllerDidStopPictureInPicture(controller)
+        #expect(controller.presentingViewController != nil)
+        #expect(rig.closed == 0)
+        #expect(rig.player.session === session)
+        #expect(!session.inPictureInPicture)
+        // Full screen again: leaving the app pauses it.
+        session.leftTheApp()
+        #expect(controller.player?.timeControlStatus == .paused)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func closingTheSmallWindowEndsPlayback() async throws {
+        let rig = try Rig()
+        defer { rig.stop() }
+        _ = try await rig.play()
+        let controller = try #require(rig.controller)
+        rig.player.playerViewControllerWillStartPictureInPicture(controller)
+        await rig.dismissFullScreen()
+        rig.player.playerViewControllerDidStopPictureInPicture(controller)
+        #expect(rig.closed == 1)
+        #expect(rig.player.session == nil)
+        #expect(await eventually { rig.server.requested("POST playback/items/j1/stop") })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func playingSomethingElseReplacesTheSmallWindow() async throws {
+        let rig = try Rig()
+        defer { rig.stop() }
+        _ = try await rig.play()
+        let small = try #require(rig.controller)
+        rig.player.playerViewControllerWillStartPictureInPicture(small)
+        await rig.dismissFullScreen()
+        let session = try await rig.play("j2")
+        #expect(session.request.itemId == "j2")
+        #expect(rig.controller !== small)
+        #expect(small.player == nil)
+        // The old window's last words don't end the new title.
+        rig.player.playerViewControllerDidStopPictureInPicture(small)
+        #expect(rig.closed == 0)
+        #expect(rig.player.session === session)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func askingForTheSameTitleBringsItBackWhereItWas() async throws {
+        let rig = try Rig()
+        defer { rig.stop() }
+        let first = try await rig.play()
+        let small = try #require(rig.controller)
+        await small.player?.seek(to: CMTime(seconds: 4, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        #expect(first.position >= 4)
+        rig.player.playerViewControllerWillStartPictureInPicture(small)
+        await rig.dismissFullScreen()
+        // A title page's Play asks for the start, not knowing it's playing.
+        let second = try await rig.play(PlayRequest(itemId: "j1", title: "Film", startSeconds: 0, bringsBack: true))
+        #expect(second !== first)
+        #expect(second.request.startSeconds ?? 0 >= 4)
+        #expect(second.position >= 3.4)
+        #expect(!second.inPictureInPicture)
+
+        let full = try #require(rig.controller)
+        rig.player.playerViewControllerWillStartPictureInPicture(full)
+        await rig.dismissFullScreen()
+        let third = try await rig.play(PlayRequest(itemId: "j1", title: "Film", startSeconds: 0))
+        #expect(third.request.startSeconds == 0)
+    }
+
+    /// As when a SharePlay group moves on to another title.
+    @Test(.timeLimit(.minutes(1)))
+    func anotherTitleTakesOverTheFullScreenPlayer() async throws {
+        let rig = try Rig()
+        defer { rig.stop() }
+        let first = try await rig.play()
+        let controller = rig.controller
+        #expect(try await rig.play() === first)
+        let second = try await rig.play("j2")
+        #expect(second.request.itemId == "j2")
+        #expect(rig.controller === controller)
+        #expect(rig.closed == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingEndsPictureInPicture() async throws {
+        let rig = try Rig()
+        defer { rig.stop() }
+        _ = try await rig.play()
+        let small = try #require(rig.controller)
+        rig.player.playerViewControllerWillStartPictureInPicture(small)
+        await rig.dismissFullScreen()
+        rig.player.stop()
+        #expect(small.player == nil)
+        #expect(rig.closed == 1)
+        rig.player.stop()
+        #expect(rig.closed == 1)
+    }
+}
+
+@MainActor
+private final class Rig {
+    let server = StubChurn()
+    let player: PhonePlayer
+    private(set) var closed = 0
+    private let window: UIWindow
+    private let folder = freshFolder()
+    private let offline: OfflineLibrary
+    var controller: AVPlayerViewController? { player.controller }
+
+    init(segments: [String: [String: Double]] = [:], next: String? = nil) throws {
+        let film = try #require(Bundle(for: PlayerFixture.self).url(forResource: "OfflineFixture", withExtension: "mp4"))
+        offline = OfflineLibrary(directory: folder, sessions: nil, artwork: server)
+        for id in ["j1", "j2"] {
+            var item: [String: Any] = [
+                "id": id, "name": "Film \(id)", "type": "Movie", "streamUrl": film.absoluteString,
+                "playbackMethod": "direct", "quality": "medium", "runtimeTicks": Ticks.ticks(8), "subtitles": [] as [Any],
+            ]
+            if id == "j1" {
+                item["segments"] = segments
+                if let next { item["nextEpisode"] = ["id": next, "name": "Next", "seasonNumber": 1, "episodeNumber": 2] }
+            }
+            server.answer("GET playback/items/\(id)", ["state": "ok", "item": item] as [String: Any])
+            for kind in ["start", "progress", "stop"] {
+                server.answer("POST playback/items/\(id)/\(kind)", [:] as [String: Any])
+            }
+        }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.windowLevel = .alert
+        window.isHidden = false
+        self.window = window
+        player = PhonePlayer(presenter: { window.rootViewController })
+        player.closed = { [weak self] in self?.closed += 1 }
+    }
+
+    /// Plays a title, and waits until it's under way.
+    func play(_ id: String = "j1") async throws -> ItemSession {
+        try await play(PlayRequest(itemId: id, title: "Film"))
+    }
+
+    func play(_ request: PlayRequest) async throws -> ItemSession {
+        player.present(request,
+                       client: ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: server),
+                       offline: offline) { _ in nil }
+        let session = try #require(player.session)
+        let failed = session.failed
+        session.failed = { Issue.record("Didn't play: \($0)"); failed($0) }
+        try #require(await eventually { session.skipButton != nil && session.position > 0
+            && self.controller?.player?.timeControlStatus == .playing })
+        return session
+    }
+
+    /// What the system does as the small window opens.
+    func dismissFullScreen() async {
+        await withCheckedContinuation { done in window.rootViewController!.dismiss(animated: false) { done.resume() } }
+    }
+
+    func stop() {
+        player.closed = {}
+        player.stop()
+        window.isHidden = true
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+private final class PlayerFixture: NSObject {}
+
+private extension CGRect {
+    var center: CGPoint { CGPoint(x: midX, y: midY) }
+}
+#endif

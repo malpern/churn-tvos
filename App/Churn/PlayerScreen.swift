@@ -111,7 +111,8 @@ final class PlayerSession {
             let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
             let playerItem = AVPlayerItem(asset: asset)
             playerItem.externalMetadata = Self.metadata(for: item, movies: movies)
-            let player = AVPlayer(playerItem: playerItem)
+            let player = AVPlayer.forApp()
+            player.replaceCurrentItem(with: playerItem)
             self.item = item
             self.player = player
             SharePlay.shared.coordinate(player, playing: request)

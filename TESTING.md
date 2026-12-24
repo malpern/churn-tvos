@@ -200,7 +200,10 @@ household's Churn.
 
 ### iPhone
 - [ ] Sign in from the web approval page; sign out and back in.
-- [ ] Play, Picture in Picture, AirPlay to the Apple TV, lock the phone while playing.
+- [ ] Play, AirPlay to the Apple TV, lock the phone while playing.
+- [ ] Skip Intro and Skip Credits, upright and sideways, and in a download.
+- [ ] Picture in Picture: go to the Home Screen while playing, let an episode end there, bring
+      it back full screen, and close it. Its position should be in Continue Watching.
 - [ ] Download for offline; play it in Airplane Mode; remove it.
 - [ ] Get something; the Live Activity appears, updates while the app is closed, and ends
       with "Ready". The Dynamic Island and Lock Screen both show it.
