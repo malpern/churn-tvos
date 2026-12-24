@@ -68,6 +68,10 @@ import UIKit
         let session = try await rig.play()
         let controller = try #require(rig.controller)
         #expect(controller.allowsPictureInPicturePlayback)
+        // Tests and the demo are silent; the app on its own isn't.
+        #expect(controller.player?.isMuted == true)
+        #expect(AVPlayer.isSilent(["CHURN_DEMO": "1"]))
+        #expect(!AVPlayer.isSilent([:]))
         // The app can be left just before the small window starts.
         session.leftTheApp()
         #expect(controller.player?.timeControlStatus == .paused)

@@ -24,6 +24,7 @@ targets:
       # with the iPhone app, so the UI tests need no real server.
       - Shared/DemoServer.swift
       - Shared/DemoCatalogue.swift
+      - Shared/QuietPlayer.swift
       # What the model reaches outside itself, so unit tests can replace it.
       - Shared/Services.swift
       # The captions choice, shared with the iPhone and Mac apps.
@@ -169,6 +170,7 @@ targets:
       - Shared/OnItsWayAttributes.swift
       - Shared/DemoServer.swift
       - Shared/DemoCatalogue.swift
+      - Shared/QuietPlayer.swift
       - Shared/Services.swift
       - Shared/CaptionPreference.swift
       - Shared/WebSettings.swift
@@ -468,6 +470,7 @@ targets:
       - Churn/Format.swift
       - Shared/DemoServer.swift
       - Shared/DemoCatalogue.swift
+      - Shared/QuietPlayer.swift
       - Shared/Services.swift
       - Shared/CaptionPreference.swift
       - Shared/WebSettings.swift

@@ -334,7 +334,7 @@ final class ItemSession {
             playerItem.externalMetadata = source.metadata
             // One player for the whole run: a new one would end Picture in
             // Picture between episodes.
-            let player = controller.player ?? AVPlayer()
+            let player = controller.player ?? AVPlayer.forApp()
             player.replaceCurrentItem(with: playerItem)
             next = source.next
             segments = source.segments
