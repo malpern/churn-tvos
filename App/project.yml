@@ -35,6 +35,8 @@ targets:
       - Shared/NearbyTVs.swift
       # Learn's subjects, shared with the iPhone and Mac apps.
       - Shared/Discovery.swift
+      - Shared/BrowseCollections.swift
+      - Shared/BrowseViews.swift
       - Shared/ShowGetting.swift
     dependencies:
       - package: ChurnKit
@@ -173,6 +175,8 @@ targets:
       - Shared/PlayRequest.swift
       - Shared/NearbyTVs.swift
       - Shared/Discovery.swift
+      - Shared/BrowseCollections.swift
+      - Shared/BrowseViews.swift
       - Shared/ShowGetting.swift
     dependencies:
       - package: ChurnKit
@@ -468,6 +472,8 @@ targets:
       - Shared/PlayRequest.swift
       - Shared/NearbyTVs.swift
       - Shared/Discovery.swift
+      - Shared/BrowseCollections.swift
+      - Shared/BrowseViews.swift
       - Shared/ShowGetting.swift
     dependencies:
       - package: ChurnKit

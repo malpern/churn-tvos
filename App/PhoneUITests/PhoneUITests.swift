@@ -73,6 +73,45 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 5))
     }
 
+    func testBrowseOpensGenresAndCuratedCollections() {
+        let app = signedIn()
+        openTab("Discover", in: app)
+        let genres = app.buttons["Genres"]
+        XCTAssertTrue(genres.waitForExistence(timeout: 10))
+        genres.tap()
+        let scienceFiction = app.buttons["Science Fiction"]
+        XCTAssertTrue(scienceFiction.waitForExistence(timeout: 10))
+        scienceFiction.tap()
+        XCTAssertTrue(app.navigationBars["Science Fiction"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Dune"].firstMatch.waitForExistence(timeout: 5)
+                      || app.buttons["Arrival"].firstMatch.exists)
+        app.navigationBars.buttons["Genres"].tap()
+        app.navigationBars.buttons["Discover"].tap()
+
+        for (page, title) in [
+            ("Best Picture Winners", "Oppenheimer"),
+            ("Cult Classics", "The Princess Bride"),
+            ("TV Series", "Severance"),
+        ] {
+            app.buttons[page].tap()
+            XCTAssertTrue(app.navigationBars[page].waitForExistence(timeout: 5))
+            let result = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+            XCTAssertTrue(result.waitForExistence(timeout: 10), "\(title) should appear in \(page)")
+            if page == "Best Picture Winners" {
+                let earlier = app.buttons["1978–1979"]
+                XCTAssertTrue(earlier.waitForExistence(timeout: 5))
+                earlier.tap()
+                let earlierPage = app.navigationBars["1978–1979"]
+                XCTAssertTrue(earlierPage.waitForExistence(timeout: 5))
+                XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Annie Hall'"))
+                    .firstMatch.waitForExistence(timeout: 10))
+                earlierPage.buttons.firstMatch.tap()
+            }
+            app.navigationBars.buttons["Discover"].tap()
+        }
+    }
+
     // MARK: Titles
 
     func testAMoviePageOffersPlay() {
