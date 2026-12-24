@@ -37,6 +37,7 @@ targets:
       - Shared/Discovery.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift
+      - Shared/DiscoveryHero.swift
       - Shared/ShowGetting.swift
     dependencies:
       - package: ChurnKit
@@ -177,6 +178,7 @@ targets:
       - Shared/Discovery.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift
+      - Shared/DiscoveryHero.swift
       - Shared/ShowGetting.swift
     dependencies:
       - package: ChurnKit
@@ -474,6 +476,7 @@ targets:
       - Shared/Discovery.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift
+      - Shared/DiscoveryHero.swift
       - Shared/ShowGetting.swift
     dependencies:
       - package: ChurnKit

@@ -113,6 +113,11 @@ final class TVUITests: XCTestCase {
         for _ in 0..<4 where !genres.hasFocus { remote.press(.left) }
         XCTAssertTrue(genres.hasFocus)
         remote.press(.select)
+        let featured = app.buttons["discovery-feature"]
+        XCTAssertTrue(featured.waitForExistence(timeout: 10))
+        XCTAssertTrue(featured.wait(for: \.hasFocus, toEqual: true, timeout: 5))
+        remote.press(.down)
+        XCTAssertFalse(featured.hasFocus)
         XCTAssertTrue(app.buttons["Science Fiction"].waitForExistence(timeout: 10))
     }
 
