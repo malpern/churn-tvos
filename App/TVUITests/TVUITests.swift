@@ -44,27 +44,43 @@ final class TVUITests: XCTestCase {
             remote.press(.left)
         }
         XCTAssertTrue(arrival.wait(for: \.hasFocus, toEqual: true, timeout: 5))
-        let focused = arrival.screenshot()
-        let focusedAttachment = XCTAttachment(screenshot: focused)
-        focusedAttachment.name = "Arrival poster focused"
-        add(focusedAttachment)
-        XCTAssertTrue(try hasPosterOutline(focused))
+        let focused = captureScreen(named: "Arrival poster focused")
+        let cardSpacing = abs(paddington.frame.midX - arrival.frame.midX)
+        XCTAssertGreaterThan(cardSpacing, 0)
+        XCTAssertTrue(try hasPosterOutline(in: focused, around: arrival, app: app, cardSpacing: cardSpacing))
 
         remote.press(.right)
         XCTAssertTrue(paddington.wait(for: \.hasFocus, toEqual: true, timeout: 5))
         XCTAssertFalse(arrival.hasFocus)
-        let unfocused = arrival.screenshot()
-        let unfocusedAttachment = XCTAttachment(screenshot: unfocused)
-        unfocusedAttachment.name = "Arrival poster unfocused"
-        add(unfocusedAttachment)
-        XCTAssertFalse(try hasPosterOutline(unfocused))
-        XCTAssertTrue(try hasPosterOutline(paddington.screenshot()))
+        let moved = captureScreen(named: "Paddington 2 poster focused")
+        XCTAssertFalse(try hasPosterOutline(in: moved, around: arrival, app: app, cardSpacing: cardSpacing))
+        XCTAssertTrue(try hasPosterOutline(in: moved, around: paddington, app: app, cardSpacing: cardSpacing))
     }
 
-    /// Look for the bright vertical stroke and its dark backing on the same
-    /// card before and after focus moves. The demo disables remote poster art.
-    private func hasPosterOutline(_ screenshot: XCUIScreenshot) throws -> Bool {
-        let image = try XCTUnwrap(screenshot.image.cgImage)
+    private func captureScreen(named name: String) -> XCUIScreenshot {
+        let screenshot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        add(attachment)
+        return screenshot
+    }
+
+    /// The demo button's accessibility frame can enclose just the placeholder
+    /// icon. Use its center and the poster spacing to crop the full screen.
+    private func hasPosterOutline(in screenshot: XCUIScreenshot, around poster: XCUIElement,
+                                  app: XCUIApplication, cardSpacing: CGFloat) throws -> Bool {
+        let screen = try XCTUnwrap(screenshot.image.cgImage)
+        let appFrame = app.frame
+        let posterFrame = poster.frame
+        let scaleX = CGFloat(screen.width) / appFrame.width
+        let scaleY = CGFloat(screen.height) / appFrame.height
+        let crop = CGRect(
+            x: (posterFrame.midX - appFrame.minX - cardSpacing * 0.48) * scaleX,
+            y: (posterFrame.midY - appFrame.minY - cardSpacing * 0.25) * scaleY,
+            width: cardSpacing * 0.96 * scaleX,
+            height: cardSpacing * 0.5 * scaleY
+        ).integral
+        let image = try XCTUnwrap(screen.cropping(to: crop))
         let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
             bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
             bitmapInfo: CGImageAlphaInfo.none.rawValue))
