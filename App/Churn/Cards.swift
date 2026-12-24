@@ -51,7 +51,7 @@ struct PosterCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Artwork(url: imageURL, symbol: item.type == .movie ? "film" : "tv",
                         width: CardSize.posterWidth, height: CardSize.posterHeight)
-                    .overlay { PosterFocusOutline(isFocused: isFocused) }
+                    .modifier(PosterArtworkStyle(isFocused: isFocused))
                 ShelfTitleLabel(title: item.name)
                     .frame(width: CardSize.posterWidth, alignment: .leading)
             }
@@ -70,19 +70,22 @@ struct PosterCard: View {
     }
 }
 
-/// Keep the outline inside the artwork and readable against light and dark posters.
-struct PosterFocusOutline: View {
+/// Use the same rounded edge for the artwork and its high-contrast focus outline.
+struct PosterArtworkStyle: ViewModifier {
     let isFocused: Bool
 
-    var body: some View {
+    func body(content: Content) -> some View {
         let edge = RoundedRectangle(cornerRadius: 12)
-        edge.strokeBorder(.black, lineWidth: 10)
+        content.clipShape(edge)
             .overlay {
-                edge.inset(by: 2).strokeBorder(.white, lineWidth: 5)
+                edge.strokeBorder(.black, lineWidth: 10)
+                    .overlay {
+                        edge.inset(by: 2).strokeBorder(.white, lineWidth: 5)
+                    }
+                    .opacity(isFocused ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-            .opacity(isFocused ? 1 : 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }
 

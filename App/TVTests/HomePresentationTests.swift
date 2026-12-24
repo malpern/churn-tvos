@@ -73,7 +73,7 @@ import UIKit
         let padding = 12
         let tile = Color(white: 0.5)
             .frame(width: CardSize.posterWidth, height: CardSize.posterHeight)
-            .overlay { PosterFocusOutline(isFocused: isFocused) }
+            .modifier(PosterArtworkStyle(isFocused: isFocused))
             .padding(CGFloat(padding))
             .background(.black)
         let renderer = ImageRenderer(content: tile)
@@ -101,6 +101,9 @@ import UIKit
             #expect(outline.allSatisfy { (70...180).contains($0) })
         }
         #expect((70...180).contains(pixel(midX, midY)))
+        let corners = [pixel(padding + 1, padding + 1), pixel(right - 1, padding + 1),
+                       pixel(padding + 1, bottom - 1), pixel(right - 1, bottom - 1)]
+        #expect(corners.allSatisfy { $0 < 30 })
         #expect(pixel(padding - 1, midY) < 30)
         #expect(pixel(right + 1, midY) < 30)
         #expect(pixel(midX, padding - 1) < 30)
