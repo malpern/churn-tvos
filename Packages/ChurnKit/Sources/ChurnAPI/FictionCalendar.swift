@@ -8,11 +8,23 @@ public struct FictionEvent: Decodable, Sendable, Identifiable {
     public let title: String
     public let sourceYear: Int?
     public let sourceURL: URL
+    public let tvdbId: Int?
+    public let note: String?
+
+    public func match(in results: [SearchResult]) -> SearchResult? {
+        let matches = results.filter { result in
+            guard result.kind == kind else { return false }
+            if kind == .series, let tvdbId { return result.tvdbId == tvdbId }
+            guard let sourceYear, result.year == sourceYear else { return false }
+            return result.title.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
 }
 
 public struct FictionCalendar: Decodable, Sendable {
     public enum Status: String, Decodable, Sendable {
-        case disabled, pending, ready, stale
+        case disabled, pending, ready, stale, unavailable
     }
 
     public struct Snapshot: Decodable, Sendable {

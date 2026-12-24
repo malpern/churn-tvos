@@ -1,31 +1,6 @@
 import ChurnAPI
 import SwiftUI
 
-private extension FictionEvent {
-    // Verified Churn catalogue mapping for the prototype TV episode.
-    // The date page's 2010 label is the episode year, not the series year.
-    private var isGalentinesDay: Bool { id == "13c96734-c6bd-4131-bd35-662cdc2f3bb7" }
-
-    var note: String? {
-        switch id {
-        case "13c96734-c6bd-4131-bd35-662cdc2f3bb7": "Galentine’s Day · Season 2, Episode 16"
-        case "e60a1781-8985-49de-b2a1-79d74d29ec46": "Marty arrives in 2015."
-        case "61c3294b-8e5e-4fa0-b948-a65bcd07e648": "A Christmas Eve party at Nakatomi Plaza."
-        default: nil
-        }
-    }
-
-    func match(in results: [SearchResult]) -> SearchResult? {
-        let matches = results.filter { result in
-            guard result.kind == kind else { return false }
-            if isGalentinesDay { return result.tvdbId == 84912 }
-            guard let sourceYear, result.year == sourceYear else { return false }
-            return result.title.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-        }
-        return matches.count == 1 ? matches.first : nil
-    }
-}
-
 struct ThisDayInFictionPage: View {
     #if os(tvOS)
     @Environment(AppModel.self) private var model
@@ -56,7 +31,7 @@ struct ThisDayInFictionPage: View {
                     }
                     FictionEventShelf(events: snapshot.events)
                         .id(snapshot.fetchedAt)
-                } else if unreachable || calendar?.status == .disabled {
+                } else if unreachable || calendar?.status == .disabled || calendar?.status == .unavailable {
                     ContentUnavailableView("Calendar Unavailable", systemImage: "calendar")
                 } else if calendar?.status == .pending {
                     ContentUnavailableView("Calendar Updating", systemImage: "calendar")
@@ -113,6 +88,13 @@ private struct FictionEventShelf: View {
     let events: [FictionEvent]
     @State private var matches: [String: SearchResult] = [:]
     @State private var loaded = false
+    @State private var lookupFailed = false
+    @State private var retry = 0
+
+    private struct LoadKey: Equatable {
+        let client: ChurnClient?
+        let retry: Int
+    }
 
     var body: some View {
         let visible = events.compactMap { event -> SearchResult? in
@@ -136,6 +118,12 @@ private struct FictionEventShelf: View {
                 } else if !loaded {
                     ProgressView().frame(maxWidth: .infinity)
                 }
+                if lookupFailed {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Some titles couldn’t be loaded.").foregroundStyle(.secondary)
+                        Button("Try Again") { retry += 1 }
+                    }
+                }
                 ForEach(events) { event in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(event.title).font(.headline)
@@ -156,23 +144,47 @@ private struct FictionEventShelf: View {
         .padding(.horizontal, metrics.margin)
         #endif
         .padding(.vertical)
-        .task(id: model.client) {
+        .task(id: LoadKey(client: model.client, retry: retry)) {
             matches = [:]
             loaded = false
+            lookupFailed = false
             guard let client = model.client else {
                 loaded = true
+                lookupFailed = true
                 return
             }
             var updated: [String: SearchResult] = [:]
-            for event in events {
+            var failed = false
+            // Keep catalogue calls bounded even if a date contains many events.
+            for index in stride(from: 0, to: events.count, by: 3) {
                 guard !Task.isCancelled else { return }
-                if let response = try? await client.search(event.title) {
-                    updated[event.id] = event.match(in: response.results)
+                let batch = events[index..<min(index + 3, events.count)]
+                await withTaskGroup(of: (String, SearchResult?, Bool).self) { group in
+                    for event in batch {
+                        group.addTask {
+                            do {
+                                let response = try await client.search(event.title)
+                                let match = event.match(in: response.results)
+                                let service = event.kind == .movie ? "radarr" : "sonarr"
+                                let unavailable = response.services.contains {
+                                    $0.id == service && $0.state == "unreachable"
+                                }
+                                return (event.id, match, match == nil && unavailable)
+                            } catch {
+                                return (event.id, nil, true)
+                            }
+                        }
+                    }
+                    for await (id, match, unavailable) in group {
+                        updated[id] = match
+                        failed = failed || unavailable
+                    }
                 }
             }
             guard !Task.isCancelled, model.client == client else { return }
             matches = updated
             loaded = true
+            lookupFailed = failed
         }
     }
 }
