@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// The Apple TV app, driven with the Siri Remote against its demo Churn in
@@ -25,6 +26,60 @@ final class TVUITests: XCTestCase {
         moveToTab("Movies", in: app)
         XCTAssertTrue(app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS 'Paddington 2'")).firstMatch.waitForExistence(timeout: 10))
+    }
+
+    func testPosterOutlineMovesWithRemoteFocus() throws {
+        let app = launched()
+        moveToTab("Movies", in: app)
+        let arrival = app.buttons["Arrival"]
+        let paddington = app.buttons["Paddington 2"]
+        XCTAssertTrue(arrival.waitForExistence(timeout: 10))
+        XCTAssertTrue(paddington.waitForExistence(timeout: 10))
+
+        remote.press(.down)
+        XCTAssertTrue(arrival.wait(for: \.hasFocus, toEqual: true, timeout: 5))
+        let focused = arrival.screenshot()
+        let focusedAttachment = XCTAttachment(screenshot: focused)
+        focusedAttachment.name = "Arrival poster focused"
+        add(focusedAttachment)
+        XCTAssertTrue(try hasPosterOutline(focused))
+
+        remote.press(.right)
+        XCTAssertTrue(paddington.wait(for: \.hasFocus, toEqual: true, timeout: 5))
+        XCTAssertFalse(arrival.hasFocus)
+        let unfocused = arrival.screenshot()
+        let unfocusedAttachment = XCTAttachment(screenshot: unfocused)
+        unfocusedAttachment.name = "Arrival poster unfocused"
+        add(unfocusedAttachment)
+        XCTAssertFalse(try hasPosterOutline(unfocused))
+        XCTAssertTrue(try hasPosterOutline(paddington.screenshot()))
+    }
+
+    /// Look for the bright vertical stroke and its dark backing on the same
+    /// card before and after focus moves. The demo disables remote poster art.
+    private func hasPosterOutline(_ screenshot: XCUIScreenshot) throws -> Bool {
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let rows = (image.height / 3)..<(image.height * 2 / 3)
+
+        // Stay near the left and right edges where the vertical outline is
+        // straight. The center can include the placeholder's white icon.
+        func hasWhiteStroke(nextToDarkPixels columns: Range<Int>, towardCenter: Int) -> Bool {
+            columns.contains { x in
+                let offset = max(3, image.width / 65) * towardCenter
+                return rows.allSatisfy { y in
+                    let row = y * image.width
+                    return pixels[row + x] > 225 && pixels[row + x + offset] < 50
+                }
+            }
+        }
+
+        return hasWhiteStroke(nextToDarkPixels: 0..<(image.width / 5), towardCenter: 1)
+            && hasWhiteStroke(nextToDarkPixels: (image.width * 4 / 5)..<image.width, towardCenter: -1)
     }
 
     func testAShowPageListsItsEpisodes() {

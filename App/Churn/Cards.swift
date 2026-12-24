@@ -32,7 +32,7 @@ struct PosterCard: View {
 
     var body: some View {
         NavigationLink(value: item) {
-            Label(item: item, imageURL: model.imageURL(item.id, width: 520))
+            PosterLabel(item: item, imageURL: model.imageURL(item.id, width: 520))
         }
         .buttonStyle(.borderless)
         .focusedValue(\.shelfBackdrop, model.imageURL(item.id, .backdrop, width: 1920))
@@ -42,7 +42,7 @@ struct PosterCard: View {
         .onPlayPauseCommand(perform: play)
     }
 
-    private struct Label: View {
+    private struct PosterLabel: View {
         @Environment(\.isFocused) private var isFocused
         let item: LibraryItem
         let imageURL: URL?
