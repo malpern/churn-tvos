@@ -1,6 +1,7 @@
 import ChurnAPI
 import SwiftUI
 
+/// The day's events, or the title's own page when the day has only one.
 struct ThisDayInFictionPage: View {
     #if os(tvOS)
     @Environment(AppModel.self) private var model
@@ -10,6 +11,9 @@ struct ThisDayInFictionPage: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var calendar: FictionCalendar?
     @State private var unreachable = false
+    /// A lone event's title. Kept once found, so a new day or a refresh
+    /// doesn't change the page while someone is on it.
+    @State private var only: FictionDestination?
 
     private struct LoadKey: Equatable {
         let client: ChurnClient?
@@ -17,6 +21,21 @@ struct ThisDayInFictionPage: View {
     }
 
     var body: some View {
+        Group {
+            if let only {
+                FictionDestinationPage(destination: only)
+            } else {
+                events
+            }
+        }
+        .onChange(of: model.client) { _, _ in
+            calendar = nil
+            unreachable = false
+            only = nil
+        }
+    }
+
+    private var events: some View {
         ScrollView {
             VStack(spacing: 0) {
                 if let calendar, let snapshot = calendar.snapshot {
@@ -29,7 +48,7 @@ struct ThisDayInFictionPage: View {
                             .font(.headline)
                             .padding()
                     }
-                    FictionEventShelf(events: snapshot.events)
+                    FictionEventShelf(events: snapshot.events) { only = $0 }
                         .id(snapshot.fetchedAt)
                 } else if calendar?.status == .pending && !unreachable {
                     ContentUnavailableView("Calendar Updating", systemImage: "calendar")
@@ -41,10 +60,6 @@ struct ThisDayInFictionPage: View {
             }
         }
         .navigationTitle("Today in Fiction")
-        .onChange(of: model.client) { _, _ in
-            calendar = nil
-            unreachable = false
-        }
         .task(id: LoadKey(client: model.client, active: scenePhase == .active)) {
             guard let client = model.client, scenePhase == .active else { return }
             while !Task.isCancelled {
@@ -86,6 +101,8 @@ private struct FictionEventShelf: View {
     #endif
 
     let events: [FictionEvent]
+    /// Called with the title when the day's only event has one.
+    let openOnly: (FictionDestination) -> Void
     @State private var matches: [String: SearchResult] = [:]
     @State private var loaded = false
     @State private var lookupFailed = false
@@ -97,6 +114,19 @@ private struct FictionEventShelf: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            // A lone event usually goes straight to its title, so its card
+            // waits until the lookup has come back without one.
+            if events.count == 1 && !loaded {
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
+            } else {
+                shelf
+            }
+        }
+        .task(id: LoadKey(client: model.client, retry: retry)) { await load() }
+    }
+
+    @ViewBuilder private var shelf: some View {
         let visible = events.compactMap { event -> SearchResult? in
             guard let match = matches[event.id], !model.hidden.contains(match.key) else { return nil }
             return match
@@ -132,48 +162,130 @@ private struct FictionEventShelf: View {
         .padding(.horizontal, metrics.margin)
         #endif
         .padding(.vertical)
-        .task(id: LoadKey(client: model.client, retry: retry)) {
-            matches = [:]
-            loaded = false
-            lookupFailed = false
-            guard let client = model.client else {
-                loaded = true
-                lookupFailed = true
-                return
-            }
-            var updated: [String: SearchResult] = [:]
-            var failed = false
-            // Keep catalogue calls bounded even if a date contains many events.
-            for index in stride(from: 0, to: events.count, by: 3) {
-                guard !Task.isCancelled else { return }
-                let batch = events[index..<min(index + 3, events.count)]
-                await withTaskGroup(of: (String, SearchResult?, Bool).self) { group in
-                    for event in batch {
-                        group.addTask {
-                            do {
-                                let response = try await client.search(event.title)
-                                let match = event.match(in: response.results)
-                                let service = event.kind == .movie ? "radarr" : "sonarr"
-                                let unavailable = response.services.contains {
-                                    $0.id == service && $0.state == "unreachable"
-                                }
-                                return (event.id, match, match == nil && unavailable)
-                            } catch {
-                                return (event.id, nil, true)
+    }
+
+    private func load() async {
+        matches = [:]
+        loaded = false
+        lookupFailed = false
+        guard let client = model.client else {
+            loaded = true
+            lookupFailed = true
+            return
+        }
+        var updated: [String: SearchResult] = [:]
+        var failed = false
+        // Keep catalogue calls bounded even if a date contains many events.
+        for index in stride(from: 0, to: events.count, by: 3) {
+            guard !Task.isCancelled else { return }
+            let batch = events[index..<min(index + 3, events.count)]
+            await withTaskGroup(of: (String, SearchResult?, Bool).self) { group in
+                for event in batch {
+                    group.addTask {
+                        do {
+                            let response = try await client.search(event.title)
+                            let match = event.match(in: response.results)
+                            let service = event.kind == .movie ? "radarr" : "sonarr"
+                            let unavailable = response.services.contains {
+                                $0.id == service && $0.state == "unreachable"
                             }
+                            return (event.id, match, match == nil && unavailable)
+                        } catch {
+                            return (event.id, nil, true)
                         }
                     }
-                    for await (id, match, unavailable) in group {
-                        updated[id] = match
-                        failed = failed || unavailable
-                    }
+                }
+                for await (id, match, unavailable) in group {
+                    updated[id] = match
+                    failed = failed || unavailable
                 }
             }
-            guard !Task.isCancelled, model.client == client else { return }
-            matches = updated
-            loaded = true
-            lookupFailed = failed
         }
+        guard !Task.isCancelled, model.client == client else { return }
+        if events.count == 1, let event = events.first, let result = updated[event.id] {
+            openOnly(FictionDestination(event: event, result: result, item: model.library.item(for: result)))
+            return
+        }
+        matches = updated
+        loaded = true
+        lookupFailed = failed
+    }
+}
+
+/// Where an event's title opens: its library page, or the page that gets it.
+struct FictionDestination {
+    let event: FictionEvent
+    let result: SearchResult
+    let item: ChurnAPI.LibraryItem?
+}
+
+/// The page itself, in place of the calendar, so Back returns to Discover.
+private struct FictionDestinationPage: View {
+    let destination: FictionDestination
+
+    var body: some View {
+        page.environment(\.fictionEvent, destination.event)
+    }
+
+    @ViewBuilder private var page: some View {
+        #if os(tvOS)
+        if let item = destination.item {
+            TitleView(item: item)
+        } else if destination.result.kind == .series {
+            RequestedShowPage(route: ShowRoute(result: destination.result))
+        } else {
+            MoviePreviewView(result: destination.result)
+        }
+        #else
+        if let item = destination.item {
+            PageView(page: .title(item))
+        } else if destination.result.kind == .series {
+            PageView(page: .show(ShowRoute(result: destination.result)))
+        } else {
+            PageView(page: .movie(destination.result))
+        }
+        #endif
+    }
+}
+
+extension EnvironmentValues {
+    /// The calendar event a title page was opened for, in place of the calendar.
+    @Entry var fictionEvent: FictionEvent?
+}
+
+/// Why a title is today's: the calendar's note and blurb, with their source.
+/// Title pages show it above their overview; it's empty anywhere else.
+struct FictionContext: View {
+    @Environment(\.fictionEvent) private var event
+
+    var body: some View {
+        if let event {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Today in Fiction", systemImage: "calendar")
+                    .font(.headline)
+                if let note = event.note {
+                    Text(verbatim: note).font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let blurb = event.blurb {
+                    Text(verbatim: blurb).font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                #if os(tvOS)
+                Text("ThisDayInFiction.com").font(.caption).foregroundStyle(.secondary)
+                #else
+                Link("Read on ThisDayInFiction", destination: event.sourceURL).font(.caption)
+                #endif
+            }
+            .frame(maxWidth: Self.width, alignment: .leading)
+        }
+    }
+
+    private static var width: CGFloat {
+        #if os(tvOS)
+        1100
+        #else
+        640
+        #endif
     }
 }
 

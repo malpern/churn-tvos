@@ -138,6 +138,26 @@ final class PhoneUITests: XCTestCase {
         }
     }
 
+    /// A day with one event skips the calendar page, and Back is Discover.
+    func testTodayInFictionWithOneEventOpensItsMovie() {
+        let app = signedIn()
+        openTab("Discover", in: app)
+        let today = app.buttons["Today in Fiction"]
+        XCTAssertTrue(today.waitForExistence(timeout: 10))
+        today.tap()
+        let movie = app.navigationBars["Dune: Part Two"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Download"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["Today in Fiction"].exists)
+        XCTAssertTrue(app.staticTexts["A made-up event for the demo."].exists, "The calendar's blurb is missing")
+        XCTAssertTrue(app.descendants(matching: .any)["Read on ThisDayInFiction"].firstMatch.exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        movie.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Genres"].waitForExistence(timeout: 5))
+    }
+
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         let scroll = app.scrollViews.firstMatch
         for _ in 0..<3 where !element.isHittable { scroll.swipeUp() }

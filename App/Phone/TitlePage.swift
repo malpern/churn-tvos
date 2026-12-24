@@ -73,6 +73,7 @@ struct TitlePage: View {
                 hero
                 VStack(alignment: .leading, spacing: 12) {
                     playButtons
+                    FictionContext()
                     if let overview = item.overview { Text(verbatim: overview).font(.callout) }
                     problemLabel
                     if detail != nil { episodes.padding(.top, 12) }
@@ -137,9 +138,11 @@ struct TitlePage: View {
                             .frame(height: pageHeight)
                             .overlay { backdropFill }
                             .overlay(alignment: .bottomLeading) {
-                                if let overview = item.overview {
-                                    Text(verbatim: overview).font(.callout).padding(20)
+                                VStack(alignment: .leading, spacing: 12) {
+                                    FictionContext()
+                                    if let overview = item.overview { Text(verbatim: overview).font(.callout) }
                                 }
+                                .padding(20)
                             }
                             .clipShape(.rect(cornerRadius: 16))
                     }
@@ -166,6 +169,7 @@ struct TitlePage: View {
                 Color.clear.frame(height: belowStart - aboveHeight)
                 VStack(alignment: .leading, spacing: 12) {
                     playButtons
+                    FictionContext()
                     if let overview = item.overview { Text(verbatim: overview).font(.callout) }
                     problemLabel
                     if detail != nil { episodes.padding(.top, 12) }
@@ -277,6 +281,7 @@ struct TitlePage: View {
         VStack(alignment: .leading, spacing: 12) {
             titleBlock
             playButtons.padding(.vertical, 4)
+            if overview { FictionContext() }
             if overview, let text = item.overview { Text(verbatim: text).font(.callout) }
             problemLabel
         }

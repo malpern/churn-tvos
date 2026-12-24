@@ -199,6 +199,7 @@ struct MacShowPage: View {
                         Text(verbatim: result.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                         let facts = [result.year.map(String.init), getting?.detail?.series.network].compactMap { $0 }
                         if !facts.isEmpty { Text(verbatim: facts.joined(separator: " · ")).foregroundStyle(.secondary) }
+                        FictionContext()
                         if let overview = getting?.detail?.series.overview ?? result.overview {
                             Text(verbatim: overview).font(.title3).lineLimit(6).frame(maxWidth: 640, alignment: .leading)
                         }

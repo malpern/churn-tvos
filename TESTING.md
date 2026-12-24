@@ -130,6 +130,7 @@ clone per test. Tests for one kind of device skip on the other.
 | A movie page offers Play or Resume | `testAMoviePageOffersPlay` | both |
 | A show page lists its seasons and episodes | `testAShowPageListsItsEpisodes` | both |
 | In two columns, episodes start below the back button | `testAShowPageInLandscapeKeepsItsEpisodesBelowTheBackButton` | iPad |
+| Today in Fiction with one event opens its movie with the calendar's blurb, and Back returns to Discover | `testTodayInFictionWithOneEventOpensItsMovie` | both |
 | Search explains previews and opens a movie with Download available | `testSearchFindsTitlesChurnCanGet` | both |
 
 ### Apple TV UI tests (`App/TVUITests`)

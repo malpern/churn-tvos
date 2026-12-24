@@ -136,6 +136,8 @@ final class DemoServer: HTTPTransport {
                 ["id": "trending", "title": "Trending", "results": results(movies: true)],
                 ["id": "popular", "title": "Popular", "results": Array(results(movies: true).reversed())],
             ]]
+        case (_, "discover/this-day"):
+            json = Self.fictionCalendar
         case let (_, p) where p.hasPrefix("recommendations/similar/"):
             let id = Int(p.split(separator: "/").last ?? "")
             let others: [[String: Any]] = results(movies: true).filter { ($0["tmdbId"] as? Int) != id }
@@ -270,6 +272,18 @@ final class DemoServer: HTTPTransport {
     }
 
     private static var user: [String: Any] { ["id": "demo", "name": "Sam", "isAdmin": false] }
+
+    /// A made-up day with one event, which opens its movie's own page.
+    private static var fictionCalendar: [String: Any] {
+        let movie = DemoTitle.named("Dune: Part Two")!
+        return ["status": "ready", "date": "2026-12-24", "snapshot": [
+            "date": "2026-12-24", "fetchedAt": "2026-12-24T08:01:00.000Z", "events": [[
+                "id": "demo", "month": 12, "day": 24, "kind": "movie", "title": movie.title,
+                "sourceYear": movie.year, "sourceURL": "https://thisdayinfiction.com/",
+                "blurb": "A made-up event for the demo.",
+            ] as [String: Any]],
+        ] as [String: Any]]
+    }
 
     /// The two Dune films, a series in the demo.
     private func dunes() -> [[String: Any]] {

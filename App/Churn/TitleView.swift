@@ -27,6 +27,7 @@ struct TitleHeader<Actions: View>: View {
             Spacer(minLength: 260)
             Text(title).font(.system(size: 64, weight: .bold)).lineLimit(2)
             if !facts.isEmpty { Text(facts).font(.callout).foregroundStyle(.secondary) }
+            FictionContext()
             if let overview {
                 Text(overview).font(.body).lineLimit(4).frame(maxWidth: 1100, alignment: .leading)
             }
@@ -153,6 +154,7 @@ struct RequestedShowPage: View {
                     Text(result.title).font(.system(size: 64, weight: .bold)).lineLimit(2)
                     let facts = [result.year.map(String.init), getting?.detail?.series.network].compactMap { $0 }
                     if !facts.isEmpty { Text(facts.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary) }
+                    FictionContext()
                     if let overview = getting?.detail?.series.overview ?? result.overview {
                         Text(overview).font(.body).lineLimit(4).frame(maxWidth: 1100, alignment: .leading)
                     }

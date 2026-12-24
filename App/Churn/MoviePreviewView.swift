@@ -24,6 +24,7 @@ struct MoviePreviewView: View {
                         if let year = result.year {
                             Text(verbatim: String(year)).font(.callout).foregroundStyle(.secondary)
                         }
+                        FictionContext()
                         if let overview = result.overview, !overview.isEmpty {
                             Text(verbatim: overview).font(.body).lineLimit(6)
                                 .frame(maxWidth: 1100, alignment: .leading)

@@ -76,6 +76,7 @@ struct MoviePreviewPage: View {
             if let year = result.year {
                 Text(verbatim: String(year)).font(.subheadline).foregroundStyle(.secondary)
             }
+            FictionContext()
             if let overview = result.overview, !overview.isEmpty {
                 Text(verbatim: overview).font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
