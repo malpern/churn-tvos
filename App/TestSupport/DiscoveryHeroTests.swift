@@ -18,7 +18,8 @@ import Testing
 
     @Test func aLibraryBackdropComesBeforeCuratedArtworkAndTheOriginalPoster() throws {
         let title = try movie(329_865, title: "Arrival", poster: "/images/arrival.jpg")
-        let library = try JSONDecoder().decode([LibraryItem].self, from: JSONSerialization.data(withJSONObject: StubChurn.library))
+        let libraryData = try JSONSerialization.data(withJSONObject: StubChurn.library)
+        let library = try JSONDecoder().decode([ChurnAPI.LibraryItem].self, from: libraryData)
         let feature = try #require(DiscoveryFeature.select(from: [title], library: library, hidden: []))
         let client = ChurnClient(baseURL: StubChurn.baseURL, transport: StubChurn())
         let ownedBackdrop = client.imageURL(itemId: "j1", kind: .backdrop, maxWidth: 1920)
