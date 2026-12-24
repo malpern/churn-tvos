@@ -51,7 +51,7 @@ struct ActionLabel<Icon: View>: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
         }
-        .frame(width: 84)
+        .frame(maxWidth: 84)
         .contentShape(.rect)
     }
 }

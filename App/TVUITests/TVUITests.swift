@@ -57,7 +57,7 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(try hasPosterOutline(in: moved, around: paddington, app: app, cardSpacing: cardSpacing))
     }
 
-    private func captureScreen(named name: String) -> XCUIScreenshot {
+    @discardableResult private func captureScreen(named name: String) -> XCUIScreenshot {
         let screenshot = XCUIScreen.main.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
@@ -134,8 +134,24 @@ final class TVUITests: XCTestCase {
 
     // MARK: Helpers
 
-    private func launched() -> XCUIApplication {
+    func testAnIPhoneIsAllowedToPlay() {
+        let app = launched(["CHURN_DEMO_PHONE": "1"])
+        let allow = app.buttons["Allow"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 20), app.debugDescription)
+        captureScreen(named: "phone-question")
+        for _ in 0..<3 where !allow.wait(for: \.hasFocus, toEqual: true, timeout: 2) { remote.press(.right) }
+        XCTAssertTrue(allow.hasFocus)
+        remote.press(.select)
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 10))
+        // The player covers Home.
+        let covered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"),
+                                                object: app.tabBars.buttons["Home"])
+        XCTAssertEqual(XCTWaiter.wait(for: [covered], timeout: 15), .completed)
+    }
+
+    private func launched(_ extra: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchEnvironment.merge(extra) { $1 }
         app.launchEnvironment["CHURN_DEMO"] = "1"
         // The demo's real artwork comes from the internet; tests stay offline.
         app.launchEnvironment["CHURN_DEMO_IMAGES"] = "0"

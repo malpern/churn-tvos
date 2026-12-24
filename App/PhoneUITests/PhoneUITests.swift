@@ -216,6 +216,29 @@ final class PhoneUITests: XCTestCase {
         add(shot)
     }
 
+    func testPlayOnAppleTVAsksThenSaysItsPlaying() {
+        let app = signedIn()
+        app.buttons["Arrival"].firstMatch.tap()
+        let button = app.buttons["Play on Apple TV"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
+        attach(app, "play-on-tv-button")
+        button.tap()
+        XCTAssertTrue(app.staticTexts["Choose Allow on Living Room"].waitForExistence(timeout: 5))
+        attach(app, "play-on-tv-asking")
+        XCTAssertTrue(app.staticTexts["Playing on Living Room"].waitForExistence(timeout: 10))
+    }
+
+    func testPlayOnAnAppleTVWhereChurnIsClosed() {
+        let app = signedIn(.portrait, ["CHURN_DEMO_HOUSE_TV": "1"])
+        app.buttons["Arrival"].firstMatch.tap()
+        let button = app.buttons["Play on Apple TV"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
+        button.tap()
+        XCTAssertTrue(app.staticTexts["Asking Bedroom…"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Opening Churn on Bedroom"].waitForExistence(timeout: 10))
+        attach(app, "play-on-tv-opening")
+    }
+
     func testDownloadingOverCellularIsOffUntilTurnedOn() {
         let app = signedIn()
         app.buttons["Account"].firstMatch.tap()
@@ -264,12 +287,13 @@ final class PhoneUITests: XCTestCase {
 
     /// Launches the demo and signs in. The intro animates the sign-in button
     /// in and swallows taps until it settles, so the tap is retried.
-    private func signedIn(_ orientation: UIDeviceOrientation = .portrait) -> XCUIApplication {
+    private func signedIn(_ orientation: UIDeviceOrientation = .portrait, _ environment: [String: String] = [:]) -> XCUIApplication {
         XCUIDevice.shared.orientation = orientation
         let app = XCUIApplication()
         app.launchEnvironment["CHURN_DEMO"] = "1"
         // The demo's real artwork comes from the internet; tests stay offline.
         app.launchEnvironment["CHURN_DEMO_IMAGES"] = "0"
+        app.launchEnvironment.merge(environment) { $1 }
         app.launch()
         let signIn = app.buttons["Sign In with Passkey"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 20))

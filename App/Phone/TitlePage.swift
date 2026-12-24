@@ -355,6 +355,7 @@ struct TitlePage: View {
                         .accessibilityLabel(Text("Play from Beginning"))
                     }
                     CaptionsButton()
+                    PlayOnTVButton(itemId: choice.request.itemId)
                     // SharePlay: in a FaceTime call, the group watches it
                     // together; otherwise the system offers to start a call.
                     Button {

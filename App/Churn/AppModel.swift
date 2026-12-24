@@ -77,6 +77,9 @@ final class AppModel {
     /// How long to wait between asks whether a pairing was approved.
     @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let nearby: any NearbyAnnouncing
+    @ObservationIgnored private let phoneHearing: any PlayHearing
+    /// iPhones allowed to play here, and one waiting to be.
+    let phones: PhoneRequests
 
     init(services: AppServices = .live()) {
         store = services.store
@@ -91,9 +94,19 @@ final class AppModel {
         demo = services.demo
         wait = services.wait
         nearby = services.nearby
+        phoneHearing = services.phones
+        phones = PhoneRequests(defaults: services.defaults)
         demoArrivals = services.demoArrivals
         server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
         address = server.saved ?? ""
+        phoneHearing.answer = { [weak self] ask, asking in
+            await self?.answer(ask, asking: asking) ?? .unavailable
+        }
+        phoneHearing.left = { [phones] in phones.left($0) }
+        #if DEBUG
+        // Launch the demo with CHURN_DEMO_PHONE=1 to see the question.
+        if demo, ProcessInfo.processInfo.environment["CHURN_DEMO_PHONE"] == "1" { demoPhoneAsks() }
+        #endif
     }
     private var pairingTask: Task<Void, Never>?
     private var discoveryTask: Task<Void, Never>?
@@ -346,6 +359,7 @@ final class AppModel {
     }
 
     private func forgetEveryone(saying text: String?) {
+        phones.forgetAll()
         store.delete()
         homeCache.clear()
         topShelf?.clear()
@@ -438,9 +452,52 @@ final class AppModel {
     }
 
     func play(_ request: PlayRequest) {
+        phones.dismiss()
         playing = request
         if let item = library.first(where: { $0.id == request.itemId }) { markSeen(item) }
     }
+
+    // MARK: Asked by an iPhone
+
+    /// Listens while Churn is on screen with someone signed in.
+    func hearPhones(_ listening: Bool) {
+        if listening { phoneHearing.start() } else {
+            phoneHearing.stop()
+            phones.dismiss()
+        }
+    }
+
+    /// An iPhone on this Wi-Fi asks to play something. One allowed before
+    /// plays at once, in place of whatever is on; a new one is asked about,
+    /// but never over something playing.
+    func answer(_ ask: TVPlayAsk, asking: @MainActor () async -> Void) async -> TVPlayAnswer {
+        guard phase == .ready, let client else { return .unavailable }
+        let known = phones.allowed.contains(ask.key)
+        guard known || (playing == nil && phones.canAsk) else { return .busy }
+        guard let item = try? await client.playback(itemId: ask.itemId) else { return .notFound }
+        let title = item.seriesName.map { "\($0): \(item.name)" } ?? item.name
+        if !known {
+            guard playing == nil, phones.canAsk else { return .busy }
+            let answer = await phones.ask(ask, title: title, telling: asking)
+            guard answer == .playing else { return answer }
+        }
+        // Someone else may have been chosen to watch, or signed out, meanwhile.
+        guard phase == .ready, self.client == client else { return .unavailable }
+        play(PlayRequest(itemId: item.id, title: item.name))
+        return .playing
+    }
+
+    #if DEBUG
+    private func demoPhoneAsks() {
+        Task {
+            while phase != .ready { try await Task.sleep(for: .milliseconds(200)) }
+            try await Task.sleep(for: .seconds(2))
+            guard let id = movies.last?.id else { return }
+            let ask = try TVPlayAsk(itemId: id, device: "Sam's iPhone", answering: .fresh(), with: .init())
+            _ = await answer(ask, asking: {})
+        }
+    }
+    #endif
 
     // MARK: Top Shelf and links
 

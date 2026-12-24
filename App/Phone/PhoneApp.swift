@@ -23,6 +23,7 @@ struct PhoneApp: App {
                 case .ready:
                     PhoneTabs()
                         .signsInWaitingDevices()
+                        .showsTVPlay()
                 default:
                     SignInView()
                 }
