@@ -184,6 +184,8 @@ struct SavedRow: View {
 
     private var detail: Text {
         switch title.state {
+        case let .downloading(progress) where model.offline.isWaitingForWiFi(title):
+            Text("Waiting for Wi-Fi · \(progress.formatted(.percent.precision(.fractionLength(0))))")
         case let .downloading(progress):
             Text("Downloading · \(progress.formatted(.percent.precision(.fractionLength(0))))")
         case .ready:
@@ -311,6 +313,7 @@ struct DownloadButton: View {
     private func label(_ title: OfflineTitle?) -> Text {
         switch title?.state {
         case nil: model.offline.problems[itemId] == nil ? Text("Download") : Text("Try Downloading Again")
+        case .downloading where title.map(model.offline.isWaitingForWiFi) == true: Text("Waiting for Wi-Fi")
         case let .downloading(progress): Text("Downloading \(progress.formatted(.percent.precision(.fractionLength(0))))")
         case .ready: Text("Downloaded")
         case .failed: Text("Try Downloading Again")

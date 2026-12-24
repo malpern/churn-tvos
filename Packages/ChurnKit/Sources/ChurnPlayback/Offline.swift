@@ -33,6 +33,8 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     public var bytes: Int64?
     /// Identifies this attempt in the background session across app launches.
     public var downloadID: UUID?
+    /// Downloads only on Wi-Fi, waiting for it when there's none.
+    public var wifiOnly: Bool?
     /// Keep tracking a cancelled transfer until its final callback releases its file.
     public var removalRequested: Bool?
     /// Where playback stopped on this device.
