@@ -81,6 +81,37 @@ import Testing
         #expect(rig.model.playing?.itemId == "other")
     }
 
+    /// Telling the iPhone takes a moment, in which anything may happen.
+    @Test func whileTheIPhoneIsBeingToldASecondIsBusyAndTheFirstKeepsItsQuestion() async throws {
+        let rig = await ready()
+        var told = false
+        let request = try ask()
+        let first = Task { await rig.model.answer(request, asking: { _ = await eventually { told } }) }
+        #expect(await eventually { rig.model.phones.asking != nil })
+        #expect(await rig.model.answer(try ask("j2", from: .init()), asking: {}) == .busy)
+        #expect(rig.model.phones.asking?.key == request.key)
+        // Allowed before the iPhone heard it was being asked about.
+        rig.model.phones.allow()
+        told = true
+        #expect(await first.value == .playing)
+        #expect(rig.model.playing?.itemId == "j1")
+    }
+
+    @Test(arguments: [true, false])
+    func whatEndsAQuestionAlsoEndsItWhileTheIPhoneIsBeingTold(byLeaving: Bool) async throws {
+        let rig = await ready()
+        var told = false
+        let request = try ask()
+        let first = Task { await rig.model.answer(request, asking: { _ = await eventually { told } }) }
+        #expect(await eventually { rig.model.phones.asking != nil })
+        if byLeaving { rig.phones.left(request) } else { rig.model.play(PlayRequest(itemId: "other", title: "Other")) }
+        #expect(rig.model.phones.asking == nil)
+        told = true
+        #expect(await first.value == .busy)
+        #expect(rig.model.phones.asking == nil && rig.model.phones.allowed.isEmpty)
+        #expect(rig.model.playing?.itemId == (byLeaving ? nil : "other"))
+    }
+
     @Test func nobodyAnsweringEndsTheQuestion() async throws {
         let phones = PhoneRequests(defaults: freshDefaults(), patience: .milliseconds(20))
         #expect(await phones.ask(try ask(), title: "Arrival") == .busy)

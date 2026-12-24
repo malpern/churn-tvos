@@ -21,6 +21,8 @@ final class PhoneRequests {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let patience: Duration
     @ObservationIgnored private var reply: CheckedContinuation<TVPlayAnswer, Never>?
+    /// Questions that ended while the iPhone was still being told of them.
+    @ObservationIgnored private var early: [UUID: TVPlayAnswer] = [:]
     /// After "Don't Allow", nobody new is asked about until then, so nobody
     /// on the Wi-Fi can keep putting the question up.
     @ObservationIgnored private var quietUntil = Date.distantPast
@@ -37,18 +39,22 @@ final class PhoneRequests {
     /// Whether an unknown iPhone may be asked about now.
     var canAsk: Bool { asking == nil && now() >= quietUntil }
 
-    /// Puts the question on the TV: `.playing` when allowed.
-    func ask(_ request: TVPlayAsk, title: String) async -> TVPlayAnswer {
+    /// Puts the question on the TV: `.playing` when allowed. It's up before
+    /// `telling` the iPhone so, which takes a moment: whatever ends a question
+    /// (another title, the iPhone leaving) then ends this one too, and a
+    /// second iPhone finds the TV busy.
+    func ask(_ request: TVPlayAsk, title: String, telling: @MainActor () async -> Void = {}) async -> TVPlayAnswer {
         guard canAsk else { return .busy }
         let question = PhoneAsking(key: request.key, device: request.shownDevice, title: title)
+        asking = question
         let limit = Task { [weak self, patience] in
             try await Task.sleep(for: patience)
             self?.finish(.busy, question)
         }
         defer { limit.cancel() }
+        await telling()
         let answer = await withCheckedContinuation { reply in
-            self.reply = reply
-            asking = question
+            if let answer = early.removeValue(forKey: question.id) { reply.resume(returning: answer) } else { self.reply = reply }
         }
         if answer == .playing {
             allowed.insert(request.key)
@@ -80,8 +86,9 @@ final class PhoneRequests {
     private func finish(_ answer: TVPlayAnswer, _ question: PhoneAsking?) {
         guard let question, question == asking else { return }
         asking = nil
-        reply?.resume(returning: answer)
-        reply = nil
+        guard let reply else { return early[question.id] = answer }
+        self.reply = nil
+        reply.resume(returning: answer)
     }
 }
 

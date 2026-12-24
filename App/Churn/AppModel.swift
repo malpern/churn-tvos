@@ -478,8 +478,7 @@ final class AppModel {
         let title = item.seriesName.map { "\($0): \(item.name)" } ?? item.name
         if !known {
             guard playing == nil, phones.canAsk else { return .busy }
-            await asking()
-            let answer = await phones.ask(ask, title: title)
+            let answer = await phones.ask(ask, title: title, telling: asking)
             guard answer == .playing else { return answer }
         }
         // Someone else may have been chosen to watch, or signed out, meanwhile.
