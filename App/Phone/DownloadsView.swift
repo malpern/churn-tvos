@@ -3,7 +3,19 @@ import ChurnPlayback
 import SwiftUI
 
 /// The remote download queue and the downloads kept on this device.
-enum DownloadSection: Hashable { case onItsWay, onDevice }
+enum DownloadSection: Hashable {
+    case onItsWay, onDevice
+
+    /// The section to show when someone opens the tab: the one they left,
+    /// unless it has nothing to offer and the other does. Without a
+    /// connection that means what's saved here.
+    func opening(queueIsEmpty: Bool, deviceIsEmpty: Bool, reachable: Bool) -> DownloadSection {
+        switch self {
+        case .onItsWay: !deviceIsEmpty && (queueIsEmpty || !reachable) ? .onDevice : self
+        case .onDevice: deviceIsEmpty && !queueIsEmpty ? .onItsWay : self
+        }
+    }
+}
 
 struct DownloadsView: View {
     @Environment(PhoneModel.self) private var model

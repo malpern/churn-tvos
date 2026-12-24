@@ -56,12 +56,7 @@ struct RequestCard: View {
             if result.kind == .movie, canGet {
                 Button("Download", systemImage: "arrow.down.circle") { confirming = true }
             }
-            if result.kind == .movie, result.tmdbId != nil {
-                if !model.favourites.contains(result.key) {
-                    Button("Favourite", systemImage: "heart") { Task { await model.favourite(result) } }
-                }
-                Button("Not interested", systemImage: "hand.thumbsdown") { Task { await model.hide(result) } }
-            }
+            DiscoveryMenu(result: result)
         }
         .confirmationDialog(Text(result.kind == .movie ? "Download \(name)?" : "Request \(name)?"),
                             isPresented: $confirming, titleVisibility: .visible) {

@@ -74,7 +74,7 @@ struct PhoneTabs: View {
     enum PhoneTab: Hashable { case home, discover, downloads, search, movies, shows }
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: Binding(get: { tab }, set: choose)) {
             Tab("Home", systemImage: "house", value: .home) {
                 HomeView(path: $homePath, showDownloads: { showDownloads(.onDevice) })
             }
@@ -100,7 +100,8 @@ struct PhoneTabs: View {
                 .screenLayout()
             }
             .badge(model.activeCount + model.offline.downloadingCount)
-            .customizationID("downloads")
+            // Not the old Downloads tab's ID: hiding that one mustn't hide the queue.
+            .customizationID("allDownloads")
             Tab(value: .search, role: .search) {
                 // Set out here, not inside each view: a view's own
                 // environment comes from above it.
@@ -187,6 +188,16 @@ struct PhoneTabs: View {
                 try? await Task.sleep(for: .seconds(10))
             }
         }
+    }
+
+    /// A tab someone tapped. Links and notifications name their own section.
+    private func choose(_ chosen: PhoneTab) {
+        if chosen == .downloads, tab != .downloads {
+            downloadSection = downloadSection.opening(queueIsEmpty: model.arrivals.items.isEmpty,
+                                                      deviceIsEmpty: model.offline.shelf.titles.isEmpty,
+                                                      reachable: model.reachable)
+        }
+        tab = chosen
     }
 
     private func showDownloads(_ section: DownloadSection) {

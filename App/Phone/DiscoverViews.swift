@@ -128,14 +128,7 @@ struct DiscoverCard: View {
                     }
             }
         }
-        .contextMenu {
-            if result.kind == .movie, result.tmdbId != nil {
-                if !model.favourites.contains(result.key) {
-                    Button("Favourite", systemImage: "heart") { Task { await model.favourite(result) } }
-                }
-                Button("Not Interested", systemImage: "hand.thumbsdown") { Task { await model.hide(result) } }
-            }
-        }
+        .contextMenu { DiscoveryMenu(result: result) }
     }
 }
 

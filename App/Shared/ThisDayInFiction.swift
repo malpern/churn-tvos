@@ -48,7 +48,8 @@ struct ThisDayInFictionPage: View {
                             .font(.headline)
                             .padding()
                     }
-                    FictionEventShelf(events: snapshot.events) { only = $0 }
+                    FictionEventShelf(events: snapshot.events,
+                                      isToday: calendar.status == .ready && !unreachable) { only = $0 }
                         .id(snapshot.fetchedAt)
                 } else if calendar?.status == .pending && !unreachable {
                     ContentUnavailableView("Calendar Updating", systemImage: "calendar")
@@ -101,7 +102,9 @@ private struct FictionEventShelf: View {
     #endif
 
     let events: [FictionEvent]
-    /// Called with the title when the day's only event has one.
+    /// Whether these are today's events, not the last ones Churn could get.
+    let isToday: Bool
+    /// Called with the title when the day's only event can open directly.
     let openOnly: (FictionDestination) -> Void
     @State private var matches: [String: SearchResult] = [:]
     @State private var loaded = false
@@ -141,6 +144,8 @@ private struct FictionEventShelf: View {
             } else {
                 if !loaded {
                     ProgressView().frame(maxWidth: .infinity)
+                } else if events.allSatisfy({ matches[$0.id].map { model.hidden.contains($0.key) } ?? false }) {
+                    ContentUnavailableView("No Titles to Show", systemImage: "calendar")
                 }
                 if lookupFailed {
                     VStack(alignment: .leading, spacing: 8) {
@@ -202,8 +207,10 @@ private struct FictionEventShelf: View {
             }
         }
         guard !Task.isCancelled, model.client == client else { return }
-        if events.count == 1, let event = events.first, let result = updated[event.id] {
-            openOnly(FictionDestination(event: event, result: result, item: model.library.item(for: result)))
+        if isToday, let event = events.first, let result = updated[event.id],
+           let only = FictionDestination(only: events, result: result, item: model.library.item(for: result),
+                                         hidden: model.hidden) {
+            openOnly(only)
             return
         }
         matches = updated
@@ -217,6 +224,17 @@ struct FictionDestination {
     let event: FictionEvent
     let result: SearchResult
     let item: ChurnAPI.LibraryItem?
+
+    /// The page a day's only event opens in place of the calendar, or nil to
+    /// show its card: a title marked Not Interested, or a show Churn doesn't
+    /// have, since opening that show's page adds it to Churn.
+    init?(only events: [FictionEvent], result: SearchResult, item: ChurnAPI.LibraryItem?, hidden: Set<String>) {
+        guard events.count == 1, let event = events.first, !hidden.contains(result.key),
+              result.kind == .movie || item != nil || result.inLibrary == true else { return nil }
+        self.event = event
+        self.result = result
+        self.item = item
+    }
 }
 
 /// The page itself, in place of the calendar, so Back returns to Discover.
@@ -289,6 +307,25 @@ struct FictionContext: View {
     }
 }
 
+/// Favourite and Not Interested, for a movie's press-and-hold menu.
+struct DiscoveryMenu: View {
+    #if os(tvOS)
+    @Environment(AppModel.self) private var model
+    #else
+    @Environment(PhoneModel.self) private var model
+    #endif
+    let result: SearchResult
+
+    var body: some View {
+        if result.kind == .movie, result.tmdbId != nil {
+            if !model.favourites.contains(result.key) {
+                Button("Favourite", systemImage: "heart") { Task { await model.favourite(result) } }
+            }
+            Button("Not Interested", systemImage: "hand.thumbsdown") { Task { await model.hide(result) } }
+        }
+    }
+}
+
 /// Keep the calendar's context with the poster and the existing Churn actions.
 private struct FictionEventCard: View {
     #if os(tvOS)
@@ -331,8 +368,15 @@ private struct FictionEventCard: View {
                 .pointerHover()
                 #endif
                 .accessibilityLabel(Text("View \(result.title)"))
+                .contextMenu { DiscoveryMenu(result: result) }
         } else {
             artwork
+                #if os(tvOS)
+                // The page scrolls only to what can take focus.
+                .focusable()
+                .hoverEffect(.highlight)
+                .accessibilityLabel(Text(verbatim: event.title))
+                #endif
         }
     }
 

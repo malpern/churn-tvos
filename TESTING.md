@@ -83,6 +83,7 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | | Preview action contrast in both appearances and wrapped titles at the minimum grid width | `MoviePreviewTests` |
 | | Downloads for offline, when to update the Live Activity | `OfflineLibraryTests`, `LiveActivityTests` |
 | | The demo Churn | `DemoServerTests` |
+| | When Today in Fiction opens a title directly; which Downloads section opens | `TodayInFictionTests` |
 | | Links, Siri, Spotlight and Handoff: where they go, another Churn's refused | `DestinationTests` |
 | Mac | The window's sidebar, pages per section, ⌘1 to ⌘5, Find | `MacNavigatorTests` |
 | Mac | Native elapsed time, keyboard focus after seeks, full-screen exit and idle controls | `PlaybackRegressionTests`, `PlayerSeekTests` |
