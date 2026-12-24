@@ -37,6 +37,12 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(paddington.waitForExistence(timeout: 10))
 
         remote.press(.down)
+        // The tab bar can enter the grid on the second poster, depending on
+        // its horizontal position relative to the grid.
+        if !arrival.hasFocus {
+            XCTAssertTrue(paddington.wait(for: \.hasFocus, toEqual: true, timeout: 5))
+            remote.press(.left)
+        }
         XCTAssertTrue(arrival.wait(for: \.hasFocus, toEqual: true, timeout: 5))
         let focused = arrival.screenshot()
         let focusedAttachment = XCTAttachment(screenshot: focused)
