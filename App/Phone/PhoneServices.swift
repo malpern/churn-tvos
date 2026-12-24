@@ -150,7 +150,7 @@ struct PhoneServices {
         #if os(iOS)
         let tvs: any TVPlaying
         if demo, !PlayOnTV.demoUsesWiFi {
-            let living = NoTVs(["Living Room"])
+            let living = NoTVs(PlayOnTV.demoHouseTV ? [] : ["Living Room"])
             living.answers = [.asking, .playing]
             living.pause = .seconds(2)
             tvs = living

@@ -301,6 +301,23 @@ public struct ChurnClient: Sendable, Equatable {
         try await perform(request(url("tv/pair/\(device.code)/deny"), method: "POST"))
     }
 
+    // MARK: Apple TVs, through the household's Home Assistant
+
+    /// Apple TVs Churn can open its app on, even while it's closed there.
+    /// Empty unless an administrator set that up; an older Churn answers 404.
+    public func houseTVs() async throws -> [HouseTV] {
+        struct Response: Decodable { let tvs: [HouseTV] }
+        let response: Response = try await send(request(url("apple-tvs")))
+        return response.tvs
+    }
+
+    /// Has Churn open its app on that TV, at a movie or episode. Returns once
+    /// the TV was asked, which may first have to wake; whether the app then
+    /// opened, nobody says.
+    public func play(_ itemId: String, on tv: HouseTV) async throws {
+        try await perform(request(url("apple-tvs/\(tv.id)/play"), method: "POST", body: ["itemId": itemId]))
+    }
+
     private func perform(_ request: URLRequest) async throws {
         let (data, response) = try await transport.send(request)
         try Self.check(response, data)

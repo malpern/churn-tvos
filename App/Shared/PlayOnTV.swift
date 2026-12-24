@@ -1,3 +1,4 @@
+import ChurnAPI
 import CryptoKit
 import Foundation
 import Network
@@ -89,6 +90,15 @@ enum PlayOnTV {
     static var demoUsesWiFi: Bool {
         #if DEBUG
         ProcessInfo.processInfo.environment["CHURN_DEMO_WIFI"] == "1"
+        #else
+        false
+        #endif
+    }
+    /// The demo's only TV has Churn closed, and Churn can open it there:
+    /// CHURN_DEMO_HOUSE_TV=1, Debug builds only.
+    static var demoHouseTV: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["CHURN_DEMO_HOUSE_TV"] == "1"
         #else
         false
         #endif
@@ -267,6 +277,27 @@ struct NearbyTV: Identifiable, Hashable, Sendable {
     var id: String { name }
 }
 
+/// A TV to play on: one with Churn open, asked directly, or one where Churn
+/// opens its app through the household's Home Assistant.
+enum TVChoice: Identifiable, Hashable, Sendable {
+    case nearby(NearbyTV)
+    case house(HouseTV)
+
+    var name: String {
+        switch self {
+        case let .nearby(tv): tv.name
+        case let .house(tv): tv.name
+        }
+    }
+
+    var id: String {
+        switch self {
+        case let .nearby(tv): "nearby \(tv.id)"
+        case let .house(tv): "house \(tv.id)"
+        }
+    }
+}
+
 @MainActor
 protocol TVPlaying: AnyObject {
     /// Called with every change to the TVs around, on the main actor.
@@ -282,17 +313,24 @@ protocol TVPlaying: AnyObject {
 
 /// Where asking an Apple TV to play something has got to.
 struct TVPlayStatus: Equatable {
-    enum Stage: Equatable { case sending, asking, playing, failed(String) }
+    enum Stage: Equatable {
+        case sending, asking, playing
+        /// Churn asked Home Assistant to open its app there. It can't tell whether it did.
+        case opening
+        case failed(String)
+    }
     let tv: String
     var stage: Stage
 
     var busy: Bool { stage == .sending || stage == .asking }
+    var worked: Bool { stage == .playing || stage == .opening }
 
     var text: String {
         switch stage {
         case .sending: String(localized: "Asking \(tv)…")
         case .asking: String(localized: "Choose Allow on \(tv)")
         case .playing: String(localized: "Playing on \(tv)")
+        case .opening: String(localized: "Opening Churn on \(tv)")
         case let .failed(why): why
         }
     }

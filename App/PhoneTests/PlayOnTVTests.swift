@@ -139,7 +139,7 @@ import Testing
         #expect(!rig.model.offersTV)
 
         rig.tvs.hear(["Living Room"])
-        rig.model.playOnTV("j1", rig.model.tvs.first)
+        rig.model.playOnTV("j1", rig.model.tvChoices.first)
         #expect(await eventually { rig.model.tvPlay?.stage == .playing })
         #expect(rig.tvs.asked.map(\.itemId) == ["j1"])
         #expect(rig.tvs.asked.first?.device.hasPrefix("Sam's ") == true)
@@ -161,7 +161,7 @@ import Testing
         let rig = await PhoneRig.ready()
         rig.tvs.hear(["Living Room"])
         rig.tvs.answers = [.asking, answer]
-        rig.model.playOnTV("j1", rig.model.tvs.first)
+        rig.model.playOnTV("j1", rig.model.tvChoices.first)
         #expect(await eventually { rig.model.tvPlay?.busy == false })
         #expect(rig.model.tvPlay?.text.contains("Living Room") == true)
         #expect(rig.model.outcome?.succeeded == false)
@@ -173,9 +173,9 @@ import Testing
         rig.tvs.hear(["Living Room", "Bedroom"])
         rig.tvs.answers = [.asking, .playing]
         rig.tvs.pause = .seconds(30)
-        rig.model.playOnTV("j1", rig.model.tvs[0])
+        rig.model.playOnTV("j1", rig.model.tvChoices[0])
         #expect(await eventually { rig.model.tvPlay?.stage == .asking })
-        rig.model.playOnTV("j2", rig.model.tvs[1])
+        rig.model.playOnTV("j2", rig.model.tvChoices[1])
         #expect(rig.tvs.asked.count == 1)
         rig.model.cancelTVPlay()
         #expect(rig.model.tvPlay == nil)
@@ -185,10 +185,85 @@ import Testing
     @Test func signingOutForgetsTheKeyAndStopsLooking() async {
         let rig = await PhoneRig.ready()
         rig.tvs.hear(["Living Room"])
-        rig.model.playOnTV("j1", rig.model.tvs.first)
+        rig.model.playOnTV("j1", rig.model.tvChoices.first)
         #expect(await eventually { rig.model.offersTV && rig.model.tvPlay?.busy == false })
         rig.model.signOut()
         #expect(rig.tvs.forgotten == 1 && !rig.tvs.running)
         #expect(!rig.model.offersTV && rig.model.tvPlay == nil)
+    }
+}
+
+/// TVs where Churn is closed, opened through the server's Home Assistant setting.
+@MainActor
+@Suite struct PlayOnHouseTVTests {
+    private static let bedroom = ["id": "media_player.bedroom", "name": "Bedroom"]
+    private static let play = "POST apple-tvs/media_player.bedroom/play"
+
+    private func ready(_ tvs: [[String: String]] = [bedroom]) async -> PhoneRig {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET apple-tvs", ["tvs": tvs])
+        rig.churn.answer(Self.play, [:] as [String: Any])
+        await rig.model.refresh()
+        return rig
+    }
+
+    @Test func withoutTheSettingNothingChanges() async {
+        // The stub doesn't know the route, as an older Churn.
+        let older = await PhoneRig.ready()
+        #expect(older.churn.requested("GET apple-tvs"))
+        #expect(!older.model.offersTV)
+        let off = await ready([])
+        #expect(!off.model.offersTV)
+        off.model.playOnTV("j1", off.model.tvChoices.first)
+        #expect(off.model.tvPlay?.text == "Open Churn on your Apple TV, then try again.")
+    }
+
+    @Test func churnOpensItselfOnAClosedTV() async {
+        let rig = await ready()
+        #expect(rig.model.offersTV)
+        rig.model.playOnTV("j1", rig.model.tvChoices.first)
+        #expect(await eventually { rig.model.tvPlay?.stage == .opening })
+        // It never says "Playing": nobody knows whether the app opened.
+        #expect(rig.model.tvPlay?.text == "Opening Churn on Bedroom")
+        #expect(rig.churn.body(of: Self.play)?["itemId"] as? String == "j1")
+        #expect(rig.model.outcome?.succeeded == true)
+        #expect(rig.tvs.asked.isEmpty)
+    }
+
+    @Test func aTVWithChurnOpenIsAskedDirectly() async {
+        let rig = await ready()
+        rig.tvs.hear(["bedroom", "Living Room"])
+        #expect(rig.model.tvChoices.map(\.name) == ["bedroom", "Living Room"])
+        rig.model.playOnTV("j1", rig.model.tvChoices.first)
+        #expect(await eventually { rig.model.tvPlay?.stage == .playing })
+        #expect(!rig.churn.requested(Self.play))
+        rig.tvs.hear(["Living Room"])
+        #expect(rig.model.tvChoices.map(\.name) == ["Living Room", "Bedroom"])
+    }
+
+    @Test(arguments: ["tv_asleep", "tv_unavailable", "home_assistant_token", "home_assistant_unreachable", "tv_not_found"])
+    func aFailureSaysWhatToDoOnTheTV(code: String) async {
+        let rig = await ready()
+        rig.churn.answer(Self.play, status: 502, ["error": ["code": code, "message": "No."]])
+        rig.model.playOnTV("j1", rig.model.tvChoices.first)
+        #expect(await eventually { rig.model.tvPlay?.busy == false })
+        #expect(rig.model.tvPlay?.worked == false)
+        #expect(rig.model.tvPlay?.text.contains("Bedroom") == true)
+        #expect(rig.model.outcome?.succeeded == false)
+    }
+
+    @Test func aMomentOfflineKeepsTheTVsAndSigningOutDoesnt() async {
+        let rig = await ready()
+        rig.churn.offline = true
+        await rig.model.refresh()
+        #expect(rig.model.houseTVs.map(\.name) == ["Bedroom"])
+        rig.churn.offline = false
+        rig.churn.answer("GET apple-tvs", ["tvs": [] as [Any]])
+        await rig.model.refresh()
+        #expect(rig.model.houseTVs.isEmpty)
+        rig.churn.answer("GET apple-tvs", ["tvs": [Self.bedroom]])
+        await rig.model.refresh()
+        rig.model.signOut()
+        #expect(!rig.model.offersTV)
     }
 }

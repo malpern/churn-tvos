@@ -78,6 +78,12 @@ final class DemoServer: HTTPTransport {
             json = [:] as [String: Any]
         case (_, "meta"):
             json = ["api": ["versions": [1], "current": 1], "features": ["device-pairing", "playback-client-tvos"]]
+        // CHURN_DEMO_HOUSE_TV=1: a made-up TV that Churn can open its app on.
+        case (_, "apple-tvs"):
+            json = ["tvs": PlayOnTV.demoHouseTV ? [["id": "media_player.bedroom", "name": "Bedroom"]] : []]
+        case let ("POST", p) where p.hasPrefix("apple-tvs/"):
+            try await Task.sleep(for: .seconds(2))
+            json = [:] as [String: Any]
         case ("POST", "tv/pair/start"):
             json = ["code": "DEMO42", "pollToken": "poll", "approvePath": "/pair/DEMO42",
                     "pollIntervalSeconds": 1, "expiresAt": "2099-01-01T00:00:00Z"]

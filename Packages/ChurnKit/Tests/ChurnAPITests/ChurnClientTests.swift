@@ -53,6 +53,18 @@ let base = URL(string: "https://churn.example.net")!
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer device-token")
     }
 
+    @Test func asksChurnToOpenATitleOnAClosedTV() async throws {
+        let fake = FakeTransport([ok(#"{"tvs":[{"id":"media_player.bedroom","name":"Bedroom"}]}"#), .init(status: 204, body: "")])
+        let client = ChurnClient(baseURL: base, token: "t", transport: fake)
+        let tv = try #require(try await client.houseTVs().first)
+        #expect(tv == HouseTV(id: "media_player.bedroom", name: "Bedroom"))
+        try await client.play("e1", on: tv)
+        let request = try #require(fake.requests.last)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.absoluteString == "https://churn.example.net/api/v1/apple-tvs/media_player.bedroom/play")
+        #expect(try JSONDecoder().decode([String: String].self, from: try #require(request.httpBody)) == ["itemId": "e1"])
+    }
+
     @Test func noTokenNoHeader() async throws {
         let fake = FakeTransport([ok(#"{"api":{"versions":[1],"current":1},"features":[]}"#)])
         _ = try await ChurnClient(baseURL: base, transport: fake).meta()

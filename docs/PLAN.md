@@ -300,8 +300,13 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   whether to allow that iPhone, never over something playing; Settings on the TV forgets them.
   What crosses the Wi-Fi (title id, device name) is signed but not encrypted.
 - **Churn closed on the TV:** apps can't open an Apple TV app from an iPhone (Apple DTS,
-  developer.apple.com/forums/thread/706048), so the button says to open Churn there. **Next:**
-  an optional setting, off by default, for Churn to open it through Home Assistant.
+  developer.apple.com/forums/thread/706048), so the button says to open Churn there. Optionally
+  the household's Home Assistant opens it: an administrator connects one in Churn's web settings
+  and picks the TVs (off by default; the iPhone never sees Home Assistant's address or token).
+  Those TVs then show up even while Churn is closed there, and `POST /api/v1/apple-tvs/:id/play`
+  has Home Assistant open `churn://play/<id>`. A TV with Churn open is still asked directly. The
+  iPhone says "Opening Churn on …", never "Playing", because Home Assistant can't tell. **Not yet
+  tried on a real Apple TV**, asleep or awake.
 - **Not yet tried against a real Churn:** the pairing sheet and the approve page on a phone,
   real artwork, a real stream over cellular, and a real download. The simulator run used
   `CHURN_DEMO=1`, whose player plays Apple's public sample stream; both download paths were

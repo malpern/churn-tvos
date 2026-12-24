@@ -485,3 +485,13 @@ public struct WatchingMemory {
 
     public func forget() { defaults.removeObject(forKey: Self.key) }
 }
+
+/// An Apple TV that Churn can open its app on, through Home Assistant.
+public struct HouseTV: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
