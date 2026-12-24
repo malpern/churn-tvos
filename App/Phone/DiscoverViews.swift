@@ -13,6 +13,7 @@ enum Page: Hashable {
     case learn
     case subject(LearnSubject)
     case browse(BrowseRoute)
+    case thisDayInFiction
     /// A show from search or Discover: its seasons and episodes, to get.
     case show(ShowRoute)
     /// A movie from search or Discover, before it's downloaded.
@@ -35,6 +36,7 @@ struct PageView: View {
         case .learn: LearnPage()
         case let .subject(subject): LearnSubjectPage(subject: subject)
         case let .browse(route): DiscoveryBrowsePage(route: route)
+        case .thisDayInFiction: ThisDayInFictionPage()
         case let .movie(result): MoviePreviewPage(result: result)
         case let .show(route):
             #if os(macOS)

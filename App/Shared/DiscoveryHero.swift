@@ -84,11 +84,12 @@ struct DiscoveryThemeHero: View {
     let tone: Color
     let symbol: String
     let feature: DiscoveryFeature?
+    var summary: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let feature {
-                DiscoveryHeroDetails(feature: feature)
+                DiscoveryHeroDetails(feature: feature, summary: summary)
             } else {
                 title.font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
@@ -141,6 +142,7 @@ struct DiscoveryThemeHero: View {
 private struct DiscoveryHeroDetails: View {
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 36.0
     let feature: DiscoveryFeature
+    let summary: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -155,7 +157,7 @@ private struct DiscoveryHeroDetails: View {
             if let year = feature.result.year {
                 Text(verbatim: String(year)).font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.92))
             }
-            if let overview = feature.result.overview, !overview.isEmpty {
+            if let overview = summary ?? feature.result.overview, !overview.isEmpty {
                 Text(verbatim: overview)
                     .font(.callout)
                     .foregroundStyle(.white.opacity(0.92))

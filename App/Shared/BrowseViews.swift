@@ -11,6 +11,7 @@ struct DiscoveryBrowseLinks: View {
                 ForEach(BrowseSection.allCases) { section in
                     BrowseLink(route: .section(section), title: Text(section.title), symbol: section.symbol)
                 }
+                BrowseLink(destination: .thisDayInFiction, title: Text("Today in Fiction"), symbol: "calendar")
             }
         }
         #if os(tvOS)
@@ -28,16 +29,32 @@ struct DiscoveryBrowseLinks: View {
 }
 
 private struct BrowseLink: View {
-    let route: BrowseRoute
+    #if os(tvOS)
+    typealias Destination = Route
+    #else
+    typealias Destination = Page
+    #endif
+
+    let destination: Destination
     let title: Text
     let symbol: String
 
+    init(destination: Destination, title: Text, symbol: String) {
+        self.destination = destination
+        self.title = title
+        self.symbol = symbol
+    }
+
+    init(route: BrowseRoute, title: Text, symbol: String) {
+        self.init(destination: .browse(route), title: title, symbol: symbol)
+    }
+
     var body: some View {
         #if os(tvOS)
-        NavigationLink(value: Route.browse(route)) { label }
+        NavigationLink(value: destination) { label }
             .buttonStyle(.borderless)
         #else
-        NavigationLink(value: Page.browse(route)) { label }
+        NavigationLink(value: destination) { label }
             .buttonStyle(.plain)
             .pointerHover()
         #endif
@@ -282,7 +299,7 @@ private struct BrowseGenreGrid: View {
     }
 }
 
-private struct BrowsePosterGrid: View {
+struct BrowsePosterGrid: View {
     #if os(tvOS)
     @Environment(AppModel.self) private var model
     #else
