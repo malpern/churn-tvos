@@ -171,6 +171,7 @@ struct DiscoverView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 56) {
+                DiscoveryBrowseLinks()
                 let rows = rowsAroundLearn(shelves.discover?.rows ?? [])
                 if let problem = shelves.problem { Text(problem).foregroundStyle(.secondary) }
                 if let recommended = shelves.recommended {

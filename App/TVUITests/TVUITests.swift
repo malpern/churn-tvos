@@ -104,6 +104,18 @@ final class TVUITests: XCTestCase {
             && hasWhiteStroke(nextToDarkPixels: (image.width * 4 / 5)..<image.width, towardCenter: -1)
     }
 
+    func testDiscoveryBrowseOpensWithTheRemote() {
+        let app = launched()
+        moveToTab("Discover", in: app)
+        let genres = app.buttons["Genres"]
+        XCTAssertTrue(genres.waitForExistence(timeout: 10))
+        remote.press(.down)
+        for _ in 0..<4 where !genres.hasFocus { remote.press(.left) }
+        XCTAssertTrue(genres.hasFocus)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Science Fiction"].waitForExistence(timeout: 10))
+    }
+
     func testAShowPageListsItsEpisodes() {
         let app = launched()
         moveToTab("Shows", in: app)
