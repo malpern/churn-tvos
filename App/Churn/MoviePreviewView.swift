@@ -8,11 +8,6 @@ struct MoviePreviewView: View {
     let result: SearchResult
     @State private var similar: [SearchResult] = []
     @State private var collection: CollectionResponse.Collection?
-    @State private var confirming = false
-
-    private var name: String {
-        [result.title, result.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
-    }
 
     var body: some View {
         ScrollView {
@@ -21,7 +16,7 @@ struct MoviePreviewView: View {
                     VStack(alignment: .leading, spacing: 28) {
                         Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) }, symbol: "film",
                                 width: CardSize.posterWidth * 1.4, height: CardSize.posterHeight * 1.4)
-                        action
+                        GetMovieButton(result: result)
                     }
                     .frame(width: CardSize.posterWidth * 1.4)
                     VStack(alignment: .leading, spacing: 20) {
@@ -49,6 +44,22 @@ struct MoviePreviewView: View {
             collection = (try? await c)?.collection
         }
         .watchesDownloads()
+    }
+
+}
+
+/// Download or track a movie request from its preview or a calendar card.
+struct GetMovieButton: View {
+    @Environment(AppModel.self) private var model
+    let result: SearchResult
+    @State private var confirming = false
+
+    private var name: String {
+        [result.title, result.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        action
         .confirmationDialog(Text("Download \(name)?"), isPresented: $confirming, titleVisibility: .visible) {
             Button("Download") { Task { await model.get(result) } }
             Button("Cancel", role: .cancel) {}
