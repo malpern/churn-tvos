@@ -288,11 +288,7 @@ struct FictionContext: View {
                     Text(verbatim: blurb).font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                #if os(tvOS)
-                Text("ThisDayInFiction.com").font(.caption).foregroundStyle(.secondary)
-                #else
-                Link("Read on ThisDayInFiction", destination: event.sourceURL).font(.caption)
-                #endif
+                FictionCredit(event: event)
             }
             .frame(maxWidth: Self.width, alignment: .leading)
         }
@@ -305,6 +301,32 @@ struct FictionContext: View {
         640
         #endif
     }
+}
+
+/// The calendar's source and its creator, wherever an event is shown.
+private struct FictionCredit: View {
+    let event: FictionEvent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            #if os(tvOS)
+            Text("ThisDayInFiction.com")
+            Text("Created by Peter Theobald (@ControlAltPete on X)")
+            #else
+            Link("Read on ThisDayInFiction", destination: event.sourceURL)
+            Link("Created by Peter Theobald", destination: Self.creator)
+                .accessibilityHint("Opens @ControlAltPete on X")
+            #endif
+        }
+        .font(.caption)
+        #if os(tvOS)
+        .foregroundStyle(.secondary)
+        #endif
+    }
+
+    #if !os(tvOS)
+    private static let creator = URL(string: "https://x.com/ControlAltPete")!
+    #endif
 }
 
 /// Favourite and Not Interested, for a movie's press-and-hold menu.
@@ -433,11 +455,7 @@ private struct FictionEventDetails: View {
                 Text(verbatim: blurb).font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            #if os(tvOS)
-            Text("ThisDayInFiction.com").font(.caption).foregroundStyle(.secondary)
-            #else
-            Link("Read on ThisDayInFiction", destination: event.sourceURL).font(.caption)
-            #endif
+            FictionCredit(event: event)
             if let result {
                 FictionDownloadActions(result: result, item: item)
             } else if lookupComplete {
