@@ -151,6 +151,7 @@ final class PhoneUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Today in Fiction"].exists)
         XCTAssertTrue(app.staticTexts["A made-up event for the demo."].exists, "The calendar's blurb is missing")
         XCTAssertTrue(app.descendants(matching: .any)["Read on ThisDayInFiction"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["Created by Peter Theobald"].firstMatch.exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.lifetime = .keepAlways
         add(shot)
