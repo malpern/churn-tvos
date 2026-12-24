@@ -15,7 +15,8 @@ import Testing
             {"status":"stale","date":"2026-12-25","snapshot":{"date":"2026-12-24",
               "fetchedAt":"2026-12-24T08:01:00.000Z","events":[
                 {"id":"unmapped","month":12,"day":24,"kind":"series","title":"Example","sourceYear":2015,
-                 "sourceURL":"https://thisdayinfiction.com/event/test/"}
+                 "sourceURL":"https://thisdayinfiction.com/event/test/",
+                 "posterUrl":"/api/search/images/sonarr?url=example","blurb":"The day one world changes."}
               ]}}
             """#)
         let snapshot = try #require(calendar.snapshot)
@@ -25,6 +26,8 @@ import Testing
         #expect(calendar.date == "2026-12-25")
         #expect(snapshot.date == "2026-12-24")
         #expect(event.tvdbId == nil)
+        #expect(event.posterUrl == "/api/search/images/sonarr?url=example")
+        #expect(event.blurb == "The day one world changes.")
         #expect(event.match(in: [result]) == result)
     }
 

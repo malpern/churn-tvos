@@ -230,6 +230,7 @@ struct ShowPage: View {
                         }
                     }
                 }
+                FictionContext()
                 if let overview = getting?.detail?.series.overview ?? result.overview {
                     Text(verbatim: overview).font(.callout)
                 }

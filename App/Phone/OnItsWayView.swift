@@ -10,36 +10,30 @@ struct OnItsWayView: View {
     let findSomething: () -> Void
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
-                    ForEach(model.arrivals.items) { ArrivalCard(arrival: $0) }
-                }
-                .padding(.horizontal, layout.margin)
-                .padding(.bottom, 24)
+        ScrollView {
+            LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
+                ForEach(model.arrivals.items) { ArrivalCard(arrival: $0) }
             }
-            .overlay {
-                if model.arrivals.items.isEmpty {
-                    ContentUnavailableView {
-                        Label("Nothing on Its Way", systemImage: "shippingbox")
-                    } description: {
-                        Text("Movies and shows you get appear here until they're ready to watch.")
-                    } actions: {
-                        Button("Find Something New", action: findSomething)
-                            .buttonStyle(.glassProminent)
-                            .tint(Brand.accent)
-                            .foregroundStyle(Brand.onAccent)
-                    }
+            .padding(.horizontal, layout.margin)
+            .padding(.bottom, 24)
+        }
+        .overlay {
+            if model.arrivals.items.isEmpty {
+                ContentUnavailableView {
+                    Label("Nothing on Its Way", systemImage: "shippingbox")
+                } description: {
+                    Text("Movies and shows you get appear here until they're ready to watch.")
+                } actions: {
+                    Button("Find Something New", action: findSomething)
+                        .buttonStyle(.glassProminent)
+                        .tint(Brand.accent)
+                        .foregroundStyle(Brand.onAccent)
                 }
             }
-            .refreshable {
-                await model.refreshDownloads()
-                await model.refresh()
-            }
-            .navigationTitle("On Its Way")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
-            }
+        }
+        .refreshable {
+            await model.refreshDownloads()
+            await model.refresh()
         }
     }
 }

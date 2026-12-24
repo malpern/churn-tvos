@@ -1,55 +1,118 @@
+import ChurnAPI
 import ChurnPlayback
 import SwiftUI
 
-/// What's saved on this iPhone: movies, then shows with their episodes. Plays
-/// without a connection; swipe to delete.
+/// The remote download queue and the downloads kept on this device.
+enum DownloadSection: Hashable {
+    case onItsWay, onDevice
+
+    /// The section to show when someone opens the tab: the one they left,
+    /// unless it has nothing to offer and the other does. Without a
+    /// connection that means what's saved here.
+    func opening(queueIsEmpty: Bool, deviceIsEmpty: Bool, reachable: Bool) -> DownloadSection {
+        switch self {
+        case .onItsWay: !deviceIsEmpty && (queueIsEmpty || !reachable) ? .onDevice : self
+        case .onDevice: deviceIsEmpty && !queueIsEmpty ? .onItsWay : self
+        }
+    }
+}
+
 struct DownloadsView: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Binding var section: DownloadSection
+    let findSomething: () -> Void
+    @State private var editMode = EditMode.inactive
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch section {
+                case .onItsWay: OnItsWayView(findSomething: findSomething)
+                case .onDevice: SavedDownloadsView()
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                DownloadsSectionPicker(section: $section, menuStyle: typeSize.isAccessibilitySize)
+                    .padding(.horizontal, layout.margin)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: layout.readableWidth ?? .infinity)
+                    .frame(maxWidth: .infinity)
+                    .background(.background)
+            }
+            .navigationTitle("Downloads")
+            .toolbar {
+                if section == .onDevice && !model.offline.shelf.titles.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) { EditButton() }
+                }
+                ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
+            }
+            .environment(\.editMode, $editMode)
+        }
+        .onChange(of: section) { _, _ in editMode = .inactive }
+    }
+}
+
+private struct DownloadsSectionPicker: View {
+    @Binding var section: DownloadSection
+    let menuStyle: Bool
+
+    var body: some View {
+        if menuStyle {
+            picker.pickerStyle(.menu)
+        } else {
+            picker.pickerStyle(.segmented)
+        }
+    }
+
+    private var picker: some View {
+        Picker("Download Location", selection: $section) {
+            Text("On Its Way").tag(DownloadSection.onItsWay)
+            Text("On This \(ThisDevice.name)").tag(DownloadSection.onDevice)
+        }
+    }
+}
+
+/// What's saved on this device. Plays without a connection; swipe to delete.
+private struct SavedDownloadsView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.screenLayout) private var layout
 
     private var offline: OfflineLibrary { model.offline }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if !offline.shelf.movies.isEmpty {
-                    Section {
-                        ForEach(offline.shelf.movies) { SavedRow(title: $0) }
-                            .onDelete { remove(offline.shelf.movies, at: $0) }
-                    } header: {
-                        ShelfTitle("Movies")
-                    }
-                }
-                ForEach(offline.shelf.shows, id: \.name) { show in
-                    Section {
-                        ForEach(show.episodes) { SavedRow(title: $0) }
-                            .onDelete { remove(show.episodes, at: $0) }
-                    } header: {
-                        ShelfTitle(LocalizedStringKey(show.name))
-                    }
-                }
-                if offline.shelf.totalBytes > 0 {
-                    Section {} footer: {
-                        Text("Using \(offline.shelf.totalBytes.formatted(.byteCount(style: .file))) on this \(ThisDevice.name).")
-                            .frame(maxWidth: .infinity)
-                    }
+        List {
+            if !offline.shelf.movies.isEmpty {
+                Section {
+                    ForEach(offline.shelf.movies) { SavedRow(title: $0) }
+                        .onDelete { remove(offline.shelf.movies, at: $0) }
+                } header: {
+                    ShelfTitle("Movies")
                 }
             }
-            .listStyle(.plain)
-            // On a large screen, rows as wide as you'd read, not the whole screen.
-            .frame(maxWidth: layout.readableWidth ?? .infinity)
-            .overlay {
-                if offline.shelf.titles.isEmpty {
-                    ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
-                                           description: Text("Download movies and episodes to watch them without a connection."))
+            ForEach(offline.shelf.shows, id: \.name) { show in
+                Section {
+                    ForEach(show.episodes) { SavedRow(title: $0) }
+                        .onDelete { remove(show.episodes, at: $0) }
+                } header: {
+                    ShelfTitle(LocalizedStringKey(show.name))
                 }
             }
-            .navigationTitle("Downloads")
-            .toolbar {
-                if !offline.shelf.titles.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) { EditButton() }
+            if offline.shelf.totalBytes > 0 {
+                Section {} footer: {
+                    Text("Using \(offline.shelf.totalBytes.formatted(.byteCount(style: .file))) on this \(ThisDevice.name).")
+                        .frame(maxWidth: .infinity)
                 }
-                ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
+            }
+        }
+        .listStyle(.plain)
+        // On a large screen, rows as wide as you'd read, not the whole screen.
+        .frame(maxWidth: layout.readableWidth ?? .infinity)
+        .overlay {
+            if offline.shelf.titles.isEmpty {
+                ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
+                                       description: Text("Download movies and episodes to watch them without a connection."))
             }
         }
     }

@@ -83,6 +83,7 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | | Preview action contrast in both appearances and wrapped titles at the minimum grid width | `MoviePreviewTests` |
 | | Downloads for offline, when to update the Live Activity | `OfflineLibraryTests`, `LiveActivityTests` |
 | | The demo Churn | `DemoServerTests` |
+| | When Today in Fiction opens a title directly; which Downloads section opens | `TodayInFictionTests` |
 | | Links, Siri, Spotlight and Handoff: where they go, another Churn's refused | `DestinationTests` |
 | Mac | The window's sidebar, pages per section, ⌘1 to ⌘5, Find | `MacNavigatorTests` |
 | Mac | Native elapsed time, keyboard focus after seeks, full-screen exit and idle controls | `PlaybackRegressionTests`, `PlayerSeekTests` |
@@ -130,6 +131,7 @@ clone per test. Tests for one kind of device skip on the other.
 | A movie page offers Play or Resume | `testAMoviePageOffersPlay` | both |
 | A show page lists its seasons and episodes | `testAShowPageListsItsEpisodes` | both |
 | In two columns, episodes start below the back button | `testAShowPageInLandscapeKeepsItsEpisodesBelowTheBackButton` | iPad |
+| Today in Fiction with one event opens its movie with the calendar's blurb, and Back returns to Discover | `testTodayInFictionWithOneEventOpensItsMovie` | both |
 | Search explains previews and opens a movie with Download available | `testSearchFindsTitlesChurnCanGet` | both |
 
 ### Apple TV UI tests (`App/TVUITests`)

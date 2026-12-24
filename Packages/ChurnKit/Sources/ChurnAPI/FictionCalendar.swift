@@ -10,6 +10,8 @@ public struct FictionEvent: Decodable, Sendable, Identifiable {
     public let sourceURL: URL
     public let tvdbId: Int?
     public let note: String?
+    public let posterUrl: String?
+    public let blurb: String?
 
     public func match(in results: [SearchResult]) -> SearchResult? {
         let matches = results.filter { result in

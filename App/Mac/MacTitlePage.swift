@@ -108,6 +108,7 @@ struct MacTitlePage: View {
                                                  runtimeMinutes: item.type == .movie ? item.runtimeMinutes : nil,
                                                  rating: item.officialRating)
                         if !facts.isEmpty { Text(verbatim: facts).foregroundStyle(.secondary) }
+                        FictionContext()
                         if let overview = item.overview {
                             Text(verbatim: overview)
                                 .font(.title3)

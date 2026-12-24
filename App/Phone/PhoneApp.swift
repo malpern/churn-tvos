@@ -57,11 +57,12 @@ struct PhoneApp: App {
     }
 }
 
-/// Signed in: Home (watch), On its way, and Search in the tab bar's search field.
+/// Signed in: Home, Discover, Downloads and Search.
 struct PhoneTabs: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var tab: PhoneTab = .home
+    @State private var downloadSection: DownloadSection = .onItsWay
     @State private var focusSearch = false
     @State private var player = PhonePlayer()
     @State private var homePath: [Page] = []
@@ -70,12 +71,12 @@ struct PhoneTabs: View {
     @AppStorage("sidebarCustomization") private var customization: TabViewCustomization
     private let notifications = ReadyNotifications.shared
 
-    enum PhoneTab: Hashable { case home, discover, onItsWay, downloads, search, movies, shows }
+    enum PhoneTab: Hashable { case home, discover, downloads, search, movies, shows }
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: Binding(get: { tab }, set: choose)) {
             Tab("Home", systemImage: "house", value: .home) {
-                HomeView(path: $homePath, showDownloads: { tab = .downloads })
+                HomeView(path: $homePath, showDownloads: { showDownloads(.onDevice) })
             }
             .customizationID("home")
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
@@ -91,21 +92,16 @@ struct PhoneTabs: View {
                 .screenLayout()
             }
             .customizationID("discover")
-            Tab("On Its Way", systemImage: "shippingbox", value: .onItsWay) {
-                OnItsWayView(findSomething: {
+            Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
+                DownloadsView(section: $downloadSection) {
                     tab = .search
                     focusSearch = true
-                })
+                }
                 .screenLayout()
             }
-            .badge(model.activeCount)
-            .customizationID("onItsWay")
-            Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
-                DownloadsView()
-                    .screenLayout()
-            }
-            .badge(model.offline.downloadingCount)
-            .customizationID("downloads")
+            .badge(model.activeCount + model.offline.downloadingCount)
+            // Not the old Downloads tab's ID: hiding that one mustn't hide the queue.
+            .customizationID("allDownloads")
             Tab(value: .search, role: .search) {
                 // Set out here, not inside each view: a view's own
                 // environment comes from above it.
@@ -170,19 +166,20 @@ struct PhoneTabs: View {
             tab = .search
             focusSearch = true
         }
-        // A tapped "ready to watch" opens On Its Way, where it is.
+        // A tapped "ready to watch" opens the server queue inside Downloads.
         .onChange(of: notifications.opened, initial: true) { _, key in
             guard key != nil else { return }
-            tab = .onItsWay
+            showDownloads(.onItsWay)
             notifications.opened = nil
         }
-        .modifier(Arrivals(tab: $tab, homePath: $homePath, query: $query))
+        .modifier(Arrivals(tab: $tab, homePath: $homePath, query: $query,
+                           showOnItsWay: { showDownloads(.onItsWay) }))
         // Folded to a phone on Movies or Shows: those tabs are gone, so Home.
         .onChange(of: sizeClass) { _, size in
             if size != .regular, tab == .movies || tab == .shows { tab = .home }
         }
-        .onChange(of: tab, initial: true) { _, tab in
-            if tab == .onItsWay { notifications.clear() }
+        .onChange(of: tab == .downloads && downloadSection == .onItsWay, initial: true) { _, showingArrivals in
+            if showingArrivals { notifications.clear() }
         }
         // Download progress, here and on every card, while the app is open.
         .task {
@@ -192,6 +189,21 @@ struct PhoneTabs: View {
             }
         }
     }
+
+    /// A tab someone tapped. Links and notifications name their own section.
+    private func choose(_ chosen: PhoneTab) {
+        if chosen == .downloads, tab != .downloads {
+            downloadSection = downloadSection.opening(queueIsEmpty: model.arrivals.items.isEmpty,
+                                                      deviceIsEmpty: model.offline.shelf.titles.isEmpty,
+                                                      reachable: model.reachable)
+        }
+        tab = chosen
+    }
+
+    private func showDownloads(_ section: DownloadSection) {
+        downloadSection = section
+        tab = .downloads
+    }
 }
 
 /// Where a link, Siri, Spotlight or Handoff asks the app to go.
@@ -200,13 +212,14 @@ private struct Arrivals: ViewModifier {
     @Binding var tab: PhoneTabs.PhoneTab
     @Binding var homePath: [Page]
     @Binding var query: String
+    let showOnItsWay: () -> Void
 
     func body(content: Content) -> some View {
         content
             // From the Live Activity, and churn://play and churn://title links.
             .onOpenURL { url in
                 if let link = DeepLink(url: url) { model.open(link) }
-                else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { tab = .onItsWay }
+                else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { showOnItsWay() }
             }
             // SharePlay: what the group picks opens here (WatchTogether.swift).
             .task { if !UnitTests.running { SharePlay.shared.listen { model.open($0) } } }
@@ -233,7 +246,7 @@ private struct Arrivals: ViewModifier {
             query = term
             tab = .search
         case .onItsWay:
-            tab = .onItsWay
+            showOnItsWay()
         }
     }
 }

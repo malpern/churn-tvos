@@ -33,14 +33,15 @@ final class PhoneUITests: XCTestCase {
 
     // MARK: Navigation
 
-    /// The iPhone's tab bar has its five tabs and no more: Movies and Shows
+    /// The iPhone's tab bar has four tabs. Movies and Shows
     /// belong to the iPad's sidebar (they once leaked into the tab bar).
-    func testThePhoneTabBarHasFiveTabs() throws {
+    func testThePhoneTabBarHasFourTabs() throws {
         try XCTSkipIf(isPad, "The iPad has a sidebar; see testTheIPadSidebarHasTheLibrary.")
         let app = signedIn()
-        for tab in ["Home", "Discover", "On Its Way", "Downloads", "Search"] {
+        for tab in ["Home", "Discover", "Downloads", "Search"] {
             XCTAssertTrue(app.tabBars.buttons[tab].exists, "\(tab) is missing from the tab bar")
         }
+        XCTAssertFalse(app.tabBars.buttons["On Its Way"].exists)
         XCTAssertFalse(app.tabBars.buttons["Movies"].exists)
         XCTAssertFalse(app.tabBars.buttons["Shows"].exists)
     }
@@ -63,14 +64,33 @@ final class PhoneUITests: XCTestCase {
 
     func testEveryTabOpens() {
         let app = signedIn()
-        openTab("On Its Way", in: app)
-        XCTAssertTrue(app.navigationBars["On Its Way"].waitForExistence(timeout: 5))
         openTab("Downloads", in: app)
         XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 5))
+        let picker = app.segmentedControls.firstMatch
+        XCTAssertTrue(picker.buttons["On Its Way"].isSelected)
+        let onDevice = picker.buttons[isPad ? "On This iPad" : "On This iPhone"]
+        onDevice.tap()
+        XCTAssertTrue(app.staticTexts["No Downloads"].waitForExistence(timeout: 5))
+        picker.buttons["On Its Way"].tap()
+        XCTAssertFalse(app.staticTexts["No Downloads"].exists)
         openTab("Search", in: app)
         XCTAssertTrue(app.navigationBars["Search"].waitForExistence(timeout: 5))
         openTab("Home", in: app)
         XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 5))
+    }
+
+    func testOnItsWayLinkSwitchesFromDeviceDownloadsToTheQueue() throws {
+        let app = signedIn()
+        openTab("Downloads", in: app)
+        let picker = app.segmentedControls.firstMatch
+        picker.buttons[isPad ? "On This iPad" : "On This iPhone"].tap()
+        XCTAssertTrue(app.staticTexts["No Downloads"].waitForExistence(timeout: 5))
+
+        XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "churn://on-its-way")))
+        let queue = picker.buttons["On Its Way"]
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: queue)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
+        XCTAssertFalse(app.staticTexts["No Downloads"].exists)
     }
 
     func testBrowseOpensGenresAndCuratedCollections() {
@@ -116,6 +136,26 @@ final class PhoneUITests: XCTestCase {
             }
             app.navigationBars.buttons["Discover"].tap()
         }
+    }
+
+    /// A day with one event skips the calendar page, and Back is Discover.
+    func testTodayInFictionWithOneEventOpensItsMovie() {
+        let app = signedIn()
+        openTab("Discover", in: app)
+        let today = app.buttons["Today in Fiction"]
+        XCTAssertTrue(today.waitForExistence(timeout: 10))
+        today.tap()
+        let movie = app.navigationBars["Dune: Part Two"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Download"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["Today in Fiction"].exists)
+        XCTAssertTrue(app.staticTexts["A made-up event for the demo."].exists, "The calendar's blurb is missing")
+        XCTAssertTrue(app.descendants(matching: .any)["Read on ThisDayInFiction"].firstMatch.exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        movie.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Genres"].waitForExistence(timeout: 5))
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
