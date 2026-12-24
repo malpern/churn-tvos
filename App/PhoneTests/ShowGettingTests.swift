@@ -41,13 +41,18 @@ import Testing
 
     private static let wholeSeason = #"{"state":"ready","fetchedAt":"2026-12-06T11:00:00.000Z","groups":[{"tier":2,"label":"1080p","releases":[{"id":"pack","title":"Show.S01.1080p.WEB-DL.x264","canGrab":true,"seeders":40,"sizeBytes":8000000000,"mappedEpisodeCount":3,"multiSeason":false,"searchSeasonNumber":1}]}]}"#
 
+    /// What each thing asked for came to, in order.
+    @MainActor private final class Outcomes { var all: [Bool] = [] }
+    private let outcomes = Outcomes()
+
     private func getting(_ answers: [String], source: ShowGetting.Source = .jellyfin("s"),
                          screen4K: Bool = true) -> (ShowGetting, Answers) {
         let transport = Answers(answers)
         let client = ChurnClient(baseURL: Self.base, token: "t", transport: transport)
         let noon = Self.noon
         let fetcher = ShowFetcher(client: client, screen4K: screen4K, sleep: { _ in }, now: { noon })
-        return (ShowGetting(source: source, client: client, screen4K: screen4K, fetcher: fetcher, now: { noon }), transport)
+        return (ShowGetting(source: source, client: client, screen4K: screen4K, fetcher: fetcher, now: { noon },
+                            finished: { [outcomes] in outcomes.all.append($0) }), transport)
     }
 
     @Test func eachEpisodeOffersWhatItCan() async {
@@ -175,6 +180,7 @@ import Testing
         #expect(transport.seen.map { $0.url!.path }.contains("/api/v1/library/shows/sonarr/7/releases/grab"))
         #expect(getting.action(for: 1) == .none)
         #expect(getting.notice == nil)
+        #expect(outcomes.all == [true])
     }
 
     @Test func episodesWithNoDownloadSaySo() async {
@@ -184,6 +190,7 @@ import Testing
         await getting.getEpisode(getting.episodes(in: 1)[0])
         #expect(getting.action(for: getting.episodes(in: 1)[0]) == .notFound)
         #expect(getting.notice != nil)
+        #expect(outcomes.all == [false])
     }
 
     private static let found = try! JSONDecoder().decode(SearchResult.self, from: Data(

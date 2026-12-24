@@ -184,6 +184,38 @@ final class PhoneUITests: XCTestCase {
                       || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Pasta'")).firstMatch.exists)
     }
 
+    /// Swiping an episode, and pressing and holding it, offer to save it here.
+    func testAnEpisodeOffersItsActionsBySwipeAndByHolding() {
+        let app = signedIn()
+        app.buttons["The Bear"].firstMatch.tap()
+        let episode = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Sundae'")).firstMatch
+        XCTAssertTrue(episode.waitForExistence(timeout: 10))
+        if !isPad { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(episode.isHittable)
+
+        episode.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Play from Beginning"].waitForExistence(timeout: 5))
+        let device = isPad ? "iPad" : "iPhone"
+        XCTAssertTrue(app.buttons["Download to \(device)"].exists)
+        attach(app, "held")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["Play from Beginning"].waitForNonExistence(timeout: 5))
+
+        // Before iOS 27 only a list's rows swipe; the menu above is the way there.
+        guard #available(iOS 27, *) else { return }
+        let start = episode.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 110, dy: 0)))
+        XCTAssertTrue(app.buttons["Download to \(device)"].waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "swiped")
+    }
+
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// The same page in landscape: on a large screen it is two columns, and
     /// the episodes must not run up under the status bar and back button.
     func testAShowPageInLandscapeKeepsItsEpisodesBelowTheBackButton() throws {

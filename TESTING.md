@@ -200,6 +200,8 @@ household's Churn.
 
 ### iPhone
 - [ ] Sign in from the web approval page; sign out and back in.
+- [ ] Swipe an episode and a saved download both ways; press and hold them and an On Its Way poster.
+- [ ] Feel a tap when a download starts or fails, when sign-in finishes, and on Skip Intro.
 - [ ] Play, AirPlay to the Apple TV, lock the phone while playing.
 - [ ] Skip Intro and Skip Credits, upright and sideways, and in a download.
 - [ ] Picture in Picture: go to the Home Screen while playing, let an episode end there, bring

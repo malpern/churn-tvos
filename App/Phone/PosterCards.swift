@@ -276,3 +276,18 @@ extension View {
         modifier(LibraryContextMenu(item: item))
     }
 }
+
+/// What a title on its way offers when pressed and held (right-clicked on a
+/// Mac): the library's menu once it's here, or another try if it failed.
+struct ArrivalMenu: View {
+    @Environment(PhoneModel.self) private var model
+    let arrival: Arrival
+
+    var body: some View {
+        if let item = model.library.item(for: arrival) {
+            LibraryMenuItems(item: item)
+        } else if model.status(of: arrival).canRetry {
+            Button("Try Again", systemImage: "arrow.clockwise") { Task { await model.get(arrival.result) } }
+        }
+    }
+}

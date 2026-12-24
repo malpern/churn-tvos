@@ -1,4 +1,5 @@
 import ChurnAPI
+import ChurnPlayback
 import SwiftUI
 
 /// A show's seasons and episodes, with what each one offers: Play, Get, or
@@ -31,9 +32,12 @@ struct ShowEpisodes: View {
                 Label(notice, systemImage: "info.circle")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            ForEach(getting.episodes(in: season ?? -1)) { episode in
-                EpisodeRow(episode: episode, seriesId: seriesId, getting: getting)
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(getting.episodes(in: season ?? -1)) { episode in
+                    EpisodeRow(episode: episode, seriesId: seriesId, getting: getting)
+                }
             }
+            .swipeableRows()
         }
         .onChange(of: getting.detail?.seasons.count, initial: true) {
             if season == nil { season = getting.startingSeason(preferring: preferredSeason) }
@@ -107,12 +111,13 @@ struct ShowEpisodes: View {
         .buttonStyle(.bordered)
         .tint(Brand.accent)
         .disabled({ if case .working = getting.action(for: season.seasonNumber) { true } else { false } }())
-        .sensoryFeedback(.success, trigger: getting.action(for: season.seasonNumber) == .none)
     }
 }
 
 /// An episode: its still, number and title, how far it's watched, and Get or
-/// its download's progress when it isn't here yet.
+/// its download's progress when it isn't here yet. Swiping right gets or
+/// downloads it; swiping left stops or removes it. Pressing and holding
+/// offers the same, and Play.
 struct EpisodeRow: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.screenLayout) private var layout
@@ -130,6 +135,55 @@ struct EpisodeRow: View {
                 DownloadButton(itemId: id, seriesId: seriesId, compact: true)
             }
             action
+        }
+        .contentShape(.rect)
+        .swipeActions(edge: .leading) { fetch(swiped: true).tint(.blue) }
+        // Not on a full swipe: a slip shouldn't cost a finished download.
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) { drop(swiped: true).tint(.red) }
+        .contextMenu {
+            if let id = playable {
+                Button("Play", systemImage: "play.fill") { model.play(PlayRequest(itemId: id, title: episode.title)) }
+                Button("Play from Beginning", systemImage: "arrow.counterclockwise") {
+                    model.play(PlayRequest(itemId: id, title: episode.title, startSeconds: 0))
+                }
+            }
+            fetch(swiped: false)
+            drop(swiped: false)
+        }
+        .sensoryFeedback(.warning, trigger: confirmingCancel) { _, asking in asking }
+        .confirmationDialog(Text("Stop downloading this episode?"), isPresented: $confirmingCancel, titleVisibility: .visible) {
+            Button("Stop Download", role: .destructive) { Task { await getting.cancel(episode) } }
+        }
+    }
+
+    private var saved: OfflineTitle? { playable.flatMap { model.offline.title($0) } }
+
+    /// Get it for Churn, or once it's there, save it on this device.
+    @ViewBuilder private func fetch(swiped: Bool) -> some View {
+        if getting.action(for: episode) == .get {
+            RowAction(full: String(localized: "Get Episode"), short: String(localized: "Get"),
+                      symbol: "arrow.down.circle", swiped: swiped) { Task { await getting.getEpisode(episode) } }
+        } else if let id = playable, let seriesId, model.client != nil {
+            switch saved?.state {
+            case nil:
+                RowAction(full: String(localized: "Download to \(ThisDevice.name)"), short: String(localized: "Save"),
+                          symbol: "arrow.down.circle", swiped: swiped) { model.download(id, seriesId: seriesId) }
+            case .failed:
+                Button("Try Again", systemImage: "arrow.clockwise") { model.download(id, seriesId: seriesId) }
+            case .downloading, .ready:
+                EmptyView()
+            }
+        }
+    }
+
+    /// Stop its download, or remove it from this device.
+    @ViewBuilder private func drop(swiped: Bool) -> some View {
+        if case .downloading = getting.action(for: episode) {
+            RowAction(full: String(localized: "Stop Download"), short: String(localized: "Stop"), symbol: "stop.circle",
+                      role: swiped ? nil : .destructive, swiped: swiped) { confirmingCancel = true }
+        } else if let saved {
+            // The episode stays, so a swipe mustn't animate its row away.
+            RemoveDownload(title: saved, swiped: swiped, role: swiped ? nil : .destructive)
         }
     }
 
@@ -164,9 +218,6 @@ struct EpisodeRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Stop Downloading"))
             .accessibilityValue(Text(verbatim: "\(Int((progress * 100).rounded()))%"))
-            .confirmationDialog(Text("Stop downloading this episode?"), isPresented: $confirmingCancel, titleVisibility: .visible) {
-                Button("Stop Download", role: .destructive) { Task { await getting.cancel(episode) } }
-            }
         case .play, .upcoming, .notFound, .delayed:
             EmptyView()
         }

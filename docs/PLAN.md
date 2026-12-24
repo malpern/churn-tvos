@@ -262,6 +262,11 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
 - **Picture in Picture** carries on over Churn and other apps, and on to a show's next
   episode (`PhonePlayer`). Playing the same title brings it back where it was, another title
   replaces it, and closing the small window or signing out ends playback.
+- **Swipes, menus and taps you can feel.** An episode swipes right to get or download it and
+  left to stop or remove it; a saved title swipes right to start over and left to remove it.
+  Pressing and holding offers the same, and posters On Its Way have a menu too. Rows outside
+  a list swipe from iOS 27 and macOS 27 (`swipeableRows`); before that, the menus do. The
+  phone taps when a request, sign-in or download finishes or fails, not when it's asked for.
 - Streams are requested with `client=tvos`; an iPhone decodes the same formats.
 - **Downloads to watch offline.** A movie's page and each episode row have a Download
   button. A stream Churn transcodes (HLS) is saved with `AVAssetDownloadURLSession`; a file
