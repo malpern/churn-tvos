@@ -159,6 +159,29 @@ job.
 Run `Scripts/test.sh` on the branch being merged. Uploads build from `main`
 (`churn-tvos-testflight` on the mini), so a red suite must not be merged.
 
+### When GitHub has no Mac for a check
+
+`mac-playback` and `cross-device-resume` run on GitHub's Macs, which are sometimes all in use.
+The job is then cancelled after 15 minutes without starting, and its annotation reads "The job
+was not acquired by Runner". That says nothing about the code.
+
+For a release, don't wait for them. As soon as the change is ready, run both on the mini, on the
+exact commit being merged:
+
+```bash
+Scripts/test.sh mac
+python3 -B Scripts/test-cross-device-resume.py
+```
+
+Both regenerate the Xcode project, so use a separate checkout for each to run them at the same time.
+
+- **The job never started, and the same test passed on the mini:** that counts as a pass. Say so in
+  the pull request.
+- **The test ran and failed, on GitHub or the mini:** don't merge until it's understood.
+
+These jobs stay on GitHub's Macs. They open the Mac app, which needs a login session, and the
+mini's runner has none.
+
 ## 2. By hand, before a release
 
 The simulator cannot check these. Use a real device with the TestFlight build, signed in to the
