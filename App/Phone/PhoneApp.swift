@@ -1,5 +1,6 @@
 import AppIntents
 import ChurnAPI
+import Network
 import SwiftUI
 
 @main
@@ -36,6 +37,12 @@ struct PhoneApp: App {
                 outcome.map { $0.succeeded ? .success : .error }
             }
             .task { if !UnitTests.running { await model.start() } }
+            .task {
+                for await path in NWPathMonitor() {
+                    model.offline.onCellular = path.status == .satisfied
+                        && (path.isExpensive || path.usesInterfaceType(.cellular))
+                }
+            }
         }
         // A keyboard on iPad: the shortcuts its apps share, listed when
         // ⌘ is held and in the menu bar.

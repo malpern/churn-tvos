@@ -29,6 +29,19 @@ final class OfflineLibrary {
     @ObservationIgnored private let events = SessionEvents()
     @ObservationIgnored private var hlsSession: AVAssetDownloadURLSession?
     @ObservationIgnored private var fileSession: URLSession?
+    /// The same two for downloads that wait for Wi-Fi. What a session may use
+    /// is fixed when it's made, and it holds with the app closed.
+    @ObservationIgnored private var wifiHLSSession: AVAssetDownloadURLSession?
+    @ObservationIgnored private var wifiFileSession: URLSession?
+
+    private static let cellularKey = "downloadOverCellular"
+    @ObservationIgnored private let defaults: UserDefaults?
+    /// Whether new downloads may use mobile data. Off until chosen.
+    private(set) var allowsCellular: Bool
+    /// The device is on cellular or a hotspot: downloads for Wi-Fi are waiting.
+    var onCellular = false
+    /// Downloads to start again, over cellular, once their old one has stopped.
+    @ObservationIgnored private var restarting: [String: ChurnClient] = [:]
     @ObservationIgnored private var nativeHLS: [String: NativeHLS] = [:]
     @ObservationIgnored private var orderedHLS: [String: OrderedAttempt] = [:]
 
@@ -55,7 +68,7 @@ final class OfflineLibrary {
         let capacity: (() -> Int64?)? = nil
         #endif
         self.init(directory: URL.applicationSupportDirectory.appending(path: name, directoryHint: .isDirectory),
-                  sessions: name, artwork: URLSessionTransport(), availableBytes: capacity)
+                  sessions: name, artwork: URLSessionTransport(), availableBytes: capacity, defaults: .standard)
     }
 
     /// - Parameters:
@@ -65,9 +78,12 @@ final class OfflineLibrary {
     ///   - artwork: how the poster saved with each download is fetched.
     ///   - fileConfiguration: an isolated direct-download session for tests.
     ///   - availableBytes: the iPhone's free space, injected for tests.
+    ///   - defaults: where the cellular choice is kept, or nil to forget it.
     init(directory: URL, sessions name: String?, artwork: any HTTPTransport,
          fileConfiguration: URLSessionConfiguration? = nil, availableBytes: (() -> Int64?)? = nil,
-         deleteItem: ((URL) throws -> Void)? = nil) {
+         deleteItem: ((URL) throws -> Void)? = nil, defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        allowsCellular = defaults?.bool(forKey: Self.cellularKey) ?? false
         self.directory = directory
         self.availableBytes = availableBytes
         self.deleteItem = deleteItem ?? { try FileManager.default.removeItem(at: $0) }
@@ -80,22 +96,34 @@ final class OfflineLibrary {
                                                    assetDownloadDelegate: events, delegateQueue: .main)
             fileSession = URLSession(configuration: Self.configuration("\(id).\(name).files"),
                                      delegate: events, delegateQueue: .main)
+            wifiHLSSession = AVAssetDownloadURLSession(
+                configuration: Self.wifiOnly(Self.configuration("\(id).\(name).hls.wifi")),
+                assetDownloadDelegate: events, delegateQueue: .main)
+            wifiFileSession = URLSession(configuration: Self.wifiOnly(Self.configuration("\(id).\(name).files.wifi")),
+                                         delegate: events, delegateQueue: .main)
             Task { await reconnect() }
         } else if let fileConfiguration {
             fileSession = URLSession(configuration: fileConfiguration, delegate: events, delegateQueue: .main)
+            wifiFileSession = URLSession(configuration: Self.wifiOnly(fileConfiguration), delegate: events, delegateQueue: .main)
         }
     }
 
     deinit {
         // A short-lived foreground session only. Background sessions keep
         // their identity so they can be reattached on the next launch.
-        if fileSession?.configuration.identifier == nil {
-            fileSession?.finishTasksAndInvalidate()
+        for session in [fileSession, wifiFileSession] where session?.configuration.identifier == nil {
+            session?.finishTasksAndInvalidate()
         }
     }
 
     private var allTasks: [URLSessionTask] {
-        get async { (await hlsSession?.allTasks ?? []) + (await fileSession?.allTasks ?? []) }
+        get async {
+            var tasks: [URLSessionTask] = []
+            for session in [hlsSession, fileSession, wifiHLSSession, wifiFileSession] {
+                tasks += await session?.allTasks ?? []
+            }
+            return tasks
+        }
     }
 
     private static func configuration(_ identifier: String) -> URLSessionConfiguration {
@@ -103,10 +131,40 @@ final class OfflineLibrary {
         // Churn's session cookie, set when the app signs in, opens the stream.
         configuration.httpCookieStorage = .shared
         configuration.httpShouldSetCookies = true
-        // Not in Low Data Mode; cellular is fine at this quality.
+        // Not in Low Data Mode, whatever the choice about cellular.
         configuration.allowsConstrainedNetworkAccess = false
         configuration.sessionSendsLaunchEvents = true
         return configuration
+    }
+
+    /// Keeps a session off mobile data. Expensive networks too: that's a
+    /// personal hotspot, and cellular seen through a VPN.
+    nonisolated static func wifiOnly(_ base: URLSessionConfiguration) -> URLSessionConfiguration {
+        let configuration = base.copy() as! URLSessionConfiguration
+        configuration.allowsCellularAccess = false
+        configuration.allowsExpensiveNetworkAccess = false
+        // Wait for Wi-Fi rather than fail. Background sessions always do.
+        configuration.waitsForConnectivity = true
+        return configuration
+    }
+
+    // MARK: Cellular
+
+    /// Chooses whether downloads may use mobile data. Turned on, any waiting
+    /// for Wi-Fi start again; otherwise it counts from the next download.
+    func allowCellular(_ allowed: Bool, client: ChurnClient?) async {
+        allowsCellular = allowed
+        defaults?.set(allowed, forKey: Self.cellularKey)
+        guard allowed, let client else { return }
+        for title in shelf.titles where isWaitingForWiFi(title) {
+            await remove(title.id, thenDownloadWith: client)
+        }
+    }
+
+    func isWaitingForWiFi(_ title: OfflineTitle) -> Bool {
+        guard onCellular, title.wifiOnly == true, title.removalRequested != true,
+              case .downloading = title.state else { return false }
+        return true
     }
 
     /// Downloads still running in the background carry on; any that were
@@ -229,6 +287,8 @@ final class OfflineLibrary {
             }
             var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
             title.downloadID = attempt
+            let wifiOnly = !allowsCellular
+            title.wifiOnly = wifiOnly
             try shelf.add(title)
             let description = Self.taskDescription(for: title)
             switch item.playbackMethod {
@@ -236,14 +296,14 @@ final class OfflineLibrary {
                 let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
                 let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
                 let configuration = AVAssetDownloadConfiguration(asset: asset, title: item.name)
-                let task = hlsSession?.makeAssetDownloadTask(downloadConfiguration: configuration)
+                let task = (wifiOnly ? wifiHLSSession : hlsSession)?.makeAssetDownloadTask(downloadConfiguration: configuration)
                 if let task {
                     nativeHLS[item.id] = NativeHLS(taskID: task.taskIdentifier, manifest: url, client: client)
                     task.taskDescription = description
                     task.resume()
                 }
             case .direct:
-                let task = fileSession?.downloadTask(with: url)
+                let task = (wifiOnly ? wifiFileSession : fileSession)?.downloadTask(with: url)
                 task?.taskDescription = description
                 task?.resume()
             }
@@ -329,6 +389,11 @@ final class OfflineLibrary {
 
     /// Stops a download, or deletes a saved title.
     func remove(_ id: String) async {
+        await remove(id, thenDownloadWith: nil)
+    }
+
+    private func remove(_ id: String, thenDownloadWith client: ChurnClient?) async {
+        restarting[id] = client
         guard removing.insert(id).inserted else { return }
         defer { removing.remove(id) }
         preparing[id] = nil
@@ -353,8 +418,17 @@ final class OfflineLibrary {
 
     private func completeRemoval(_ id: String) {
         nativeHLS[id] = nil
+        let again = restarting.removeValue(forKey: id)
+        let seriesId = shelf.title(id)?.seriesId
         do {
             try deleteDownload(id)
+            if let again {
+                let generation = downloadGeneration
+                Task {
+                    guard generation == downloadGeneration else { return }
+                    await download(id, seriesId: seriesId, client: again)
+                }
+            }
         } catch {
             try? shelf.update(id) {
                 $0.removalRequested = nil
@@ -479,7 +553,8 @@ final class OfflineLibrary {
                 guard item.id == id, item.playbackMethod == .hls, let url = client.resolve(item.streamUrl) else {
                     throw ChurnError.invalidAddress
                 }
-                try await OrderedHLSDownload.save(url, itemID: id, client: client, to: destination) { [weak self] in
+                try await OrderedHLSDownload.save(url, itemID: id, client: client, to: destination,
+                                                  wifiOnly: title.wifiOnly == true) { [weak self] in
                     await self?.recordOrderedProgress(id, attempt: attempt, fraction: $0)
                 }
                 guard let self, self.orderedHLS[id]?.id == attempt else {
@@ -627,7 +702,12 @@ final class OfflineLibrary {
 /// The sessions' delegate. Both sessions deliver on the main queue.
 private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
     weak var library: OfflineLibrary?
-    @MainActor private var hlsLocations: [Int: URL] = [:]
+    @MainActor private var hlsLocations: [String: URL] = [:]
+
+    /// A task's number is only its own within its session, and there are two.
+    private func key(_ session: URLSession, _ task: URLSessionTask) -> String {
+        "\(session.configuration.identifier ?? "")#\(task.taskIdentifier)"
+    }
 
     private func on(_ task: URLSessionTask, _ act: @MainActor (OfflineLibrary, String) -> Void) {
         MainActor.assumeIsolated {
@@ -637,16 +717,17 @@ private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSession
 
     // HLS
     func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, willDownloadTo location: URL) {
-        remember(assetDownloadTask, location: location)
+        remember(assetDownloadTask, in: session, location: location)
     }
 
     func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didFinishDownloadingTo location: URL) {
-        remember(assetDownloadTask, location: location)
+        remember(assetDownloadTask, in: session, location: location)
     }
 
-    private func remember(_ task: AVAssetDownloadTask, location: URL) {
+    private func remember(_ task: AVAssetDownloadTask, in session: URLSession, location: URL) {
+        let key = key(session, task)
         MainActor.assumeIsolated {
-            hlsLocations[task.taskIdentifier] = location
+            hlsLocations[key] = location
             if let library, let id = library.itemID(for: task.taskDescription) {
                 library.willSave(id, at: location)
             }
@@ -676,8 +757,9 @@ private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSession
     // Both
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         if task is AVAssetDownloadTask {
+            let key = key(session, task)
             MainActor.assumeIsolated {
-                let location = hlsLocations.removeValue(forKey: task.taskIdentifier)
+                let location = hlsLocations.removeValue(forKey: key)
                 guard let library else { return }
                 if let id = library.itemID(for: task.taskDescription) {
                     library.nativeHLSFinished(id, taskID: task.taskIdentifier, error: error)

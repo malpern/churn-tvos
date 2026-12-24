@@ -289,7 +289,10 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   last chosen language, then the device's languages, then English, preferring SDH/CC and
   never a forced-only track (`CaptionPick`). On Apple TV a Subtitles menu in the player's
   controls does the same for files played as they are.
-- **Next:** a setting for downloading over cellular (it's allowed now), and "Play on Apple TV" without AirPlay (the
+- **Cellular.** Downloads wait for Wi-Fi unless "Download over Cellular" is on in Settings (off
+  by default). Each choice has its own background sessions, so it holds with the app closed; a
+  waiting download says so, and starts again over cellular when the switch is turned on.
+- **Next:** "Play on Apple TV" without AirPlay (the
   TV app opening the title itself).
 - **Not yet tried against a real Churn:** the pairing sheet and the approve page on a phone,
   real artwork, a real stream over cellular, and a real download. The simulator run used

@@ -40,6 +40,17 @@ struct PhoneSettings: View {
                 }
 
                 Section {
+                    Toggle("Download over Cellular", isOn: Binding(
+                        get: { model.offline.allowsCellular },
+                        set: { allowed in Task { await model.offline.allowCellular(allowed, client: model.client) } }
+                    ))
+                } header: {
+                    Text("Downloads")
+                } footer: {
+                    Text("An hour of video is about 2.3 GB. When this is off, downloads you start wait for Wi-Fi, and don't use a personal hotspot.")
+                }
+
+                Section {
                     Button("Notification Settings") {
                         if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                     }

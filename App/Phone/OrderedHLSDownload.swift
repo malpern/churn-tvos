@@ -50,12 +50,13 @@ enum OrderedHLSDownload {
     /// Downloads one initialization file and each advertised segment, then
     /// installs the assembled file in one move. A cancelled or failed attempt
     /// leaves only the previous complete file, if there was one.
-    static func save(_ manifest: URL, itemID: String, client: ChurnClient, to destination: URL,
+    static func save(_ manifest: URL, itemID: String, client: ChurnClient, to destination: URL, wifiOnly: Bool = false,
                      progressed: @escaping @Sendable (Double) async -> Void) async throws {
         guard isJellyfinPlaylist(manifest, itemID: itemID, server: client.baseURL) else {
             throw Failure.invalidResource
         }
-        let configuration = URLSessionConfiguration.ephemeral
+        let base = URLSessionConfiguration.ephemeral
+        let configuration = wifiOnly ? OfflineLibrary.wifiOnly(base) : base
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil

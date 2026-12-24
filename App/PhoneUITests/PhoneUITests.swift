@@ -216,6 +216,20 @@ final class PhoneUITests: XCTestCase {
         add(shot)
     }
 
+    func testDownloadingOverCellularIsOffUntilTurnedOn() {
+        let app = signedIn()
+        app.buttons["Account"].firstMatch.tap()
+        app.buttons["Settings…"].firstMatch.tap()
+        let cellular = app.switches["Download over Cellular"].firstMatch
+        XCTAssertTrue(cellular.waitForExistence(timeout: 10), app.debugDescription)
+        attach(app, "settings")
+        XCTAssertEqual(cellular.value as? String, "0")
+        cellular.switches.firstMatch.tap()
+        let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: cellular)
+        XCTAssertEqual(XCTWaiter.wait(for: [on], timeout: 5), .completed)
+        cellular.switches.firstMatch.tap()
+    }
+
     /// The same page in landscape: on a large screen it is two columns, and
     /// the episodes must not run up under the status bar and back button.
     func testAShowPageInLandscapeKeepsItsEpisodesBelowTheBackButton() throws {
