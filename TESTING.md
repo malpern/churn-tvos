@@ -132,6 +132,7 @@ clone per test. Tests for one kind of device skip on the other.
 | A show page lists its seasons and episodes | `testAShowPageListsItsEpisodes` | both |
 | In two columns, episodes start below the back button | `testAShowPageInLandscapeKeepsItsEpisodesBelowTheBackButton` | iPad |
 | Today in Fiction with one event opens its movie with the calendar's blurb, and Back returns to Discover | `testTodayInFictionWithOneEventOpensItsMovie` | both |
+| A story shows its text, and its links and rows open their movies | `testAStoryReadsAndOpensItsMovies` | both |
 | Search explains previews and opens a movie with Download available | `testSearchFindsTitlesChurnCanGet` | both |
 
 ### Apple TV UI tests (`App/TVUITests`)
@@ -143,6 +144,7 @@ XCUITest with the Siri Remote (`XCUIRemote`) against the same demo Churn.
 | Pairing reaches Home, with Resume first | `testPairingShowsHome` |
 | The Movies tab shows the library | `testTheMoviesTabShowsTheLibrary` |
 | A show page lists its episodes | `testAShowPageListsItsEpisodes` |
+| A story scrolls with the remote, through its text to its last movie | `testAStoryScrollsWithTheRemoteToItsMovies` |
 
 ### Offline iPhone resume on Mac and Apple TV
 

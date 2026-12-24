@@ -1,0 +1,44 @@
+@testable import ChurnAPI
+import Foundation
+import Testing
+
+@Suite struct StoriesTests {
+    private func story() throws -> Story {
+        try JSONDecoder().decode(Story.self, from: Data(#"""
+            {"id":"s","title":"Lamps","source":{"name":"Gazette","date":"2026-12-05"},"libraryState":"ok",
+             "blocks":[
+               {"type":"heading","text":"One"},
+               {"type":"text","text":"Words"},
+               {"type":"image","imageUrl":"/a","caption":"A lamp"},
+               {"type":"video","somethingNew":1},
+               {"type":"titles","titles":["movie:33"]}],
+             "titles":[{"key":"movie:33","kind":"movie","title":"The Lamp","tmdbId":33,"inLibrary":false}],
+             "mentioned":["movie:33","movie:404"]}
+            """#.utf8))
+    }
+
+    @Test func readsEachBlockAndSkipsOnesItDoesNotKnow() throws {
+        #expect(try story().blocks == [
+            .heading("One"), .text("Words"), .image(path: "/a", caption: "A lamp", credit: nil), .unknown, .titles(["movie:33"]),
+        ])
+    }
+
+    @Test func leavesOutTitlesTheServerDidNotSend() throws {
+        let story = try story()
+        #expect(story.titles(for: story.mentioned).map(\.title) == ["The Lamp"])
+    }
+
+    @Test func linksOnlyWhereTheyLeadSomewhere() throws {
+        let story = try story()
+        let text = story.styled("**See** [Lamp](movie:33), [Lost](movie:404), [web](https://example.com/), [bad](javascript:x)")
+        #expect(String(text.characters) == "See Lamp, Lost, web, bad")
+        #expect(text.runs.compactMap(\.link?.absoluteString) == ["movie:33", "https://example.com/"])
+        #expect(text.runs.first?.inlinePresentationIntent == .stronglyEmphasized)
+        #expect(story.title(at: try #require(URL(string: "movie:33")))?.title == "The Lamp")
+        #expect(story.title(at: try #require(URL(string: "https://example.com/"))) == nil)
+    }
+
+    @Test func splitsParagraphsOnBlankLines() {
+        #expect(Story.paragraphs("One\nstill one\n\n \nTwo\n") == ["One\nstill one", "Two"])
+    }
+}
