@@ -30,6 +30,24 @@ import Testing
         #expect(shelves.problem != nil)
     }
 
+    @Test func discoveryCanRecoverWhenBothFeedsInitiallyFail() async throws {
+        let api = StubChurn()
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: api)
+
+        let failed = try await DiscoverShelves().reloaded(using: client)
+        #expect(failed.discover == nil)
+        #expect(failed.recommended == nil)
+        #expect(failed.problem != nil)
+
+        api.answer("GET recommendations/movies", ["state": "ok", "results": [] as [Any]] as [String: Any])
+        api.answer("GET discover/movies", ["state": "ok", "rows": [
+            ["id": "trending", "title": "Trending", "results": [Fixture.dune]] as [String: Any],
+        ]])
+        let recovered = try await failed.reloaded(using: client)
+        #expect(recovered.problem == nil)
+        #expect(recovered.discover?.rows.first?.results.first?.title == "Dune")
+    }
+
     @Test func refreshRetainsLastGoodRecommendationsUntilTheFeedRecovers() async throws {
         let api = StubChurn()
         let client = ChurnClient(baseURL: StubChurn.baseURL, transport: api)

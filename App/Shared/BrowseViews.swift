@@ -79,11 +79,16 @@ struct DiscoveryBrowsePage: View {
     private enum Contents {
         case genres([BrowseGenre], incomplete: Bool)
         case curated(CuratedBrowse)
+        case unavailable
 
-        var incomplete: Bool {
+        var retryMessage: LocalizedStringResource? {
             switch self {
-            case .genres(_, let incomplete): incomplete
-            case .curated(let browse): browse.incomplete
+            case .genres(_, let incomplete):
+                incomplete ? "Some titles couldn’t be loaded." : nil
+            case .curated(let browse):
+                browse.incomplete ? "Some titles couldn’t be loaded." : nil
+            case .unavailable:
+                "Couldn’t load this page."
             }
         }
     }
@@ -116,10 +121,12 @@ struct DiscoveryBrowsePage: View {
                         if browse.shelves.isEmpty {
                             ContentUnavailableView("No Titles Found", systemImage: "film.stack")
                         }
+                    case .unavailable:
+                        EmptyView()
                     }
-                    if contents.incomplete {
+                    if let message = contents.retryMessage {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Some titles couldn’t be loaded.").foregroundStyle(.secondary)
+                            Text(message).foregroundStyle(.secondary)
                             Button("Try Again") { reload += 1 }
                                 .disabled(reloading)
                         }
@@ -148,7 +155,11 @@ struct DiscoveryBrowsePage: View {
     }
 
     private func load() async {
-        guard let client = model.client else { return }
+        guard let client = model.client else {
+            contents = .unavailable
+            reloading = false
+            return
+        }
         reloading = true
         defer { if !Task.isCancelled && model.client == client { reloading = false } }
 
@@ -168,8 +179,11 @@ struct DiscoveryBrowsePage: View {
             }
             guard !Task.isCancelled, model.client == client else { return }
             contents = updated
+        } catch is CancellationError {
+            return
         } catch {
-            // Loading is cancelled when the page closes or a different person signs in.
+            guard !Task.isCancelled, model.client == client else { return }
+            if contents == nil { contents = .unavailable }
         }
     }
 }
