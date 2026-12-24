@@ -22,6 +22,9 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     public let playbackMethod: PlaybackItem.Method
     public let playSessionId: String?
     public let mediaSourceId: String?
+    /// Where the intro and credits are, for the skip button. Nil for titles
+    /// saved before this was kept.
+    public let segments: Segments?
     public let addedAt: Date
     public var state: State
     /// Where the video is, relative to the home directory (Apple's advice for
@@ -49,6 +52,7 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
         playbackMethod = item.playbackMethod
         playSessionId = item.playSessionId
         mediaSourceId = item.mediaSourceId
+        segments = item.segments
         self.addedAt = addedAt
         state = .downloading(progress: 0)
         positionTicks = item.positionTicks ?? 0

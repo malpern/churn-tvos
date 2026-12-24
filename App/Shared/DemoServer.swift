@@ -242,6 +242,7 @@ final class DemoServer: HTTPTransport {
             item["seriesName"] = "The Bear"
             item["seasonNumber"] = e.season
             item["episodeNumber"] = e.number
+            item["segments"] = ["intro": ["startSec": 3, "endSec": 40], "outro": ["startSec": 560, "endSec": 600]]
             if index + 1 < DemoTitle.episodes.count {
                 let n = DemoTitle.episodes[index + 1]
                 item["nextEpisode"] = ["id": n.id, "name": n.title, "seasonNumber": n.season, "episodeNumber": n.number]

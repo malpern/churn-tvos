@@ -308,7 +308,7 @@ struct TitlePage: View {
                 return Choice(request: PlayRequest(itemId: item.id, title: item.name),
                               label: String(localized: "Resume from \(Format.clock(Ticks.seconds(resume.positionTicks)))"))
             }
-            return Choice(request: PlayRequest(itemId: item.id, title: item.name, startSeconds: 0),
+            return Choice(request: PlayRequest(itemId: item.id, title: item.name, startSeconds: 0, bringsBack: true),
                           label: String(localized: "Play"))
         }
         if let resume = model.resumeItem(forSeries: item.id) {
@@ -319,7 +319,7 @@ struct TitlePage: View {
         }
         guard let first = detail?.episodes.first(where: { $0.playable && $0.seasonNumber > 0 }),
               let id = first.jellyfinId else { return nil }
-        return Choice(request: PlayRequest(itemId: id, title: first.title, startSeconds: 0),
+        return Choice(request: PlayRequest(itemId: id, title: first.title, startSeconds: 0, bringsBack: true),
                       label: String(localized: "Play \(Format.episode(first.seasonNumber, first.episodeNumber) ?? "")"))
     }
 

@@ -40,6 +40,25 @@ import Testing
         #expect(reopened.totalBytes == 1_000)
     }
 
+    /// The skip button works offline, and a list saved before the segments
+    /// were kept still opens.
+    @Test func savedTitlesKeepTheirSegments() throws {
+        let json = Data("""
+        {"id":"a","name":"A","type":"Movie","streamUrl":"/s/a","playbackMethod":"hls","quality":"medium","subtitles":[],
+         "segments":{"intro":{"startSec":1,"endSec":29.3}}}
+        """.utf8)
+        var shelf = OfflineShelf(directory: directory)
+        try shelf.add(OfflineTitle(item: JSONDecoder().decode(PlaybackItem.self, from: json), seriesId: nil, addedAt: .now))
+        try shelf.add(title("b"))
+        let reopened = OfflineShelf(directory: directory)
+        #expect(reopened.title("a")?.segments == Segments(intro: SegmentRange(startSec: 1, endSec: 29.3)))
+
+        var older = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(title("b"))) as? [String: Any])
+        older["segments"] = nil
+        let decoded = try JSONDecoder().decode(OfflineTitle.self, from: JSONSerialization.data(withJSONObject: older))
+        #expect(decoded.segments == nil && decoded.id == "b")
+    }
+
     @Test func aNewTitleStartsDownloadingAtChurnsPosition() throws {
         let saved = OfflineTitle(item: try item("a", position: 600), seriesId: nil, addedAt: .now)
         #expect(saved.state == .downloading(progress: 0))

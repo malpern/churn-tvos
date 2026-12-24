@@ -5,5 +5,8 @@ struct PlayRequest: Identifiable, Hashable, Codable {
     let title: String
     /// Nil resumes where Churn says playback stopped; 0 starts from the beginning.
     var startSeconds: Double?
+    /// Play, rather than Play from Beginning: a title already in Picture in
+    /// Picture comes back where it is, even with `startSeconds` at 0.
+    var bringsBack: Bool?
     var id: String { itemId }
 }

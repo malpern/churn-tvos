@@ -33,39 +33,73 @@ final class NetworkWatch: Sendable {
 /// The system player, full screen, over the app. It has AirPlay built in, so
 /// at home a title can go to the Apple TV; progress goes to Churn either way,
 /// so it can be resumed on any device. A show goes on to its next episode.
+///
+/// In Picture in Picture the system closes the full-screen player and keeps
+/// the video in a small window, over Churn or any other app. This holds on to
+/// the player until the viewer brings it back, closes the window, or plays
+/// something else.
 @MainActor
 final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     /// Called once the viewer has closed the player.
     var closed: () -> Void = {}
-    private var controller: AVPlayerViewController?
-    private var session: ItemSession?
+    private(set) var controller: AVPlayerViewController?
+    private(set) var session: ItemSession?
+    private(set) var inPictureInPicture = false {
+        didSet { session?.inPictureInPicture = inPictureInPicture }
+    }
+    /// The viewer asked for full screen again, so Picture in Picture ending
+    /// isn't the end of playback.
+    private var restoring = false
+    private let presenter: @MainActor () -> UIViewController?
     private var client: ChurnClient?
     private var offline: OfflineLibrary?
     private var churnPosition: (String) -> Int? = { _ in nil }
 
+    /// - Parameter presenter: what to show the player over.
+    init(presenter: @escaping @MainActor () -> UIViewController? = PhonePlayer.topViewController) {
+        self.presenter = presenter
+    }
+
+    /// Plays a title full screen. With one already playing, in Picture in
+    /// Picture or for a SharePlay group, this one takes its place.
+    ///
     /// - Parameters:
     ///   - client: Churn, or nil with no connection (a saved title still plays).
     ///   - churnPosition: where Churn says an item stopped, from Continue Watching.
     func present(_ request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary,
                  churnPosition: @escaping (String) -> Int?) {
-        guard controller == nil, let presenter = Self.topViewController() else {
-            closed()
-            return
-        }
         self.client = client
         self.offline = offline
         self.churnPosition = churnPosition
+        if controller != nil, !inPictureInPicture {
+            if session?.request.itemId != request.itemId { load(request) }
+            return
+        }
+        var request = request
+        if inPictureInPicture {
+            // The same title comes back where it is; Churn's position is older.
+            if let session, session.request.itemId == request.itemId, session.position > 0,
+               request.startSeconds == nil || request.bringsBack == true {
+                request.startSeconds = session.position
+            }
+            leavePictureInPicture()
+        }
+        guard let presenter = presenter() else {
+            closed()
+            return
+        }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         let controller = AVPlayerViewController()
         controller.delegate = self
         controller.modalPresentationStyle = .fullScreen
-        // Picture in Picture needs the player to come back when it ends;
-        // until that's built, it stays off rather than half-working.
-        controller.allowsPictureInPicturePlayback = false
+        controller.allowsPictureInPicturePlayback = true
         self.controller = controller
         presenter.present(controller, animated: true)
         load(request)
     }
+
+    /// Stops whatever is playing, as when signing out.
+    func stop() { dismiss() }
 
     private func load(_ request: PlayRequest) {
         guard let controller, let offline else { return }
@@ -80,6 +114,7 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
             }
         }
         session.failed = { [weak self] message in self?.show(problem: message, title: request.title) }
+        session.inPictureInPicture = inPictureInPicture
         self.session = session
         Task { await session.start(in: controller) }
     }
@@ -87,20 +122,78 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     private func show(problem: String, title: String) {
         let alert = UIAlertController(title: String(localized: "Can't play \(title)"), message: problem, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak self] _ in self?.dismiss() })
-        controller?.present(alert, animated: true)
+        // In Picture in Picture the player itself isn't on screen.
+        let shower = inPictureInPicture ? presenter() : controller
+        shower?.present(alert, animated: true)
     }
 
     private func dismiss() {
         guard let controller else { return }
-        controller.presentingViewController?.dismiss(animated: true)
-        finish()
+        if inPictureInPicture {
+            leavePictureInPicture()
+            closed()
+        } else {
+            controller.presentingViewController?.dismiss(animated: true)
+            finish()
+        }
     }
 
     private func finish() {
+        guard controller != nil else { return }
         session?.close()
         session = nil
         controller = nil
+        inPictureInPicture = false
+        restoring = false
         closed()
+    }
+
+    /// Closes the small window from here. A player view controller has no call
+    /// for that; taking its player away does it.
+    private func leavePictureInPicture() {
+        let old = controller
+        session?.close()
+        session = nil
+        controller = nil
+        inPictureInPicture = false
+        restoring = false
+        old?.player = nil
+    }
+
+    // MARK: Picture in Picture
+
+    func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        guard controller === playerViewController else { return }
+        restoring = false
+        inPictureInPicture = true
+    }
+
+    func playerViewController(_ playerViewController: AVPlayerViewController,
+                              failedToStartPictureInPictureWithError error: any Error) {
+        guard controller === playerViewController else { return }
+        inPictureInPicture = false
+        if UIApplication.shared.applicationState == .background { session?.leftTheApp() }
+    }
+
+    /// The viewer tapped the small window's full-screen button.
+    func playerViewController(_ playerViewController: AVPlayerViewController,
+                              restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        guard controller === playerViewController else { return completionHandler(false) }
+        guard playerViewController.presentingViewController == nil else {
+            restoring = true
+            return completionHandler(true)
+        }
+        guard let presenter = presenter() else { return completionHandler(false) }
+        restoring = true
+        presenter.present(playerViewController, animated: true) { completionHandler(true) }
+    }
+
+    func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        guard controller === playerViewController else { return }
+        inPictureInPicture = false
+        // Closed from the small window: that was the end of it.
+        if !restoring { finish() }
+        restoring = false
     }
 
     // The viewer tapped Close (or swiped the player away).
@@ -108,12 +201,13 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
                               willEndFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator) {
         coordinator.animate(alongsideTransition: nil) { context in
             guard !context.isCancelled else { return }
-            guard self.controller === playerViewController else { return }
+            // Going into Picture in Picture closes the full screen too.
+            guard self.controller === playerViewController, !self.inPictureInPicture else { return }
             self.finish()
         }
     }
 
-    private static func topViewController() -> UIViewController? {
+    static func topViewController() -> UIViewController? {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         var top = scene?.keyWindow?.rootViewController
         while let next = top?.presentedViewController { top = next }
@@ -138,6 +232,16 @@ final class ItemSession {
 
     private var player: AVPlayer?
     private var next: NextEpisode?
+    private var segments: Segments?
+    private(set) var skipButton: SkipButton?
+    /// Playing in the small window, which carries on outside the app.
+    var inPictureInPicture = false {
+        didSet {
+            // Leaving the app can pause it just before the small window starts.
+            if inPictureInPicture, pausedByLeaving { player?.play() }
+        }
+    }
+    private var pausedByLeaving = false
     private var reporter: PlaybackReporter?
     private var captions: CaptionsDriver?
     private var timeObserver: Any?
@@ -164,6 +268,7 @@ final class ItemSession {
         let positionTicks: Int?
         let runtimeTicks: Int?
         let next: NextEpisode?
+        let segments: Segments?
         let reporter: PlaybackReporter
         /// Churn's subtitle tracks and how to fetch one; a download has its saved captions instead.
         var tracks: [PlaybackSubtitle] = []
@@ -187,7 +292,8 @@ final class ItemSession {
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
                                               episode: title.episodeNumber, overview: title.overview),
                       positionTicks: OfflineStart.positionTicks(local: title, churn: churnPosition),
-                      runtimeTicks: title.runtimeTicks, next: offline.next(after: id), reporter: reporter,
+                      runtimeTicks: title.runtimeTicks, next: offline.next(after: id),
+                      segments: title.segments, reporter: reporter,
                       savedCaptions: offline.captions(id))
     }
 
@@ -204,29 +310,37 @@ final class ItemSession {
                       metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,
                                               episode: item.episodeNumber, overview: item.overview),
                       positionTicks: item.positionTicks, runtimeTicks: item.runtimeTicks,
-                      next: item.nextEpisode, reporter: reporter,
+                      next: item.nextEpisode, segments: item.segments, reporter: reporter,
                       tracks: item.subtitles, loadCaptions: { try await client.subtitles($0) })
     }
 
     private var now: Double { ProcessInfo.processInfo.systemUptime }
-    private var position: Double {
+    var position: Double {
         let seconds = player?.currentTime().seconds ?? 0
         return seconds.isFinite ? seconds : 0
     }
     private var paused: Bool { player?.timeControlStatus == .paused }
 
     func start(in controller: AVPlayerViewController) async {
+        // An episode ending in the small window, or over AirPlay with the
+        // iPhone locked, leaves nothing playing while the next one loads.
+        let time = BackgroundTime()
+        defer { time.end() }
         do {
             let source: Source
             if let saved = saved() { source = saved } else { source = try await streamed() }
             guard !closed else { return }
             let playerItem = AVPlayerItem(asset: source.asset)
             playerItem.externalMetadata = source.metadata
-            let player = AVPlayer(playerItem: playerItem)
+            // One player for the whole run: a new one would end Picture in
+            // Picture between episodes.
+            let player = controller.player ?? AVPlayer()
+            player.replaceCurrentItem(with: playerItem)
             next = source.next
+            segments = source.segments
             reporter = source.reporter
             self.player = player
-            controller.player = player
+            if controller.player !== player { controller.player = player }
             coordinate(player, request)
 
             try await Self.waitUntilReady(playerItem)
@@ -241,6 +355,7 @@ final class ItemSession {
             }
             guard !closed else { return }
             observe(player, playerItem)
+            skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
             let captions = CaptionsDriver(player: player, item: playerItem, controller: controller,
                                           tracks: source.tracks, saved: source.savedCaptions,
                                           load: source.loadCaptions)
@@ -262,9 +377,12 @@ final class ItemSession {
         player?.pause()
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         captions?.stop()
+        skipButton?.remove()
         tokens.forEach(NotificationCenter.default.removeObserver)
         rateObservation?.invalidate()
-        Task { await reporter?.stop(position: position, now: now) }
+        // Read now: the player goes on to the next episode.
+        let (stopped, time) = (position, now)
+        Task { [reporter] in await reporter?.stop(position: stopped, now: time) }
     }
 
     private func observe(_ player: AVPlayer, _ playerItem: AVPlayerItem) {
@@ -278,28 +396,57 @@ final class ItemSession {
         let center = NotificationCenter.default
         tokens = [
             center.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: playerItem, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reportNow() }
+                MainActor.assumeIsolated {
+                    self?.updateSkipButton()
+                    self?.reportNow()
+                }
             },
             center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.reachedEnd() }
             },
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    // Playing on the Apple TV over AirPlay carries on with the
-                    // iPhone locked; playing on the iPhone itself pauses.
-                    if self?.player?.isExternalPlaybackActive != true { self?.player?.pause() }
-                    self?.reportNow()
-                }
+                MainActor.assumeIsolated { self?.leftTheApp() }
             },
         ]
     }
 
+    /// Playing on the Apple TV over AirPlay carries on with the iPhone locked,
+    /// and Picture in Picture carries on over other apps; anything else pauses.
+    func leftTheApp() {
+        if let player, !player.isExternalPlaybackActive, !inPictureInPicture, player.timeControlStatus != .paused {
+            pausedByLeaving = true
+            player.pause()
+        }
+        reportNow()
+    }
+
     private func reachedEnd() {
+        guard !closed else { return }
         close()
         ended(next)
     }
 
+    private func updateSkipButton() {
+        guard !closed else { return }
+        skipButton?.show(SkipAction.at(position, in: segments))
+    }
+
+    private func skip(_ action: SkipAction) {
+        guard let player, let item = player.currentItem else { return }
+        let end = item.duration.seconds
+        // Credits that run to the end: the player doesn't always say it
+        // reached the end when it's sent there, so go on from here.
+        let atEnd = end.isFinite && action.target >= end - 1
+        Task {
+            let landed = await player.seek(to: CMTime(seconds: atEnd ? end : action.target, preferredTimescale: 600),
+                                           toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.5, preferredTimescale: 600))
+            guard landed, !closed else { return }
+            if atEnd { reachedEnd() } else { updateSkipButton() }
+        }
+    }
+
     private func tick() {
+        updateSkipButton()
         let (reporter, position, paused, now) = (reporter, position, paused, now)
         Task { await reporter?.tick(position: position, paused: paused, now: now) }
     }
@@ -308,6 +455,7 @@ final class ItemSession {
         // Buffering is neither a pause nor a resume.
         guard player?.timeControlStatus != .waitingToPlayAtSpecifiedRate, paused != lastPaused else { return }
         lastPaused = paused
+        if !paused { pausedByLeaving = false }
         reportNow()
     }
 
@@ -345,5 +493,21 @@ final class ItemSession {
             entry(.iTunesMetadataTrackSubTitle, subtitle),
             entry(.commonIdentifierDescription, overview),
         ].compactMap { $0 }
+    }
+}
+
+/// Time to finish loading a title with the app in the background.
+@MainActor
+private final class BackgroundTime {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        task = UIApplication.shared.beginBackgroundTask(withName: "Load the next title") { [weak self] in self?.end() }
+    }
+
+    func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
     }
 }
