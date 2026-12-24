@@ -79,8 +79,10 @@ final class PhoneUITests: XCTestCase {
         let genres = app.buttons["Genres"]
         XCTAssertTrue(genres.waitForExistence(timeout: 10))
         genres.tap()
+        let featured = app.buttons["discovery-feature"]
+        XCTAssertTrue(featured.waitForExistence(timeout: 10))
         let scienceFiction = app.buttons["Science Fiction"]
-        XCTAssertTrue(scienceFiction.waitForExistence(timeout: 10))
+        reveal(scienceFiction, in: app)
         scienceFiction.tap()
         XCTAssertTrue(app.navigationBars["Science Fiction"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Dune"].firstMatch.waitForExistence(timeout: 5)
@@ -95,21 +97,31 @@ final class PhoneUITests: XCTestCase {
         ] {
             app.buttons[page].tap()
             XCTAssertTrue(app.navigationBars[page].waitForExistence(timeout: 5))
-            let result = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
-            XCTAssertTrue(result.waitForExistence(timeout: 10), "\(title) should appear in \(page)")
+            XCTAssertTrue(featured.waitForExistence(timeout: 10), "\(page) should feature a title")
+            XCTAssertEqual(featured.label, "View \(title)")
+            if page == "Cult Classics" {
+                featured.tap()
+                XCTAssertTrue(app.buttons["Download"].firstMatch.waitForExistence(timeout: 10))
+                app.navigationBars.buttons.firstMatch.tap()
+            }
             if page == "Best Picture Winners" {
                 let earlier = app.buttons["1978–1979"]
-                XCTAssertTrue(earlier.waitForExistence(timeout: 5))
+                reveal(earlier, in: app)
                 earlier.tap()
                 let earlierPage = app.navigationBars["1978–1979"]
                 XCTAssertTrue(earlierPage.waitForExistence(timeout: 5))
-                XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Annie Hall'"))
-                    .firstMatch.waitForExistence(timeout: 10))
+                XCTAssertTrue(featured.waitForExistence(timeout: 10))
+                XCTAssertEqual(featured.label, "View Annie Hall")
                 earlierPage.buttons.firstMatch.tap()
             }
             app.navigationBars.buttons["Discover"].tap()
         }
+    }
+
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        let scroll = app.scrollViews.firstMatch
+        for _ in 0..<3 where !element.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(element.isHittable)
     }
 
     // MARK: Titles

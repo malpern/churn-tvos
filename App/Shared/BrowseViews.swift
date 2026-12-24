@@ -81,6 +81,14 @@ struct DiscoveryBrowsePage: View {
         case curated(CuratedBrowse)
         case unavailable
 
+        var results: [SearchResult] {
+            switch self {
+            case .genres(let genres, _): genres.flatMap(\.results)
+            case .curated(let browse): browse.shelves.flatMap(\.results)
+            case .unavailable: []
+            }
+        }
+
         var retryMessage: LocalizedStringResource? {
             switch self {
             case .genres(let genres, let incomplete):
@@ -103,49 +111,83 @@ struct DiscoveryBrowsePage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: spacing) {
-                if route == .section(.bestPicture) { EarlierBestPictureLinks() }
-                if case .genre(let genre) = route {
-                    BrowsePosterGrid(results: genre.results)
-                } else if let contents {
-                    switch contents {
-                    case .genres(let genres, let incomplete):
-                        if !genres.isEmpty || !incomplete {
-                            BrowseGenreGrid(genres: genres)
-                        }
-                    case .curated(let browse):
-                        ForEach(browse.shelves) { shelf in
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text(shelf.title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                                BrowsePosterGrid(results: shelf.results)
-                            }
-                        }
-                        if browse.shelves.isEmpty && !browse.incomplete {
-                            ContentUnavailableView("No Titles Found", systemImage: "film.stack")
-                        }
-                    case .unavailable:
-                        EmptyView()
-                    }
-                    if let message = contents.retryMessage {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(message).foregroundStyle(.secondary)
-                            Button("Try Again") { reload += 1 }
-                                .disabled(reloading)
-                        }
-                    }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity)
-                }
+            VStack(spacing: 0) {
+                DiscoveryThemeHero(title: title, tone: heroTone, symbol: heroSymbol, feature: feature)
+                browseContents
+                    .padding(.vertical, spacing)
+                    #if !os(tvOS)
+                    .padding(.horizontal, metrics.margin)
+                    #endif
             }
-            .padding(.vertical, spacing)
-            #if !os(tvOS)
-            .padding(.horizontal, metrics.margin)
-            #endif
         }
         .navigationTitle(title)
         .onChange(of: model.client) { _, _ in contents = nil }
         .task(id: LoadKey(client: model.client, reload: reload)) { await load() }
         .watchesDownloads()
+    }
+
+    private var feature: DiscoveryFeature? {
+        let results: [SearchResult]
+        if case .genre(let genre) = route {
+            results = genre.results
+        } else {
+            results = contents?.results ?? []
+        }
+        return DiscoveryFeature.select(from: results, library: model.library, hidden: model.hidden)
+    }
+
+    private var heroTone: Color {
+        switch route {
+        case .section(.genres), .genre: .teal
+        case .section(.bestPicture), .bestPicturePeriod: .orange
+        case .section(.cultClassics): .purple
+        case .section(.series): .indigo
+        }
+    }
+
+    private var heroSymbol: String {
+        switch route {
+        case .section(let section): section.symbol
+        case .genre: "film"
+        case .bestPicturePeriod: BrowseSection.bestPicture.symbol
+        }
+    }
+
+    private var browseContents: some View {
+        VStack(alignment: .leading, spacing: spacing) {
+            if route == .section(.bestPicture) { EarlierBestPictureLinks() }
+            if case .genre(let genre) = route {
+                BrowsePosterGrid(results: genre.results)
+            } else if let contents {
+                switch contents {
+                case .genres(let genres, let incomplete):
+                    if !genres.isEmpty || !incomplete {
+                        BrowseGenreGrid(genres: genres)
+                    }
+                case .curated(let browse):
+                    ForEach(browse.shelves) { shelf in
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(shelf.title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                            BrowsePosterGrid(results: shelf.results)
+                        }
+                    }
+                    if browse.shelves.isEmpty && !browse.incomplete {
+                        ContentUnavailableView("No Titles Found", systemImage: "film.stack")
+                    }
+                case .unavailable:
+                    EmptyView()
+                }
+                if let message = contents.retryMessage {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(message).foregroundStyle(.secondary)
+                        Button("Try Again") { reload += 1 }
+                            .disabled(reloading)
+                    }
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
     }
 
     private var spacing: CGFloat {
