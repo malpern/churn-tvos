@@ -10,6 +10,24 @@ import Testing
         #expect(calendar.status.rawValue == status)
     }
 
+    @Test func decodesTheSnapshotAndMatchesAnUnmappedSeriesByTitleAndYear() throws {
+        let calendar = try decode(FictionCalendar.self, #"""
+            {"status":"stale","date":"2026-12-25","snapshot":{"date":"2026-12-24",
+              "fetchedAt":"2026-12-24T08:01:00.000Z","events":[
+                {"id":"unmapped","month":12,"day":24,"kind":"series","title":"Example","sourceYear":2015,
+                 "sourceURL":"https://thisdayinfiction.com/event/test/"}
+              ]}}
+            """#)
+        let snapshot = try #require(calendar.snapshot)
+        let event = try #require(snapshot.events.first)
+        let result = try result(key: "show", kind: "series", title: "Example", year: 2015)
+        #expect(calendar.status == .stale)
+        #expect(calendar.date == "2026-12-25")
+        #expect(snapshot.date == "2026-12-24")
+        #expect(event.tvdbId == nil)
+        #expect(event.match(in: [result]) == result)
+    }
+
     @Test func moviesRequireOneExactMatchForTheSameReleaseYear() throws {
         let event = try decode(FictionEvent.self, #"""
             {"id":"event","month":12,"day":24,"kind":"movie","title":"Movie Name","sourceYear":1988,

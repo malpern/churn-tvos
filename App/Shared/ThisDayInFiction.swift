@@ -20,7 +20,7 @@ struct ThisDayInFictionPage: View {
         ScrollView {
             VStack(spacing: 0) {
                 if let calendar, let snapshot = calendar.snapshot {
-                    if calendar.status == .stale {
+                    if calendar.status == .stale || unreachable {
                         Label("Showing the last available date, \(dateLabel(snapshot.date))",
                               systemImage: "clock.arrow.circlepath")
                             .padding()
@@ -31,12 +31,12 @@ struct ThisDayInFictionPage: View {
                     }
                     FictionEventShelf(events: snapshot.events)
                         .id(snapshot.fetchedAt)
-                } else if unreachable || calendar?.status == .disabled || calendar?.status == .unavailable {
-                    ContentUnavailableView("Calendar Unavailable", systemImage: "calendar")
-                } else if calendar?.status == .pending {
+                } else if calendar?.status == .pending && !unreachable {
                     ContentUnavailableView("Calendar Updating", systemImage: "calendar")
-                } else {
+                } else if calendar == nil && !unreachable && model.client != nil {
                     ProgressView().padding()
+                } else {
+                    ContentUnavailableView("Calendar Unavailable", systemImage: "calendar")
                 }
             }
         }
