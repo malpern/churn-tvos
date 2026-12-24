@@ -34,6 +34,8 @@ targets:
       - Shared/WatchTogether.swift
       # Bonjour: tells iPhones and Macs nearby which code it shows.
       - Shared/NearbyTVs.swift
+      # Play on Apple TV: the iPhone asks, the TV plays.
+      - Shared/PlayOnTV.swift
       # Learn's subjects, shared with the iPhone and Mac apps.
       - Shared/Discovery.swift
       - Shared/BrowseCollections.swift
@@ -83,8 +85,8 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         # While it shows its code, it says so on the Wi-Fi (NearbyTVs.swift).
-        NSBonjourServices: [_churn-tv._tcp]
-        NSLocalNetworkUsageDescription: Churn tells your iPhone or Mac nearby that this TV is waiting to be signed in.
+        NSBonjourServices: [_churn-tv._tcp, _churn-play._tcp]
+        NSLocalNetworkUsageDescription: Churn tells your iPhone or Mac nearby when this TV is waiting to be signed in, and lets your iPhone play something on it.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn
@@ -179,6 +181,8 @@ targets:
       - Shared/PlayRequest.swift
       - Shared/RowActions.swift
       - Shared/NearbyTVs.swift
+      # Play on Apple TV: the iPhone asks, the TV plays.
+      - Shared/PlayOnTV.swift
       - Shared/Discovery.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift
@@ -247,9 +251,9 @@ targets:
         # and http://churn is its tailnet name before the redirect to HTTPS.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Churn connects to your Churn server, and finds Apple TVs nearby that are waiting to be signed in.
+        NSLocalNetworkUsageDescription: Churn connects to your Churn server, and finds Apple TVs nearby to sign in or play something on.
         # Apple TVs showing their code on this Wi-Fi (NearbyTVs.swift).
-        NSBonjourServices: [_churn-tv._tcp]
+        NSBonjourServices: [_churn-tv._tcp, _churn-play._tcp]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn
@@ -480,6 +484,8 @@ targets:
       - Shared/PlayRequest.swift
       - Shared/RowActions.swift
       - Shared/NearbyTVs.swift
+      # Play on Apple TV: the iPhone asks, the TV plays.
+      - Shared/PlayOnTV.swift
       - Shared/Discovery.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift

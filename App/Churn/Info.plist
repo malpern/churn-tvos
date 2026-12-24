@@ -43,9 +43,10 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_churn-tv._tcp</string>
+		<string>_churn-play._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Churn tells your iPhone or Mac nearby that this TV is waiting to be signed in.</string>
+	<string>Churn tells your iPhone or Mac nearby when this TV is waiting to be signed in, and lets your iPhone play something on it.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

@@ -73,6 +73,12 @@ final class PhoneModel {
     var deviceProblem: String?
     /// Codes shown by TVs on this Wi-Fi, heard over Bonjour.
     private(set) var nearbyCodes: Set<String> = []
+    /// Apple TVs on this Wi-Fi with Churn open.
+    private(set) var tvs: [NearbyTV] = []
+    /// What an Apple TV was last asked to play, while it matters.
+    var tvPlay: TVPlayStatus?
+    /// An Apple TV has played something for this iPhone before.
+    private(set) var usedTV = false
     /// Whether Churn answered the last time the app asked.
     private(set) var reachable = true
     private(set) var arrivals = ArrivalList()
@@ -123,6 +129,8 @@ final class PhoneModel {
     @ObservationIgnored private let push: any RemotePushing
     @ObservationIgnored private var needsPushRegistration = false
     @ObservationIgnored private let nearby: any NearbyFinding
+    @ObservationIgnored private let tvPlayer: any TVPlaying
+    @ObservationIgnored private var tvTask: Task<Void, Never>?
 
     init(services: PhoneServices = .live()) {
         store = services.store
@@ -141,6 +149,8 @@ final class PhoneModel {
         offline = services.offline
         push = services.push
         nearby = services.nearby
+        tvPlayer = services.tvs
+        usedTV = services.defaults.bool(forKey: "usedPlayOnTV")
         server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
         address = server.saved ?? ""
         push.signInAlert = { [weak self] in
@@ -148,6 +158,7 @@ final class PhoneModel {
             Task { await self.checkWaitingDevices() }
         }
         nearby.changed = { [weak self] codes in self?.heard(codes) }
+        tvPlayer.changed = { [weak self] in self?.tvs = $0 }
         push.answered = { [weak self] device, allow in await self?.answerFromAlert(device, allow: allow) }
     }
 
@@ -357,6 +368,7 @@ final class PhoneModel {
             push.register()
             nearby.start()
         }
+        tvPlayer.start()
         let signedOutBefore = signOuts
         await refresh()
         // Signed out while that look ran: what waits now is for the next sign-in.
@@ -385,6 +397,11 @@ final class PhoneModel {
         push.tokenChanged = { _ in }
         nearby.stop()
         nearbyCodes = []
+        cancelTVPlay()
+        tvPlayer.stop()
+        tvPlayer.forgetKey()
+        usedTV = false
+        defaults.removeObject(forKey: "usedPlayOnTV")
         Task { await offline.removeAll() }
         store.delete()
         if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
@@ -796,6 +813,52 @@ final class PhoneModel {
     func makeRoom(for prompt: OfflineStoragePrompt) {
         guard let client else { return }
         Task { await offline.makeRoom(prompt, client: client, protecting: playing?.itemId) }
+    }
+
+    // MARK: Playing on an Apple TV
+
+    /// Without an Apple TV in the house the button would only be in the way.
+    var offersTV: Bool { !tvs.isEmpty || usedTV }
+
+    /// Asks an Apple TV with Churn open to play this itself (PlayOnTV.swift).
+    func playOnTV(_ itemId: String, _ tv: NearbyTV?) {
+        guard tvPlay?.busy != true else { return }
+        guard let tv else {
+            tvPlay = TVPlayStatus(tv: "", stage: .failed(String(localized: "Open Churn on your Apple TV, then try again.")))
+            return
+        }
+        tvPlay = TVPlayStatus(tv: tv.name, stage: .sending)
+        let name = user?.name ?? ""
+        let device = name.isEmpty ? ThisDevice.name : String(localized: "\(name)'s \(ThisDevice.name)")
+        tvTask = Task {
+            let answer = try? await tvPlayer.play(itemId, on: tv, as: device) { [weak self] in
+                if !Task.isCancelled { self?.tvPlay?.stage = .asking }
+            }
+            guard !Task.isCancelled else { return }
+            if answer == .playing {
+                usedTV = true
+                defaults.set(true, forKey: "usedPlayOnTV")
+            }
+            tvPlay?.stage = Self.stage(answer, on: tv.name)
+            finished(answer == .playing)
+        }
+    }
+
+    func cancelTVPlay() {
+        tvTask?.cancel()
+        tvTask = nil
+        tvPlay = nil
+    }
+
+    private static func stage(_ answer: TVPlayAnswer?, on tv: String) -> TVPlayStatus.Stage {
+        switch answer {
+        case .playing: .playing
+        case .denied: .failed(String(localized: "\(tv) didn't allow this \(ThisDevice.name)."))
+        case .notFound: .failed(String(localized: "\(tv) couldn't find this title. Check it's signed in to the same Churn."))
+        case .busy: .failed(String(localized: "\(tv) is busy. Try again in a minute."))
+        case .unavailable: .failed(String(localized: "Sign in to Churn on \(tv), and check both apps are up to date."))
+        case .asking, nil: .failed(String(localized: "Couldn't reach \(tv). Check Churn is still open there."))
+        }
     }
 
     func play(_ request: PlayRequest) {

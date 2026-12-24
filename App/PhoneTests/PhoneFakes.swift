@@ -77,6 +77,7 @@ struct PhoneRig {
     let owner = FakeOwnerCheck()
     let push = NoRemotePush()
     let nearby = NoNearbyTVs()
+    let tvs = NoTVs()
     let model: PhoneModel
 
     init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
@@ -96,7 +97,7 @@ struct PhoneRig {
             widgets: widgets, reloadWidgets: { [widgetReloads] in widgetReloads.count += 1 },
             builtInServer: builtInServer, demo: demo,
             wait: wait,
-            confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby))
+            confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby, tvs: tvs))
     }
 
     /// Signed in as Sam and showing the library.

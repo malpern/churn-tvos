@@ -216,6 +216,18 @@ final class PhoneUITests: XCTestCase {
         add(shot)
     }
 
+    func testPlayOnAppleTVAsksThenSaysItsPlaying() {
+        let app = signedIn()
+        app.buttons["Arrival"].firstMatch.tap()
+        let button = app.buttons["Play on Apple TV"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
+        attach(app, "play-on-tv-button")
+        button.tap()
+        XCTAssertTrue(app.staticTexts["Choose Allow on Living Room"].waitForExistence(timeout: 5))
+        attach(app, "play-on-tv-asking")
+        XCTAssertTrue(app.staticTexts["Playing on Living Room"].waitForExistence(timeout: 10))
+    }
+
     func testDownloadingOverCellularIsOffUntilTurnedOn() {
         let app = signedIn()
         app.buttons["Account"].firstMatch.tap()

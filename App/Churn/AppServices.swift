@@ -36,6 +36,8 @@ struct AppServices {
     /// Tells iPhones and Macs on this Wi-Fi which code the TV shows. Says
     /// nothing unless given.
     var nearby: any NearbyAnnouncing = SilentAnnouncer()
+    /// iPhones on this Wi-Fi asking to play something. Hears none unless given.
+    var phones: any PlayHearing = NoPlayHearing()
 
     static func live() -> AppServices {
         #if DEBUG
@@ -66,6 +68,7 @@ struct AppServices {
                 return (screens.map(\.nativeBounds.width).max() ?? 0) >= 3840
             },
             demo: demo, demoArrivals: demoArrivals,
-            nearby: demo ? SilentAnnouncer() : NearbyAnnouncer())
+            nearby: demo ? SilentAnnouncer() : NearbyAnnouncer(),
+            phones: demo && !PlayOnTV.demoUsesWiFi ? NoPlayHearing() : PlayListener())
     }
 }

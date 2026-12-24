@@ -34,20 +34,21 @@ struct PhoneKeychain {
         return query
     }
 
-    func load() -> Household? {
+    func loadData() -> Data? {
         switch read(query(dataProtection: true)) {
-        case let .found(data):
-            return decode(data)
+        case let .found(data): return data
         case .missingEntitlement:
-            if case let .found(data) = read(query(dataProtection: false)) { return decode(data) }
+            if case let .found(data) = read(query(dataProtection: false)) { return data }
             return nil
-        case .notFound:
-            return nil
+        case .notFound: return nil
         }
     }
 
-    func save(_ household: Household) throws {
-        let data = try JSONEncoder().encode(household)
+    func load() -> Household? { loadData().flatMap(decode) }
+
+    func save(_ household: Household) throws { try save(data: JSONEncoder().encode(household)) }
+
+    func save(data: Data) throws {
         do {
             try write(data, query(dataProtection: true))
         } catch let error as NSError where error.code == Int(errSecMissingEntitlement) {
@@ -90,4 +91,20 @@ struct PhoneKeychain {
     }
 
     private func decode(_ data: Data) -> Household? { try? JSONDecoder().decode(Household.self, from: data) }
+}
+
+/// The key this iPhone signs its requests to Apple TVs with (PlayOnTV.swift).
+struct PhoneSigningKey: SigningKeyStore {
+    private let keychain = PhoneKeychain(account: "play-on-tv")
+    func loadKey() -> Data? { keychain.loadData() }
+    func saveKey(_ key: Data) throws { try keychain.save(data: key) }
+    func deleteKey() { keychain.delete() }
+}
+
+/// For tests and the demo.
+final class InMemoryKeyStore: SigningKeyStore {
+    private var key: Data?
+    func loadKey() -> Data? { key }
+    func saveKey(_ key: Data) throws { self.key = key }
+    func deleteKey() { key = nil }
 }

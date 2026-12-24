@@ -146,6 +146,7 @@ struct EpisodeRow: View {
                 Button("Play from Beginning", systemImage: "arrow.counterclockwise") {
                     model.play(PlayRequest(itemId: id, title: episode.title, startSeconds: 0))
                 }
+                TVChoices(itemId: id)
             }
             fetch(swiped: false)
             drop(swiped: false)

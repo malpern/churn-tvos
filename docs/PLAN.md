@@ -292,8 +292,16 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
 - **Cellular.** Downloads wait for Wi-Fi unless "Download over Cellular" is on in Settings (off
   by default). Each choice has its own background sessions, so it holds with the app closed; a
   waiting download says so, and starts again over cellular when the switch is turned on.
-- **Next:** "Play on Apple TV" without AirPlay (the
-  TV app opening the title itself).
+- **Play on Apple TV**, without AirPlay: the TV app plays the title itself, from Churn, with the
+  TV's own sign-in and quality (`PlayOnTV.swift`). While Churn is on screen on an Apple TV it says
+  so over Bonjour (`_churn-play._tcp`), and the iPhone shows an Apple TV button on a title's page
+  and in an episode's menu. The iPhone signs each request with a key of its own, over a challenge
+  the TV makes up each time, so one can't be forged or replayed. The first time, the TV asks
+  whether to allow that iPhone, never over something playing; Settings on the TV forgets them.
+  What crosses the Wi-Fi (title id, device name) is signed but not encrypted.
+- **Churn closed on the TV:** apps can't open an Apple TV app from an iPhone (Apple DTS,
+  developer.apple.com/forums/thread/706048), so the button says to open Churn there. **Next:**
+  an optional setting, off by default, for Churn to open it through Home Assistant.
 - **Not yet tried against a real Churn:** the pairing sheet and the approve page on a phone,
   real artwork, a real stream over cellular, and a real download. The simulator run used
   `CHURN_DEMO=1`, whose player plays Apple's public sample stream; both download paths were

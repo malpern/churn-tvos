@@ -59,6 +59,8 @@ struct TVRig {
     let reloads = Counter()
     /// What the TV says on the Wi-Fi.
     let nearby = SilentAnnouncer()
+    /// iPhones asking it to play something.
+    let phones = NoPlayHearing()
     /// This test's own iCloud.
     let cloud = InMemoryCloudValues()
     let model: AppModel
@@ -78,7 +80,7 @@ struct TVRig {
             homeCache: homeCache,
             topShelf: withTopShelf ? shelf : nil, reloadTopShelf: { reloads.bump() },
             builtInServer: builtInServer, screen4K: { screen4K }, demo: demo, demoArrivals: demoArrivals,
-            wait: { _ in try await Task.sleep(for: .milliseconds(5)) }, nearby: nearby))
+            wait: { _ in try await Task.sleep(for: .milliseconds(5)) }, nearby: nearby, phones: phones))
     }
 
     /// What a test may set up before the model is made.

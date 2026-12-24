@@ -112,6 +112,8 @@ struct PhoneServices {
     var push: any RemotePushing = NoRemotePush()
     /// TVs signing in on this Wi-Fi. Finds none unless given.
     var nearby: any NearbyFinding = NoNearbyTVs()
+    /// Apple TVs on this Wi-Fi with Churn open. Finds none unless given.
+    var tvs: any TVPlaying = NoTVs()
 
     static func live() -> PhoneServices {
         #if DEBUG
@@ -145,6 +147,19 @@ struct PhoneServices {
         let offline = OfflineLibrary(directory: URL.applicationSupportDirectory.appending(path: "Offline-mac"),
                                      sessions: nil, artwork: transport)
         #endif
+        #if os(iOS)
+        let tvs: any TVPlaying
+        if demo, !PlayOnTV.demoUsesWiFi {
+            let living = NoTVs(["Living Room"])
+            living.answers = [.asking, .playing]
+            living.pause = .seconds(2)
+            tvs = living
+        } else {
+            tvs = TVPlayer(keys: demo ? InMemoryKeyStore() : PhoneSigningKey())
+        }
+        #else
+        let tvs: any TVPlaying = NoTVs()
+        #endif
         // The demo keeps its sign-in and preferences in places of its own,
         // so a demo launch leaves the real sign-in as it was.
         return PhoneServices(transport: transport, store: demo ? InMemoryPairingStore() : PhoneKeychain(),
@@ -157,7 +172,7 @@ struct PhoneServices {
                              builtInServer: builtIn?.isEmpty == false ? builtIn : nil, demo: demo,
                              confirmOwner: { await OwnerCheck.confirm($0) },
                              push: demo ? NoRemotePush() : pushes,
-                             nearby: demo ? NoNearbyTVs() : NearbyBrowser())
+                             nearby: demo ? NoNearbyTVs() : NearbyBrowser(), tvs: tvs)
     }
 }
 

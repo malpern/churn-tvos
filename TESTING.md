@@ -202,6 +202,10 @@ household's Churn.
 - [ ] Sign in from the web approval page; sign out and back in.
 - [ ] With Wi-Fi off (and through a VPN), start a download: it says Waiting for Wi-Fi and uses no
       data. Turn on Download over Cellular in Settings: it starts. Turn it off, and Wi-Fi back on.
+- [ ] With Churn open on the Apple TV, tap Apple TV on a movie: the TV asks to allow the iPhone, then
+      plays it. Ask again: it plays at once. Try Don't Allow, Cancel on the iPhone while the TV asks,
+      and a new iPhone while something plays (it's told the TV is busy). Close Churn on the TV: the
+      button says to open it. Forget Allowed iPhones in the TV's Settings: it asks again.
 - [ ] Swipe an episode and a saved download both ways; press and hold them and an On Its Way poster.
 - [ ] Feel a tap when a download starts or fails, when sign-in finishes, and on Skip Intro.
 - [ ] Play, AirPlay to the Apple TV, lock the phone while playing.

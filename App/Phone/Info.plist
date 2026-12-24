@@ -47,11 +47,12 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_churn-tv._tcp</string>
+		<string>_churn-play._tcp</string>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Churn uses Face ID before it signs in another device, such as your Apple TV, as you.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Churn connects to your Churn server, and finds Apple TVs nearby that are waiting to be signed in.</string>
+	<string>Churn connects to your Churn server, and finds Apple TVs nearby to sign in or play something on.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSUserActivityTypes</key>

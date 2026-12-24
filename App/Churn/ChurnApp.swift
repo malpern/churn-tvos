@@ -39,8 +39,12 @@ struct ChurnApp: App {
                 }
             }
             .overlay { if model.phase == .ready { ArrivalBanner() } }
+            .asksAboutPhones(model.phones)
             .environment(model)
             .imageCache()
+            .onChange(of: scenePhase == .active && model.phase == .ready, initial: true) { _, listening in
+                if !UnitTests.running { model.hearPhones(listening) }
+            }
             .task { if !UnitTests.running { await model.start() } }
             .task(id: scenePhase) {
                 guard scenePhase == .active, !UnitTests.running else { return }
