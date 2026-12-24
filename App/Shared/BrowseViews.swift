@@ -83,10 +83,10 @@ struct DiscoveryBrowsePage: View {
 
         var retryMessage: LocalizedStringResource? {
             switch self {
-            case .genres(_, let incomplete):
-                incomplete ? "Some titles couldn’t be loaded." : nil
+            case .genres(let genres, let incomplete):
+                incomplete ? (genres.isEmpty ? "Couldn’t load this page." : "Some titles couldn’t be loaded.") : nil
             case .curated(let browse):
-                browse.incomplete ? "Some titles couldn’t be loaded." : nil
+                browse.incomplete ? (browse.shelves.isEmpty ? "Couldn’t load this page." : "Some titles couldn’t be loaded.") : nil
             case .unavailable:
                 "Couldn’t load this page."
             }
@@ -109,8 +109,10 @@ struct DiscoveryBrowsePage: View {
                     BrowsePosterGrid(results: genre.results)
                 } else if let contents {
                     switch contents {
-                    case .genres(let genres, _):
-                        BrowseGenreGrid(genres: genres)
+                    case .genres(let genres, let incomplete):
+                        if !genres.isEmpty || !incomplete {
+                            BrowseGenreGrid(genres: genres)
+                        }
                     case .curated(let browse):
                         ForEach(browse.shelves) { shelf in
                             VStack(alignment: .leading, spacing: 12) {
@@ -118,7 +120,7 @@ struct DiscoveryBrowsePage: View {
                                 BrowsePosterGrid(results: shelf.results)
                             }
                         }
-                        if browse.shelves.isEmpty {
+                        if browse.shelves.isEmpty && !browse.incomplete {
                             ContentUnavailableView("No Titles Found", systemImage: "film.stack")
                         }
                     case .unavailable:

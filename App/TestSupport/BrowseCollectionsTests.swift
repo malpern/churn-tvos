@@ -44,6 +44,22 @@ import Testing
         #expect(browse.shelves.first?.results == [arrival, dune])
     }
 
+    @Test(arguments: ["radarr", "sonarr", "neither"])
+    func onlyAnUnreachableRelevantServiceMakesAnUnmatchedMovieRetryable(_ unreachable: String) async throws {
+        let payload = Data("""
+            {"query":"The Thing","results":[],
+             "services":[{"id":"radarr","state":"\(unreachable == "radarr" ? "unreachable" : "ok")"},
+                         {"id":"sonarr","state":"\(unreachable == "sonarr" ? "unreachable" : "ok")"}]}
+            """.utf8)
+        let response = try JSONDecoder().decode(SearchResponse.self, from: payload)
+        let shelf = CuratedShelf(title: "Science Fiction", kind: .movie, picks: [.init("The Thing", 1982)])
+
+        let browse = try await CuratedBrowse.load([shelf]) { _ in response }
+
+        #expect(browse.shelves.isEmpty)
+        #expect(browse.incomplete == (unreachable == "radarr"))
+    }
+
     @Test func bestPictureCoversEveryCeremonyFrom1978Through2026() {
         let periods = [BestPicturePeriod.recent] + BestPicturePeriod.earlier
         let years = periods.flatMap { Array($0.years.reversed()) }

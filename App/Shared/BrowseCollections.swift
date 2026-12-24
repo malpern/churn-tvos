@@ -201,24 +201,35 @@ struct CuratedBrowse {
         for shelf in shelves {
             var matches: [SearchResult] = []
             let kind = shelf.kind
+            let service = kind == .movie ? "radarr" : "sonarr"
             // Each lookup may query Sonarr and Radarr. Bound the requests and
             // restore editorial order when responses complete out of order.
             for start in stride(from: 0, to: shelf.picks.count, by: 3) {
                 try Task.checkCancellation()
                 let batch = shelf.picks[start..<min(start + 3, shelf.picks.count)]
-                let results = await withTaskGroup(of: (Int, SearchResult?).self) { group in
+                let (results, needsRetry) = await withTaskGroup(of: (Int, SearchResult?, Bool).self) { group in
                     for (index, pick) in batch.enumerated() {
                         group.addTask {
-                            let response = try? await search(pick.name)
-                            return (index, response.flatMap { pick.match($0.results, kind: kind) })
+                            do {
+                                let response = try await search(pick.name)
+                                let match = pick.match(response.results, kind: kind)
+                                let unavailable = response.services.contains { $0.id == service && $0.state == "unreachable" }
+                                return (index, match, match == nil && unavailable)
+                            } catch {
+                                return (index, nil, true)
+                            }
                         }
                     }
                     var ordered = Array<SearchResult?>(repeating: nil, count: batch.count)
-                    for await (index, result) in group { ordered[index] = result }
-                    return ordered.compactMap { $0 }
+                    var needsRetry = false
+                    for await (index, result, failed) in group {
+                        ordered[index] = result
+                        needsRetry = needsRetry || failed
+                    }
+                    return (ordered.compactMap { $0 }, needsRetry)
                 }
                 matches += results
-                incomplete = incomplete || results.count < batch.count
+                incomplete = incomplete || needsRetry
             }
             if !matches.isEmpty { loaded.append(BrowseShelf(title: shelf.title, results: matches)) }
         }
