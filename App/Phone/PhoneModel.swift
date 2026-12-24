@@ -53,6 +53,8 @@ final class PhoneModel {
     /// Counts requests to play, so asking again for the title already in
     /// Picture in Picture brings it back.
     private(set) var playCount = 0
+    /// The last thing asked for that finished, for the app to tap out.
+    private(set) var outcome: Outcome?
     /// Stops the player, which in Picture in Picture outlives its page.
     @ObservationIgnored var stopPlayer: () -> Void = {}
     /// Counts ⌘F presses; the tabs open Search when it changes.
@@ -245,6 +247,7 @@ final class PhoneModel {
             } catch {
                 phase = .signIn(baseURL)
                 message = error.localizedDescription
+                finished(false)
             }
         }
     }
@@ -272,9 +275,11 @@ final class PhoneModel {
             } catch ChurnError.pairingDenied {
                 phase = .signIn(baseURL)
                 message = String(localized: "Your iPhone didn't allow this \(ThisDevice.name).")
+                finished(false)
             } catch {
                 phase = .signIn(baseURL)
                 message = error.localizedDescription
+                finished(false)
             }
         }
     }
@@ -303,6 +308,7 @@ final class PhoneModel {
         if !demo { try store.save(household) }
         server.remember(baseURL.absoluteString)
         self.user = user
+        finished(true)
         await open(signedIn, checking: false)
     }
 
@@ -732,13 +738,19 @@ final class PhoneModel {
                 case let .noCopy(_, detail): arrivals.update(key) { $0.problem = .noCopy(detail) }
                 }
             }
+            finished(arrivals[key]?.problem == nil)
         } catch {
+            finished(false)
             arrivals.update(key) { $0.problem = .failed(error.localizedDescription) }
         }
         fetchSteps[key] = nil
         saveArrivals()
         await refreshDownloads()
         await updateActivity()
+    }
+
+    private func finished(_ succeeded: Bool) {
+        outcome = Outcome(succeeded: succeeded, count: (outcome?.count ?? 0) + 1)
     }
 
     private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
@@ -753,7 +765,7 @@ final class PhoneModel {
         return ShowGetting(source: source, client: client, fetcher: fetcher, started: { [weak self] in
             await self?.refreshDownloads()
             await self?.updateActivity()
-        })
+        }, finished: { [weak self] in self?.finished($0) })
     }
 
     func image(_ path: String?) -> URL? { path.flatMap { client?.resolve($0) } }

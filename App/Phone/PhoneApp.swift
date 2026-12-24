@@ -31,6 +31,10 @@ struct PhoneApp: App {
             // Dark, like the TV app: the artwork is the colour.
             .preferredColorScheme(.dark)
             .animation(.smooth, value: model.phase)
+            // Here, not on a button: finding a download can outlast its page.
+            .sensoryFeedback(trigger: model.outcome) { _, outcome in
+                outcome.map { $0.succeeded ? .success : .error }
+            }
             .task { if !UnitTests.running { await model.start() } }
         }
         // A keyboard on iPad: the shortcuts its apps share, listed when

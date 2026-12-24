@@ -151,6 +151,30 @@ struct SavedRow: View {
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
+        .swipeActions(edge: .leading) {
+            if title.isReady { fromBeginning(swiped: true).tint(.blue) }
+        }
+        // With any swipe action of its own, a row loses the list's Delete.
+        .swipeActions(edge: .trailing) { RemoveDownload(title: title, swiped: true) }
+        .contextMenu {
+            switch title.state {
+            case .ready:
+                Button("Play", systemImage: "play.fill", action: act)
+                fromBeginning(swiped: false)
+            case .failed:
+                Button("Try Again", systemImage: "arrow.clockwise", action: act)
+            case .downloading:
+                EmptyView()
+            }
+            RemoveDownload(title: title, swiped: false)
+        }
+    }
+
+    private func fromBeginning(swiped: Bool) -> some View {
+        RowAction(full: String(localized: "Play from Beginning"), short: String(localized: "Start Over"),
+                  symbol: "arrow.counterclockwise", swiped: swiped) {
+            model.play(PlayRequest(itemId: title.id, title: title.name, startSeconds: 0))
+        }
     }
 
     private var heading: String {
@@ -176,6 +200,23 @@ struct SavedRow: View {
         case .ready: model.play(PlayRequest(itemId: title.id, title: title.name))
         case .failed: model.download(title.id, seriesId: title.seriesId)
         case .downloading: break
+        }
+    }
+}
+
+/// Stops a download to this device, or removes a finished one.
+struct RemoveDownload: View {
+    @Environment(PhoneModel.self) private var model
+    let title: OfflineTitle
+    let swiped: Bool
+    var role: ButtonRole? = .destructive
+
+    var body: some View {
+        let stops = if case .downloading = title.state { true } else { false }
+        RowAction(full: stops ? String(localized: "Stop Download") : String(localized: "Remove Download"),
+                  short: stops ? String(localized: "Stop") : String(localized: "Remove"),
+                  symbol: stops ? "stop.circle" : "trash", role: role, swiped: swiped) {
+            Task { await model.offline.remove(title.id) }
         }
     }
 }
@@ -224,7 +265,14 @@ struct DownloadButton: View {
                 ActionLabel(label(title), highlighted: title?.isReady == true) { icon(title) }
             }
         }
-        .sensoryFeedback(.success, trigger: title?.isReady == true) { _, ready in ready }
+        .sensoryFeedback(trigger: title?.state) { _, state in
+            switch state {
+            case .ready: .success
+            case .failed: .error
+            case nil, .downloading: nil
+            }
+        }
+        .sensoryFeedback(.warning, trigger: confirmingRemove) { _, asking in asking }
         .modifier(DownloadButtonStyle(compact: compact))
         .disabled(model.client == nil && title == nil)
         .accessibilityLabel(label(title))

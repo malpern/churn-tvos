@@ -259,6 +259,7 @@ struct MacArrivalTile: View {
         .buttonStyle(.plain)
         .pointerHover()
         .accessibilityElement(children: .combine)
+        .contextMenu { ArrivalMenu(arrival: arrival) }
         .confirmationDialog(Text(verbatim: arrival.title), isPresented: $confirming) {
             Button("Try Again") { Task { await model.get(arrival.result) } }
         } message: {

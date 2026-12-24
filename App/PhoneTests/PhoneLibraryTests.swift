@@ -148,6 +148,7 @@ import Testing
         #expect(arrival.started == true)
         #expect(arrival.arrId == 42)
         #expect(arrival.problem == nil)
+        #expect(rig.model.outcome?.succeeded == true)
         #expect(rig.model.fetchSteps.isEmpty)
         #expect(rig.churn.requested("POST library/movies/42/releases/grab"))
         #expect(rig.model.status(of: arrival) == .starting)
@@ -173,6 +174,7 @@ import Testing
         await rig.model.get(dune)
         let arrival = try #require(rig.model.arrivals[Fixture.duneKey])
         #expect(rig.model.status(of: arrival) == .noCopy("Nothing found."))
+        #expect(rig.model.outcome?.succeeded == false)
         #expect(rig.model.canGet(dune))
     }
 
@@ -182,6 +184,11 @@ import Testing
         let dune = try movie()
         await rig.model.get(dune)
         let arrival = try #require(rig.model.arrivals[Fixture.duneKey])
+        let failed = try #require(rig.model.outcome)
+        #expect(!failed.succeeded)
+        // Failing again is felt again.
+        await rig.model.get(dune)
+        #expect(rig.model.outcome != failed && rig.model.outcome?.succeeded == false)
         guard case .failed = rig.model.status(of: arrival) else {
             Issue.record("expected a failure, got \(rig.model.status(of: arrival))")
             return

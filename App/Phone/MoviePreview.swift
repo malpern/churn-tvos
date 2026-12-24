@@ -92,7 +92,6 @@ struct GetMovieButton: View {
     @Environment(PhoneModel.self) private var model
     let result: SearchResult
     var showsDescription = true
-    @State private var asked = 0
 
     var body: some View {
         let status = model.status(of: result)
@@ -109,7 +108,6 @@ struct GetMovieButton: View {
                 .multilineTextAlignment(.center)
         } else if model.canGet(result) {
             Button {
-                asked += 1
                 Task { await model.get(result) }
             } label: {
                 Label(status == nil ? "Download" : "Try Again", systemImage: "arrow.down.circle.fill")
@@ -118,7 +116,6 @@ struct GetMovieButton: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(Brand.accent)
-            .sensoryFeedback(.success, trigger: asked)
             if showsDescription {
                 Text("Churn finds the best copy and downloads it to your library.")
                     .font(.footnote).foregroundStyle(.secondary)

@@ -56,6 +56,7 @@ struct ArrivalCard: View {
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
+        .contextMenu { ArrivalMenu(arrival: arrival) }
         .confirmationDialog(Text(verbatim: arrival.title), isPresented: $confirming, titleVisibility: .visible) {
             Button("Try Again") { Task { await model.get(arrival.result) } }
         } message: {

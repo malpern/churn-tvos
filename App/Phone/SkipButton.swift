@@ -20,6 +20,7 @@ final class SkipButton {
         button.isHidden = true
         button.addAction(UIAction { [weak self] _ in
             guard let self, let action else { return }
+            UIImpactFeedbackGenerator(style: .light, view: button).impactOccurred()
             self.skip(action)
         }, for: .primaryActionTriggered)
         button.translatesAutoresizingMaskIntoConstraints = false

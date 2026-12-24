@@ -47,6 +47,7 @@ struct MacShowEpisodes: View {
             LazyVStack(spacing: 4) {
                 ForEach(getting.episodes(in: season ?? -1)) { MacEpisodeRow(episode: $0, getting: getting) }
             }
+            .swipeableRows()
         }
         .onChange(of: getting.detail?.seasons.count, initial: true) {
             if season == nil { season = getting.startingSeason(preferring: preferredSeason) }
@@ -99,6 +100,21 @@ struct MacEpisodeRow: View {
         HStack(spacing: 8) {
             play
             action.padding(.trailing, 12)
+        }
+        .contentShape(.rect)
+        .swipeActions(edge: .leading) {
+            if getting.action(for: episode) == .get {
+                RowAction(full: String(localized: "Get Episode"), short: String(localized: "Get"),
+                          symbol: "arrow.down.circle", swiped: true) { Task { await getting.getEpisode(episode) } }
+                    .tint(.blue)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if case .downloading = getting.action(for: episode) {
+                RowAction(full: String(localized: "Stop Download"), short: String(localized: "Stop"),
+                          symbol: "stop.circle", swiped: true) { confirmingStop = true }
+                    .tint(.red)
+            }
         }
         .contextMenu {
             if let id = playable {

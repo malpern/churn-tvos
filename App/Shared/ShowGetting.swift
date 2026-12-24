@@ -51,6 +51,8 @@ final class ShowGetting {
     private let now: () -> Date
     /// Something started downloading: the app refreshes On Its Way.
     private let started: @MainActor () async -> Void
+    /// Something asked for here is on its way (true), or didn't work.
+    private let finished: @MainActor (Bool) -> Void
 
     private(set) var detail: ShowDetail?
     /// Sonarr's id for a show added from search.
@@ -69,13 +71,15 @@ final class ShowGetting {
     init(source: Source, client: ChurnClient, screen4K: Bool = true,
          fetcher: ShowFetcher? = nil,
          now: @escaping () -> Date = { Date() },
-         started: @escaping @MainActor () async -> Void = {}) {
+         started: @escaping @MainActor () async -> Void = {},
+         finished: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.source = source
         self.client = client
         self.screen4K = screen4K
         self.fetcher = fetcher ?? ShowFetcher(client: client, screen4K: screen4K)
         self.now = now
         self.started = started
+        self.finished = finished
     }
 
     /// Sonarr's id: getting episodes needs it.
@@ -254,7 +258,7 @@ final class ShowGetting {
             }
             record(outcome)
         } catch {
-            notice = error.localizedDescription
+            fail(error)
         }
         await finish()
     }
@@ -266,7 +270,7 @@ final class ShowGetting {
         do {
             record(try await fetcher.episode(episode, sonarrId: sonarrId))
         } catch {
-            notice = error.localizedDescription
+            fail(error)
         }
         await finish()
     }
@@ -285,7 +289,8 @@ final class ShowGetting {
             }
             record(outcome)
         } catch let stopped as ShowFetchStopped {
-            record(stopped.outcome)
+            note(stopped.outcome)
+            finished(false)
             let count = stopped.outcome.started.count
             // What did start, and any episodes with no download yet.
             let started: String? = if let summary = Self.describe(stopped.outcome) {
@@ -299,7 +304,7 @@ final class ShowGetting {
             }
             notice = [started, stopped.error.localizedDescription].compactMap { $0 }.joined(separator: " ")
         } catch {
-            notice = error.localizedDescription
+            fail(error)
         }
         await finish()
     }
@@ -309,14 +314,24 @@ final class ShowGetting {
         do {
             try await client.cancelEpisodeDownload(sonarrId: sonarrId, season: episode.seasonNumber, episode: episode.episodeNumber)
         } catch {
-            notice = error.localizedDescription
+            fail(error)
         }
         await load()
     }
 
     func clearNotice() { notice = nil }
 
+    private func fail(_ error: any Error) {
+        notice = error.localizedDescription
+        finished(false)
+    }
+
     private func record(_ outcome: ShowFetchOutcome) {
+        note(outcome)
+        finished(!outcome.started.isEmpty)
+    }
+
+    private func note(_ outcome: ShowFetchOutcome) {
         missingDownloads.formUnion(outcome.notFound)
         missingDownloads.subtract(outcome.started)
         notice = Self.describe(outcome)

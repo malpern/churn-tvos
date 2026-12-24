@@ -177,6 +177,7 @@ targets:
       - Shared/CloudSettings.swift
       - Shared/WatchTogether.swift
       - Shared/PlayRequest.swift
+      - Shared/RowActions.swift
       - Shared/NearbyTVs.swift
       - Shared/Discovery.swift
       - Shared/BrowseCollections.swift
@@ -477,6 +478,7 @@ targets:
       - Shared/CloudSettings.swift
       - Shared/WatchTogether.swift
       - Shared/PlayRequest.swift
+      - Shared/RowActions.swift
       - Shared/NearbyTVs.swift
       - Shared/Discovery.swift
       - Shared/BrowseCollections.swift
