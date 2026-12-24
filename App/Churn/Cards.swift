@@ -32,12 +32,7 @@ struct PosterCard: View {
 
     var body: some View {
         NavigationLink(value: item) {
-            VStack(alignment: .leading, spacing: 12) {
-                Artwork(url: model.imageURL(item.id, width: 520), symbol: item.type == .movie ? "film" : "tv",
-                        width: CardSize.posterWidth, height: CardSize.posterHeight)
-                ShelfTitleLabel(title: item.name)
-                    .frame(width: CardSize.posterWidth, alignment: .leading)
-            }
+            PosterLabel(item: item, imageURL: model.imageURL(item.id, width: 520))
         }
         .buttonStyle(.borderless)
         .focusedValue(\.shelfBackdrop, model.imageURL(item.id, .backdrop, width: 1920))
@@ -45,6 +40,22 @@ struct PosterCard: View {
         // Play/Pause on the remote plays it without opening its page: a movie
         // from where it was left, a show from the episode in progress or up next.
         .onPlayPauseCommand(perform: play)
+    }
+
+    private struct PosterLabel: View {
+        @Environment(\.isFocused) private var isFocused
+        let item: LibraryItem
+        let imageURL: URL?
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                Artwork(url: imageURL, symbol: item.type == .movie ? "film" : "tv",
+                        width: CardSize.posterWidth, height: CardSize.posterHeight)
+                    .modifier(PosterArtworkStyle(isFocused: isFocused))
+                ShelfTitleLabel(title: item.name)
+                    .frame(width: CardSize.posterWidth, alignment: .leading)
+            }
+        }
     }
 
     private func play() {
@@ -56,6 +67,25 @@ struct PosterCard: View {
                 model.play(PlayRequest(itemId: episode.id, title: episode.episodeTitle ?? episode.title))
             }
         }
+    }
+}
+
+/// Use the same rounded edge for the artwork and its high-contrast focus outline.
+struct PosterArtworkStyle: ViewModifier {
+    let isFocused: Bool
+
+    func body(content: Content) -> some View {
+        let edge = RoundedRectangle(cornerRadius: 12)
+        content.clipShape(edge)
+            .overlay {
+                edge.strokeBorder(.black, lineWidth: 10)
+                    .overlay {
+                        edge.inset(by: 2).strokeBorder(.white, lineWidth: 5)
+                    }
+                    .opacity(isFocused ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
     }
 }
 

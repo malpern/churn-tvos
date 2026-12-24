@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// The Apple TV app, driven with the Siri Remote against its demo Churn in
@@ -25,6 +26,82 @@ final class TVUITests: XCTestCase {
         moveToTab("Movies", in: app)
         XCTAssertTrue(app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS 'Paddington 2'")).firstMatch.waitForExistence(timeout: 10))
+    }
+
+    func testPosterOutlineMovesWithRemoteFocus() throws {
+        let app = launched()
+        moveToTab("Movies", in: app)
+        let arrival = app.buttons["Arrival"]
+        let paddington = app.buttons["Paddington 2"]
+        XCTAssertTrue(arrival.waitForExistence(timeout: 10))
+        XCTAssertTrue(paddington.waitForExistence(timeout: 10))
+
+        remote.press(.down)
+        // The tab bar can enter the grid on the second poster, depending on
+        // its horizontal position relative to the grid.
+        if !arrival.hasFocus {
+            XCTAssertTrue(paddington.wait(for: \.hasFocus, toEqual: true, timeout: 5))
+            remote.press(.left)
+        }
+        XCTAssertTrue(arrival.wait(for: \.hasFocus, toEqual: true, timeout: 5))
+        let focused = captureScreen(named: "Arrival poster focused")
+        let cardSpacing = abs(paddington.frame.midX - arrival.frame.midX)
+        XCTAssertGreaterThan(cardSpacing, 0)
+        XCTAssertTrue(try hasPosterOutline(in: focused, around: arrival, app: app, cardSpacing: cardSpacing))
+
+        remote.press(.right)
+        XCTAssertTrue(paddington.wait(for: \.hasFocus, toEqual: true, timeout: 5))
+        XCTAssertFalse(arrival.hasFocus)
+        let moved = captureScreen(named: "Paddington 2 poster focused")
+        XCTAssertFalse(try hasPosterOutline(in: moved, around: arrival, app: app, cardSpacing: cardSpacing))
+        XCTAssertTrue(try hasPosterOutline(in: moved, around: paddington, app: app, cardSpacing: cardSpacing))
+    }
+
+    private func captureScreen(named name: String) -> XCUIScreenshot {
+        let screenshot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        add(attachment)
+        return screenshot
+    }
+
+    /// The demo button's accessibility frame can enclose just the placeholder
+    /// icon. Use its center and the poster spacing to crop the full screen.
+    private func hasPosterOutline(in screenshot: XCUIScreenshot, around poster: XCUIElement,
+                                  app: XCUIApplication, cardSpacing: CGFloat) throws -> Bool {
+        let screen = try XCTUnwrap(screenshot.image.cgImage)
+        let appFrame = app.frame
+        let posterFrame = poster.frame
+        let scaleX = CGFloat(screen.width) / appFrame.width
+        let scaleY = CGFloat(screen.height) / appFrame.height
+        let crop = CGRect(
+            x: (posterFrame.midX - appFrame.minX - cardSpacing * 0.48) * scaleX,
+            y: (posterFrame.midY - appFrame.minY - cardSpacing * 0.25) * scaleY,
+            width: cardSpacing * 0.96 * scaleX,
+            height: cardSpacing * 0.5 * scaleY
+        ).integral
+        let image = try XCTUnwrap(screen.cropping(to: crop))
+        let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let rows = (image.height / 3)..<(image.height * 2 / 3)
+
+        // Stay near the left and right edges where the vertical outline is
+        // straight. The center can include the placeholder's white icon.
+        func hasWhiteStroke(nextToDarkPixels columns: Range<Int>, towardCenter: Int) -> Bool {
+            columns.contains { x in
+                let offset = max(3, image.width / 65) * towardCenter
+                return rows.allSatisfy { y in
+                    let row = y * image.width
+                    return pixels[row + x] > 225 && pixels[row + x + offset] < 50
+                }
+            }
+        }
+
+        return hasWhiteStroke(nextToDarkPixels: 0..<(image.width / 5), towardCenter: 1)
+            && hasWhiteStroke(nextToDarkPixels: (image.width * 4 / 5)..<image.width, towardCenter: -1)
     }
 
     func testAShowPageListsItsEpisodes() {

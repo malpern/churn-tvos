@@ -66,6 +66,50 @@ import UIKit
         #expect(pixel(x: midX, y: bottom + 2) < 55)
     }
 
+    @Test(arguments: [false, true])
+    func posterFocusOutlineContrastsWithArtworkAndStaysInsideTile(isFocused: Bool) throws {
+        let width = Int(CardSize.posterWidth)
+        let height = Int(CardSize.posterHeight)
+        let padding = 12
+        let tile = Color(white: 0.5)
+            .frame(width: CardSize.posterWidth, height: CardSize.posterHeight)
+            .modifier(PosterArtworkStyle(isFocused: isFocused))
+            .padding(CGFloat(padding))
+            .background(.black)
+        let renderer = ImageRenderer(content: tile)
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        #expect(image.width == width + 2 * padding)
+        #expect(image.height == height + 2 * padding)
+        let context = try #require(CGContext(data: nil, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        func pixel(_ x: Int, _ y: Int) -> UInt8 { pixels[y * image.width + x] }
+
+        let midX = image.width / 2
+        let midY = image.height / 2
+        let right = padding + width - 1
+        let bottom = padding + height - 1
+        let outline = [pixel(padding + 4, midY), pixel(right - 4, midY),
+                       pixel(midX, padding + 4), pixel(midX, bottom - 4)]
+        if isFocused {
+            #expect(outline.allSatisfy { $0 > 220 })
+            #expect(pixel(padding + 8, midY) < 30)
+        } else {
+            #expect(outline.allSatisfy { (70...180).contains($0) })
+        }
+        #expect((70...180).contains(pixel(midX, midY)))
+        let corners = [pixel(padding + 1, padding + 1), pixel(right - 1, padding + 1),
+                       pixel(padding + 1, bottom - 1), pixel(right - 1, bottom - 1)]
+        #expect(corners.allSatisfy { $0 < 30 })
+        #expect(pixel(padding - 1, midY) < 30)
+        #expect(pixel(right + 1, midY) < 30)
+        #expect(pixel(midX, padding - 1) < 30)
+        #expect(pixel(midX, bottom + 1) < 30)
+    }
+
     @Test func searchReservesSpaceForFocusOnBothSides() throws {
         let results = SearchResults {
             Color.white.frame(width: CardSize.posterWidth, height: 10)
