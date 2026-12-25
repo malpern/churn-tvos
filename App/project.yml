@@ -42,6 +42,7 @@ targets:
       - Shared/BrowseViews.swift
       - Shared/DiscoveryHero.swift
       - Shared/ThisDayInFiction.swift
+      - Shared/Stories.swift
       - Shared/ShowGetting.swift
     dependencies:
       - package: ChurnKit
@@ -188,6 +189,7 @@ targets:
       - Shared/BrowseViews.swift
       - Shared/DiscoveryHero.swift
       - Shared/ThisDayInFiction.swift
+      - Shared/Stories.swift
       - Shared/ShowGetting.swift
     dependencies:
       - package: ChurnKit
@@ -491,6 +493,7 @@ targets:
       - Shared/BrowseViews.swift
       - Shared/DiscoveryHero.swift
       - Shared/ThisDayInFiction.swift
+      - Shared/Stories.swift
       - Shared/ShowGetting.swift
     dependencies:
       - package: ChurnKit

@@ -817,6 +817,7 @@ enum Route: Hashable {
     case subject(LearnSubject)
     case browse(BrowseRoute)
     case thisDayInFiction
+    case story(StorySummary)
     /// A movie from search or Discover, before it's downloaded.
     case movie(SearchResult)
 }

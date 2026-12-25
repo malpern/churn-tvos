@@ -121,6 +121,25 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Science Fiction"].waitForExistence(timeout: 10))
     }
 
+    func testAStoryScrollsWithTheRemoteToItsMovies() {
+        let app = launched()
+        moveToTab("Discover", in: app)
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Films Worth Staying In For'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        for _ in 0..<6 where !card.hasFocus { remote.press(.down) }
+        XCTAssertTrue(card.hasFocus)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10))
+        captureScreen(named: "story")
+        // Down through the text, a paragraph at a time, to the last movie.
+        let last = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Arrival'")).firstMatch
+        for _ in 0..<12 where !(last.exists && last.hasFocus) { remote.press(.down) }
+        XCTAssertTrue(last.hasFocus)
+        captureScreen(named: "story-end")
+        remote.press(.select)
+        XCTAssertTrue(last.waitForNonExistence(timeout: 10))
+    }
+
     func testAShowPageListsItsEpisodes() {
         let app = launched()
         moveToTab("Shows", in: app)

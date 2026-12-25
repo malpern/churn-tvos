@@ -159,6 +159,34 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Genres"].waitForExistence(timeout: 5))
     }
 
+    func testAStoryReadsAndOpensItsMovies() {
+        let app = signedIn()
+        openTab("Discover", in: app)
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Films Worth Staying In For'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        reveal(card, in: app)
+        card.tap()
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Never shown"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        let link = app.links["Arrival"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5), app.debugDescription)
+        link.tap()
+        let back = app.navigationBars.buttons["Films Worth Staying In For"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Louise Banks"].waitForExistence(timeout: 5), "The link should open Arrival")
+        back.tap()
+
+        let movie = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Paddington 2'")).firstMatch
+        XCTAssertTrue(movie.waitForExistence(timeout: 5))
+        reveal(movie, in: app)
+        movie.tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+    }
+
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         let scroll = app.scrollViews.firstMatch
         for _ in 0..<3 where !element.isHittable { scroll.swipeUp() }

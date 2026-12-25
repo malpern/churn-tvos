@@ -142,6 +142,11 @@ final class DemoServer: HTTPTransport {
                 ["id": "trending", "title": "Trending", "results": results(movies: true)],
                 ["id": "popular", "title": "Popular", "results": Array(results(movies: true).reversed())],
             ]]
+        case (_, "stories"):
+            json = ["stories": [["id": "demo", "title": "Films Worth Staying In For", "kicker": "Demo story",
+                                 "subtitle": "A made-up article showing what a story can hold"]]]
+        case (_, "stories/demo"):
+            json = story()
         case (_, "discover/this-day"):
             json = Self.fictionCalendar
         case let (_, p) where p.hasPrefix("recommendations/similar/"):
@@ -290,6 +295,30 @@ final class DemoServer: HTTPTransport {
                 "blurb": "A made-up event for the demo.",
             ] as [String: Any]],
         ] as [String: Any]]
+    }
+
+    /// A made-up story with each kind of block, one kind the app doesn't know,
+    /// and a movie only its text mentions.
+    private func story() -> [String: Any] {
+        let movies = results(movies: true)
+        let key = { (title: String) in movies.first { $0["title"] as? String == title }?["key"] as? String ?? "" }
+        let paddington = key("Paddington 2"), oppenheimer = key("Oppenheimer"), arrival = key("Arrival")
+        return [
+            "id": "demo", "title": "Films Worth Staying In For", "kicker": "Demo story",
+            "subtitle": "A made-up article showing what a story can hold", "byline": "By Alex Example",
+            "source": ["name": "The Demo Gazette", "url": "https://example.com/", "date": "2026-12-05"],
+            "blocks": [
+                ["type": "text", "text": "This story is **made up**. It names [Paddington 2](\(paddington)) and [Arrival](\(arrival)).\n\nA second paragraph."],
+                ["type": "heading", "text": "A Bear in London"],
+                ["type": "text", "text": "**Why it matters:** It is *very* kind."],
+                ["type": "titles", "titles": [paddington]],
+                ["type": "a-later-kind", "text": "Never shown"],
+                ["type": "heading", "text": "A Longer Evening"],
+                ["type": "titles", "titles": [oppenheimer]],
+            ] as [[String: Any]],
+            "titles": movies.filter { [paddington, oppenheimer, arrival].contains($0["key"] as? String ?? "") },
+            "mentioned": [arrival], "libraryState": "ok",
+        ]
     }
 
     /// The two Dune films, a series in the demo.

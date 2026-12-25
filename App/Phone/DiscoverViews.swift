@@ -14,6 +14,7 @@ enum Page: Hashable {
     case subject(LearnSubject)
     case browse(BrowseRoute)
     case thisDayInFiction
+    case story(StorySummary)
     /// A show from search or Discover: its seasons and episodes, to get.
     case show(ShowRoute)
     /// A movie from search or Discover, before it's downloaded.
@@ -37,6 +38,7 @@ struct PageView: View {
         case let .subject(subject): LearnSubjectPage(subject: subject)
         case let .browse(route): DiscoveryBrowsePage(route: route)
         case .thisDayInFiction: ThisDayInFictionPage()
+        case let .story(story): StoryPage(summary: story)
         case let .movie(result): MoviePreviewPage(result: result)
         case let .show(route):
             #if os(macOS)
@@ -239,6 +241,7 @@ struct DiscoverPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.spacing) {
                 DiscoveryBrowseLinks().padding(.horizontal, metrics.margin)
+                StoriesShelf()
                 let rows = rowsAroundLearn(shelves.discover?.rows ?? [])
                 if let recommended = shelves.recommended {
                     TitleRow("Recommended for You", results: recommended.results)
