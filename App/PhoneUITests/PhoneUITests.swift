@@ -311,6 +311,29 @@ final class PhoneUITests: XCTestCase {
                       "Selecting a movie should offer Download on its preview.")
     }
 
+    /// The whole way through: find a movie, get it, and see it coming.
+    func testGettingAMovieShowsItOnItsWay() {
+        let app = signedIn()
+        openTab("Search", in: app)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("dune")
+        let result = app.staticTexts.matching(NSPredicate(format: "label == 'Dune: Part Two'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        let download = app.buttons["Download"].firstMatch
+        XCTAssertTrue(download.waitForExistence(timeout: 10))
+        download.tap()
+        XCTAssertTrue(download.waitForNonExistence(timeout: 10), "Download stayed on offer after it was tapped.")
+
+        openTab("Downloads", in: app)
+        app.segmentedControls.firstMatch.buttons["On Its Way"].tap()
+        let coming = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Dune: Part Two'")).firstMatch
+        XCTAssertTrue(coming.waitForExistence(timeout: 15), "The movie isn't in On Its Way:\n\(app.debugDescription)")
+        attach(app, "on-its-way")
+    }
+
     // MARK: Helpers
 
     /// Launches the demo and signs in. The intro animates the sign-in button

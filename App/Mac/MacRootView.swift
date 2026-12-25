@@ -161,7 +161,7 @@ private struct AddressForm: View {
 struct MacMainView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.appearsActive) private var appearsActive
-    @State private var navigator = MacNavigator()
+    @State var navigator = MacNavigator()
     @FocusState private var searchFocused: Bool
     @FocusState private var sidebarFocused: Bool
     private let notifications = ReadyNotifications.shared
