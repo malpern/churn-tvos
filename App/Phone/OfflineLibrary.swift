@@ -638,10 +638,19 @@ final class OfflineLibrary {
     }
 
     private func deleteIfPresent(_ url: URL) throws {
-        do {
-            try deleteItem(url)
-        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
-            // The system may already have removed a cancelled package.
+        // The system can still be finishing with a cancelled package when it
+        // reports the download stopped, and refuses the delete partway through
+        // with "Operation not permitted". That passes, so try again shortly.
+        for attemptsLeft in (0..<10).reversed() {
+            do {
+                return try deleteItem(url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                // The system may already have removed a cancelled package.
+                return
+            } catch {
+                if attemptsLeft == 0 { throw error }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
         }
     }
 

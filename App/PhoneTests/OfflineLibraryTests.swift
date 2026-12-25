@@ -178,6 +178,41 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: partial.path))
     }
 
+    /// The system can briefly refuse to delete a package it has just stopped.
+    @Test func aPackageTheSystemBrieflyRefusesToDeleteIsDeleted() async throws {
+        await started()
+        let partial = try package("busy")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        library.willSave("j1", at: partial)
+        var refusals = 2
+        let busy = OfflineLibrary(directory: folder, sessions: nil, artwork: churn, deleteItem: {
+            if refusals > 0 {
+                refusals -= 1
+                throw Self.notPermitted
+            }
+            try FileManager.default.removeItem(at: $0)
+        })
+        await busy.remove("j1")
+        #expect(busy.title("j1") == nil)
+        #expect(busy.problem("j1") == nil)
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+    }
+
+    @Test func aPackageThatCanNeverBeDeletedIsReportedAndKept() async throws {
+        await started()
+        let partial = try package("stuck")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        library.willSave("j1", at: partial)
+        let stuck = OfflineLibrary(directory: folder, sessions: nil, artwork: churn, deleteItem: { _ in throw Self.notPermitted })
+        await stuck.remove("j1")
+        #expect(stuck.problem("j1") != nil)
+        #expect(stuck.title("j1")?.path != nil)
+    }
+
+    private static var notPermitted: CocoaError {
+        CocoaError(.fileWriteNoPermission, userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))])
+    }
+
     @Test func reconnectCleansInterruptedFilesAndPreservesActiveAndCompletedDownloads() async throws {
         await started("j1")
         await started("j2")
