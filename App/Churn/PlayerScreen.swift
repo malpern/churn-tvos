@@ -44,8 +44,12 @@ struct PlayerScreen: View {
             if let next { model.play(PlayRequest(itemId: next.id, title: next.name)) }
         }
         .onDisappear {
-            session.close()
-            Task { await model.refresh() }
+            let report = session.close()
+            Task {
+                // Continue Watching is right only once Churn knows where this stopped.
+                await report?.value
+                await model.refresh()
+            }
         }
     }
 }
@@ -161,9 +165,11 @@ final class PlayerSession {
         }
     }
 
-    /// The viewer left the player: tell Churn where they stopped.
-    func close() {
-        guard !closed else { return }
+    /// The viewer left the player: tell Churn where they stopped. The task
+    /// ends once Churn has been told.
+    @discardableResult
+    func close() -> Task<Void, Never>? {
+        guard !closed else { return nil }
         closed = true
         let (reporter, position, now) = (reporter, position, now)
         player?.pause()
@@ -171,7 +177,7 @@ final class PlayerSession {
         captions?.stop()
         notificationTokens.forEach(NotificationCenter.default.removeObserver)
         rateObservation?.invalidate()
-        Task { await reporter?.stop(position: position, now: now) }
+        return Task { await reporter?.stop(position: position, now: now) }
     }
 
     private func observe(_ player: AVPlayer, _ playerItem: AVPlayerItem) {

@@ -17,6 +17,16 @@ import Testing
         return (model, store)
     }
 
+    /// iOS can start the app without a test's settings, and it must not then
+    /// find the household's real Churn.
+    @Test func aSimulatorUsesTheDemoUnlessToldNotTo() {
+        #expect(Demo.isOn([:], simulator: true))
+        #expect(Demo.isOn(["CHURN_DEMO": "1"], simulator: true))
+        #expect(!Demo.isOn(["CHURN_DEMO": "0"], simulator: true))
+        #expect(!Demo.isOn([:], simulator: false))
+        #expect(Demo.isOn(["CHURN_DEMO": "1"], simulator: false))
+    }
+
     @Test func theDemoSignsInAndShowsItsLibrary() async {
         let (model, store) = demoRig()
         await model.start()

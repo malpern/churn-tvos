@@ -166,10 +166,13 @@ struct PhoneTabs: View {
         .onChange(of: model.playCount) {
             guard let request = model.playing else { return }
             model.stopPlayer = { [player] in player.stop() }
-            player.closed = {
+            player.closed = { [unowned player] in
                 model.playing = nil
-                // Churn has the new position: show it in Continue Watching.
-                Task { await model.refresh() }
+                // Once Churn has the new position, show it in Continue Watching.
+                Task { [report = player.lastReport] in
+                    await report?.value
+                    await model.refresh()
+                }
             }
             player.present(request, client: model.client, offline: model.offline) { id in
                 model.continueWatching.first { $0.id == id }?.positionTicks

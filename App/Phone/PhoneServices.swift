@@ -24,16 +24,17 @@ protocol LiveActivityShowing: AnyObject {
 
 #if os(iOS)
 extension OnItsWayActivity: LiveActivityShowing {}
-#else
+#endif
+
 /// A Mac has no Live Activities of its own; macOS shows the iPhone's On Its
 /// Way in the menu bar by itself, and the app has its own menu bar extra.
+/// UI tests on iPhone and iPad go without one too.
 @MainActor
 final class NoLiveActivity: LiveActivityShowing {
     var tokenChanged: @Sendable (Data) async -> Void = { _ in }
     func show(_ moving: OnItsWaySummary?, arrived: OnItsWaySummary?) async {}
     func endAll() async {}
 }
-#endif
 
 /// The app's push token and Churn's "Sign in Living Room TV?" alerts (`RemotePush`).
 @MainActor
@@ -117,10 +118,10 @@ struct PhoneServices {
 
     static func live() -> PhoneServices {
         #if DEBUG
-        // A Debug build launched with CHURN_DEMO=1 talks to a made-up Churn in
+        // A Debug build in the simulator, or launched with CHURN_DEMO=1, talks to a made-up Churn in
         // memory, so the simulator can show every screen without touching a
         // real server or requesting anything.
-        let demo = ProcessInfo.processInfo.environment["CHURN_DEMO"] == "1"
+        let demo = Demo.isOn()
         let transport: any HTTPTransport = demo ? DemoServer(artwork: ProcessInfo.processInfo.environment["CHURN_DEMO_IMAGES"] != "0") : URLSessionTransport()
         #else
         let demo = false
@@ -134,8 +135,14 @@ struct PhoneServices {
         let reloadWidgets: @MainActor () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
         #if os(iOS)
         let pushes: any RemotePushing = RemotePush.shared
-        let activity: any LiveActivityShowing = OnItsWayActivity.shared
-        let offline = OfflineLibrary(name: demo ? "Offline-demo" : "Offline")
+        // A UI test's Live Activity would outlive it, and iOS would keep
+        // starting the app to update it, in the middle of the next test.
+        let testing = demo && ProcessInfo.processInfo.environment["CHURN_DEMO_IMAGES"] == "0"
+        let activity: any LiveActivityShowing = testing ? NoLiveActivity() : OnItsWayActivity.shared
+        // A UI test with its own movie gets a shelf of its own too, so a
+        // download it leaves behind can't reach the next test.
+        let ownMovie = demo && ProcessInfo.processInfo.environment["CHURN_DEMO_MOVIE"] != nil
+        let offline = OfflineLibrary(name: ownMovie ? "Offline-\(UUID().uuidString)" : demo ? "Offline-demo" : "Offline")
         #else
         #if DEBUG
         let pushes: any RemotePushing = NoRemotePush()

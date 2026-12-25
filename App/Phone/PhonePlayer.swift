@@ -44,6 +44,9 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     var closed: () -> Void = {}
     private(set) var controller: AVPlayerViewController?
     private(set) var session: ItemSession?
+    /// Telling Churn where the last title stopped. Wait for it before asking
+    /// Churn what to continue watching, or the answer can be the old one.
+    private(set) var lastReport: Task<Void, Never>?
     private(set) var inPictureInPicture = false {
         didSet { session?.inPictureInPicture = inPictureInPicture }
     }
@@ -103,7 +106,7 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
 
     private func load(_ request: PlayRequest) {
         guard let controller, let offline else { return }
-        session?.close()
+        closeSession()
         let session = ItemSession(request: request, client: client, offline: offline,
                                   churnPosition: churnPosition(request.itemId))
         session.ended = { [weak self] next in
@@ -138,10 +141,14 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         }
     }
 
+    private func closeSession() {
+        if let session { lastReport = session.close() }
+        session = nil
+    }
+
     private func finish() {
         guard controller != nil else { return }
-        session?.close()
-        session = nil
+        closeSession()
         controller = nil
         inPictureInPicture = false
         restoring = false
@@ -152,8 +159,7 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     /// for that; taking its player away does it.
     private func leavePictureInPicture() {
         let old = controller
-        session?.close()
-        session = nil
+        closeSession()
         controller = nil
         inPictureInPicture = false
         restoring = false
@@ -369,9 +375,10 @@ final class ItemSession {
         }
     }
 
-    /// Stop, and tell Churn where.
-    func close() {
-        guard !closed else { return }
+    /// Stop, and tell Churn where: the task ends once Churn has been told.
+    @discardableResult
+    func close() -> Task<Void, Never>? {
+        guard !closed else { return nil }
         closed = true
         let (reporter, position, now) = (reporter, position, now)
         player?.pause()
@@ -382,7 +389,7 @@ final class ItemSession {
         rateObservation?.invalidate()
         // Read now: the player goes on to the next episode.
         let (stopped, time) = (position, now)
-        Task { [reporter] in await reporter?.stop(position: stopped, now: time) }
+        return Task { [reporter] in await reporter?.stop(position: stopped, now: time) }
     }
 
     private func observe(_ player: AVPlayer, _ playerItem: AVPlayerItem) {
