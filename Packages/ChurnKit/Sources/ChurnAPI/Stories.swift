@@ -24,22 +24,27 @@ public struct Story: Decodable, Sendable {
         case image(path: String, caption: String?, credit: String?)
         /// Keys of the story's `titles`.
         case titles([String])
-        /// A kind a newer server has; nothing to show.
+        /// A kind a newer server has, or one that can't be read; nothing to show.
         case unknown
 
         private enum Key: String, CodingKey { case type, text, imageUrl, caption, credit, titles }
 
-        public init(from decoder: Decoder) throws {
+        /// Never throws: one part the app can't read shouldn't cost the whole story.
+        public init(from decoder: Decoder) {
+            self = (try? Self.read(decoder)) ?? .unknown
+        }
+
+        private static func read(_ decoder: Decoder) throws -> Block {
             let values = try decoder.container(keyedBy: Key.self)
-            switch try values.decode(String.self, forKey: .type) {
-            case "heading": self = .heading(try values.decode(String.self, forKey: .text))
-            case "text": self = .text(try values.decode(String.self, forKey: .text))
+            return switch try values.decode(String.self, forKey: .type) {
+            case "heading": .heading(try values.decode(String.self, forKey: .text))
+            case "text": .text(try values.decode(String.self, forKey: .text))
             case "image":
-                self = .image(path: try values.decode(String.self, forKey: .imageUrl),
-                              caption: try values.decodeIfPresent(String.self, forKey: .caption),
-                              credit: try values.decodeIfPresent(String.self, forKey: .credit))
-            case "titles": self = .titles(try values.decode([String].self, forKey: .titles))
-            default: self = .unknown
+                .image(path: try values.decode(String.self, forKey: .imageUrl),
+                       caption: try values.decodeIfPresent(String.self, forKey: .caption),
+                       credit: try values.decodeIfPresent(String.self, forKey: .credit))
+            case "titles": .titles(try values.decode([String].self, forKey: .titles))
+            default: .unknown
             }
         }
     }

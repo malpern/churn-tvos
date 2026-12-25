@@ -23,6 +23,18 @@ import Testing
         ])
     }
 
+    /// A missing or changed field costs that block, not the story around it.
+    @Test(arguments: [
+        #"{"type":"image"}"#, #"{"type":"heading","text":5}"#, #"{"type":"titles","titles":"movie:33"}"#, #"{}"#, #""words""#,
+    ])
+    func skipsABlockItCannotRead(_ block: String) throws {
+        let story = try JSONDecoder().decode(Story.self, from: Data(#"""
+            {"id":"s","title":"Lamps","titles":[],"mentioned":[],
+             "blocks":[{"type":"text","text":"Before"},\#(block),{"type":"text","text":"After"}]}
+            """#.utf8))
+        #expect(story.blocks == [.text("Before"), .unknown, .text("After")])
+    }
+
     @Test func leavesOutTitlesTheServerDidNotSend() throws {
         let story = try story()
         #expect(story.titles(for: story.mentioned).map(\.title) == ["The Lamp"])
