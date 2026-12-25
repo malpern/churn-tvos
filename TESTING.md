@@ -65,7 +65,8 @@ apps share:
 | Siri titles | `SpokenTitleTests` |
 | Playback, captions, chapters, offline downloads | `PlaybackTests`, `CaptionsTests`, `FileChapterTests`, `OfflineTests` |
 
-GitHub Actions runs these on every push and pull request (`.github/workflows/tests.yml`).
+GitHub Actions runs these and the iPhone app's unit tests on every push and pull request
+(`.github/workflows/tests.yml`). Everything else runs on the mini before every merge (below).
 
 ### App unit tests (`App/PhoneTests`, `App/MacTests`, `App/TVTests`)
 
@@ -102,7 +103,7 @@ The UI tests below cover navigation.
 
 ### Mac playback before TestFlight
 
-Run `Scripts/test.sh mac` to reproduce the Mac release checks. The Mac CI job and
+Run `Scripts/test.sh mac` to reproduce the Mac release checks. The check before every merge and
 `Scripts/testflight.sh` use the same suite. A failed test or missing passing result for
 any of the three playback cases stops the Mac archive before distribution signing.
 When renaming a case, update the expected identifiers in `Scripts/test-mac.sh`.
@@ -115,6 +116,16 @@ event handler, and verify that Space resumes and pauses with focus on the window
 The full-screen test simulates AppKit’s transition notifications and checks the buttons
 at both ends of the animation. Keep the manual display checks below for real Spaces,
 screen edges, pointer movement and focus handoff.
+
+### The Mac window (`MacWindowTests`)
+
+The signed-in window against the demo Churn, in a window of its own that is never on screen and
+never takes the keyboard from whoever is using the Mac.
+
+| Flow | Test |
+| --- | --- |
+| ⌘F puts the cursor in the search field, from any section | `findPutsTheCursorInTheSearchField` |
+| ⌘F shows a hidden toolbar first | `findShowsAHiddenToolbar` |
 
 ### iPhone and iPad UI tests (`App/PhoneUITests`)
 
@@ -134,6 +145,7 @@ clone per test. Tests for one kind of device skip on the other.
 | Today in Fiction with one event opens its movie with the calendar's blurb, and Back returns to Discover | `testTodayInFictionWithOneEventOpensItsMovie` | both |
 | A story shows its text, and its links and rows open their movies | `testAStoryReadsAndOpensItsMovies` | both |
 | Search explains previews and opens a movie with Download available | `testSearchFindsTitlesChurnCanGet` | both |
+| Search, get a movie, and see it in On Its Way | `testGettingAMovieShowsItOnItsWay` | both |
 
 ### Apple TV UI tests (`App/TVUITests`)
 
@@ -153,36 +165,33 @@ tvOS simulator runtimes installed. The runner starts one loopback fixture and
 uses the bundled holiday clip. The iPhone saves a seek with its transport
 disconnected, then submits that seek after reconnecting. The actual Mac and
 Apple TV app models each read the same offset into Continue Watching using
-their own test device tokens. CI runs this scenario in the `cross-device-resume`
-job.
+their own test device tokens. It runs before every merge.
 
-### Before every TestFlight upload
+### Before every merge
 
-Run `Scripts/test.sh` on the branch being merged. Uploads build from `main`
-(`churn-tvos-testflight` on the mini), so a red suite must not be merged.
+Everything runs on the mini, on the exact commit being merged, and a red result is not merged:
 
-### When GitHub has no Mac for a check
+| Check | Command |
+| --- | --- |
+| Shared code | `Scripts/test.sh unit` |
+| Mac app | `Scripts/test.sh mac` |
+| iPhone and iPad, unit and UI | `Scripts/test.sh phone` |
+| Apple TV, in the simulator | `Scripts/test.sh tv` |
+| Resume across devices | `python3 -B Scripts/test-cross-device-resume.py` |
 
-`mac-playback` and `cross-device-resume` run on GitHub's Macs, which are sometimes all in use.
-The job is then cancelled after 15 minutes without starting, and its annotation reads "The job
-was not acquired by Runner". That says nothing about the code.
+Each regenerates the Xcode project, so each needs a checkout of its own to run beside the others.
+On the mini, `churn-ship check <pull request>` does that: five clean checkouts of the commit, at
+once, with the result recorded on the commit as the status **Mini / all tests**. `churn-ship app
+<pull request>` then merges, uploads each app that changed and waits until TestFlight has it.
+Uploads build from `main`, so nothing red may reach it.
 
-For a release, don't wait for them. As soon as the change is ready, run both on the mini, on the
-exact commit being merged:
+The Mac and cross-device checks used to run on GitHub's Macs as well. They were removed on
+2026-12-25: in one day GitHub found no Mac for 8 of them, each cancelled after 15 minutes
+unstarted, which marked good changes as failed. They can't run on the mini's own GitHub runner
+either, because they open the Mac app and that runner has no login session. GitHub still runs
+the shared code and the iPhone app's unit tests on every push.
 
-```bash
-Scripts/test.sh mac
-python3 -B Scripts/test-cross-device-resume.py
-```
-
-Both regenerate the Xcode project, so use a separate checkout for each to run them at the same time.
-
-- **The job never started, and the same test passed on the mini:** that counts as a pass. Say so in
-  the pull request.
-- **The test ran and failed, on GitHub or the mini:** don't merge until it's understood.
-
-These jobs stay on GitHub's Macs. They open the Mac app, which needs a login session, and the
-mini's runner has none.
+Nothing here touches a real Apple TV. The TV app is tested in the simulator only.
 
 ## 2. By hand, before a release
 
@@ -280,10 +289,11 @@ household's Churn.
    desktop viewport. Start with five flows: sign in, open a title and Play, Request, approve a
    pairing (the TV and iPhone apps depend on it), and On Its Way. Run them in
    `dashboard-image.yml`.
-2. **The phone and TV UI tests need simulators.** Run `Scripts/test.sh phone` and
-   `Scripts/test.sh tv` locally. CI runs ChurnKit and the Mac app tests.
-3. **Phone and TV app tests** still need local runs for platform-specific code.
-   The Keychain stores, `CaptionPreference` and many SwiftUI views need additional coverage.
+2. **No test plays a video or cancels a download through the interface.** Playback is covered
+   under the interface (the Mac's player tests, `PlaybackTests`, the cross-device run) and
+   cancelling by `OfflineLibraryTests`; a tap-through test would need a video and a slow download
+   served from the test's own machine, which the demo doesn't have.
+3. **Platform-specific code.** The Keychain stores, `CaptionPreference` and many SwiftUI views need additional coverage.
 4. **Playback beyond the Mac** still needs manual checks. The demo streams Apple's
    public sample, whereas the Mac regression tests use only generated media.
 5. **The Live Activity and Top Shelf extensions** are covered only by their ChurnKit logic

@@ -1,6 +1,10 @@
 name: Tests
 
-# ChurnKit, Mac playback and iPhone app tests on main and every pull request.
+# ChurnKit and iPhone app tests on main and every pull request.
+#
+# The Mac app and cross-device tests are not here: they need a Mac with a login
+# session, which the mini's runner doesn't have and GitHub often couldn't supply.
+# They run on the mini before every merge instead (TESTING.md, "Before every merge").
 #
 # ChurnKit runs on the Mac mini's runner ("churn-mini", as the clawd account) for
 # pushes and for pull requests from this repo's own branches: it starts at once
@@ -26,18 +30,6 @@ jobs:
       - name: Unit tests (parallel, random order)
         working-directory: Packages/ChurnKit
         run: swift test --parallel
-
-  mac-playback:
-    # The mini's CI service has no login session for an app-hosted test.
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - name: Generate and test the Mac app (parallel, random order)
-        run: |
-          xcodebuild -version
-          command -v xcodegen >/dev/null || brew install xcodegen
-          Scripts/test.sh mac
 
   iphone-app:
     # Run trusted branches on the existing Mini runner. Hosted runners keep
@@ -88,27 +80,3 @@ jobs:
             xcrun xcresulttool get test-results summary --path "$result" || true
             exit 1
           fi
-
-  cross-device-resume:
-    # All three app test hosts share one loopback fixture and a fresh viewer.
-    runs-on: xcode-27
-    timeout-minutes: 35
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v4
-      - name: Prepare iPhone and Apple TV simulator runtimes
-        run: |
-          xcodebuild -version
-          command -v xcodegen >/dev/null || brew install xcodegen
-          for target in iOS/iPhone-17-Pro tvOS/Apple-TV-4K-3rd-generation-4K; do
-            platform="${target%%/*}"
-            device="com.apple.CoreSimulator.SimDeviceType.${target#*/}"
-            if ! xcrun simctl list runtimes --json | jq -e --arg platform "$platform" --arg device "$device" '
-              any(.runtimes[]; .isAvailable and .platform == $platform and
-                any(.supportedDeviceTypes[]?; .identifier == $device))' >/dev/null; then
-              xcodebuild -downloadPlatform "$platform" -architectureVariant arm64
-            fi
-          done
-      - name: Sync a saved iPhone seek to Mac and Apple TV
-        run: python3 -B Scripts/test-cross-device-resume.py
