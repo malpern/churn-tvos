@@ -64,9 +64,12 @@ import Testing
                      "The player did not advance using the saved movie")
         player.pause()
         let sought = CMTime(seconds: 4, preferredTimescale: 600)
-        let finished = await player.seek(to: sought, toleranceBefore: .zero, toleranceAfter: .zero)
-        #expect(finished)
-        #expect(abs(player.currentTime().seconds - 4) < 0.1)
+        // Look at the position rather than wait for the seek to report back:
+        // on a Mac with no one signed in to its desktop, as in CI, the player
+        // gets there but sometimes never says so.
+        player.seek(to: sought, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
+        try #require(await eventually(.seconds(5)) { abs(player.currentTime().seconds - 4) < 0.1 },
+                     "The player did not reach the position it was sent to")
         session.close()
         try #require(await eventually {
             abs((saved.shelf.unsent.first?.positionTicks ?? 0) - Ticks.ticks(4)) < Ticks.ticks(0.1)
