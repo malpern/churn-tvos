@@ -17,6 +17,15 @@ final class PhoneUITests: XCTestCase {
 
     // MARK: Signing in
 
+    /// iOS sometimes starts the app itself, without the settings below. It
+    /// once found the household's real Churn that way and began signing in.
+    func testStartedWithoutItsSettingsItStillUsesTheDemo() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["Sign In with Passkey"].waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["churn.demo.invalid"].exists, app.debugDescription)
+    }
+
     func testSigningInShowsTheLibrary() {
         let app = signedIn()
         XCTAssertTrue(app.staticTexts["Continue Watching"].exists)
@@ -200,6 +209,65 @@ final class PhoneUITests: XCTestCase {
         app.buttons["Paddington 2"].firstMatch.tap()
         let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Play' OR label BEGINSWITH 'Resume'"))
         XCTAssertTrue(play.firstMatch.waitForExistence(timeout: 10))
+    }
+
+    /// Play shows the picture, and closing the player offers to go on from there.
+    func testPlayingAMovieThenGoingOnFromThere() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let play = app.buttons["Play"].firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(movie.isOnScreen(timeout: 0))
+        play.tap()
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+        attach(app, "playing")
+        // Long enough to have somewhere to go on from.
+        RunLoop.current.run(until: .now + 3)
+
+        let close = app.buttons["Close"].firstMatch
+        for _ in 0..<4 where !close.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+            _ = close.waitForExistence(timeout: 2)
+        }
+        close.tap()
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from 0:'")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(movie.isOnScreen(false, timeout: 5), "The player is still on the screen.")
+    }
+
+    /// The server sends half the movie and no more, so there is always a
+    /// download under way to stop.
+    func testStoppingADownloadRemovesIt() throws {
+        let movie = try TestMovie(.halfThenHeld)
+        defer { movie.server.stop() }
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let download = app.buttons["Download"].firstMatch
+        XCTAssertTrue(download.waitForExistence(timeout: 10), app.debugDescription)
+        download.tap()
+        let downloading = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Downloading'")).firstMatch
+        XCTAssertTrue(downloading.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(eventually { movie.server.isHolding }, "The download never reached the server.")
+        attach(app, "downloading")
+
+        downloading.tap()
+        let stop = app.buttons["Stop Download"].firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout: 5), app.debugDescription)
+        stop.tap()
+        XCTAssertTrue(download.waitForExistence(timeout: 10), "Download wasn't offered again.")
+        XCTAssertTrue(eventually { !movie.server.isHolding }, "The download went on after it was stopped.")
+
+        openTab("Downloads", in: app)
+        app.segmentedControls.firstMatch.buttons[isPad ? "On This iPad" : "On This iPhone"].tap()
+        XCTAssertTrue(app.staticTexts["No Downloads"].waitForExistence(timeout: 5))
+    }
+
+    private func eventually(_ timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
+        let end = Date.now + timeout
+        while !condition(), Date.now < end { RunLoop.current.run(until: .now + 0.1) }
+        return condition()
     }
 
     func testAShowPageListsItsEpisodes() {

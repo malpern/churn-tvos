@@ -29,6 +29,8 @@ IPHONE_SIM="iPhone 18 Pro" Scripts/test.sh apps
   (`PhoneServices`, `AppServices`), so a test gives them an in-memory Keychain, cookie jar,
   notifications and Live Activity; the app hosting the tests starts nothing. UI tests launch a Debug build
   with `CHURN_DEMO=1`, which talks to the demo Churn in memory (`App/Shared/DemoServer.swift`).
+  In a simulator, a Debug build uses the demo even without it, so it can never reach a real Churn by
+  accident. To point one at a real server, launch it with `CHURN_DEMO=0`.
   Each launch starts unpaired with a fresh library. The demo's titles are real films and shows
   (`App/Shared/DemoCatalogue.swift`) whose posters, backdrops and cast photos load live from TMDB
   and TheTVDB. For manual checks and screenshots, keep real artwork on
@@ -146,6 +148,13 @@ clone per test. Tests for one kind of device skip on the other.
 | A story shows its text, and its links and rows open their movies | `testAStoryReadsAndOpensItsMovies` | both |
 | Search explains previews and opens a movie with Download available | `testSearchFindsTitlesChurnCanGet` | both |
 | Search, get a movie, and see it in On Its Way | `testGettingAMovieShowsItOnItsWay` | both |
+| Play a movie, see its picture, close it, and Resume is offered | `testPlayingAMovieThenGoingOnFromThere` | both |
+| Download a movie, stop it partway, and nothing is left | `testStoppingADownloadRemovesIt` | both |
+| Started without a test's settings, the app still uses the demo | `testStartedWithoutItsSettingsItStillUsesTheDemo` | both |
+
+The play and download tests serve their own movie from this Mac (`App/UITestSupport/TestMovie.swift`):
+ten minutes of plain green, so a test can see the picture on screen. For the download, the server
+sends half and stops, so there is always something to cancel.
 
 ### Apple TV UI tests (`App/TVUITests`)
 
@@ -157,6 +166,7 @@ XCUITest with the Siri Remote (`XCUIRemote`) against the same demo Churn.
 | The Movies tab shows the library | `testTheMoviesTabShowsTheLibrary` |
 | A show page lists its episodes | `testAShowPageListsItsEpisodes` |
 | A story scrolls with the remote, through its text to its last movie | `testAStoryScrollsWithTheRemoteToItsMovies` |
+| Play a movie, see its picture, go back, and Resume is offered | `testPlayingAMovieThenGoingOnFromThere` |
 
 ### Offline iPhone resume on Mac and Apple TV
 
@@ -289,10 +299,8 @@ household's Churn.
    desktop viewport. Start with five flows: sign in, open a title and Play, Request, approve a
    pairing (the TV and iPhone apps depend on it), and On Its Way. Run them in
    `dashboard-image.yml`.
-2. **No test plays a video or cancels a download through the interface.** Playback is covered
-   under the interface (the Mac's player tests, `PlaybackTests`, the cross-device run) and
-   cancelling by `OfflineLibraryTests`; a tap-through test would need a video and a slow download
-   served from the test's own machine, which the demo doesn't have.
+2. **No test plays a video through the Mac app's own windows.** Its player is tested underneath
+   (`PlaybackRegressionTests`), and `MacWindowTests` covers search only.
 3. **Platform-specific code.** The Keychain stores, `CaptionPreference` and many SwiftUI views need additional coverage.
 4. **Playback beyond the Mac** still needs manual checks. The demo streams Apple's
    public sample, whereas the Mac regression tests use only generated media.

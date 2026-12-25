@@ -151,6 +151,39 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(episode.waitForExistence(timeout: 10))
     }
 
+    /// Play shows the picture, and Back offers to go on from there.
+    func testPlayingAMovieThenGoingOnFromThere() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = launched(["CHURN_DEMO_MOVIE": movie.address])
+        moveToTab("Movies", in: app)
+        let paddington = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Paddington 2'")).firstMatch
+        XCTAssertTrue(paddington.waitForExistence(timeout: 10))
+        remote.press(.down)
+        for _ in 0..<4 where !paddington.hasFocus { remote.press(.right) }
+        XCTAssertTrue(paddington.hasFocus, app.debugDescription)
+        remote.press(.select)
+        let play = app.buttons["Play"].firstMatch
+        XCTAssertTrue(play.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        XCTAssertFalse(movie.isOnScreen(timeout: 0))
+        remote.press(.select)
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+        captureScreen(named: "playing")
+        // Long enough to have somewhere to go on from.
+        RunLoop.current.run(until: .now + 3)
+
+        // The first Back may only hide the player's controls. Once the player
+        // has closed, another would leave for Home, which has a Resume too.
+        var closed = false
+        for _ in 0..<2 where !closed {
+            remote.press(.menu)
+            closed = movie.isOnScreen(false, timeout: 4)
+        }
+        XCTAssertTrue(closed, "The player is still on the screen.")
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
     // MARK: Helpers
 
     func testAnIPhoneIsAllowedToPlay() {

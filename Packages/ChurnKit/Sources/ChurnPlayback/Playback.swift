@@ -88,6 +88,7 @@ public actor PlaybackReporter {
     private let playbackMethod: String
     private var started = false
     private var stopped = false
+    private var stopping: Task<Void, Never>?
     private var lastSent: Double?
 
     public init(item: PlaybackItem, send: @escaping ReportSender) {
@@ -126,10 +127,15 @@ public actor PlaybackReporter {
     }
 
     /// The viewer left the player, it reached the end, or the app went away.
+    /// Returns once Churn has been told, whichever call told it, so what
+    /// Continue Watching says next includes this.
     public func stop(position: Double, now: Double) async {
+        if let stopping { return await stopping.value }
         guard started, !stopped else { return }
         stopped = true
-        await deliver(.stop, position: position, paused: true, now: now)
+        let telling = Task { await deliver(.stop, position: position, paused: true, now: now) }
+        stopping = telling
+        await telling.value
     }
 
     private func deliver(_ kind: PlaybackReport.Kind, position: Double, paused: Bool, now: Double) async {

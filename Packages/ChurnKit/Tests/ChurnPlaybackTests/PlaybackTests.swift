@@ -73,6 +73,32 @@ final class SentReports: Sendable {
         #expect(sent.all.last?.1.isPaused == true)
     }
 
+    /// The title reaches its end, which reports the stop, and the player then
+    /// closes, which asks for one too. Whoever waits for the second must not
+    /// go on to ask Churn for Continue Watching before the first has arrived.
+    @Test func aSecondStopWaitsForTheFirstToArrive() async {
+        let (arriving, arrived) = AsyncStream.makeStream(of: Void.self)
+        let (release, released) = AsyncStream.makeStream(of: Void.self)
+        let delivered = Mutex(false)
+        let r = PlaybackReporter(playSessionId: nil, mediaSourceId: nil, playbackMethod: "direct") { kind, _ in
+            guard kind == .stop else { return }
+            arrived.finish()
+            for await _ in release {}
+            delivered.withLock { $0 = true }
+        }
+        await r.start(position: 0, now: 0)
+        let first = Task { await r.stop(position: 9, now: 9) }
+        for await _ in arriving {}
+        let second = Task {
+            await r.stop(position: 9, now: 9)
+            return delivered.withLock { $0 }
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        released.finish()
+        #expect(await second.value)
+        await first.value
+    }
+
     @Test func pauseIsReportedAtOnceAndRestartsTheInterval() async {
         let sent = SentReports()
         let r = reporter(sent)

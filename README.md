@@ -41,8 +41,9 @@ Upstream discussions cover [API discovery](https://github.com/Git-Monke/churn/pu
    Each launch starts with a fresh demo library.
 
 Real posters load from TMDB and TheTVDB. Playback uses a public sample stream.
-For offline UI tests, set `CHURN_DEMO_IMAGES=0` and avoid starting playback.
-To use your own server, remove the demo variables and relaunch.
+For offline UI tests, set `CHURN_DEMO_IMAGES=0`; those that play something serve their own movie.
+A Debug build in a simulator uses the demo even without `CHURN_DEMO`. To use your own server
+there, set `CHURN_DEMO=0`; on a device or a Mac, remove the demo variables.
 
 ## Layout
 

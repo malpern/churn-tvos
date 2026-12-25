@@ -6,7 +6,7 @@ extension AVPlayer {
     @MainActor static func forApp() -> AVPlayer {
         let player = AVPlayer()
         #if DEBUG
-        player.isMuted = isSilent(ProcessInfo.processInfo.environment)
+        player.isMuted = Demo.isOn() || isSilent(ProcessInfo.processInfo.environment)
         #endif
         return player
     }

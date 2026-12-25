@@ -379,7 +379,11 @@ targets:
   ChurnPhoneUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [PhoneUITests]
+    sources:
+      - PhoneUITests
+      - UITestSupport
+      - PhoneTests/Fixtures/OfflineFixtureServer.swift
+      - PhoneTests/Fixtures/GreenMovie.mp4
     dependencies:
       - target: ChurnPhone
     settings:
@@ -395,7 +399,11 @@ targets:
   ChurnTVUITests:
     type: bundle.ui-testing
     platform: tvOS
-    sources: [TVUITests]
+    sources:
+      - TVUITests
+      - UITestSupport
+      - PhoneTests/Fixtures/OfflineFixtureServer.swift
+      - PhoneTests/Fixtures/GreenMovie.mp4
     dependencies:
       - target: Churn
     settings:

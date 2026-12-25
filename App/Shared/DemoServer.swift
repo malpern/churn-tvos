@@ -5,6 +5,22 @@ import Synchronization
 /// Where the demo Churn pretends to be (an address that never resolves).
 enum Demo {
     static let baseURL = URL(string: "https://churn.demo.invalid")!
+
+    /// Whether this Debug build uses the made-up Churn. In a simulator it
+    /// always does, unless launched with CHURN_DEMO=0: iOS can start the app
+    /// by itself (for a Live Activity, say) without the settings a test
+    /// launched it with, and it would then go looking for a real server.
+    static func isOn(_ environment: [String: String] = ProcessInfo.processInfo.environment, simulator: Bool = inSimulator) -> Bool {
+        environment["CHURN_DEMO"].map { $0 == "1" } ?? simulator
+    }
+
+    static var inSimulator: Bool {
+        #if targetEnvironment(simulator)
+        true
+        #else
+        false
+        #endif
+    }
 }
 
 #if DEBUG
@@ -28,6 +44,10 @@ final class DemoServer: HTTPTransport {
     /// Whether to hand out the titles' real artwork, loaded live from TMDB and
     /// TheTVDB. Off in tests, which never touch the network.
     let artwork: Bool
+
+    /// A UI test's own movie, played and downloaded as Paddington 2
+    /// (CHURN_DEMO_MOVIE, an address on this machine), so it needs no internet.
+    private let movie = ProcessInfo.processInfo.environment["CHURN_DEMO_MOVIE"]
 
     init(artwork: Bool = false) { self.artwork = artwork }
 
@@ -121,6 +141,13 @@ final class DemoServer: HTTPTransport {
             let language = url.path.hasSuffix("/3") ? "es" : "en"
             return (Data(Self.captions(language).utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         case let ("POST", p) where p.hasPrefix("playback/items/"):
+            // With a test's movie, only the final report counts, and it is slow
+            // to arrive, as over a phone's connection: an app that doesn't
+            // wait for it shows the old position.
+            if movie != nil {
+                guard p.hasSuffix("/stop") else { json = [:] as [String: Any]; break }
+                try await Task.sleep(for: .seconds(1.5))
+            }
             let parts = p.split(separator: "/")
             if let ticks = body["positionTicks"] as? Int, parts.count == 4 {
                 state.withLock { $0.positions[String(parts[2])] = ticks }
@@ -262,9 +289,9 @@ final class DemoServer: HTTPTransport {
             item["name"] = Self.library.first { $0["id"] as? String == id }?["name"] ?? "Demo"
         }
         if id == "j2" {
-            item["streamUrl"] = Self.file
+            item["streamUrl"] = movie ?? Self.file
             item["playbackMethod"] = "direct"
-            item["runtimeTicks"] = Ticks.ticks(10)
+            item["runtimeTicks"] = movie == nil ? Ticks.ticks(10) : Self.runtime
             // The file has no subtitles of its own, so captions are drawn over it.
             item["subtitles"] = [
                 ["index": 2, "title": "English SDH", "language": "eng", "url": "/api/playback/items/j2/subtitles/2"],

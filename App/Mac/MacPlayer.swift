@@ -85,8 +85,12 @@ struct MacPlayerWindow: View {
             }
             .onDisappear {
                 controls.stop()
-                playback.close()
-                Task { await model.refresh() }
+                let report = playback.close()
+                Task {
+                    // Continue Watching is right only once Churn knows where this stopped.
+                    await report?.value
+                    await model.refresh()
+                }
             }
     }
 }
@@ -401,15 +405,16 @@ final class MacPlayback {
         }
     }
 
-    /// Stop, and tell Churn where.
-    func close() {
-        guard !closed else { return }
+    /// Stop, and tell Churn where: the task ends once Churn has been told.
+    @discardableResult
+    func close() -> Task<Void, Never>? {
+        guard !closed else { return nil }
         closed = true
         let (reporter, position, now) = (reporter, position, now)
         player.pause()
         stopObserving()
         nowPlaying = nil
-        Task { await reporter?.stop(position: position, now: now) }
+        return Task { await reporter?.stop(position: position, now: now) }
     }
 
     private func stopObserving() {
