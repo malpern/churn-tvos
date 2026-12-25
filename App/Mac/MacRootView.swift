@@ -162,6 +162,8 @@ struct MacMainView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.appearsActive) private var appearsActive
     @State private var navigator = MacNavigator()
+    @FocusState private var searchFocused: Bool
+    @FocusState private var sidebarFocused: Bool
     private let notifications = ReadyNotifications.shared
 
     var body: some View {
@@ -178,6 +180,7 @@ struct MacMainView: View {
                     row(.shows)
                 }
             }
+            .focused($sidebarFocused)
             .navigationSplitViewColumnWidth(min: 180, ideal: 210)
             // Who is signed in, at the foot of the sidebar.
             .safeAreaInset(edge: .bottom, spacing: 0) { MacAccountFooter() }
@@ -190,6 +193,12 @@ struct MacMainView: View {
             .id(navigator.current)
         }
         .searchable(text: $navigator.query, placement: .toolbar, prompt: Text("Movies and shows"))
+        .searchFocused($searchFocused)
+        // ⌘F: ready to type, even with the toolbar hidden.
+        .onChange(of: navigator.focusFind) {
+            NSApp.keyWindow?.toolbar?.isVisible = true
+            searchFocused = true
+        }
         .onSubmit(of: .search) { navigator.show(.find) }
         .onChange(of: navigator.query) { _, query in
             if !query.isEmpty, navigator.current != .find { navigator.show(.find) }
@@ -238,7 +247,15 @@ struct MacMainView: View {
     }
 
     private func row(_ section: MacNavigator.Section) -> some View {
-        Label(String(localized: section.title), systemImage: section.symbol).tag(section)
+        // The selected row turns the pale accent color while the sidebar has
+        // the keyboard, and the system's white text can't be read on it.
+        let onAccent = section == navigator.section && sidebarFocused && appearsActive
+        return Label {
+            Text(section.title).foregroundStyle(onAccent ? AnyShapeStyle(Brand.onAccent) : AnyShapeStyle(.primary))
+        } icon: {
+            Image(systemName: section.symbol).foregroundStyle(onAccent ? Brand.onAccent : Brand.accent)
+        }
+        .tag(section)
     }
 
     @ViewBuilder private func page(_ section: MacNavigator.Section) -> some View {
