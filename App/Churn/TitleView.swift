@@ -66,6 +66,7 @@ struct MoviePage: View {
                     }
                     .focused($playFocused)
                 }
+                RatingThumbs(item: item)
             }
             if let tmdbId = item.tmdbId { CriticsShelf(kind: .movie, tmdbId: tmdbId) }
             CreditsShelf(itemId: item.id)
@@ -121,6 +122,7 @@ struct ShowPage: View {
                         .accessibilityLabel(Text(next.spoken))
                         .focused($playFocused)
                     }
+                    RatingThumbs(item: item)
                 }
                 if let problem = getting?.problem { Text(problem).foregroundStyle(.red) }
                 if let getting, getting.detail != nil {

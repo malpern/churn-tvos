@@ -102,6 +102,8 @@ private struct PhoneMetrics: ViewModifier {
 struct DiscoverCard: View {
     @Environment(PhoneModel.self) private var model
     let result: SearchResult
+    /// The film this person loved that led to it.
+    var because: String?
 
     var body: some View {
         Group {
@@ -116,7 +118,7 @@ struct DiscoverCard: View {
                 .pointerHover()
                 .accessibilityElement(children: .combine)
             } else {
-                ResultCard(result: result)
+                ResultCard(result: result, because: because)
                     .overlay(alignment: .topTrailing) {
                         if model.favourites.contains(result.key) {
                             Image(systemName: "heart.fill")
@@ -142,9 +144,12 @@ struct TitleRow: View {
     let title: Text
     var subtitle: String?
     let results: [SearchResult]
+    /// The loved film behind a title, by its key.
+    var because: [SearchResult.ID: String] = [:]
 
-    init(_ title: LocalizedStringKey, results: [SearchResult]) {
+    init(_ title: LocalizedStringKey, results: [SearchResult], because: [SearchResult.ID: String] = [:]) {
         self.init(title: Text(title), results: results)
+        self.because = because
     }
 
     init(title: Text, subtitle: String? = nil, results: [SearchResult]) {
@@ -157,7 +162,7 @@ struct TitleRow: View {
         let shown = results.filter { !model.hidden.contains($0.key) }
         if !shown.isEmpty {
             ShelfRow(title: title, subtitle: subtitle) {
-                ForEach(shown) { DiscoverCard(result: $0).frame(width: metrics.cardWidth) }
+                ForEach(shown) { DiscoverCard(result: $0, because: because[$0.id]).frame(width: metrics.cardWidth) }
             }
         }
     }
@@ -244,7 +249,7 @@ struct DiscoverPage: View {
                 StoriesShelf()
                 let rows = rowsAroundLearn(shelves.discover?.rows ?? [])
                 if let recommended = shelves.recommended {
-                    TitleRow("Recommended for You", results: recommended.results)
+                    TitleRow("Recommended for You", results: recommended.results, because: recommended.lovedFilms)
                 }
                 ForEach(rows.above) { row in
                     TitleRow(title: Text(verbatim: row.title), subtitle: row.subtitle, results: row.results)

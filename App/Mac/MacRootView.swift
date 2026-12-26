@@ -214,6 +214,7 @@ struct MacMainView: View {
             if active { Task { await model.becameActive() } }
         }
         .playsRequests()
+        .asksForRatings(above: 24)
         .onChange(of: notifications.opened, initial: true) { _, key in
             guard key != nil else { return }
             navigator.show(.onItsWay)

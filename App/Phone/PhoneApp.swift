@@ -172,8 +172,10 @@ struct PhoneTabs: View {
                 Task { [report = player.lastReport] in
                     await report?.value
                     await model.refresh()
+                    await model.ratings.ask(in: model.library) { model.playing != nil }
                 }
             }
+            player.watched = { model.ratings.watched($0) }
             player.present(request, client: model.client, offline: model.offline) { id in
                 model.continueWatching.first { $0.id == id }?.positionTicks
             }
@@ -197,6 +199,8 @@ struct PhoneTabs: View {
         .onChange(of: tab == .downloads && downloadSection == .onItsWay, initial: true) { _, showingArrivals in
             if showingArrivals { notifications.clear() }
         }
+        // Clear of a phone's tab bar.
+        .asksForRatings(above: sizeClass == .regular ? 24 : 72)
         // Download progress, here and on every card, while the app is open.
         .task {
             while !Task.isCancelled {

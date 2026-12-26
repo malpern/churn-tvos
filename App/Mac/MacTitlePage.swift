@@ -118,6 +118,7 @@ struct MacTitlePage: View {
                                 .help(overview)
                         }
                         playButtons
+                        RatingThumbs(item: item)
                     }
                 }
                 .padding(.horizontal, 40)

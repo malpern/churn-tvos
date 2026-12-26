@@ -42,6 +42,8 @@ final class NetworkWatch: Sendable {
 final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     /// Called once the viewer has closed the player.
     var closed: () -> Void = {}
+    /// Called as each title stops, with what to ask about it, if anything.
+    var watched: (RatingQuestion?) -> Void = { _ in }
     private(set) var controller: AVPlayerViewController?
     private(set) var session: ItemSession?
     /// Telling Churn where the last title stopped. Wait for it before asking
@@ -142,7 +144,10 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     }
 
     private func closeSession() {
-        if let session { lastReport = session.close() }
+        if let session {
+            lastReport = session.close()
+            watched(session.question)
+        }
         session = nil
     }
 
@@ -239,6 +244,9 @@ final class ItemSession {
     private var player: AVPlayer?
     private var next: NextEpisode?
     private var segments: Segments?
+    /// Once closed: what to ask this person about, if they watched most of it.
+    private(set) var question: RatingQuestion?
+    private var ask: (Double) -> RatingQuestion? = { _ in nil }
     private(set) var skipButton: SkipButton?
     /// Playing in the small window, which carries on outside the app.
     var inPictureInPicture = false {
@@ -276,6 +284,8 @@ final class ItemSession {
         let next: NextEpisode?
         let segments: Segments?
         let reporter: PlaybackReporter
+        /// What to ask about it when it stops at a position.
+        let ask: (Double) -> RatingQuestion?
         /// Churn's subtitle tracks and how to fetch one; a download has its saved captions instead.
         var tracks: [PlaybackSubtitle] = []
         var loadCaptions: ((PlaybackSubtitle) async throws -> String)?
@@ -300,6 +310,7 @@ final class ItemSession {
                       positionTicks: OfflineStart.positionTicks(local: title, churn: churnPosition),
                       runtimeTicks: title.runtimeTicks, next: offline.next(after: id),
                       segments: title.segments, reporter: reporter,
+                      ask: { RatingQuestion.after(title, position: $0) },
                       savedCaptions: offline.captions(id))
     }
 
@@ -317,6 +328,7 @@ final class ItemSession {
                                               episode: item.episodeNumber, overview: item.overview),
                       positionTicks: item.positionTicks, runtimeTicks: item.runtimeTicks,
                       next: item.nextEpisode, segments: item.segments, reporter: reporter,
+                      ask: { RatingQuestion.after(item, position: $0) },
                       tracks: item.subtitles, loadCaptions: { try await client.subtitles($0) })
     }
 
@@ -344,6 +356,7 @@ final class ItemSession {
             player.replaceCurrentItem(with: playerItem)
             next = source.next
             segments = source.segments
+            ask = source.ask
             reporter = source.reporter
             self.player = player
             if controller.player !== player { controller.player = player }
@@ -381,6 +394,7 @@ final class ItemSession {
         guard !closed else { return nil }
         closed = true
         let (reporter, position, now) = (reporter, position, now)
+        question = ask(position)
         player?.pause()
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         captions?.stop()

@@ -6,6 +6,10 @@ import SwiftUI
 struct ChurnApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: AppModel
+    /// One of these at a time: a second one can be lost while the first is
+    /// still leaving the screen.
+    @State private var playerShown = false
+    @State private var questionShown = false
 
     init() {
         let model = AppModel()
@@ -57,9 +61,15 @@ struct ChurnApp: App {
             .task { if !UnitTests.running { SharePlay.shared.listen { model.open($0) } } }
             // Presented while anything is playing; going on to the next episode
             // swaps what's inside without closing and reopening the cover.
-            .fullScreenCover(isPresented: Binding(get: { model.playing != nil },
-                                                  set: { if !$0 { model.playing = nil } })) {
-                PlayerHost().environment(model)
+            .fullScreenCover(isPresented: Binding(get: { model.playing != nil && !questionShown },
+                                                  set: { if !$0 { model.playing = nil } }),
+                             onDismiss: { playerShown = false }) {
+                PlayerHost().environment(model).onAppear { playerShown = true }
+            }
+            .sheet(item: Binding(get: { playerShown ? nil : model.ratings.asking },
+                                 set: { if $0 == nil { model.ratings.doneAsking() } }),
+                   onDismiss: { questionShown = false }) { item in
+                RatingQuestionSheet(item: item).environment(model).onAppear { questionShown = true }
             }
         }
     }

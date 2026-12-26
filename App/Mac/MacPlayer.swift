@@ -81,6 +81,7 @@ struct MacPlayerWindow: View {
             .task {
                 playback.ended = { dismiss() }
                 playback.failed = { problem = $0 }
+                playback.watched = { model.ratings.watched($0) }
                 await playback.start(request, client: model.client)
             }
             .onDisappear {
@@ -90,6 +91,7 @@ struct MacPlayerWindow: View {
                     // Continue Watching is right only once Churn knows where this stopped.
                     await report?.value
                     await model.refresh()
+                    await model.ratings.ask(in: model.library) { false }
                 }
             }
     }
@@ -331,6 +333,9 @@ final class MacPlayback {
     @ObservationIgnored private var client: ChurnClient?
     @ObservationIgnored private var reporter: PlaybackReporter?
     @ObservationIgnored private var next: NextEpisode?
+    /// Called as each title stops, with what to ask about it, if anything.
+    @ObservationIgnored var watched: (RatingQuestion?) -> Void = { _ in }
+    @ObservationIgnored private var ask: (Double) -> RatingQuestion? = { _ in nil }
     @ObservationIgnored private var track: CaptionTrack?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var tokens: [any NSObjectProtocol] = []
@@ -375,6 +380,7 @@ final class MacPlayback {
                 try await client.report(itemId: itemId, kind, report)
             }
             next = item.nextEpisode
+            ask = { RatingQuestion.after(item, position: $0) }
             player.replaceCurrentItem(with: playerItem)
             SharePlay.shared.coordinate(player, playing: request)
             try await resume(playerItem, requested: request.startSeconds, saved: item.positionTicks,
@@ -411,6 +417,7 @@ final class MacPlayback {
         guard !closed else { return nil }
         closed = true
         let (reporter, position, now) = (reporter, position, now)
+        watched(ask(position))
         player.pause()
         stopObserving()
         nowPlaying = nil
@@ -524,6 +531,7 @@ final class MacPlayback {
 
     private func reachedEnd() {
         let (reporter, position, now) = (reporter, position, now)
+        watched(ask(position))
         Task { await reporter?.stop(position: position, now: now) }
         stopObserving()
         if let next {

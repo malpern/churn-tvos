@@ -46,6 +46,7 @@ targets:
       - Shared/ShowGetting.swift
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
+      - Shared/YourRatings.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
@@ -196,6 +197,7 @@ targets:
       - Shared/ShowGetting.swift
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
+      - Shared/YourRatings.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
@@ -486,6 +488,7 @@ targets:
       - Phone/PosterCards.swift
       - Phone/MoviePreview.swift
       - Phone/CriticsRow.swift
+      - Phone/RatingViews.swift
       - Phone/Extras.swift
       - Phone/CaptionsButton.swift
       # The brand, wordmark and intro, and formatting, shared with the TV app.
@@ -513,6 +516,7 @@ targets:
       - Shared/ShowGetting.swift
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
+      - Shared/YourRatings.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit

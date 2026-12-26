@@ -98,7 +98,7 @@ order; unlike the ranked plan, most of these need the server too.
 | # | Feature | Stage | AI |
 | --- | --- | --- | --- |
 | 1 | **Ratings and review excerpts on the title page**. Done | Deciding | No |
-| 1b | **Your rating**, asked for after watching, and used by Recommended for you | Afterwards | No |
+| 1b | **Your rating**, asked for after watching, and used by Recommended for you. Done | Afterwards | No |
 | 1c | **AI settings**, and Claude's "Where to go next" on a movie. Done, off by default | Setup | Sets it up |
 | 2 | **Title notes**: why watch it, three things to notice without spoilers, and "Came from / led to" | Deciding | On request, once per film |
 | 3 | **Commentary tracks**: find them, label them, choose them in the player | Watching | No to play; maybe to identify |
@@ -129,16 +129,16 @@ teach one technique.
 
 ### Your rating
 
-- Ask once, after the film ends, or when someone leaves after watching most of it. Never during
-  the film, never twice, and easy to ignore. It can be changed on the title page.
+- Built, in every app and on the web. Churn asks once, after the film ends, or when someone
+  leaves as the credits start or after nine tenths of it. Never during the film, never twice (on
+  any device), and easy to ignore. It can be changed on the title page.
+- A show is rated as a whole, and asked about when a season is finished.
 - Three choices: **Not for me**, **Liked it**, **Loved it**. Quick with a TV remote, and clearer
   than stars about what to do next.
 - Ratings belong to a person, not the household.
-- **Recommendations.** Today a film counts toward its genres by being a favourite (6), played (3
-  to 5) or only in the library (1), so a film someone disliked still counts *for* its genres.
-  Proposed: Loved it counts like a favourite and suggests similar films; Liked it counts a little
-  more than played; Not for me stops the film counting for its genres, takes a little away, and
-  never suggests others. One dislike should not bury a genre. Stopping early is not a dislike.
+- **Recommendations.** Loved it counts like a favourite and suggests similar films; Liked it counts a
+  little more than played; Not for me stops the film counting for its genres, takes a little away,
+  and never suggests others. One dislike doesn't bury a genre. Stopping early is not a dislike.
 - Say why: "Because you loved Yojimbo".
 
 ### AI settings
