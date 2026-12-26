@@ -84,6 +84,8 @@ final class PhoneModel {
     private(set) var usedTV = false
     /// Whether Churn answered the last time the app asked.
     private(set) var reachable = true
+    /// The optional accounts Churn can use, for admins.
+    let extras = Extras()
     private(set) var arrivals = ArrivalList()
     private(set) var fetchSteps: [String: FetchStep] = [:]
     private(set) var downloads = Downloads()
@@ -405,6 +407,7 @@ final class PhoneModel {
         tvPlayer.forgetKey()
         usedTV = false
         houseTVs = []
+        extras.clear()
         defaults.removeObject(forKey: "usedPlayOnTV")
         Task { await offline.removeAll() }
         store.delete()

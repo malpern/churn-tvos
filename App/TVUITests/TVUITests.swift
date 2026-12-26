@@ -61,6 +61,7 @@ final class TVUITests: XCTestCase {
         let screenshot = XCUIScreen.main.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
+        attachment.lifetime = .keepAlways
         add(attachment)
         return screenshot
     }
@@ -138,6 +139,35 @@ final class TVUITests: XCTestCase {
         captureScreen(named: "story-end")
         remote.press(.select)
         XCTAssertTrue(last.waitForNonExistence(timeout: 10))
+    }
+
+    /// A TV can't open a review, so it shows a code for the phone.
+    func testAReviewOffersACodeForThePhone() {
+        let app = launched()
+        moveToTab("Movies", in: app)
+        XCTAssertTrue(app.buttons["Arrival"].waitForExistence(timeout: 10))
+        remote.press(.down)
+        if !app.buttons["Arrival"].hasFocus { remote.press(.left) }
+        remote.press(.select)
+        let review = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Robin Vale'")).firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<4 where !review.hasFocus { remote.press(.down) }
+        XCTAssertTrue(review.hasFocus, app.debugDescription)
+        captureScreen(named: "critics")
+        remote.press(.select)
+        XCTAssertTrue(app.images["QR code that opens the review"].waitForExistence(timeout: 5), app.debugDescription)
+        captureScreen(named: "review")
+        remote.press(.menu)
+        let ask = app.buttons["Ask Claude"]
+        for _ in 0..<8 where !(ask.exists && ask.hasFocus) { remote.press(.down) }
+        XCTAssertTrue(ask.hasFocus, app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Suggested by Claude, which can be wrong"].waitForExistence(timeout: 10), app.debugDescription)
+        // Focus goes to the first film, not back to the top of the page.
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch
+        _ = resume.wait(for: \.hasFocus, toEqual: true, timeout: 2)
+        XCTAssertFalse(resume.hasFocus)
+        captureScreen(named: "where-to-go-next")
     }
 
     func testAShowPageListsItsEpisodes() {

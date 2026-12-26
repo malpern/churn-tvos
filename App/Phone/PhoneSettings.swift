@@ -2,7 +2,7 @@ import ChurnAPI
 import SwiftUI
 
 /// Settings on iPhone and iPad, from the account menu: the account and Churn,
-/// playback, notifications, and Churn's own settings on the web for admins.
+/// playback, notifications, and for admins the household's extras.
 /// The same choices as the Mac's Settings window and the TV's Settings tab.
 struct PhoneSettings: View {
     @Environment(PhoneModel.self) private var model
@@ -60,15 +60,7 @@ struct PhoneSettings: View {
                     Text("Churn tells you when something you got is ready to watch, and asks before a new device signs in.")
                 }
 
-                if model.user?.isAdmin == true, let base = model.client?.baseURL, let web = WebSettings.url(for: base) {
-                    Section {
-                        Link("Open Churn Settings", destination: web)
-                    } header: {
-                        Text("Churn on the Web")
-                    } footer: {
-                        Text("Settings for the whole household, like the TMDB key that finds more from an actor, are changed on the web by an admin.")
-                    }
-                }
+                if model.user?.isAdmin == true { ExtrasSection() }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

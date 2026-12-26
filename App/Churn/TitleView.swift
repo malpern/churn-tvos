@@ -67,8 +67,12 @@ struct MoviePage: View {
                     .focused($playFocused)
                 }
             }
+            if let tmdbId = item.tmdbId { CriticsShelf(kind: .movie, tmdbId: tmdbId) }
             CreditsShelf(itemId: item.id)
-            if let tmdbId = item.tmdbId { MovieExtras(tmdbId: tmdbId) }
+            if let tmdbId = item.tmdbId {
+                MovieExtras(tmdbId: tmdbId)
+                FilmIdeasShelf(tmdbId: tmdbId)
+            }
           }
         }
         .defaultFocus($playFocused, true)
@@ -125,6 +129,7 @@ struct ShowPage: View {
                                   initialSeason: getting.startingSeason(preferring: model.resumeItem(forSeries: item.id)?.seasonNumber),
                                   resumeId: model.resumeItem(forSeries: item.id)?.id)
                 }
+                if let tmdbId = item.tmdbId { CriticsShelf(kind: .series, tmdbId: tmdbId) }
                 CreditsShelf(itemId: item.id)
             }
         }

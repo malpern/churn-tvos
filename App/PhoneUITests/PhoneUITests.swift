@@ -349,6 +349,79 @@ final class PhoneUITests: XCTestCase {
         cellular.switches.firstMatch.tap()
     }
 
+    // MARK: Critics and extras
+
+    /// The critics' shelf, every score, and Claude asked only by pressing the button.
+    func testAMoviePageShowsCriticsAndWhereToGoNext() {
+        let app = signedIn()
+        app.buttons["Arrival"].firstMatch.tap()
+        let critics = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Critics'")).firstMatch
+        XCTAssertTrue(critics.waitForExistence(timeout: 10), app.debugDescription)
+        scrollTo(critics, in: app)
+        XCTAssertTrue(app.staticTexts["Audiences liked it more than critics"].exists)
+        attach(app, "critics")
+        critics.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Metacritic'")).firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "critics-all")
+        app.buttons["Done"].firstMatch.tap()
+        let ask = app.buttons["Ask Claude"]
+        scrollTo(ask, in: app)
+        ask.tap()
+        XCTAssertTrue(app.staticTexts["Suggested by Claude, which can be wrong"].waitForExistence(timeout: 10))
+        attach(app, "where-to-go-next")
+        // Only whoever looks after this Churn is told about extras.
+        XCTAssertFalse(app.buttons["Add ratings and reviews"].exists)
+    }
+
+    /// From the quiet line on a page to the key, without going to the web.
+    func testAnAdminAddsRatingsFromAMoviePage() {
+        let app = signedIn(.portrait, ["CHURN_DEMO_ADMIN": "1"])
+        app.buttons["Arrival"].firstMatch.tap()
+        let add = app.buttons["Add ratings and reviews"]
+        XCTAssertTrue(app.buttons["Ask Claude"].waitForExistence(timeout: 10), app.debugDescription)
+        scrollTo(add, in: app)
+        attach(app, "extra-hint")
+        add.tap()
+        let key = app.secureTextFields.firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "extra-key")
+        key.tap()
+        key.typeText("wrong\n")
+        XCTAssertTrue(app.staticTexts["That key wasn't accepted."].waitForExistence(timeout: 5), app.debugDescription)
+        key.tap()
+        key.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "good\n")
+        XCTAssertTrue(app.buttons["Disconnect"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(add.waitForNonExistence(timeout: 5))
+    }
+
+    func testSettingsListsTheExtrasForAnAdmin() {
+        let app = signedIn(.portrait, ["CHURN_DEMO_ADMIN": "1"])
+        app.buttons["Account"].firstMatch.tap()
+        app.buttons["Settings…"].firstMatch.tap()
+        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Suggestions from Claude'")).firstMatch
+        XCTAssertTrue(app.switches["Captions"].firstMatch.waitForExistence(timeout: 10))
+        for _ in 0..<5 where !(claude.exists && claude.isHittable) { app.swipeUp() }
+        attach(app, "extras")
+        claude.tap()
+        let key = app.secureTextFields.firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 5), app.debugDescription)
+        key.tap()
+        key.typeText("good\n")
+        let on = app.switches["Suggestions"].firstMatch
+        XCTAssertTrue(on.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(on.value as? String, "0")
+        on.switches.firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Monthly Spending Limit'"))
+            .firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "extra-claude")
+    }
+
+    private func scrollTo(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<8 where !(element.exists && element.isHittable) { app.swipeUp() }
+        XCTAssertTrue(element.isHittable, app.debugDescription)
+    }
+
     /// The same page in landscape: on a large screen it is two columns, and
     /// the episodes must not run up under the status bar and back button.
     func testAShowPageInLandscapeKeepsItsEpisodesBelowTheBackButton() throws {

@@ -91,15 +91,15 @@ Ranked by value for a household, then by cost. None needs a change to Churn's se
 
 ## Next: choosing, watching and learning about films
 
-Agreed 2026-12-25, not started. Help should match how committed the viewer is: light while
+Agreed 2026-12-25. Ratings and AI settings are built (`docs/RATINGS.md`); the rest is not started. Help should match how committed the viewer is: light while
 searching, more on a title's page, quiet during the film, and in depth only when asked. In
 order; unlike the ranked plan, most of these need the server too.
 
 | # | Feature | Stage | AI |
 | --- | --- | --- | --- |
-| 1 | **Ratings and review excerpts on the title page**. Three designs made; choosing one | Deciding | No |
+| 1 | **Ratings and review excerpts on the title page**. Done | Deciding | No |
 | 1b | **Your rating**, asked for after watching, and used by Recommended for you | Afterwards | No |
-| 1c | **AI settings**: off by default, needed before anything below that uses AI | Setup | Sets it up |
+| 1c | **AI settings**, and Claude's "Where to go next" on a movie. Done, off by default | Setup | Sets it up |
 | 2 | **Title notes**: why watch it, three things to notice without spoilers, and "Came from / led to" | Deciding | On request, once per film |
 | 3 | **Commentary tracks**: find them, label them, choose them in the player | Watching | No to play; maybe to identify |
 | 4 | **Did you know**: the title notes in the player's info panel or when paused. Nothing pops up | Watching | Reuses 2 |

@@ -1,8 +1,8 @@
 import Foundation
 
-/// Churn's own settings page on the web. Settings for the whole household,
-/// like the TMDB key, are changed there by an admin: Churn never takes them
-/// from a paired app.
+/// Churn's own settings page on the web, for admins. The iPhone, iPad and Mac
+/// apps change most of it themselves; a TV can't, as anyone in the room can
+/// use it, so it says where to go.
 enum WebSettings {
     static func url(for server: URL) -> URL? {
         var text = server.absoluteString

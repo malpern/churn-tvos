@@ -16,7 +16,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WHAT="${1:-all}"
-IPHONE_SIM="${IPHONE_SIM:-iPhone 17 Pro}"
+IPHONE_SIM="${IPHONE_SIM:-iPhone 18 Pro}"
 IPAD_SIM="${IPAD_SIM:-iPad Pro 13-inch (M5)}"
 TV_SIM="${TV_SIM:-Apple TV 4K (4th generation)}"
 DERIVED="${DERIVED_DATA:-$ROOT/build-test}"

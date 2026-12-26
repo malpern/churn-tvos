@@ -87,9 +87,9 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Churn Settings", value: address)
                 } header: {
-                    Text("Churn on the Web")
+                    Text("Extras")
                 } footer: {
-                    Text("Settings for the whole household, like the TMDB key that finds more from an actor, are changed on the web by an admin, from a phone or computer.")
+                    Text("An admin adds ratings, suggestions and other extras in Settings in Churn on an iPhone, iPad or Mac, or at this address.")
                 }
             }
             Section {
