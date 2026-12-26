@@ -119,9 +119,9 @@ Done 2026-12-26, on every app and the web.
 - The well-known titles and names come from Wikidata and are part of the server, so what is typed
   goes nowhere new.
 
-### Later: a Fire TV app
+### Next: a Fire TV app
 
-Agreed 2026-12-26, after the features above. For people who run their own Churn server (this fork's,
+Agreed 2026-12-26. For people who run their own Churn server (this fork's,
 which has code sign-in, ratings and notes) and watch on a Fire TV Stick a few years old.
 
 - A real Android TV app modelled on the Apple TV one, not the web page in a frame. The web's TV
@@ -130,10 +130,35 @@ which has code sign-in, ratings and notes) and watch on a Fire TV Stick a few ye
   common soundtracks such as Dolby without converting them.
 - **First version:** find the server and approve a code on a phone, Home, film and show pages,
   search, and the stick's own video player with skipping, subtitles and audio. Requests come next.
-- Build in the Android TV emulator; tune playback on a real stick.
+- **Built for the oldest 4K stick** (Fire TV Stick 4K, 2018): Fire OS 6, which is Android 7.1 (API 25),
+  32-bit apps, 1.5 GB of memory. It plays 4K H.264 and HEVC with HDR10 and Dolby Vision, and Dolby
+  Digital Plus sound, but not AV1. What runs well there runs on the later ones.
+- Start with Home and one film playing, then decide how it feels on a real stick.
+- Build in the Android TV emulator; tune speed and playback on a real stick. On Apple silicon the
+  TV emulator starts at Android 12, so check Android 7.1 separately.
 - Fire OS only. Newer sticks with Vega OS need a separate app from Amazon's store.
 - Earlier research is in the server repository, `plans/fire-tv-release.md`. It recommends wrapping
   the web app; this decision replaces that.
+
+### Later: Churn's server as a Mac app
+
+Discussed 2026-12-25, put here 2026-12-26. For someone who isn't technical and has a spare Mac to
+leave running. Not for Micah's own setup, which stays on linux.
+
+- **A small Mac app that runs Churn's Linux server, unchanged, in a hidden virtual machine.** Not
+  a Mac port: the protection that keeps downloads inside the VPN depends on Linux networking.
+  Upstream's own installer and updater do the work, so it stays easy to keep up to date.
+- **What someone does:** open the app, pick a drive for films, create an account, and scan a code
+  with their iPhone or Apple TV. Downloads and the VPN are a separate, later step.
+- Apple silicon only. Downloaded directly, not from the App Store.
+- **First step:** run the unmodified installer in a Linux virtual machine on a Mac, and check VPN
+  isolation, an external drive, playback, a power cut and an update.
+- **Test in the VM lab's Macs:** a clean Mac each time for installing, permissions and first run.
+  Check first whether a Mac that is itself a virtual machine can run the hidden one; if not, the
+  server part needs a real Mac.
+- **Hard parts:** starting again unattended after a power cut (FileVault, login, sleep), converting
+  video without the Mac's video hardware, notifications without our private Apple key, and
+  finding the server in a home without Tailscale.
 
 Later, if those prove useful: notes tied to scenes (subtitles could give the timing), synced
 commentary from podcasts (different cuts drift out of step), double features, and pages that
