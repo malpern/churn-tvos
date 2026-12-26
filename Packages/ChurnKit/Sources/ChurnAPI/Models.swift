@@ -398,7 +398,7 @@ public struct SearchResponse: Decodable, Sendable {
 /// The library's titles, ready to be compared with what is typed.
 public struct LibraryTitles: Sendable, Equatable {
     public let items: [LibraryItem]
-    let words: [[String]]
+    let words: [TitleMatch.Words]
     let owned: Set<String>
 
     public init(_ items: [LibraryItem] = []) {
@@ -453,12 +453,12 @@ public struct SearchMatches: Sendable, Equatable {
         } else {
             closest = []
         }
-        let shown = Set(closest.map { TitleMatch.words($0.name) })
-        didYouMean = meant.flatMap { shown.contains(TitleMatch.words($0)) ? nil : $0 }
+        let shown = Set(closest.map { TitleMatch.words($0.name).key })
+        didYouMean = meant.flatMap { shown.contains(TitleMatch.words($0).key) ? nil : $0 }
 
-        var seen: Set = [typed]
+        var seen: Set = [typed.key]
         suggestions = Array((inLibrary.prefix(5).map(\.name) + (response?.completions ?? []))
-            .filter { !typed.isEmpty && seen.insert(TitleMatch.words($0)).inserted }.prefix(8))
+            .filter { !typed.isEmpty && seen.insert(TitleMatch.words($0).key).inserted }.prefix(8))
     }
 
     public init(query: String, library: [LibraryItem], results: [SearchResult]) {

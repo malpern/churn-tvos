@@ -572,8 +572,8 @@ final class DemoServer: HTTPTransport {
         let everyone = DemoTitle.all.flatMap(\.people).filter { seen.insert($0.id).inserted }
         // A whole first or last name finds someone, as on Churn.
         let people = everyone.filter { person in
-            let name = TitleMatch.words(person.name)
-            return !typed.isEmpty && typed.allSatisfy(name.contains)
+            let name = TitleMatch.words(person.name).text
+            return !typed.isEmpty && typed.text.allSatisfy(name.contains)
         }
         let names = DemoTitle.all.map(\.title) + everyone.map(\.name)
         var answer: [String: Any] = [

@@ -18,10 +18,20 @@ import Testing
         ("the lord of rings", "The Lord of the Rings"), ("fast & furious", "Fast and Furious"),
         ("lord of teh rings", "The Lord of the Rings"), ("samurai seven", "Seven Samurai"), ("amelie", "Amélie"),
         ("seven", "Se7en"), ("the", "The The"), ("M", "M"), ("ali", "Alien"), ("七人", "七人の侍"),
+        // Half typed, a number is still a word.
+        ("thr", "Three Billboards Outside Ebbing, Missouri"),
+        ("te", "Ten Things I Hate About You"),
+        ("ten", "Tenet"),
+        ("sev", "Seven"),
+        ("on", "One Flew Over the Cuckoo's Nest"),
+        ("ocean's ele", "Ocean's Eleven"),
+        ("rocky i", "Rocky II"),
+        ("twelve monk", "12 Monkeys"),
+        ("3 bill", "Three Billboards"),
     ])
     func finds(_ query: String, _ title: String) { #expect(rank(query, title) != nil) }
 
-    @Test(arguments: [("heat", "The Atom"), ("paddington 3", "Paddington 2"), ("", "Heat"), ("the god", "Go, Dog. Go!"), ("v", "Rocky V")])
+    @Test(arguments: [("heat", "The Atom"), ("paddington 3", "Paddington 2"), ("", "Heat"), ("the god", "Go, Dog. Go!"), ("one", "1917"), ("rocky 2", "Rocky III")])
     func doesNotFind(_ query: String, _ title: String) { #expect(rank(query, title) == nil) }
 
     @Test func theTitleItselfIsFirst() {

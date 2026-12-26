@@ -15,16 +15,26 @@ public enum TitleMatch {
     private static let smallWords: Set = ["the", "teh", "a", "an", "and"]
 
     /// A title as words to compare: no accents, capitals, apostrophes or
-    /// punctuation, "II" and "two" as 2, and without "the" and "and" (unless
-    /// that is all there is).
-    public static func words(_ text: String) -> [String] {
+    /// punctuation, and without "the" and "and" (unless that is all there is).
+    public struct Words: Sendable, Hashable {
+        /// As written, so half a word still begins it: "thr" and "Three".
+        public let text: [String]
+        /// With "II" and "two" as 2, to tell when two words are the same.
+        let same: [String]
+
+        /// One for every way to write a title.
+        public var key: String { same.joined() }
+        public var isEmpty: Bool { text.isEmpty }
+    }
+
+    public static func words(_ title: String) -> Words {
         var words: [String] = []
         var word = String.UnicodeScalarView()
         func finish() {
             if !word.isEmpty { words.append(String(word)) }
             word = String.UnicodeScalarView()
         }
-        for scalar in text.decomposedStringWithCompatibilityMapping.lowercased().unicodeScalars {
+        for scalar in title.decomposedStringWithCompatibilityMapping.lowercased().unicodeScalars {
             switch scalar.properties.generalCategory {
             case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
                  .decimalNumber, .letterNumber, .otherNumber:
@@ -37,47 +47,57 @@ public enum TitleMatch {
         }
         finish()
         let telling = words.filter { !smallWords.contains($0) }
-        return (telling.isEmpty ? words : telling).enumerated().map { index, word in
+        let text = telling.isEmpty ? words : telling
+        return Words(text: text, same: text.enumerated().map { index, word in
             numbers[word] ?? (index > 0 ? laterNumbers[word] : nil) ?? word
-        }
+        })
     }
 
     /// How well a query finds a title: 0 is the title itself, 1 its beginning,
     /// 2 anywhere in it.
-    public static func rank(_ query: [String], in title: [String]) -> Int? {
-        guard !query.isEmpty, let first = title.first else { return nil }
-        let typed = query.joined()
-        let whole = title.joined()
-        if typed == whole { return 0 }
+    public static func rank(_ query: Words, in title: Words) -> Int? {
+        guard !query.isEmpty, !title.isEmpty else { return nil }
+        if query.key == title.key { return 0 }
         // With or without the spaces: "spiderman" and "Spider-Man", "wall e" and "WALL·E".
-        if whole.hasPrefix(typed), typed.count >= 4 || first.hasPrefix(typed) { return 1 }
-        if typed.count >= 4, title.indices.dropFirst().contains(where: { title[$0...].joined().hasPrefix(typed) }) {
-            return 2
+        func begins(at start: Int) -> Bool {
+            joined(query.text, begins: title.text[start...]) || joined(query.same, begins: title.same[start...])
         }
+        func word(_ typed: Int, begins at: Int) -> Bool {
+            title.text[at].hasPrefix(query.text[typed]) || title.same[at] == query.same[typed]
+        }
+        if begins(at: 0) || (query.text.count == 1 && word(0, begins: 0)) { return 1 }
+        if title.text.indices.dropFirst().contains(where: begins(at:)) { return 2 }
         // Every word begins one of the title's, in any order.
-        var left = title
-        for word in query.sorted(by: { $0.count > $1.count }) {
-            guard let found = left.firstIndex(where: { $0.hasPrefix(word) }) else { return nil }
+        var left = Array(title.text.indices)
+        for typed in query.text.indices.sorted(by: { query.text[$0].count > query.text[$1].count }) {
+            guard let found = left.firstIndex(where: { word(typed, begins: $0) }) else { return nil }
             left.remove(at: found)
         }
         return 2
     }
 
+    /// Short ones have to keep to one word: "the god" isn't "Go, Dog. Go!".
+    private static func joined(_ query: [String], begins title: ArraySlice<String>) -> Bool {
+        let typed = query.joined()
+        return typed.count >= 4 && title.joined().hasPrefix(typed)
+    }
+
     /// How many slips away a title is from what was typed, or nil when it is
     /// something else. A missing, extra, wrong or swapped letter is one slip.
     /// The last word may be unfinished. The first letter has to be right.
-    public static func slips(_ query: [String], from title: [String]) -> Int? {
-        let typed = query.joined()
+    public static func slips(_ query: Words, from title: Words) -> Int? {
+        let typed = query.text.joined()
         guard typed.count >= 4, !title.isEmpty else { return nil }
         var total: Int? = 0
-        var left = title
-        for (index, word) in query.enumerated() {
+        var left = Array(title.text.indices)
+        for (index, word) in query.text.enumerated() {
             var best = allowed(word.count) + 1
             var at: Int?
             for (position, candidate) in left.enumerated() {
-                if let distance = distance(word, candidate, limit: best - 1, unfinished: index == query.count - 1),
-                   distance < best {
-                    best = distance
+                let slips = query.same[index] == title.same[candidate] ? 0
+                    : distance(word, title.text[candidate], limit: best - 1, unfinished: index == query.text.count - 1)
+                if let slips, slips < best {
+                    best = slips
                     at = position
                 }
             }
@@ -89,7 +109,7 @@ public enum TitleMatch {
             total? += best
         }
         // The spaces were wrong as well: "brave hart".
-        let joined = distance(typed, title.joined(), limit: allowed(typed.count), unfinished: false)
+        let joined = distance(typed, title.text.joined(), limit: allowed(typed.count), unfinished: false)
         return [total, joined].compactMap(\.self).min()
     }
 
