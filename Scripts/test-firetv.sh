@@ -13,7 +13,9 @@ APP=com.malpern.churn.tv
 WORK="$(mktemp -d)"
 STARTED=()
 finish() {
-  for serial in ${STARTED[@]+"${STARTED[@]}"}; do "$ADB" -s "$serial" emu kill >/dev/null 2>&1 || true; done
+  # By process: `adb emu kill` talks to a port that another program may hold.
+  for pid in ${STARTED[@]+"${STARTED[@]}"}; do kill "$pid" 2>/dev/null || true; done
+  for pid in ${STARTED[@]+"${STARTED[@]}"}; do wait "$pid" 2>/dev/null || true; done
   rm -rf "$WORK"
 }
 trap finish EXIT
@@ -26,9 +28,9 @@ start() {
     echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n "$name" -k "$image" -d tv_1080p >/dev/null
   fi
   # As much memory as the 2018 stick has.
-  nohup "$ANDROID_HOME/emulator/emulator" -avd "$name" -port "$port" -memory 1536 \
+  "$ANDROID_HOME/emulator/emulator" -avd "$name" -port "$port" -memory 1536 \
     -no-window -no-audio -no-snapshot -no-boot-anim >"$WORK/$name.log" 2>&1 &
-  STARTED+=("emulator-$port")
+  STARTED+=($!)
 }
 
 ready() {

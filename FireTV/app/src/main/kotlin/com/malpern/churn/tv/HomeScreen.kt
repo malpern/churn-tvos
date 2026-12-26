@@ -44,6 +44,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -184,18 +185,33 @@ private fun Hero(item: WatchingItem, modifier: Modifier, onPlay: () -> Unit) {
 /** The app's button: solid white in focus, so there is no doubt where the remote is. */
 @Composable
 fun Pill(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Pressable(onClick, modifier, RoundedCornerShape(50), scale = 1.05f, { if (it) Color.White else Color.White.copy(alpha = 0.2f) }) { focused ->
+        Text(label, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), if (focused) Color.Black else Color.White,
+            fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/**
+ * Something to press, that looks different in focus. It keeps track of focus itself: the library's
+ * surface misses focus that arrives as it appears, as when what had it before is taken away.
+ */
+@Composable
+private fun Pressable(
+    onClick: () -> Unit, modifier: Modifier, shape: Shape, scale: Float, color: (Boolean) -> Color,
+    edge: Border = Border.None, content: @Composable BoxScope.(Boolean) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val fill = color(focused)
+    val size = if (focused) scale else 1f
+    val border = if (focused) edge else Border.None
     Surface(
         onClick,
-        modifier,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.White.copy(alpha = 0.2f), contentColor = Color.White,
-            focusedContainerColor = Color.White, focusedContentColor = Color.Black,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
-    ) {
-        Text(label, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium)
-    }
+        modifier.onFocusChanged { focused = it.isFocused },
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(containerColor = fill, focusedContainerColor = fill, pressedContainerColor = fill),
+        scale = ClickableSurfaceDefaults.scale(scale = size, focusedScale = size),
+        border = ClickableSurfaceDefaults.border(border = border, focusedBorder = border),
+    ) { content(focused) }
 }
 
 /** A wide still with a progress bar; plays straight away. */
@@ -237,13 +253,9 @@ private fun Art(
     over: @Composable BoxScope.() -> Unit = {},
 ) {
     val shape = RoundedCornerShape(6.dp)
-    Surface(
-        onClick,
-        modifier.size(width, height).semantics { contentDescription = name },
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(containerColor = Color(0xFF2A2624), focusedContainerColor = Color(0xFF2A2624)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
-        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = shape)),
+    Pressable(
+        onClick, modifier.size(width, height).semantics { contentDescription = name }, shape, scale = 1.06f,
+        { Color(0xFF2A2624) }, edge = Border(BorderStroke(3.dp, Color.White), shape = shape),
     ) {
         AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         over()

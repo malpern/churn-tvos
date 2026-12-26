@@ -1,11 +1,13 @@
 package com.malpern.churn.tv
 
+import android.graphics.Color
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Rule
 import org.junit.Test
@@ -18,6 +20,7 @@ class RemoteTest {
         val model = AppModel(DemoChurn(film, pictures = false))
         rule.setContent { App(model) }
         focusIsOn(HERO)
+        looksFocused(HERO)
     }
 
     @Test fun aFilmThatFailsOffersToTryAgain() {
@@ -25,10 +28,12 @@ class RemoteTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         appears("Can't play Arrival")
         focusIsOn("retry")
+        looksFocused("retry")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         focusIsOn("retry")
         press(KeyEvent.KEYCODE_BACK)
         focusIsOn(HERO)
+        looksFocused(HERO)
     }
 
     @Test fun aRowIsLeftAndComeBackTo() {
@@ -75,6 +80,16 @@ class RemoteTest {
     private fun focusIsOn(tag: String) {
         rule.waitUntil("focus on $tag", 10_000) {
             rule.onAllNodes(hasTestTag(tag).and(isFocused())).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    /** A button can have the focus without showing it, so this looks at the screen: it should be white. */
+    private fun looksFocused(tag: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        rule.waitUntil("$tag drawn in focus", 5_000) {
+            val button = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
+            val screen = instrumentation.uiAutomation.takeScreenshot() ?: return@waitUntil false
+            screen.getPixel(button.center.x.toInt(), button.top.toInt() + 8) == Color.WHITE
         }
     }
 
