@@ -103,8 +103,7 @@ order; unlike the ranked plan, most of these need the server too.
 | 2 | **Title notes**: why watch it, three things to notice without spoilers, and "Came from / led to". Done | Deciding | On request, once per film |
 | 3 | **Commentary tracks**: labelled on the film's page, played from there or the player's audio menu. Done | Watching | No |
 | 4 | **What to notice** (was "Did you know"): the title notes' things to notice, in the Apple TV player's info panel, and when paused elsewhere. Nothing pops up. Done | Watching | Reuses 2 |
-| 5 | **After the film**: what you may have missed (spoilers allowed) and what to watch next | Afterwards | On request |
-| 6 | **Full film guides** on a director, genre, movement or technique | Afterwards, or from search | On request, then saved |
+| 5 | **Full film guides** on a director, genre, movement or technique | Afterwards, or from search | On request, then saved |
 
 ### Search
 
@@ -265,6 +264,8 @@ these, so they are only in its Release entitlements (`Mac/Churn.Release.entitlem
 
 ## Not doing, and why
 
+- **After the film** (what you may have missed, and what to watch next). Dropped 2026-12-26: it
+  sounds annoying. The rating question is all Churn asks when a film ends.
 - **Syncing sign-ins through iCloud Keychain.** Each device has its own token, so one can be
   removed from Churn's list of paired devices without signing out the rest.
 - **Passkeys stored by the app, and universal links.** Both need one domain Apple can check,
