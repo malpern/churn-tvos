@@ -41,6 +41,7 @@ struct TitleHeader<Actions: View>: View {
 struct MoviePage: View {
     @Environment(AppModel.self) private var model
     let item: LibraryItem
+    @State private var commentary: [CommentaryTrack] = []
     @FocusState private var playFocused: Bool
 
     var body: some View {
@@ -66,6 +67,10 @@ struct MoviePage: View {
                     }
                     .focused($playFocused)
                 }
+                CommentaryButton(tracks: commentary) { track in
+                    model.play(PlayRequest(itemId: item.id, title: item.name,
+                                           startSeconds: resume == nil ? 0 : nil, audio: track.index))
+                }
                 RatingThumbs(item: item)
             }
             if let tmdbId = item.tmdbId { CriticsShelf(kind: .movie, tmdbId: tmdbId) }
@@ -77,6 +82,7 @@ struct MoviePage: View {
           }
         }
         .defaultFocus($playFocused, true)
+        .findsCommentary(for: item, client: model.client, into: $commentary)
         .watchesDownloads()
     }
 }

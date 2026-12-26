@@ -23,7 +23,7 @@ public enum RatingQuestion: Hashable, Sendable {
         if item.type == "Movie" { return .movie(item.id) }
         // Specials aren't a season anyone finishes.
         guard item.type == "Episode", let show = item.seriesId, let season = item.seasonNumber, season > 0,
-              item.nextEpisode?.seasonNumber != season else { return nil }
+              item.nextEpisode?.seasonNumber != season, item.seasonContinues != true else { return nil }
         return .show(show)
     }
 

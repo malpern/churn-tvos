@@ -139,6 +139,16 @@ public struct MovieDetail: Decodable, Sendable {
     public let movie: MovieSummary
     /// Set once the movie is in Jellyfin, so it can be played.
     public let jellyfinId: String?
+    /// People talking about the film, as extra audio tracks in its file.
+    /// Missing when there are none, and from older Churn.
+    public let commentary: [CommentaryTrack]?
+}
+
+public struct CommentaryTrack: Decodable, Sendable, Hashable, Identifiable {
+    /// What `playback(itemId:quality:audio:)` takes.
+    public let index: Int
+    public let name: String
+    public var id: Int { index }
 }
 
 public struct SeriesSummary: Decodable, Sendable, Hashable {
@@ -235,6 +245,10 @@ public struct PlaybackSubtitle: Decodable, Sendable, Hashable {
     public let url: String
 }
 
+public struct PlaybackAudioTrack: Decodable, Sendable, Hashable {
+    public let index: Int
+}
+
 public struct NextEpisode: Decodable, Sendable, Hashable {
     public let id: String
     public let name: String
@@ -271,6 +285,10 @@ public struct PlaybackItem: Decodable, Sendable {
     public let chapters: [PlaybackChapter]?
     public let nextEpisode: NextEpisode?
     public let subtitles: [PlaybackSubtitle]
+    /// The file's audio tracks, in its own order.
+    public var audioTracks: [PlaybackAudioTrack]? = nil
+    /// This season has later episodes that aren't in the library yet.
+    public var seasonContinues: Bool? = nil
 }
 
 public struct PlaybackChapter: Decodable, Sendable, Hashable {

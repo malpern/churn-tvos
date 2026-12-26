@@ -113,11 +113,9 @@ final class PlayerSession {
     /// - Parameter stillURL: where to fetch an episode's still, for the next-episode offer.
     func load(client: ChurnClient, movies: [LibraryItem], stillURL: @escaping (String) -> URL?) async {
         do {
-            let item = try await client.playback(itemId: request.itemId)
-            guard let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
-            let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
-            let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
-            let playerItem = AVPlayerItem(asset: asset)
+            let stream = try await ChurnStream.open(request.itemId, audio: request.audio, client: client)
+            let (item, asset) = (stream.item, stream.asset)
+            let playerItem = stream.playerItem()
             playerItem.externalMetadata = Self.metadata(for: item, movies: movies)
             let player = AVPlayer.forApp()
             player.replaceCurrentItem(with: playerItem)

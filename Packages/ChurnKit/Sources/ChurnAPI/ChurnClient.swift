@@ -219,11 +219,14 @@ public struct ChurnClient: Sendable, Equatable {
     }
 
     /// How to play an item, with Apple TV formats (`client=tvos`).
-    public func playback(itemId: String, quality: PlaybackQuality = .max) async throws -> PlaybackItem {
+    /// - Parameter audio: the `index` of an audio track other than the file's own
+    ///   first choice. Churn then converts the film to have just that one, so a
+    ///   film played as it is asks without it and switches in the player.
+    public func playback(itemId: String, quality: PlaybackQuality = .max, audio: Int? = nil) async throws -> PlaybackItem {
         let response: PlaybackItemResponse = try await send(request(url("playback/items/\(itemId)", query: [
             URLQueryItem(name: "quality", value: quality.rawValue),
             URLQueryItem(name: "client", value: "tvos"),
-        ])))
+        ] + (audio.map { [URLQueryItem(name: "audio", value: String($0))] } ?? []))))
         guard let item = response.item else {
             throw ChurnError.http(status: 200, code: response.state, message: response.detail ?? String(localized: "Churn can't play this.", bundle: .module))
         }

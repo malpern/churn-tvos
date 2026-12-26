@@ -365,14 +365,10 @@ final class MacPlayback {
         caption = nil
         track = nil
         do {
-            let item = try await client.playback(itemId: request.itemId, quality: .max)
-            guard !closed, let url = client.resolve(item.streamUrl) else {
-                if !closed { failed(ChurnError.invalidAddress.localizedDescription) }
-                return
-            }
-            let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
-            let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
-            let playerItem = AVPlayerItem(asset: asset)
+            let stream = try await ChurnStream.open(request.itemId, audio: request.audio, client: client)
+            guard !closed else { return }
+            let item = stream.item
+            let playerItem = stream.playerItem()
             title = item.seriesName.map { "\($0) · \(item.name)" } ?? item.name
             nowPlaying = NowPlaying(item)
             let itemId = item.id

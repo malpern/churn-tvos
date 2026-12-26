@@ -10,6 +10,8 @@ struct PlayRequest: Identifiable, Hashable {
     let itemId: String
     let title: String
     var startSeconds: Double?
+    /// A commentary to hear instead of the film's own sound, this once.
+    var audio: Int?
     var id: String { itemId }
 }
 

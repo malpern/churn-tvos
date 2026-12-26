@@ -277,7 +277,7 @@ final class ItemSession {
 
     /// What to play, from either source.
     private struct Source {
-        let asset: AVURLAsset
+        let item: AVPlayerItem
         let metadata: [AVMetadataItem]
         let positionTicks: Int?
         let runtimeTicks: Int?
@@ -304,7 +304,7 @@ final class ItemSession {
             }
             await offline.played(id, positionTicks: report.positionTicks, sent: sent)
         }
-        return Source(asset: AVURLAsset(url: url),
+        return Source(item: AVPlayerItem(asset: AVURLAsset(url: url)),
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
                                               episode: title.episodeNumber, overview: title.overview),
                       positionTicks: OfflineStart.positionTicks(local: title, churn: churnPosition),
@@ -316,14 +316,14 @@ final class ItemSession {
 
     private func streamed() async throws -> Source {
         guard let client else { throw ChurnError.http(status: 0, code: "offline", message: String(localized: "Churn can't be reached, and this isn't downloaded.")) }
-        let item = try await client.playback(itemId: request.itemId, quality: NetworkWatch.shared.quality)
-        guard let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
-        let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
+        let stream = try await ChurnStream.open(request.itemId, quality: NetworkWatch.shared.quality,
+                                                audio: request.audio, client: client)
+        let item = stream.item
         let itemId = item.id
         let reporter = PlaybackReporter(item: item) { kind, report in
             try await client.report(itemId: itemId, kind, report)
         }
-        return Source(asset: AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies]),
+        return Source(item: stream.playerItem(),
                       metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,
                                               episode: item.episodeNumber, overview: item.overview),
                       positionTicks: item.positionTicks, runtimeTicks: item.runtimeTicks,
@@ -346,9 +346,11 @@ final class ItemSession {
         defer { time.end() }
         do {
             let source: Source
-            if let saved = saved() { source = saved } else { source = try await streamed() }
+            // A download may hold only the film's own sound.
+            let wantsCommentary = request.audio != nil && client != nil && NetworkWatch.shared.isOnline
+            if !wantsCommentary, let saved = saved() { source = saved } else { source = try await streamed() }
             guard !closed else { return }
-            let playerItem = AVPlayerItem(asset: source.asset)
+            let playerItem = source.item
             playerItem.externalMetadata = source.metadata
             // One player for the whole run: a new one would end Picture in
             // Picture between episodes.
