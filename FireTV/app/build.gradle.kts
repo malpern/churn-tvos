@@ -21,6 +21,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // An app of its own, so tests never replace or sign out the one a person uses.
+            applicationIdSuffix = ".debug"
+        }
         release {
             // Speed on an old stick can only be judged on this one: a debug build is far slower.
             isMinifyEnabled = true

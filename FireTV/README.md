@@ -10,7 +10,7 @@ approved on a phone, and shows and plays the real library. What comes next is in
 - `ChurnHttp.kt` is the only way out to the network. It gives the token to the signed-in server alone.
 - A film the TV can't show as it is is asked for again, converted (`AppModel.simplify`).
 - To look at it without a server, in a debug build:
-  `adb shell am start -n com.malpern.churn.tv/.MainActivity --ez demo true`
+  `adb shell am start -n com.malpern.churn.tv.debug/com.malpern.churn.tv.MainActivity --ez demo true`
 - The check leaves a picture of each screen in `app/build/screens`. Look at them before a pull request.
 
 ## Build and test
