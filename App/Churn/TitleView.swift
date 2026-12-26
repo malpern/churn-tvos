@@ -73,6 +73,7 @@ struct MoviePage: View {
                                            startSeconds: resume == nil ? 0 : nil, audio: track.index))
                 }
                 TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
+                WatchLaterButton(title: SearchResult(item))
                 RatingThumbs(item: item)
             }
             if let tmdbId = item.tmdbId { CriticsShelf(kind: .movie, tmdbId: tmdbId) }
@@ -134,6 +135,7 @@ struct ShowPage: View {
                         .focused($playFocused)
                     }
                     TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
+                    WatchLaterButton(title: SearchResult(item))
                     RatingThumbs(item: item)
                 }
                 if let problem = getting?.problem { Text(problem).foregroundStyle(.red) }
@@ -179,8 +181,11 @@ struct RequestedShowPage: View {
                     if let overview = getting?.detail?.series.overview ?? result.overview {
                         Text(overview).font(.body).lineLimit(4).frame(maxWidth: 1100, alignment: .leading)
                     }
-                    TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
-                        .padding(.top, 12)
+                    HStack(spacing: 24) {
+                        TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
+                        WatchLaterButton(title: result, named: true)
+                    }
+                    .padding(.top, 12)
                 }
                 .frame(maxWidth: .infinity, minHeight: 560, alignment: .bottomLeading)
                 .background(alignment: .top) {

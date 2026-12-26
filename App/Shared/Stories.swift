@@ -393,7 +393,7 @@ struct StoryTitleRow: View {
 
     #if !os(tvOS)
     static func page(for result: SearchResult, in library: [ChurnAPI.LibraryItem]) -> Page {
-        library.item(for: result).map(Page.title) ?? .movie(result)
+        library.item(for: result).map(Page.title) ?? (result.kind == .series ? .show(ShowRoute(result: result)) : .movie(result))
     }
     #endif
 

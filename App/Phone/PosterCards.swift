@@ -271,6 +271,7 @@ struct LibraryMenuItems: View {
                           systemImage: "play.fill")
                 }
             }
+            WatchLaterMenuItem(title: SearchResult(item))
         }
     }
 }

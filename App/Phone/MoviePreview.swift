@@ -74,6 +74,9 @@ struct MoviePreviewPage: View {
             TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client) { model.stopPlayer() }
                 .buttonStyle(.glass)
                 .tint(.primary)
+            WatchLaterButton(title: result, named: true)
+                .buttonStyle(.glass)
+                .tint(.primary)
         }
     }
 

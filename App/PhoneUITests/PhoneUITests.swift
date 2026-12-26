@@ -198,6 +198,28 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 10))
     }
 
+    func testADirectorsStoryOpensFromTheRowAndThePage() {
+        let app = signedIn()
+        openTab("Discover", in: app)
+        let face = app.buttons["Ada Example"].firstMatch
+        XCTAssertTrue(face.waitForExistence(timeout: 10))
+        reveal(face, in: app)
+        attach(app, "directors-row")
+        face.tap()
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons["Discover"].firstMatch.tap()
+
+        let all = app.buttons["See All Directors"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 10))
+        all.tap()
+        let last = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Hana Mockup'")).firstMatch
+        XCTAssertTrue(app.navigationBars["Directors"].waitForExistence(timeout: 10))
+        attach(app, "directors-page")
+        reveal(last, in: app)
+        last.tap()
+        XCTAssertTrue(app.staticTexts["Long takes and short tempers"].waitForExistence(timeout: 10))
+    }
+
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         let scroll = app.scrollViews.firstMatch
         for _ in 0..<3 where !element.isHittable { scroll.swipeUp() }
@@ -315,6 +337,32 @@ final class PhoneUITests: XCTestCase {
         attach(app, "trailer")
         closePlayer(in: app)
         XCTAssertTrue(trailer.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+    }
+
+    /// Saved from its page, a movie waits on Home beside one nobody has yet,
+    /// and goes when the bookmark is pressed again.
+    func testAMovieIsSavedForLaterAndTakenOffAgain() {
+        let app = signedIn(.portrait, ["CHURN_DEMO_SAVED": "1"])
+        let shelf = app.staticTexts["Watch Later"]
+        XCTAssertTrue(shelf.waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let save = app.buttons["Watch Later"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(save.isSelected)
+        save.tap()
+        XCTAssertTrue(save.wait(for: \.isSelected, toEqual: true, timeout: 5), app.debugDescription)
+        attach(app, "saved")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(shelf.waitForExistence(timeout: 10), app.debugDescription)
+        let paddington = app.buttons.matching(identifier: "Paddington 2")
+        XCTAssertTrue(paddington.element(boundBy: 1).waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "watch later at home")
+        paddington.firstMatch.tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+        save.tap()
+        XCTAssertTrue(save.wait(for: \.isSelected, toEqual: false, timeout: 5), app.debugDescription)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(paddington.element(boundBy: 1).waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
     /// Closed near its end, a movie is asked about; the answer shows on its

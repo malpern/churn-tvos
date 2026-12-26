@@ -287,10 +287,13 @@ struct ShowPage: View {
                 if let overview = getting?.detail?.series.overview ?? result.overview {
                     Text(verbatim: overview).font(.callout)
                 }
-                TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client) { model.stopPlayer() }
-                    .buttonStyle(.glass)
-                    .tint(.primary)
-                    .hoverEffect(.highlight)
+                HStack(spacing: 10) {
+                    TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client) { model.stopPlayer() }
+                    WatchLaterButton(title: result, named: true)
+                }
+                .buttonStyle(.glass)
+                .tint(.primary)
+                .hoverEffect(.highlight)
                 if let getting {
                     if let problem = getting.problem {
                         Label(problem, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)

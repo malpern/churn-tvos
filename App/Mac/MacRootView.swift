@@ -215,6 +215,7 @@ struct MacMainView: View {
         }
         .playsRequests()
         .asksForRatings(above: 24)
+        .saysWhenWatchLaterFails(model.watchLater)
         .onChange(of: notifications.opened, initial: true) { _, key in
             guard key != nil else { return }
             navigator.show(.onItsWay)

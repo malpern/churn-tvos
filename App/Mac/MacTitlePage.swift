@@ -134,6 +134,7 @@ struct MacTitlePage: View {
                                         model.play(request)
                                     }
                                 }
+                                WatchLaterButton(title: SearchResult(item))
                             }
                             .buttonStyle(.glass)
                             .tint(nil)

@@ -18,6 +18,9 @@ struct HomeView: View {
                             ForEach(model.continueWatching) { ContinueCard(item: $0) }
                         }
                     }
+                    if let saved = model.watchLater.titles, !saved.isEmpty {
+                        Shelf("Watch Later") { ForEach(saved) { SavedCard(title: $0) } }
+                    }
                     if !model.movies.isEmpty {
                         Shelf("Movies") {
                             ForEach(model.movies) { ShelfPoster(item: $0) }
@@ -176,6 +179,35 @@ struct Still: View {
                 }
             }
             .clipShape(.rect(cornerRadius: 10))
+    }
+}
+
+/// Something saved for later: a library poster once it's here, and until then
+/// the card search shows, which opens the page that gets it.
+struct SavedCard: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
+    let title: SearchResult
+
+    var body: some View {
+        if let item = model.library.item(for: title) {
+            ShelfPoster(item: item)
+        } else {
+            // One line, as beside it: the row is as tall as its first poster,
+            // and a taller card would shrink to fit.
+            NavigationLink(value: StoryTitleRow.page(for: title, in: model.library)) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Poster(url: model.image(title.imageUrl), title: title.title, symbol: title.kind == .movie ? "film" : "tv")
+                        .overlay { PosterBadge(status: model.status(of: title)) }
+                    Text(verbatim: title.title).font(.footnote).lineLimit(1)
+                }
+                .frame(width: layout.shelfPosterWidth, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .contextMenu { DiscoveryMenu(result: title) }
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 

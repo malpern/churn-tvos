@@ -51,6 +51,8 @@ final class DemoServer: HTTPTransport {
         var notesSeen: [Int: Int] = [:]
         /// This person's ratings by "kind/tmdbId"; an empty one was only asked about.
         var yourRatings: [String: String] = [:]
+        /// Titles saved for later as "kind-id", newest first.
+        var watchLater: [String] = []
     }
     private let state = Mutex(State())
     /// Whether to hand out the titles' real artwork, loaded live from TMDB and
@@ -67,6 +69,10 @@ final class DemoServer: HTTPTransport {
         // CHURN_DEMO_POSITION: how many seconds of Paddington 2 were watched before.
         if let seconds = ProcessInfo.processInfo.environment["CHURN_DEMO_POSITION"].flatMap(Double.init) {
             state.withLock { $0.positions["j2"] = Ticks.ticks(seconds) }
+        }
+        // CHURN_DEMO_SAVED=1: a movie nobody has yet is on the Watch Later list.
+        if ProcessInfo.processInfo.environment["CHURN_DEMO_SAVED"] == "1" {
+            state.withLock { $0.watchLater = [DemoTitle.named("Perfect Days")!.key] }
         }
     }
 
@@ -196,6 +202,8 @@ final class DemoServer: HTTPTransport {
             json = recommendations()
         case let (method, p) where p.hasPrefix("your-ratings"):
             json = yourRatings(method, p, body)
+        case let (method, p) where p.hasPrefix("watch-later"):
+            json = watchLater(method, p)
         case (_, "discover/movies"):
             json = ["state": "ok", "rows": [
                 ["id": "trending", "title": "Trending", "results": results(movies: true)],
@@ -236,6 +244,12 @@ final class DemoServer: HTTPTransport {
                                  "subtitle": "A made-up article showing what a story can hold"]]]
         case (_, "stories/demo"):
             json = story()
+        case (_, "directors"):
+            json = ["directors": Self.directors]
+        case let (_, p) where p.hasPrefix("stories/director-"):
+            let id = p.dropFirst("stories/".count)
+            let director = Self.directors.first { $0["id"] == String(id) } ?? [:]
+            json = story().merging(director) { $1 }.merging(["kicker": "Directors", "director": true]) { $1 }
         case (_, "discover/this-day"):
             json = Self.fictionCalendar
         case let (_, p) where p.hasPrefix("recommendations/similar/"):
@@ -486,6 +500,14 @@ final class DemoServer: HTTPTransport {
 
     /// A made-up story with each kind of block, one kind the app doesn't know,
     /// and a movie only its text mentions.
+    /// Made-up directors, enough to fill a row and wrap the page.
+    private static let directors: [[String: String]] = [
+        "Ada Example", "Bo Sample", "Cleo Placeholder", "Dev Specimen", "Esme Instance", "Finn Prototype", "Gus Template", "Hana Mockup",
+    ].enumerated().map { index, name in
+        ["id": "director-\(index + 1)", "title": name,
+         "subtitle": ["Lighthouses, and the people who mind them", "Long takes and short tempers", "Every color but green"][index % 3]]
+    }
+
     private func story() -> [String: Any] {
         let movies = results(movies: true)
         let key = { (title: String) in movies.first { $0["title"] as? String == title }?["key"] as? String ?? "" }
@@ -543,6 +565,19 @@ final class DemoServer: HTTPTransport {
                 return entry
             }]
         }
+    }
+
+    private func watchLater(_ method: String, _ path: String) -> [String: Any] {
+        let parts = path.split(separator: "/").map(String.init)
+        let (saved, added) = state.withLock { state in
+            if parts.count == 3 {
+                let key = "\(parts[1])-\(parts[2])"
+                state.watchLater.removeAll { $0 == key }
+                if method == "PUT" { state.watchLater.insert(key, at: 0) }
+            }
+            return (state.watchLater, state.added)
+        }
+        return ["items": saved.compactMap { key in DemoTitle.all.first { $0.key == key } }.map { result($0, added: added) }]
     }
 
     private func results(movies: Bool) -> [[String: Any]] {

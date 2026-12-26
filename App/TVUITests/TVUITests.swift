@@ -179,6 +179,32 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(last.waitForNonExistence(timeout: 10))
     }
 
+    func testADirectorsStoryOpensFromDiscoverAndThePage() {
+        let app = launched()
+        moveToTab("Discover", in: app)
+        let face = app.buttons["Ada Example"].firstMatch
+        XCTAssertTrue(face.waitForExistence(timeout: 10))
+        // Down lands on the nearest face, not always the first.
+        let faces = ["Ada Example", "Bo Sample", "Cleo Placeholder", "Dev Specimen", "Esme Instance", "Finn Prototype", "Gus Template"]
+        let focused = app.buttons.matching(NSPredicate(format: "label IN %@ AND hasFocus == true", faces)).firstMatch
+        for _ in 0..<5 where !focused.waitForExistence(timeout: 1) { remote.press(.down) }
+        for _ in 0..<7 where !face.hasFocus { remote.press(.left) }
+        XCTAssertTrue(face.hasFocus, app.debugDescription)
+        captureScreen(named: "directors-row")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10))
+        remote.press(.menu)
+        // A press while the page is still closing is lost.
+        XCTAssertTrue(face.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+
+        let all = app.buttons["See All Directors"].firstMatch
+        for _ in 0..<9 where !(all.exists && all.hasFocus) { remote.press(.right) }
+        XCTAssertTrue(all.hasFocus)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Every color but green"].firstMatch.waitForExistence(timeout: 10))
+        captureScreen(named: "directors-page")
+    }
+
     /// A TV can't open a review, so it shows a code for the phone.
     func testAReviewOffersACodeForThePhone() {
         let app = launched()
@@ -196,6 +222,8 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(app.images["QR code that opens the review"].waitForExistence(timeout: 5), app.debugDescription)
         captureScreen(named: "review")
         remote.press(.menu)
+        // A press while the review is still closing is lost.
+        XCTAssertTrue(review.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
         let ask = app.buttons["Ask Claude"]
         for _ in 0..<8 where !(ask.exists && ask.hasFocus) { remote.press(.down) }
         XCTAssertTrue(ask.hasFocus, app.debugDescription)
@@ -351,6 +379,31 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(trailer.wait(for: \.hasFocus, toEqual: true, timeout: 5), app.debugDescription)
     }
 
+    /// The bookmark beside Play saves a movie, and Home has it in a row.
+    func testAMovieIsSavedForLaterFromItsPage() throws {
+        let app = launched(["CHURN_DEMO_SAVED": "1"])
+        openPaddington(in: app)
+        XCTAssertTrue(app.buttons["Play"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        let save = app.buttons["Watch Later"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<4 where !save.hasFocus {
+            remote.press(.right)
+            _ = save.wait(for: \.hasFocus, toEqual: true, timeout: 2)
+        }
+        remote.press(.select)
+        XCTAssertTrue(save.wait(for: \.isSelected, toEqual: true, timeout: 5), app.debugDescription)
+        captureScreen(named: "saved")
+        remote.press(.menu)
+        // A press while the page is still closing is lost.
+        XCTAssertTrue(app.buttons["Paddington 2"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        moveToTab("Home", going: .left, in: app)
+        XCTAssertTrue(app.staticTexts["Watch Later"].waitForExistence(timeout: 10), app.debugDescription)
+        let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Perfect Days'")).firstMatch
+        for _ in 0..<6 where !saved.isHittable { remote.press(.down) }
+        captureScreen(named: "watch later at home")
+        XCTAssertTrue(saved.exists, app.debugDescription)
+    }
+
     /// Closed near its end, a movie is asked about, and one press answers.
     func testAFinishedMovieIsAskedAboutWithOnePress() throws {
         let movie = try TestMovie()
@@ -430,11 +483,11 @@ final class TVUITests: XCTestCase {
 
     /// Up to the tab bar, then across until the tab has focus (a tvOS tab
     /// opens as it takes focus).
-    private func moveToTab(_ name: String, in app: XCUIApplication) {
+    private func moveToTab(_ name: String, going direction: XCUIRemote.Button = .right, in app: XCUIApplication) {
         remote.press(.up)
         let tab = app.tabBars.buttons[name]
         for _ in 0..<8 where !tab.hasFocus {
-            remote.press(.right)
+            remote.press(direction)
         }
         XCTAssertTrue(tab.hasFocus, "Couldn't move focus to \(name)")
     }

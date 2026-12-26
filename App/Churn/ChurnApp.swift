@@ -44,6 +44,7 @@ struct ChurnApp: App {
             }
             .overlay { if model.phase == .ready { ArrivalBanner() } }
             .asksAboutPhones(model.phones)
+            .saysWhenWatchLaterFails(model.watchLater)
             .environment(model)
             .imageCache()
             .onChange(of: scenePhase == .active && model.phase == .ready, initial: true) { _, listening in

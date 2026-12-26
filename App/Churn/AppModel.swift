@@ -84,6 +84,7 @@ final class AppModel {
     let phones: PhoneRequests
     /// What the person watching thought of things.
     let ratings = YourRatings()
+    let watchLater = WatchLater()
     /// What the person watching opened from Search on this Apple TV.
     let recentSearches: RecentSearches
 
@@ -399,6 +400,7 @@ final class AppModel {
         hidden = []
         favourites = []
         ratings.clear()
+        watchLater.clear()
         homePath = NavigationPath()
         recentSearches.show(for: nil)
         searchText = ""
@@ -434,6 +436,7 @@ final class AppModel {
             }
             updateTopShelf(resume.items)
             Task { await ratings.load(client) }
+            Task { await watchLater.load(client) }
             if lib.state == .ok, let person = watching {
                 try? homeCache.save(HomeSnapshot(library: lib.items, continueWatching: resume.items), for: person.userId)
             }
@@ -832,6 +835,7 @@ enum Route: Hashable {
     case browse(BrowseRoute)
     case thisDayInFiction
     case story(StorySummary)
+    case directors
     /// A movie from search or Discover, before it's downloaded.
     case movie(SearchResult)
 }
