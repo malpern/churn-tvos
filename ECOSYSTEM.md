@@ -97,7 +97,9 @@ order; unlike the ranked plan, most of these need the server too.
 
 | # | Feature | Stage | AI |
 | --- | --- | --- | --- |
-| 1 | **Ratings on the title page**: Rotten Tomatoes, Metacritic and IMDb | Deciding | No |
+| 1 | **Ratings and review excerpts on the title page**. Three designs made; choosing one | Deciding | No |
+| 1b | **Your rating**, asked for after watching, and used by Recommended for you | Afterwards | No |
+| 1c | **AI settings**: off by default, needed before anything below that uses AI | Setup | Sets it up |
 | 2 | **Title notes**: why watch it, three things to notice without spoilers, and "Came from / led to" | Deciding | On request, once per film |
 | 3 | **Commentary tracks**: find them, label them, choose them in the player | Watching | No to play; maybe to identify |
 | 4 | **Did you know**: the title notes in the player's info panel or when paused. Nothing pops up | Watching | Reuses 2 |
@@ -109,18 +111,53 @@ Later, if those prove useful: notes tied to scenes (subtitles could give the tim
 commentary from podcasts (different cuts drift out of step), double features, and pages that
 teach one technique.
 
-### Ratings
+### Ratings and reviews
 
-Radarr's film data already carries Rotten Tomatoes, Metacritic, IMDb, TMDB and Trakt scores
-(seen for the four films tried); Churn's server passes on only one. Rotten Tomatoes seems to
-have no free official API; OMDb is a possible backup. Show scores on the title page, not in
-search. A missing score is left out, never shown as zero.
+- **One score, not a row of them.** Rotten Tomatoes leads, with its own tomato or splat so it is
+  recognized. Metacritic is used when there is no Tomatometer, and otherwise appears only in the
+  detail. No score means nothing is shown: no dash, no zero.
+- **Very short review excerpts** with the critic and publication, each opening the full review.
+- Radarr's film data already carries Rotten Tomatoes and Metacritic scores (seen for the films
+  tried); Churn's server passes on only one IMDb or TMDB number.
+- That data has no reviews. Wikipedia's reception sections often quote critics and link to the
+  source (5 of 7 films tried had linked quotes), so they are the first source to try.
+- Rotten Tomatoes says using its data needs a request to it, attribution wherever a score
+  appears, and a link to the film's page. Settle this before Churn goes beyond the household.
+
+### Your rating
+
+- Ask once, after the film ends, or when someone leaves after watching most of it. Never during
+  the film, never twice, and easy to ignore. It can be changed on the title page.
+- Three choices: **Not for me**, **Liked it**, **Loved it**. Quick with a TV remote, and clearer
+  than stars about what to do next.
+- Ratings belong to a person, not the household.
+- **Recommendations.** Today a film counts toward its genres by being a favourite (6), played (3
+  to 5) or only in the library (1), so a film someone disliked still counts *for* its genres.
+  Proposed: Loved it counts like a favourite and suggests similar films; Liked it counts a little
+  more than played; Not for me stops the film counting for its genres, takes a little away, and
+  never suggests others. One dislike should not bury a genre. Stopping early is not a dislike.
+- Say why: "Because you loved Yojimbo".
+
+### AI settings
+
+- In Churn's settings, for the whole household, changed by an admin, and **off by default**. When
+  off, no AI feature appears anywhere, not even as an invitation.
+- The household's own Claude API key, kept on the server like the TMDB key: never shown again,
+  never sent to the apps. Test it when saved, and offer Remove.
+- A monthly spending limit, what has been spent so far, and a plain sentence on what is sent to
+  Claude (film titles and source text, not what anyone has watched).
+
+### Came from / led to
+
+- **Skip films in the same series.** The title page already has a row for the series, so a sequel,
+  prequel or remake inside it is never listed here.
+- Show only influences from outside the series that a source supports. If there are none, show
+  nothing.
 
 ### Commentary
 
-- **Play:** list a file's audio tracks and let the viewer choose, on every device. Today
-  nothing in the server's playback code lets a viewer pick one. A track that can't play as it
-  is needs the server to convert it.
+- **Play:** list a file's audio tracks and let the viewer choose, on every device. Churn's
+  server can already play a chosen audio track; the apps don't offer the choice yet.
 - **Identify:** first the file's own labels (the "comment" flag, or a title such as "Director's
   commentary"). Many files have none, so next compare the extra tracks' sound with the main
   one: a commentary differs clearly, a stereo mix doesn't. Then a short transcript could tell
@@ -145,9 +182,8 @@ to make in advance. Shorter notes should be quicker and cheaper; not yet measure
 ### To settle first
 
 - **TMDB's API terms** bar use in connection with AI applications: ask TMDB in writing before
-  any AI feature ships. The samples used Wikipedia and Wikidata only.
-- The terms for showing Rotten Tomatoes, Metacritic and IMDb scores.
-- Which AI account each household's server uses, and a spending limit.
+  any AI feature ships (planned for January 2027). The samples used Wikipedia and Wikidata only.
+- The terms for showing Rotten Tomatoes and Metacritic scores, and critics' excerpts.
 
 ## Widgets
 
