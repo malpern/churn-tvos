@@ -139,7 +139,8 @@ clone per test. Tests for one kind of device skip on the other.
 A test that runs past three minutes fails by name, with its recording: open that before blaming the
 simulator. While a test's movie plays, taps don't wait for the app's animations to end
 (`App/UITestSupport/TapsWhilePlaying.swift`): on a busy Mac XCTest can lose track of one and wait a
-minute or more before every tap.
+minute or more before every tap. A test that types a key asks for the same
+(`TapsWhilePlaying.dontWaitForTheKeyboard`): on iPad the keyboard's closing is lost the same way.
 
 | Flow | Test | Devices |
 | --- | --- | --- |
