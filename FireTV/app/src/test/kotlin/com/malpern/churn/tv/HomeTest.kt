@@ -37,6 +37,11 @@ class HomeTest {
         assertEquals(Duration.ZERO, churn.open("j1").start)
     }
 
+    @Test fun `a film never takes more memory than the TV gives the app`() {
+        assertEquals(16 shl 20, filmMemory(48L shl 20))
+        assertEquals(96 shl 20, filmMemory(512L shl 20))
+    }
+
     @Test fun `something not in the library doesn't play`() = runBlocking {
         assertTrue(runCatching { churn.open("nothing") }.exceptionOrNull() is ChurnProblem.Refused)
     }

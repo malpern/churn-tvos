@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,7 +92,8 @@ fun Library(model: AppModel) {
     val home = model.home
     var signingOut by remember { mutableStateOf(false) }
     when {
-        playing != null -> PlayerScreen(playing, model)
+        // Everything on the screen belongs to one player, so the same film converted starts it afresh.
+        playing != null -> key(playing) { PlayerScreen(playing, model) }
         refused != null -> {
             BackHandler { model.dismissRefusal() }
             Message(stringResource(R.string.cannot_play, refused.title), refused.said ?: stringResource(R.string.cannot_play_detail),

@@ -12,8 +12,10 @@ import org.junit.Test
 
 /** From nothing to a film playing, against a made-up server on the TV itself. */
 class SignInTest : ScreenTest() {
-    private val server = FakeServer(InstrumentationRegistry.getInstrumentation().targetContext.assets.open("film.mp4").use { it.readBytes() })
+    private val server = FakeServer(asset("film.mp4"))
     private val store = object : AccountStore { override var account: Account? = null }
+
+    private fun asset(name: String) = InstrumentationRegistry.getInstrumentation().targetContext.assets.open(name).use { it.readBytes() }
 
     @After fun close() = server.close()
 
@@ -63,15 +65,22 @@ class SignInTest : ScreenTest() {
         appears("K7QX42")
     }
 
-    @Test fun aFilmThisTvCannotShowIsConverted() {
-        server.broken = true
+    @Test fun aFilmThisTvCannotReadIsConverted() = converts("not a film".toByteArray())
+
+    /** Its picture would play, but no Fire TV has DTS sound. */
+    @Test fun aFilmThisTvCannotPlayTheSoundOfIsConverted() = converts(asset("film-dts.mkv"))
+
+    private fun converts(film: ByteArray) {
+        server.broken = film
         open(signedIn = true)
         focusIsOn(HERO)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         eventually("asks for it converted") { server.asked("GET", "/api/v1/playback/items/f1?quality=high").size == 1 }
         eventually("start") { server.asked("POST", "/api/v1/playback/items/f1/start").isNotEmpty() }
+        showsAPicture()
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         appears("❚❚  0:0", part = true)
+        picture("converted")
     }
 
     @Test fun signedOutElsewhereItSignsInAgain() {

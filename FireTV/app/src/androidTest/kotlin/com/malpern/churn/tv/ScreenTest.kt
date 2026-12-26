@@ -37,6 +37,15 @@ abstract class ScreenTest {
         }
     }
 
+    /** Sound alone isn't a film playing: the middle of the screen has to be something other than black. */
+    protected fun showsAPicture() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        rule.waitUntil("a picture", 10_000) {
+            val screen = instrumentation.uiAutomation.takeScreenshot() ?: return@waitUntil false
+            (1..9).any { part -> screen.getPixel(screen.width * part / 10, screen.height / 2) != Color.BLACK }
+        }
+    }
+
     /** Kept for a person to look at: Scripts/test-firetv.sh copies them to FireTV/app/build/screens. */
     protected fun picture(name: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

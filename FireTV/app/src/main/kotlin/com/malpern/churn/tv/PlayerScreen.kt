@@ -56,6 +56,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -63,6 +64,12 @@ import androidx.tv.material3.Text
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+
+/**
+ * How much of a film to hold ready. The player's own 125 MB and more is above what an old stick lets
+ * an app have, and filling that ends the app. 96 MB is half a minute of a typical 4K film.
+ */
+fun filmMemory(appMemory: Long): Int = (appMemory / 3).coerceAtMost(96L shl 20).toInt()
 
 /** What the player is doing, as the screen draws it. */
 class Playback(val player: ExoPlayer) : Player.Listener {
@@ -133,7 +140,8 @@ fun PlayerScreen(request: PlayRequest, model: AppModel) {
     val playback = remember(request) {
         val movie = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
         val sources = DefaultMediaSourceFactory(context).setDataSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(model.films)))
-        val player = ExoPlayer.Builder(context).setMediaSourceFactory(sources).setAudioAttributes(movie, true).setHandleAudioBecomingNoisy(true).build()
+        val ahead = DefaultLoadControl.Builder().setTargetBufferBytes(filmMemory(Runtime.getRuntime().maxMemory())).build()
+        val player = ExoPlayer.Builder(context).setMediaSourceFactory(sources).setLoadControl(ahead).setAudioAttributes(movie, true).setHandleAudioBecomingNoisy(true).build()
         Playback(player).also {
             player.addListener(it)
             val film = MediaItem.Builder().setUri(request.stream).apply { if (request.isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()

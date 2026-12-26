@@ -20,8 +20,8 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
     @Volatile var approved = false
     @Volatile var denied = false
     @Volatile var tokenWorks = true
-    /** The film as it is can't be read, only converted. */
-    @Volatile var broken = false
+    /** The film as it is can't be played, only converted. */
+    @Volatile var broken: ByteArray? = null
     @Volatile var positionSeconds = 0L
 
     init {
@@ -64,14 +64,14 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
             api == "playback/items/gone" -> refusal(404, "That film is no longer in the library.")
             asked.method == "GET" && api.startsWith("playback/items/") -> {
                 val high = "quality=high" in path
-                val stream = if (broken && !high) "broken" else "film"
+                val stream = if (broken != null && !high) "broken" else "film"
                 json("""{"state":"ok","item":{"id":"${api.substringAfterLast('/')}","type":"Movie","name":"Arrival","streamUrl":"/api/$stream",
                     "playbackMethod":"direct","quality":"${if (high) "high" else "max"}","positionTicks":${positionSeconds * TICKS},
                     "runtimeTicks":${6960 * TICKS},"playSessionId":"p1","mediaSourceId":"m1","subtitles":[]}}""")
             }
             asked.method == "POST" && api.startsWith("playback/items/") -> MockResponse().setResponseCode(204)
             path == "/api/film" -> MockResponse().setHeader("Content-Type", "video/mp4").setBody(Buffer().write(film))
-            path == "/api/broken" -> MockResponse().setBody("not a film")
+            path == "/api/broken" -> MockResponse().setBody(Buffer().write(broken ?: ByteArray(0)))
             else -> refusal(404, "Not here")
         }
     }
