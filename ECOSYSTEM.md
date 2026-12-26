@@ -89,6 +89,66 @@ Ranked by value for a household, then by cost. None needs a change to Churn's se
 | 8 | Focus filters | iPhone, Mac | Not done. Low value |
 | 9 | Widgets | iPhone, iPad, Mac | Done (below) |
 
+## Next: choosing, watching and learning about films
+
+Agreed 2026-12-25, not started. Help should match how committed the viewer is: light while
+searching, more on a title's page, quiet during the film, and in depth only when asked. In
+order; unlike the ranked plan, most of these need the server too.
+
+| # | Feature | Stage | AI |
+| --- | --- | --- | --- |
+| 1 | **Ratings on the title page**: Rotten Tomatoes, Metacritic and IMDb | Deciding | No |
+| 2 | **Title notes**: why watch it, three things to notice without spoilers, and "Came from / led to" | Deciding | On request, once per film |
+| 3 | **Commentary tracks**: find them, label them, choose them in the player | Watching | No to play; maybe to identify |
+| 4 | **Did you know**: the title notes in the player's info panel or when paused. Nothing pops up | Watching | Reuses 2 |
+| 5 | **Search angles**: "Start here", "What influenced it", "Less obvious", each a short list of films with a line on why | Searching | On tap |
+| 6 | **After the film**: what you may have missed (spoilers allowed) and what to watch next | Afterwards | On request |
+| 7 | **Full film guides** on a director, genre, movement or technique | Afterwards, or from search | On request, then saved |
+
+Later, if those prove useful: notes tied to scenes (subtitles could give the timing), synced
+commentary from podcasts (different cuts drift out of step), double features, and pages that
+teach one technique.
+
+### Ratings
+
+Radarr's film data already carries Rotten Tomatoes, Metacritic, IMDb, TMDB and Trakt scores
+(seen for the four films tried); Churn's server passes on only one. Rotten Tomatoes seems to
+have no free official API; OMDb is a possible backup. Show scores on the title page, not in
+search. A missing score is left out, never shown as zero.
+
+### Commentary
+
+- **Play:** list a file's audio tracks and let the viewer choose, on every device. Today
+  nothing in the server's playback code lets a viewer pick one. A track that can't play as it
+  is needs the server to convert it.
+- **Identify:** first the file's own labels (the "comment" flag, or a title such as "Director's
+  commentary"). Many files have none, so next compare the extra tracks' sound with the main
+  one: a commentary differs clearly, a stereo mix doesn't. Then a short transcript could tell
+  a commentary from audio description or another language, and perhaps say who is speaking.
+- Say "Probably commentary" until it is confirmed, and let the viewer correct it.
+- AI notes are never presented as the director's or anyone else's words.
+
+### Rules for anything written by AI
+
+- **Only when asked**, then saved. No batches made ahead of time, and no AI while typing.
+- The voice is a knowledgeable friend. It covers the best films on a subject, and marks the
+  ones already in the library.
+- Written only from sources it can cite. "Influenced by" needs a source that says so;
+  otherwise it is a comparison. A shared actor or a likeness is not influence.
+- Every film is checked to exist, and the text is fact-checked before it is saved.
+- No spoilers before or during the film.
+
+Ten sample guides (2026-12-25) took 12 to 20 seconds to start and about 30 to finish, plus 7
+to 16 for checking, at roughly 9 to 15 cents each at list prices. That is too slow and costly
+to make in advance. Shorter notes should be quicker and cheaper; not yet measured.
+
+### To settle first
+
+- **TMDB's API terms** bar use in connection with AI applications: ask TMDB in writing before
+  any AI feature ships. The samples used Wikipedia and Wikidata only.
+- The terms for showing Rotten Tomatoes, Metacritic and IMDb scores.
+- Which AI account each household's server uses, and a spending limit.
+
 ## Widgets
 
 Two widgets on the iPhone and iPad's Home Screen and the Mac's desktop
