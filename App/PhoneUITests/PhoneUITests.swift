@@ -493,6 +493,7 @@ final class PhoneUITests: XCTestCase {
 
     /// From the quiet line on a page to the key, without going to the web.
     func testAnAdminAddsRatingsFromAMoviePage() {
+        TapsWhilePlaying.dontWaitForTheKeyboard(in: self)
         let app = signedIn(.portrait, ["CHURN_DEMO_ADMIN": "1"])
         app.buttons["Arrival"].firstMatch.tap()
         let add = app.buttons["Add ratings and reviews"]
@@ -514,6 +515,7 @@ final class PhoneUITests: XCTestCase {
     }
 
     func testSettingsListsTheExtrasForAnAdmin() {
+        TapsWhilePlaying.dontWaitForTheKeyboard(in: self)
         let app = signedIn(.portrait, ["CHURN_DEMO_ADMIN": "1"])
         app.buttons["Account"].firstMatch.tap()
         app.buttons["Settings…"].firstMatch.tap()
