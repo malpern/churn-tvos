@@ -7,12 +7,12 @@ struct CriticsShelf: View {
     @Environment(AppModel.self) private var model
     let kind: SearchResult.Kind
     let tmdbId: Int
-    @State private var ratings: TitleRatings?
+    @State private var request = RatingsRequest()
     @State private var reading: TitleRatings.Review?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if let ratings, !ratings.isEmpty {
+            if let ratings = request.ratings, !ratings.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 16) {
                         Text("Critics").accessibilityAddTraits(.isHeader)
@@ -42,10 +42,8 @@ struct CriticsShelf: View {
         }
         .focusSection()
         .sheet(item: $reading) { ReviewSheet(review: $0) }
-        .task(id: tmdbId) {
-            guard let client = model.client else { return }
-            let found = try? await client.ratings(kind, tmdbId: tmdbId)
-            if !Task.isCancelled { ratings = found }
+        .task(id: "\(kind) \(tmdbId)") {
+            if let client = model.client { await request.load(kind, tmdbId: tmdbId, client: client) }
         }
     }
 

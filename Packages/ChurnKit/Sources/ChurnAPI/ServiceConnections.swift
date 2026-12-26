@@ -7,6 +7,11 @@ public struct ServiceConnection: Decodable, Sendable, Identifiable, Equatable {
         case off, connected
         /// The service stopped accepting the key.
         case refused
+
+        /// One this app doesn't know, from a newer Churn, mustn't hide the other extras.
+        public init(from decoder: any Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .off
+        }
     }
 
     /// A paid AI service: off until switched on, and never over its limit.
