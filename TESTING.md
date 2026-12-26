@@ -197,10 +197,11 @@ Everything runs on the mini, on the exact commit being merged, and a red result 
 | Mac app | `Scripts/test.sh mac` |
 | iPhone and iPad, unit and UI | `Scripts/test.sh phone` |
 | Apple TV, in the simulator | `Scripts/test.sh tv` |
+| Fire TV, on Android 7.1 and 12 | `Scripts/test.sh firetv` |
 | Resume across devices | `python3 -B Scripts/test-cross-device-resume.py` |
 
 Each regenerates the Xcode project, so each needs a checkout of its own to run beside the others.
-On the mini, `churn-ship check <pull request>` does that: five clean checkouts of the commit, at
+On the mini, `churn-ship check <pull request>` does that: clean checkouts of the commit, at
 once, with the result recorded on the commit as the status **Mini / all tests**. `churn-ship app
 <pull request>` then merges, uploads each app that changed and waits until TestFlight has it.
 Uploads build from `main`, so nothing red may reach it.
