@@ -44,6 +44,9 @@ targets:
       - Shared/ThisDayInFiction.swift
       - Shared/Stories.swift
       - Shared/ShowGetting.swift
+      # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
+      - Shared/Critics.swift
+      - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -191,6 +194,9 @@ targets:
       - Shared/ThisDayInFiction.swift
       - Shared/Stories.swift
       - Shared/ShowGetting.swift
+      # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
+      - Shared/Critics.swift
+      - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
         product: ChurnAPI
@@ -479,6 +485,8 @@ targets:
       - Phone/Accent.swift
       - Phone/PosterCards.swift
       - Phone/MoviePreview.swift
+      - Phone/CriticsRow.swift
+      - Phone/Extras.swift
       - Phone/CaptionsButton.swift
       # The brand, wordmark and intro, and formatting, shared with the TV app.
       - Churn/Intro.swift
@@ -503,6 +511,9 @@ targets:
       - Shared/ThisDayInFiction.swift
       - Shared/Stories.swift
       - Shared/ShowGetting.swift
+      # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
+      - Shared/Critics.swift
+      - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
         product: ChurnAPI

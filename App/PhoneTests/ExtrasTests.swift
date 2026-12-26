@@ -1,0 +1,64 @@
+import ChurnAPI
+import Foundation
+import Testing
+@testable import Churn
+
+/// The optional accounts, against a demo Churn of each test's own.
+@MainActor
+@Suite struct ExtrasTests {
+    private let client = ChurnClient(baseURL: Demo.baseURL, token: "demo-token", transport: DemoServer())
+
+    @Test func aTitlePageMentionsOneExtraAtATimeUntilToldNotTo() async throws {
+        let extras = Extras()
+        await extras.load(client)
+        #expect(extras.suggestion(for: .movie)?.id == "mdblist")
+        try await extras.change { try await client.stopSuggesting("mdblist") }
+        #expect(extras.suggestion(for: .movie)?.id == "claude")
+        // Claude suggests movies only, so a show has nothing left to mention.
+        #expect(extras.suggestion(for: .series) == nil)
+    }
+
+    @Test func connectingMakesPagesLookAgain() async throws {
+        let extras = Extras()
+        await extras.load(client)
+        let before = extras.revision
+        try await extras.change { try await client.connect("mdblist", apiKey: "k") }
+        #expect(extras["mdblist"]?.isOn == true)
+        #expect(extras.revision > before)
+    }
+
+    @Test func aRefusedKeyChangesNothing() async throws {
+        let extras = Extras()
+        await extras.load(client)
+        await #expect(throws: ChurnError.self) {
+            try await extras.change { try await client.connect("claude", apiKey: "wrong") }
+        }
+        #expect(extras["claude"]?.state == .off)
+    }
+
+    /// The only extra that costs money stays off until someone switches it on.
+    @Test func claudeIsOffAfterItsKeyIsAdded() async throws {
+        let extras = Extras()
+        try await extras.change { try await client.connect("claude", apiKey: "k") }
+        #expect(extras["claude"]?.state == .connected)
+        #expect(extras["claude"]?.isOn == false)
+        try await extras.change { try await client.setAI(enabled: true, monthlyLimitCents: 1000) }
+        #expect(extras["claude"]?.isOn == true)
+        #expect(extras["claude"]?.ai?.monthlyLimitCents == 1000)
+    }
+
+    @Test func limitsKeepOneSetElsewhere() {
+        #expect(ExtraPage.limits(including: 750) == [200, 500, 750, 1000, 2000, 5000])
+        #expect(ExtraPage.limits(including: 500) == [200, 500, 1000, 2000, 5000])
+    }
+
+    @Test func claudeIsAskedOnlyWhenSomeoneAsks() async {
+        let request = FilmIdeasRequest()
+        await request.load(tmdbId: 1, client: client)
+        #expect(request.isOffered)
+        #expect(request.answer?.ideas.isEmpty == true)
+        await request.ask(tmdbId: 1, client: client)
+        #expect(request.answer?.ideas.isEmpty == false)
+        #expect(request.problem == nil)
+    }
+}

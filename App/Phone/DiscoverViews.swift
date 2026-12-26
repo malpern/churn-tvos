@@ -156,7 +156,7 @@ struct TitleRow: View {
     var body: some View {
         let shown = results.filter { !model.hidden.contains($0.key) }
         if !shown.isEmpty {
-            Row(title: title, subtitle: subtitle) {
+            ShelfRow(title: title, subtitle: subtitle) {
                 ForEach(shown) { DiscoverCard(result: $0).frame(width: metrics.cardWidth) }
             }
         }
@@ -164,7 +164,7 @@ struct TitleRow: View {
 }
 
 /// A titled row that scrolls sideways, edge to edge.
-private struct Row<Content: View>: View {
+struct ShelfRow<Content: View>: View {
     @Environment(\.discoverMetrics) private var metrics
     let title: Text
     var subtitle: String?
@@ -483,7 +483,7 @@ struct CreditsRow: View {
         // would never run and the row would never load.
         VStack(alignment: .leading) {
             if !people.isEmpty {
-                Row(title: Text("Cast & Crew")) {
+                ShelfRow(title: Text("Cast & Crew")) {
                     ForEach(people) { PersonCard(person: $0) }
                 }
             }
@@ -555,7 +555,7 @@ struct PersonPage: View {
             VStack(alignment: .leading, spacing: metrics.spacing) {
                 header.padding(.horizontal, metrics.margin)
                 if let page, !page.library.isEmpty {
-                    Row(title: Text("In Your Library")) {
+                    ShelfRow(title: Text("In Your Library")) {
                         ForEach(page.library) { item in
                             NavigationLink(value: Page.title(item)) {
                                 PosterCard(url: model.image(item.id, width: 300), title: item.name,
@@ -619,8 +619,8 @@ struct PersonPage: View {
 
 // MARK: Under a title page
 
-/// Under a movie or show's page: its cast and crew, then for a movie its
-/// series and "More like this".
+/// Under a movie or show's page: what critics thought, its cast and crew,
+/// then for a movie its series, "More like this" and where to go next.
 struct TitleExtras: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.discoverMetrics) private var metrics
@@ -628,13 +628,18 @@ struct TitleExtras: View {
     @State private var similar: [SearchResult] = []
     @State private var collection: CollectionResponse.Collection?
 
+    private var kind: SearchResult.Kind { item.type == .movie ? .movie : .series }
+
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.spacing) {
+            if let tmdbId = item.tmdbId { CriticsRow(kind: kind, tmdbId: tmdbId) }
             CreditsRow(itemId: item.id)
             if let collection {
                 TitleRow(title: Text(verbatim: collection.name), results: collection.results)
             }
             TitleRow("More Like This", results: similar)
+            if kind == .movie, let tmdbId = item.tmdbId { FilmIdeasRow(tmdbId: tmdbId) }
+            if item.tmdbId != nil { ExtraHint(kind: kind) }
         }
         .task(id: item.id) {
             guard item.type == .movie, let tmdbId = item.tmdbId, let client = model.client else { return }

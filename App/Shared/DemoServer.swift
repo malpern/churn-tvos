@@ -39,6 +39,12 @@ final class DemoServer: HTTPTransport {
         var positions: [String: Int] = ["j1": Ticks.ticks(150)]
         /// Show episodes got, by "sonarrId-season-episode", with when their download started.
         var episodes: [String: Date] = [:]
+        /// Extras connected, and ones not to suggest again.
+        var keys: Set<String> = []
+        var quiet: Set<String> = []
+        var aiOn = false
+        var aiLimit = 500
+        var askedClaude = false
     }
     private let state = Mutex(State())
     /// Whether to hand out the titles' real artwork, loaded live from TMDB and
@@ -169,6 +175,31 @@ final class DemoServer: HTTPTransport {
                 ["id": "trending", "title": "Trending", "results": results(movies: true)],
                 ["id": "popular", "title": "Popular", "results": Array(results(movies: true).reversed())],
             ]]
+        case let (_, p) where p.hasPrefix("ratings/"):
+            json = ratings(Int(p.split(separator: "/").last ?? "") ?? 0, extras: state.withLock { $0.keys.contains("mdblist") })
+        case let (method, p) where p.hasPrefix("film-ideas/"):
+            json = filmIdeas(asking: method == "POST")
+        case ("PUT", "settings/connections/claude/options"):
+            state.withLock {
+                $0.aiOn = body["enabled"] as? Bool ?? false
+                $0.aiLimit = body["monthlyLimitCents"] as? Int ?? 500
+            }
+            json = connections()
+        case let (method, p) where p.hasPrefix("settings/connections"):
+            let parts = p.split(separator: "/").map(String.init)
+            if method == "PUT", body["apiKey"] as? String == "wrong" {
+                return try respond(url, status: 400, ["error": ["code": "invalid_key", "message": "That key wasn't accepted."]])
+            }
+            if parts.count > 2 {
+                state.withLock {
+                    switch method {
+                    case "PUT": $0.keys.insert(parts[2])
+                    case "DELETE": $0.keys.remove(parts[2])
+                    default: $0.quiet.insert(parts[2])
+                    }
+                }
+            }
+            json = connections()
         case (_, "stories"):
             json = ["stories": [["id": "demo", "title": "Films Worth Staying In For", "kicker": "Demo story",
                                  "subtitle": "A made-up article showing what a story can hold"]]]
@@ -310,7 +341,62 @@ final class DemoServer: HTTPTransport {
         }.joined(separator: "\n")
     }
 
-    private static var user: [String: Any] { ["id": "demo", "name": "Sam", "isAdmin": false] }
+    /// CHURN_DEMO_ADMIN=1: Sam looks after this Churn, and sees its extras.
+    private static var user: [String: Any] {
+        ["id": "demo", "name": "Sam", "isAdmin": ProcessInfo.processInfo.environment["CHURN_DEMO_ADMIN"] == "1"]
+    }
+
+    // MARK: Ratings, suggestions and extras
+
+    /// Made-up scores and reviews. Arrival's audience disagrees; the rest agree.
+    private func ratings(_ id: Int, extras: Bool) -> [String: Any] {
+        let splits = id == DemoTitle.named("Arrival")?.id
+        var answer: [String: Any] = [
+            "critics": ["score": splits ? 41 : 92, "fresh": !splits, "count": 128], "metacritic": splits ? 48 : 81,
+            "rottenTomatoesUrl": "https://example.com/scores",
+            "reviews": [
+                ["text": "A made-up review: patient, odd and never dull.", "author": "Robin Vale", "publication": "The Demo Gazette", "url": "https://example.com/1"],
+                ["text": "Another made-up one. The fog is very good.", "author": "Jo March", "publication": "Harbour Weekly", "url": "https://example.com/2"],
+                ["text": "It asks for your patience, and mostly earns it.", "author": "Lee Stone", "url": "https://example.com/3"],
+            ],
+            "sources": [["name": "Wikipedia", "url": "https://example.com/wikipedia"]],
+        ]
+        if splits || extras { answer["audience"] = ["score": splits ? 83 : 90, "fresh": true, "count": 2500] }
+        if splits { answer["split"] = "audience" }
+        return answer
+    }
+
+    private func filmIdeas(asking: Bool) -> [String: Any] {
+        let asked = state.withLock { s in
+            if asking { s.askedClaude = true }
+            return s.askedClaude
+        }
+        guard asked else { return ["state": "ready", "ideas": [] as [Any]] }
+        let reasons = ["The same quiet dread, seen from the other side.", "It borrowed the look, and its patience."]
+        return ["state": "ok", "ideas": zip(reasons, results(movies: true).suffix(2)).map { ["reason": $0, "result": $1] }]
+    }
+
+    private func connections() -> [String: Any] {
+        let (keys, ai, limit, quiet) = state.withLock { ($0.keys, $0.aiOn, $0.aiLimit, $0.quiet) }
+        func extra(_ id: String, _ name: String, _ adds: String, _ detail: String, _ note: String, suggest: Bool = false) -> [String: Any] {
+            let on = keys.contains(id)
+            var one: [String: Any] = ["id": id, "name": name, "adds": adds, "detail": detail, "note": note,
+                                      "state": on ? "connected" : "off", "suggest": suggest && !on && !quiet.contains(id),
+                                      "methods": id == "home-assistant" ? ["web"] : ["key"], "keyUrl": "https://example.com/key"]
+            if on, id == "claude" { one["ai"] = ["enabled": ai, "monthlyLimitCents": limit, "spentCents": 0] }
+            return one
+        }
+        return ["connections": [
+            extra("mdblist", "MDBList", "Ratings and reviews", "See what audiences thought too, with more reviews and scores for shows.",
+                  "Free. MDBList is told which titles are opened, never by whom.", suggest: true),
+            extra("claude", "Claude", "Suggestions from Claude", "Ask what to watch after a movie, and why.",
+                  "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is told the title and year, never who asked.", suggest: true),
+            extra("tmdb", "TMDB", "Full filmographies", "See everything an actor or director has made, not only what you have.",
+                  "Free. TMDB is told which people are looked up, never by whom."),
+            extra("home-assistant", "Home Assistant", "Open Churn on Apple TV", "Start something from your phone, even when Churn isn’t open on the TV.",
+                  "Free. Nothing leaves your home network."),
+        ]]
+    }
 
     /// A made-up day with one event, which opens its movie's own page.
     private static var fictionCalendar: [String: Any] {

@@ -25,10 +25,12 @@ struct MoviePreviewPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.spacing) {
                 header.padding(.horizontal, metrics.margin)
+                if let tmdbId = result.tmdbId { CriticsRow(kind: .movie, tmdbId: tmdbId) }
                 if let collection {
                     TitleRow(title: Text(verbatim: collection.name), results: collection.results)
                 }
                 TitleRow("More Like This", results: similar)
+                if let tmdbId = result.tmdbId { FilmIdeasRow(tmdbId: tmdbId) }
             }
             .padding(.vertical, 16)
         }

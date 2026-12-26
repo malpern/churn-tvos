@@ -1,12 +1,17 @@
 import ChurnAPI
 import SwiftUI
 
-/// Churn ▸ Settings (⌘,): the account and Churn, and playback.
+/// Churn ▸ Settings (⌘,): the account and Churn, playback, and for admins the household's extras.
 struct MacSettings: View {
+    @Environment(PhoneModel.self) private var model
+
     var body: some View {
         TabView {
             Tab("Account", systemImage: "person.crop.circle") { AccountSettings() }
             Tab("Playback", systemImage: "play.rectangle") { PlaybackSettings() }
+            if model.user?.isAdmin == true {
+                Tab("Extras", systemImage: "puzzlepiece.extension") { Form { ExtrasSection() }.formStyle(.grouped) }
+            }
         }
         .frame(width: 460)
         .scenePadding()
@@ -39,16 +44,6 @@ private struct AccountSettings: View {
             } footer: {
                 Text("While something is on its way. Churn tells you when it's ready to watch.")
                     .foregroundStyle(.secondary)
-            }
-            if model.user?.isAdmin == true, let base = model.client?.baseURL, let web = WebSettings.url(for: base) {
-                Section {
-                    LabeledContent("Churn on the web") {
-                        Link("Open Churn Settings", destination: web)
-                    }
-                } footer: {
-                    Text("Settings for the whole household, like the TMDB key that finds more from an actor, are changed on the web by an admin.")
-                        .foregroundStyle(.secondary)
-                }
             }
         }
         .formStyle(.grouped)
