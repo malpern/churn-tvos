@@ -103,6 +103,9 @@ order; unlike the ranked plan, most of these need the server too.
 | 2 | **Title notes**: why watch it, three things to notice without spoilers, and "Came from / led to". Done | Deciding | On request, once per film |
 | 3 | **Commentary tracks**: labelled on the film's page, played from there or the player's audio menu. Done | Watching | No |
 | 4 | **What to notice** (was "Did you know"): the title notes' things to notice, in the Apple TV player's info panel, and when paused elsewhere. Nothing pops up. Done | Watching | Reuses 2 |
+| 4b | **Trailers**: a button on every movie and show, here or not. Done, off by default (below) | Deciding | No |
+| 4c | **Watch Later**: save any movie or show, with a row on Home | Deciding | No |
+| 4d | **Directors**: twenty of the best known, each with a story about their style, influences and films | Browsing | Written once, no running cost |
 | 5 | **Full film guides** on a director, genre, movement or technique | Afterwards, or from search | On request, then saved |
 
 ### Search
@@ -118,6 +121,16 @@ Done 2026-12-26, on every app and the web.
   finish what is typed. The other apps don't list recent searches.
 - The well-known titles and names come from Wikidata and are part of the server, so what is typed
   goes nowhere new.
+
+### Trailers
+
+- Churn's server fetches a trailer when someone asks and keeps the 40 watched last, so every device
+  plays it in its own player and nothing opens or embeds YouTube. The first time takes a few
+  seconds; after that it starts at once.
+- **An extra, off until an administrator turns it on** in Settings, Extras: YouTube's terms don't allow it.
+- Off, or when YouTube refuses, the button opens YouTube instead.
+- The button appears only when there is a trailer. Movies are looked up without a key; shows need
+  TMDB's, or a trailer Jellyfin knows.
 
 ### Next: a Fire TV app
 

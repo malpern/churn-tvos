@@ -42,6 +42,7 @@ struct MoviePage: View {
     @Environment(AppModel.self) private var model
     let item: LibraryItem
     @State private var commentary: [CommentaryTrack] = []
+    @State private var trailer: Trailer?
     @FocusState private var playFocused: Bool
 
     var body: some View {
@@ -71,6 +72,7 @@ struct MoviePage: View {
                     model.play(PlayRequest(itemId: item.id, title: item.name,
                                            startSeconds: resume == nil ? 0 : nil, audio: track.index))
                 }
+                TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
                 RatingThumbs(item: item)
             }
             if let tmdbId = item.tmdbId { CriticsShelf(kind: .movie, tmdbId: tmdbId) }
@@ -84,6 +86,7 @@ struct MoviePage: View {
         }
         .defaultFocus($playFocused, true)
         .findsCommentary(for: item, client: model.client, into: $commentary)
+        .findsTrailer(of: TrailerOf(item), client: model.client, into: $trailer)
         .watchesDownloads()
     }
 }
@@ -93,6 +96,7 @@ struct ShowPage: View {
     let item: LibraryItem
     /// The show's seasons and episodes, and getting the ones not here yet.
     @State private var getting: ShowGetting?
+    @State private var trailer: Trailer?
     @FocusState private var playFocused: Bool
 
     private var detail: ShowDetail? { getting?.detail }
@@ -129,6 +133,7 @@ struct ShowPage: View {
                         .accessibilityLabel(Text(next.spoken))
                         .focused($playFocused)
                     }
+                    TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
                     RatingThumbs(item: item)
                 }
                 if let problem = getting?.problem { Text(problem).foregroundStyle(.red) }
@@ -143,6 +148,7 @@ struct ShowPage: View {
             }
         }
         .defaultFocus($playFocused, true)
+        .findsTrailer(of: TrailerOf(item), client: model.client, into: $trailer)
         .task(id: item.id) {
             model.markSeen(item)
             if getting?.source != .jellyfin(item.id) { getting = model.showGetting(.jellyfin(item.id)) }
@@ -157,6 +163,7 @@ struct RequestedShowPage: View {
     @Environment(AppModel.self) private var model
     let route: ShowRoute
     @State private var getting: ShowGetting?
+    @State private var trailer: Trailer?
 
     private var result: SearchResult { route.result }
 
@@ -172,6 +179,8 @@ struct RequestedShowPage: View {
                     if let overview = getting?.detail?.series.overview ?? result.overview {
                         Text(overview).font(.body).lineLimit(4).frame(maxWidth: 1100, alignment: .leading)
                     }
+                    TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
+                        .padding(.top, 12)
                 }
                 .frame(maxWidth: .infinity, minHeight: 560, alignment: .bottomLeading)
                 .background(alignment: .top) {
@@ -188,6 +197,7 @@ struct RequestedShowPage: View {
                 }
             }
         }
+        .findsTrailer(of: TrailerOf(result), client: model.client, into: $trailer)
         .task(id: route) {
             guard let made = model.showGetting(.search(result)) else { return }
             getting = made

@@ -157,9 +157,9 @@ struct ExtraPage: View {
                         Text("\(extra.name) stopped accepting the key. Add a new one.").foregroundStyle(.red)
                     }
                 }
-                if extra.state != .connected { connect(extra) }
+                if extra.isSwitch { onOff(extra) } else if extra.state != .connected { connect(extra) }
                 if let ai = extra.ai, extra.state == .connected { options(ai) }
-                if extra.state != .off, !extra.methods.contains("web") {
+                if extra.state != .off, !extra.isSwitch, !extra.methods.contains("web") {
                     Section {
                         Button("Disconnect", role: .destructive) {
                             act { try await $0.disconnect(id) }
@@ -216,6 +216,20 @@ struct ExtraPage: View {
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
                 if let problem, extra.state == .off { Text(verbatim: problem).foregroundStyle(.red) }
+                note(extra)
+            }
+        }
+    }
+
+    private func onOff(_ extra: ServiceConnection) -> some View {
+        Section {
+            Toggle(isOn: Binding(get: { extra.isOn }, set: { on in
+                act { on ? try await $0.turnOn(id) : try await $0.disconnect(id) }
+            })) { Text(verbatim: extra.adds) }
+                .disabled(busy)
+        } footer: {
+            VStack(alignment: .leading, spacing: 8) {
+                if let problem { Text(verbatim: problem).foregroundStyle(.red) }
                 note(extra)
             }
         }

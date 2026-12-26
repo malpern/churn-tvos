@@ -330,6 +330,27 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
     }
 
+    /// The trailer plays in the app, and Back returns to the movie's page.
+    func testATrailerPlaysAndBackReturnsToThePage() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = launched(["CHURN_DEMO_MOVIE": movie.address])
+        openPaddington(in: app)
+        XCTAssertTrue(app.buttons["Play"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        let trailer = app.buttons["Trailer"].firstMatch
+        XCTAssertTrue(trailer.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<3 where !trailer.hasFocus {
+            remote.press(.right)
+            _ = trailer.wait(for: \.hasFocus, toEqual: true, timeout: 2)
+        }
+        captureScreen(named: "trailer button")
+        remote.press(.select)
+        XCTAssertTrue(movie.isOnScreen(), "The trailer's picture never appeared.")
+        captureScreen(named: "trailer")
+        closePlayer(showing: movie)
+        XCTAssertTrue(trailer.wait(for: \.hasFocus, toEqual: true, timeout: 5), app.debugDescription)
+    }
+
     /// Closed near its end, a movie is asked about, and one press answers.
     func testAFinishedMovieIsAskedAboutWithOnePress() throws {
         let movie = try TestMovie()

@@ -264,6 +264,7 @@ struct ShowPage: View {
     @Environment(\.screenLayout) private var layout
     let route: ShowRoute
     @State private var getting: ShowGetting?
+    @State private var trailer: Trailer?
 
     private var result: SearchResult { route.result }
 
@@ -286,6 +287,10 @@ struct ShowPage: View {
                 if let overview = getting?.detail?.series.overview ?? result.overview {
                     Text(verbatim: overview).font(.callout)
                 }
+                TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client) { model.stopPlayer() }
+                    .buttonStyle(.glass)
+                    .tint(.primary)
+                    .hoverEffect(.highlight)
                 if let getting {
                     if let problem = getting.problem {
                         Label(problem, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
@@ -302,6 +307,7 @@ struct ShowPage: View {
         }
         .navigationTitle(Text(verbatim: result.title))
         .navigationBarTitleDisplayMode(.inline)
+        .findsTrailer(of: TrailerOf(result), client: model.client, revision: model.extras.revision, into: $trailer)
         .task(id: route) {
             guard let made = model.showGetting(.search(result)) else { return }
             getting = made

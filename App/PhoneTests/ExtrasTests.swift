@@ -27,6 +27,17 @@ import Testing
         #expect(extras.revision > before)
     }
 
+    /// Trailers need no account, only a switch.
+    @Test func trailersAreTurnedOffAndOnAgain() async throws {
+        let extras = Extras()
+        await extras.load(client)
+        #expect(extras["trailers"]?.isSwitch == true)
+        try await extras.change { try await client.disconnect("trailers") }
+        #expect(extras["trailers"]?.isOn == false)
+        try await extras.change { try await client.turnOn("trailers") }
+        #expect(extras["trailers"]?.isOn == true)
+    }
+
     @Test func aRefusedKeyChangesNothing() async throws {
         let extras = Extras()
         await extras.load(client)

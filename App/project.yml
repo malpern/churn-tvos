@@ -50,6 +50,7 @@ targets:
       - Shared/PlayerNotes.swift
       - Shared/YourRatings.swift
       - Shared/Commentary.swift
+      - Shared/Trailers.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
@@ -204,6 +205,7 @@ targets:
       - Shared/PlayerNotes.swift
       - Shared/YourRatings.swift
       - Shared/Commentary.swift
+      - Shared/Trailers.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
@@ -527,6 +529,7 @@ targets:
       - Shared/PlayerNotes.swift
       - Shared/YourRatings.swift
       - Shared/Commentary.swift
+      - Shared/Trailers.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit

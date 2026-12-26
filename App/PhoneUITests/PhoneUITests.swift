@@ -301,6 +301,22 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
     }
 
+    /// The trailer plays in the app, and Close returns to the movie's page.
+    func testATrailerPlaysAndClosesBackToThePage() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let trailer = app.buttons["Trailer"].firstMatch
+        XCTAssertTrue(trailer.waitForExistence(timeout: 10), app.debugDescription)
+        attach(app, "trailer button")
+        trailer.tap()
+        XCTAssertTrue(movie.isOnScreen(), "The trailer's picture never appeared.")
+        attach(app, "trailer")
+        closePlayer(in: app)
+        XCTAssertTrue(trailer.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+    }
+
     /// Closed near its end, a movie is asked about; the answer shows on its
     /// page, and names it as the reason for what's recommended.
     func testAFinishedMovieIsAskedAboutAndShapesWhatIsRecommended() throws {
