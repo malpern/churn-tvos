@@ -43,4 +43,7 @@
     <string name="ok">OK</string>
     <string name="try_again">Try again</string>
     <string name="watched">%1$d%% watched</string>
+    <string name="skip_intro">Skip Intro</string>
+    <string name="skip_recap">Skip Recap</string>
+    <string name="skip_credits">Skip Credits</string>
 </resources>
