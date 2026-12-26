@@ -194,7 +194,8 @@ final class TVUITests: XCTestCase {
         remote.press(.select)
         XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10))
         remote.press(.menu)
-        XCTAssertTrue(face.waitForExistence(timeout: 10))
+        // A press while the page is still closing is lost.
+        XCTAssertTrue(face.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
 
         let all = app.buttons["See All Directors"].firstMatch
         for _ in 0..<9 where !(all.exists && all.hasFocus) { remote.press(.right) }
@@ -221,6 +222,8 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(app.images["QR code that opens the review"].waitForExistence(timeout: 5), app.debugDescription)
         captureScreen(named: "review")
         remote.press(.menu)
+        // A press while the review is still closing is lost.
+        XCTAssertTrue(review.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
         let ask = app.buttons["Ask Claude"]
         for _ in 0..<8 where !(ask.exists && ask.hasFocus) { remote.press(.down) }
         XCTAssertTrue(ask.hasFocus, app.debugDescription)
