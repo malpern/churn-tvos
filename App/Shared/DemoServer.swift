@@ -244,6 +244,12 @@ final class DemoServer: HTTPTransport {
                                  "subtitle": "A made-up article showing what a story can hold"]]]
         case (_, "stories/demo"):
             json = story()
+        case (_, "directors"):
+            json = ["directors": Self.directors]
+        case let (_, p) where p.hasPrefix("stories/director-"):
+            let id = p.dropFirst("stories/".count)
+            let director = Self.directors.first { $0["id"] == String(id) } ?? [:]
+            json = story().merging(director) { $1 }.merging(["kicker": "Directors", "director": true]) { $1 }
         case (_, "discover/this-day"):
             json = Self.fictionCalendar
         case let (_, p) where p.hasPrefix("recommendations/similar/"):
@@ -494,6 +500,14 @@ final class DemoServer: HTTPTransport {
 
     /// A made-up story with each kind of block, one kind the app doesn't know,
     /// and a movie only its text mentions.
+    /// Made-up directors, enough to fill a row and wrap the page.
+    private static let directors: [[String: String]] = [
+        "Ada Example", "Bo Sample", "Cleo Placeholder", "Dev Specimen", "Esme Instance", "Finn Prototype", "Gus Template", "Hana Mockup",
+    ].enumerated().map { index, name in
+        ["id": "director-\(index + 1)", "title": name,
+         "subtitle": ["Lighthouses, and the people who mind them", "Long takes and short tempers", "Every color but green"][index % 3]]
+    }
+
     private func story() -> [String: Any] {
         let movies = results(movies: true)
         let key = { (title: String) in movies.first { $0["title"] as? String == title }?["key"] as? String ?? "" }

@@ -99,5 +99,12 @@ public extension ChurnClient {
         return try await send(request(url("stories")), as: Response.self).stories
     }
 
+    /// Directors with a story, in the order to show them; `title` is the name
+    /// and `imageUrl` a portrait.
+    func directors() async throws -> [StorySummary] {
+        struct Response: Decodable, Sendable { let directors: [StorySummary] }
+        return try await send(request(url("directors")), as: Response.self).directors
+    }
+
     func story(_ id: String) async throws -> Story { try await send(request(url("stories/\(id)"))) }
 }

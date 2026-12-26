@@ -179,6 +179,27 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(last.waitForNonExistence(timeout: 10))
     }
 
+    func testADirectorsStoryOpensFromDiscoverAndThePage() {
+        let app = launched()
+        moveToTab("Discover", in: app)
+        let face = app.buttons["Ada Example"].firstMatch
+        XCTAssertTrue(face.waitForExistence(timeout: 10))
+        for _ in 0..<5 where !face.hasFocus { remote.press(.down) }
+        XCTAssertTrue(face.hasFocus, app.debugDescription)
+        captureScreen(named: "directors-row")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10))
+        remote.press(.menu)
+        XCTAssertTrue(face.waitForExistence(timeout: 10))
+
+        let all = app.buttons["See All Directors"].firstMatch
+        for _ in 0..<9 where !(all.exists && all.hasFocus) { remote.press(.right) }
+        XCTAssertTrue(all.hasFocus)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Every color but green"].firstMatch.waitForExistence(timeout: 10))
+        captureScreen(named: "directors-page")
+    }
+
     /// A TV can't open a review, so it shows a code for the phone.
     func testAReviewOffersACodeForThePhone() {
         let app = launched()
