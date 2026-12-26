@@ -100,6 +100,46 @@ class ServerTest {
         assertEquals("""{"positionTicks":900000000,"playSessionId":"p1","mediaSourceId":"m1","isPaused":true,"playbackMethod":"direct"}""", told.body)
     }
 
+    @Test fun aShowHasItsSeasonsAndEpisodes() = runBlocking {
+        val show = churn.show("s1")
+        assertEquals(listOf("Season 1", "Season 2"), show.shownSeasons.map { it.name })
+        assertEquals(listOf("e1", "e2", "e3", null), show.episodesIn(2).map { it.itemId })
+        assertEquals("d1", show.first?.itemId)
+        assertTrue(show.episodesIn(1).all { it.played && it.minutes == 30 })
+    }
+
+    @Test fun anEpisodeComesWithItsPartsAndTracks() = runBlocking {
+        val request = churn.open("e2")
+        assertEquals(Episode(2, 2, "Pasta"), request.episode)
+        assertEquals(Segment(1.seconds, 60.seconds), request.segments.intro)
+        assertEquals("e3", request.next?.id)
+        // Subtitles that are pictures can't be drawn over the film here.
+        assertEquals(listOf(3, 4), request.subtitles.map { it.index })
+        assertEquals("${server.address}/api/subtitles/3", request.subtitles.first().url)
+        assertEquals(1, request.sound)
+        assertEquals(2, churn.open("e2", sound = 2).sound)
+        assertTrue(server.requests.last().path.endsWith("&audio=2"))
+    }
+
+    @Test fun subtitlesStartAsLastChosen() = runBlocking {
+        val request = churn.open("e2")
+        assertNull(request.subtitlesToStart(null))
+        assertEquals(4, request.subtitlesToStart("spa"))
+        assertNull(request.subtitlesToStart(Kept.OFF))
+        // Only the lines the sound leaves in another language.
+        val foreign = request.copy(subtitles = request.subtitles + Track(9, "Forced", "eng", forced = true))
+        assertEquals(9, foreign.subtitlesToStart(null))
+        assertEquals(3, foreign.subtitlesToStart("eng"))
+    }
+
+    @Test fun searchFindsAPersonsFilms() = runBlocking {
+        val answer = churn.search("villeneuve")
+        assertEquals("Denis Villeneuve", answer.person?.name)
+        assertEquals(listOf("Arrival"), answer.person?.films?.map { it.name })
+        assertEquals("Arrival", churn.search("arival").didYouMean)
+        assertEquals(listOf(Track(2, "Director")), churn.commentaries("f1"))
+    }
+
     @Test fun whyItDidNotWork() = runBlocking {
         try {
             churn.open("gone")

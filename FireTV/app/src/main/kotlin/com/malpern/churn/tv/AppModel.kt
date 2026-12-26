@@ -2,6 +2,9 @@ package com.malpern.churn.tv
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.time.Duration
@@ -12,7 +15,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** Someone's library, and what they are watching. [onSignedOut] is told why. */
-class AppModel(private val churn: Churn, private val scope: CoroutineScope, private val onSignedOut: (Int) -> Unit = {}) {
+class AppModel(private val churn: Churn, private val scope: CoroutineScope, val kept: Kept = KeptInMemory(), private val onSignedOut: (Int) -> Unit = {}) {
     var home by mutableStateOf<Home?>(null)
         private set
     var playing by mutableStateOf<PlayRequest?>(null)
@@ -28,8 +31,26 @@ class AppModel(private val churn: Churn, private val scope: CoroutineScope, priv
     val signedIn get() = churn.signedIn
     val films get() = churn.films
 
-    /** The card a film was started from, to come back to. Plain, as nothing is drawn from it. */
-    var lastFocus: String? = null
+    /** Pages opened from Home, the one showing last. */
+    val pages = mutableStateListOf<Page>()
+
+    /** The card last used on each page, to come back to. Plain, as nothing is drawn from it. */
+    val lastFocus = mutableMapOf<String, String>()
+
+    /** What is being searched for, kept while a title found is looked at. */
+    var searchText by mutableStateOf("")
+
+    /** What is known of the titles opened, by id. */
+    val shows = mutableStateMapOf<String, ShowDetail>()
+    val commentaries = mutableStateMapOf<String, List<Track>>()
+
+    /** The show that couldn't be read. */
+    var showProblem by mutableStateOf<String?>(null)
+        private set
+
+    /** Counts readings of Home. A page reads its show again after each, as something may have been watched. */
+    var readings by mutableIntStateOf(0)
+        private set
 
     private var opening: Job? = null
     private val reports = Mutex()
@@ -45,22 +66,74 @@ class AppModel(private val churn: Churn, private val scope: CoroutineScope, priv
     private suspend fun load() = attempt({ if (home == null) problem = it }) {
         home = churn.home()
         problem = null
+        readings++
     }
 
-    fun play(itemId: String, title: String) = open(itemId, title, Quality.MAX, startAt = null)
+    fun go(page: Page) {
+        if (pages.lastOrNull() == page) return
+        if (page == Page.Search) searchText = ""
+        if (page is Page.Title && pages.lastOrNull() == Page.Search) kept.opened(page.item.name)
+        pages += page
+    }
+
+    fun back() {
+        pages.removeLastOrNull()?.let { lastFocus -= it.key }
+    }
+
+    /** What is in progress, or next, of a film or show. */
+    fun watching(item: LibraryItem): WatchingItem? =
+        home?.watching?.firstOrNull { if (item.isMovie) it.id == item.id && !it.isUpNext else it.seriesId == item.id }
+
+    /** Reads what the page of a title shows beyond what Home knows. */
+    suspend fun read(item: LibraryItem) {
+        if (item.isMovie) {
+            if (item.id !in commentaries) attempt({}) { commentaries[item.id] = churn.commentaries(item.id) }
+        } else {
+            attempt({ if (item.id !in shows) showProblem = item.id }) {
+                shows[item.id] = churn.show(item.id)
+                showProblem = null
+            }
+        }
+    }
+
+    /** Churn's answer to a search. When there is none, what the library has still shows. */
+    suspend fun search(query: String): SearchAnswer {
+        var answer = SearchAnswer(query)
+        attempt({}) { answer = churn.search(query) }
+        return answer
+    }
+
+    /** Starts where it stopped, unless told where. */
+    fun play(itemId: String, title: String, startAt: Duration? = null, sound: Int? = null) = open(itemId, title, Quality.MAX, startAt, sound)
 
     /** This TV can't show the film as it is, so Churn converts it, from where it had got to. */
-    fun simplify(request: PlayRequest, at: Duration) {
+    fun simplify(request: PlayRequest, at: Duration) = again(request, at, Quality.HIGH, request.sound)
+
+    /** Another language or a commentary, from the same place. */
+    fun hear(request: PlayRequest, sound: Int, at: Duration) = again(request, at, request.quality, sound)
+
+    private fun again(request: PlayRequest, at: Duration, quality: Quality, sound: Int?) {
         report(request, Report(Report.Kind.STOP, at, paused = true))
-        open(request.itemId, request.title, Quality.HIGH, at)
+        open(request.itemId, request.title, quality, at, sound)
     }
 
-    private fun open(itemId: String, title: String, quality: Quality, startAt: Duration?) {
+    /** Goes on to the next episode. This one counts as watched, credits and all. */
+    fun goOn(request: PlayRequest) {
+        val next = request.next ?: return
+        report(request, Report(Report.Kind.STOP, request.runtime, paused = true, finished = true))
+        open(next.id, next.episode.name, Quality.MAX, startAt = null, sound = null)
+    }
+
+    private fun open(itemId: String, title: String, quality: Quality, startAt: Duration?, sound: Int?) {
         // A second press while the first is on its way changes nothing.
         if (opening?.isActive == true) return
         opening = scope.launch {
-            attempt({ playing = null; refused = Refused(title, (it as? ChurnProblem.Refused)?.said) }) {
-                playing = churn.open(itemId, quality).let { if (startAt == null) it else it.copy(start = startAt) }
+            attempt({
+                if (playing != null) refresh()
+                playing = null
+                refused = Refused(title, (it as? ChurnProblem.Refused)?.said)
+            }) {
+                playing = churn.open(itemId, quality, sound).let { if (startAt == null) it else it.copy(start = startAt) }
             }
         }
     }
@@ -99,6 +172,19 @@ class AppModel(private val churn: Churn, private val scope: CoroutineScope, priv
         } catch (problem: ChurnProblem) {
             failed(problem)
         }
+    }
+}
+
+/** Somewhere to go from Home. */
+sealed interface Page {
+    val key: String
+
+    data class Title(val item: LibraryItem) : Page {
+        override val key get() = "title/${item.id}"
+    }
+
+    data object Search : Page {
+        override val key get() = "search"
     }
 }
 

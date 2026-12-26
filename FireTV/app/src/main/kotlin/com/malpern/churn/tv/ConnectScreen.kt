@@ -53,8 +53,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 
-private val QUIET = Color.White.copy(alpha = 0.7f)
-
 /** Everything before there is a library to show. */
 @Composable
 fun ConnectScreen(stage: Stage, connecting: Connecting) {

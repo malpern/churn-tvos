@@ -28,7 +28,7 @@ class SignInTest : ScreenTest() {
         val http = ChurnHttp()
         // Never the real network: a name nobody answers to, and no neighbours but the made-up server.
         val discovery = Discovery(http, "http://127.0.0.1:1", server.port) { if (near) listOf("127.0.0.1") else emptyList() }
-        val connecting = Connecting(http, store, discovery, "Test TV", codeLasts)
+        val connecting = Connecting(http, store, discovery, "Test TV", codeLasts = codeLasts)
         rule.setContent { App(connecting) }
     }
 

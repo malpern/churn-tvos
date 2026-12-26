@@ -28,25 +28,68 @@ class ServerChurn(private val http: ChurnHttp, private val account: Account) : C
                 WatchingItem(
                     item.id, item.title,
                     if (item.kind == "episode") Episode(item.seasonNumber ?: 0, item.episodeNumber ?: 0, item.episodeTitle.orEmpty()) else null,
-                    still = item.imageUrl?.let { base.resolve(it) }?.newBuilder()?.setQueryParameter("maxWidth", "400")?.build()?.toString(),
+                    still = item.imageUrl?.let(::still),
                     backdrop = image(item.seriesId ?: item.id, "Backdrop", 1280),
-                    position = ticks(item.positionTicks), runtime = ticks(item.runtimeTicks ?: 0),
+                    position = ticks(item.positionTicks), runtime = ticks(item.runtimeTicks ?: 0), seriesId = item.seriesId,
                 )
             },
-            library.items.map {
-                LibraryItem(it.id, it.name, it.type == "Movie", image(it.id, "Primary", 300), image(it.id, "Backdrop", 1280),
-                    it.runtimeMinutes?.minutes ?: Duration.ZERO)
+            library.items.map(::title),
+        )
+    }
+
+    private fun title(item: Title) = LibraryItem(
+        item.id, item.name, item.type == "Movie", image(item.id, "Primary", 300), image(item.id, "Backdrop", 1280),
+        item.runtimeMinutes?.minutes ?: Duration.ZERO, item.year, item.overview, item.officialRating,
+    )
+
+    override suspend fun commentaries(filmId: String) =
+        http.get<Film>(base.api("library/movies/jellyfin/$filmId")).commentary.map { Track(it.index, it.name) }
+
+    override suspend fun show(showId: String): ShowDetail {
+        val show = http.get<Show>(base.api("library/shows/jellyfin/$showId"))
+        return ShowDetail(
+            show.defaultSeason, show.seasons.map { Season(it.seasonNumber, it.name, it.availableCount) },
+            show.episodes.map {
+                ShowEpisode(
+                    it.key, it.jellyfinId.takeIf { _ -> it.availability == "jellyfin" }, it.seasonNumber, it.episodeNumber, it.title, it.overview,
+                    it.runtimeMinutes?.toInt(), it.imageUrl?.let(::still), it.played, (it.progressPercent / 100).toFloat().coerceIn(0f, 1f),
+                )
             },
         )
     }
 
-    override suspend fun open(itemId: String, quality: Quality): PlayRequest {
-        val answer = http.get<PlaybackAnswer>(base.api("playback/items/$itemId", "quality" to quality.word, "client" to client()))
+    override suspend fun search(query: String): SearchAnswer {
+        val found = http.get<Found>(base.api("search", "q" to query))
+        val person = found.people.firstOrNull()?.takeIf { found.peopleFirst }
+        // Without their films there is still the rest of the answer.
+        val films = person?.let {
+            try {
+                http.get<PersonAnswer>(base.api("person/${it.id}")).library.map(::title)
+            } catch (problem: ChurnProblem) {
+                if (problem is ChurnProblem.SignedOut) throw problem else emptyList()
+            }
+        }
+        return SearchAnswer(query, found.results.isNotEmpty() || found.people.isNotEmpty(), found.didYouMean, found.completions,
+            person?.let { SearchAnswer.Person(it.name, films.orEmpty()) })
+    }
+
+    override suspend fun open(itemId: String, quality: Quality, sound: Int?): PlayRequest {
+        val asked = listOfNotNull("quality" to quality.word, "client" to client(), sound?.let { "audio" to "$it" })
+        val answer = http.get<PlaybackAnswer>(base.api("playback/items/$itemId", *asked.toTypedArray()))
         val item = answer.item ?: throw ChurnProblem.Refused(404, answer.detail)
         return PlayRequest(
             item.id, item.name, item.seriesName, base.resolve(item.streamUrl).toString(), start(item),
             isHls = item.playbackMethod == "hls", quality = quality,
             session = PlaySession(item.playSessionId, item.mediaSourceId, item.playbackMethod),
+            episode = item.seasonNumber?.let { Episode(it, item.episodeNumber ?: 0, item.name) },
+            runtime = ticks(item.runtimeTicks ?: 0),
+            segments = item.segments?.let { Segments(it.intro?.segment, it.recap?.segment, it.outro?.segment) } ?: Segments(),
+            next = item.nextEpisode?.let { NextEpisode(it.id, Episode(it.seasonNumber, it.episodeNumber, it.name)) },
+            subtitles = item.subtitles.mapNotNull { track ->
+                track.url?.let { Track(track.index, track.label, track.language, track.forced, base.resolve(it).toString()) }
+            },
+            sounds = item.audioTracks.map { Track(it.index, it.label, it.language) },
+            sound = sound ?: (item.audioTracks.firstOrNull { it.default } ?: item.audioTracks.firstOrNull())?.index,
         )
     }
 
@@ -68,6 +111,9 @@ class ServerChurn(private val http: ChurnHttp, private val account: Account) : C
         http.post(base.api("auth/logout"), emptyMap<String, String>())
     }
 
+    private fun still(url: String) =
+        base.resolve(url)?.newBuilder()?.setQueryParameter("maxWidth", "400")?.build()?.toString()
+
     private fun image(id: String, type: String, width: Int) =
         base.api("library/images/$id", "type" to type, "maxWidth" to "$width").toString()
 
@@ -80,9 +126,37 @@ class ServerChurn(private val http: ChurnHttp, private val account: Account) : C
 
     private fun ticks(ticks: Long) = (ticks / 10).microseconds
 
-    @Serializable private data class Library(val state: String, val detail: String? = null, val items: List<Item> = emptyList()) {
-        @Serializable data class Item(val id: String, val name: String, val type: String, val runtimeMinutes: Int? = null)
+    @Serializable private data class Library(val state: String, val detail: String? = null, val items: List<Title> = emptyList())
+
+    @Serializable private data class Title(
+        val id: String, val name: String, val type: String, val runtimeMinutes: Int? = null, val year: Int? = null,
+        val overview: String? = null, val officialRating: String? = null,
+    )
+
+    @Serializable private data class Film(val commentary: List<Commentary> = emptyList()) {
+        @Serializable data class Commentary(val index: Int, val name: String)
     }
+
+    @Serializable private data class Show(
+        val defaultSeason: Int? = null, val seasons: List<OfShow> = emptyList(), val episodes: List<OfSeason> = emptyList(),
+    ) {
+        @Serializable data class OfShow(val seasonNumber: Int, val name: String, val availableCount: Int = 0)
+        @Serializable data class OfSeason(
+            val key: String, val seasonNumber: Int, val episodeNumber: Int, val title: String, val overview: String? = null,
+            val runtimeMinutes: Double? = null, val availability: String = "", val jellyfinId: String? = null, val imageUrl: String? = null,
+            val played: Boolean = false, val progressPercent: Double = 0.0,
+        )
+    }
+
+    @Serializable private data class Found(
+        val results: List<Result> = emptyList(), val people: List<Person> = emptyList(), val peopleFirst: Boolean = false,
+        val didYouMean: String? = null, val completions: List<String> = emptyList(),
+    ) {
+        @Serializable data class Result(val key: String)
+        @Serializable data class Person(val id: String, val name: String)
+    }
+
+    @Serializable private data class PersonAnswer(val library: List<Title> = emptyList())
 
     @Serializable private data class Resume(val items: List<Item> = emptyList()) {
         @Serializable data class Item(
@@ -96,7 +170,18 @@ class ServerChurn(private val http: ChurnHttp, private val account: Account) : C
         @Serializable data class Item(
             val id: String, val name: String, val seriesName: String? = null, val streamUrl: String, val playbackMethod: String = "direct",
             val positionTicks: Long? = null, val runtimeTicks: Long? = null, val playSessionId: String? = null, val mediaSourceId: String? = null,
+            val seasonNumber: Int? = null, val episodeNumber: Int? = null, val segments: Parts? = null, val nextEpisode: Next? = null,
+            val subtitles: List<Text> = emptyList(), val audioTracks: List<Sound> = emptyList(),
         )
+        @Serializable data class Parts(val intro: Part? = null, val recap: Part? = null, val outro: Part? = null)
+        @Serializable data class Part(val startSec: Double, val endSec: Double) {
+            val segment get() = Segment(startSec.seconds, endSec.seconds)
+        }
+        @Serializable data class Next(val id: String, val name: String, val seasonNumber: Int, val episodeNumber: Int)
+        @Serializable data class Text(
+            val index: Int, val label: String = "", val language: String? = null, val forced: Boolean = false, val url: String? = null,
+        )
+        @Serializable data class Sound(val index: Int, val label: String = "", val language: String? = null, val default: Boolean = false)
     }
 
     @Serializable private data class ReportBody(

@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
         val http = (application as ChurnApp).http
         setContent {
             App(viewModel(factory = viewModelFactory {
-                initializer { Connecting(http, SavedAccount(applicationContext), Discovery(http), deviceName()) }
+                initializer { Connecting(http, SavedAccount(applicationContext), Discovery(http), deviceName(), KeptOnTv(applicationContext)) }
             }))
         }
     }
@@ -106,7 +106,20 @@ fun Library(model: AppModel) {
         }
         home != null && home.isEmpty -> Message(stringResource(R.string.empty_library), stringResource(R.string.empty_library_detail),
             Choice(stringResource(R.string.look_again)) { model.refresh() }, Choice(stringResource(R.string.sign_out)) { signingOut = true })
-        home != null -> places.SaveableStateProvider("home") { HomeScreen(home, model) { signingOut = true } }
+        home != null -> {
+            val page = model.pages.lastOrNull()
+            if (page != null) BackHandler {
+                model.back()
+                places.removeState(page.key)
+            }
+            places.SaveableStateProvider(page?.key ?: HOME) {
+                when (page) {
+                    null -> HomeScreen(home, model) { signingOut = true }
+                    is Page.Title -> TitleScreen(page.item, model)
+                    Page.Search -> SearchScreen(home, model)
+                }
+            }
+        }
         model.problem != null -> Message(stringResource(R.string.cannot_reach),
             (model.problem as? ChurnProblem.Refused)?.said ?: stringResource(R.string.cannot_reach_detail),
             Choice(stringResource(R.string.try_again)) { model.refresh() }, Choice(stringResource(R.string.sign_out)) { signingOut = true })

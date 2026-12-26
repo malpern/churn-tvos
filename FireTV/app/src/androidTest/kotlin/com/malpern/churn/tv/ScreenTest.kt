@@ -2,6 +2,7 @@ package com.malpern.churn.tv
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -51,6 +52,8 @@ abstract class ScreenTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         rule.waitUntil("the app in front", 10_000) { rule.activity.hasWindowFocus() }
         rule.waitForIdle()
+        // What is ready to draw reaches the screen a few frames later on an old Android.
+        SystemClock.sleep(300)
         val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "screens").apply { mkdirs() }
         instrumentation.uiAutomation.takeScreenshot()?.let { screen ->
             File(folder, "$name.png").outputStream().use { screen.compress(Bitmap.CompressFormat.PNG, 100, it) }

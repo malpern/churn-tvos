@@ -46,4 +46,33 @@
     <string name="skip_intro">Skip Intro</string>
     <string name="skip_recap">Skip Recap</string>
     <string name="skip_credits">Skip Credits</string>
+    <string name="search">Search</string>
+    <string name="search_for">Movies, shows and people</string>
+    <string name="space">Space</string>
+    <string name="delete">Delete</string>
+    <string name="clear">Clear</string>
+    <string name="did_you_mean">Did you mean %1$s?</string>
+    <string name="by_person">%1$s in your library</string>
+    <string name="in_library">In your library</string>
+    <string name="closest">Closest in your library</string>
+    <string name="not_in_library">“%1$s” isn\'t in your library</string>
+    <string name="ask_on_phone">You can ask for it in Churn on your phone.</string>
+    <string name="hours">%1$dh %2$dm</string>
+    <string name="minutes">%1$dm</string>
+    <string name="from_beginning">Play from Beginning</string>
+    <string name="commentary">Commentary</string>
+    <string name="play_which">Play %1$s</string>
+    <string name="resume_which">Resume %1$s</string>
+    <string name="not_here">Not in your library yet</string>
+    <string name="seen">Watched</string>
+    <string name="play_now">Play Now</string>
+    <string name="keep_watching">Keep Watching</string>
+    <plurals name="starts_in">
+        <item quantity="one">Starts in %1$d second</item>
+        <item quantity="other">Starts in %1$d seconds</item>
+    </plurals>
+    <string name="tracks">Subtitles and audio</string>
+    <string name="subtitles">Subtitles</string>
+    <string name="audio">Audio</string>
+    <string name="off">Off</string>
 </resources>

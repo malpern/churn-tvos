@@ -50,6 +50,8 @@ class RemoteTest : ScreenTest() {
         focusIsOn("movies/j2")
 
         press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focusIsOn("play")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
         focusIsOn("player")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         appears("❚❚  0:0", part = true)
@@ -57,6 +59,9 @@ class RemoteTest : ScreenTest() {
         appears("❚❚  0:3", part = true)
         picture("player")
 
+        press(KeyEvent.KEYCODE_BACK)
+        focusIsOn("play")
+        appears("▶  Resume from 0:3", part = true)
         press(KeyEvent.KEYCODE_BACK)
         focusIsOn("movies/j2")
         appears("Paddington 2")

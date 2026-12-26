@@ -30,6 +30,9 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
     @Volatile var stallsAfter: Long? = null
     @Volatile var positionSeconds = 0L
 
+    /** Where the episode S2, E2 was left. */
+    @Volatile var episodeSeconds = 0L
+
     init {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest) = answer(request)
@@ -61,13 +64,38 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
         return when {
             api == "auth/logout" -> MockResponse().setResponseCode(204)
             api == "library" -> json("""{"state":"ok","items":[
-                {"id":"f1","name":"Arrival","type":"Movie","year":2016,"runtimeMinutes":116,"imageUrl":"/api/library/images/f1"},
+                {"id":"f1","name":"Arrival","type":"Movie","year":2016,"runtimeMinutes":116,"officialRating":"PG-13",
+                 "overview":"A linguist is asked to talk to visitors.","imageUrl":"/api/library/images/f1"},
                 {"id":"s1","name":"The Bear","type":"Series","somethingNew":{"a":1}}]}""")
             api == "library/resume" -> json("""{"state":"ok","items":[
                 {"id":"f1","kind":"movie","title":"Arrival","positionTicks":${positionSeconds * TICKS},"runtimeTicks":${6960 * TICKS},
                  "playedPercentage":2.0,"imageUrl":"/api/library/images/f1?type=Backdrop&tag=x"},
                 {"id":"e2","kind":"episode","title":"The Bear","episodeTitle":"Pasta","seasonNumber":2,"episodeNumber":2,"seriesId":"s1",
-                 "positionTicks":0,"runtimeTicks":null,"playedPercentage":0,"upNext":true}]}""")
+                 "positionTicks":${episodeSeconds * TICKS},"runtimeTicks":null,"playedPercentage":0,"upNext":true}]}""")
+            api == "library/movies/jellyfin/f1" -> json("""{"source":"jellyfin","state":"ok","movie":{},"commentary":[{"index":2,"name":"Director"}]}""")
+            api == "library/shows/jellyfin/s1" -> json("""{"source":"jellyfin","state":"ok","series":{"title":"The Bear"},"defaultSeason":1,
+                "seasons":[{"seasonNumber":1,"name":"Season 1","episodeCount":2,"availableCount":2,"downloadingCount":0},
+                           {"seasonNumber":2,"name":"Season 2","episodeCount":4,"availableCount":3,"downloadingCount":0}],
+                "episodes":[${listOf("1-1 System", "1-2 Hands", "2-1 Beef", "2-2 Pasta", "2-3 Sundae", "2-4 Honeydew").joinToString { episode(it) }}]}""")
+            api == "search" -> when (request.requestUrl?.queryParameter("q")) {
+                "arival" -> json("""{"query":"arival","results":[{"key":"m1","kind":"movie","title":"Arrival"}],"services":[],"didYouMean":"Arrival"}""")
+                "villeneuve" -> json("""{"query":"villeneuve","results":[],"services":[],"peopleFirst":true,"people":[{"id":"tmdb-1","name":"Denis Villeneuve"}]}""")
+                else -> json("""{"query":"x","results":[],"services":[],"completions":["Arrested Development"]}""")
+            }
+            api == "person/tmdb-1" -> json("""{"person":{"id":"tmdb-1","name":"Denis Villeneuve"},"library":[{"id":"f1","name":"Arrival","type":"Movie"}],
+                "more":{"state":"ok","results":[]}}""")
+            asked.method == "GET" && api.startsWith("playback/items/e") -> {
+                val number = api.last().digitToInt()
+                json("""{"state":"ok","item":{"id":"e$number","type":"Episode","name":"${if (number == 2) "Pasta" else "Sundae"}","seriesName":"The Bear",
+                    "seasonNumber":2,"episodeNumber":$number,"streamUrl":"/api/film","playbackMethod":"direct","quality":"max",
+                    "positionTicks":${if (number == 2) episodeSeconds * TICKS else 0},"runtimeTicks":${130 * TICKS},"playSessionId":"p$number","mediaSourceId":"m1",
+                    "segments":{"intro":{"startSec":1,"endSec":60},"outro":{"startSec":100,"endSec":130}},
+                    ${if (number == 2) """"nextEpisode":{"id":"e3","name":"Sundae","seasonNumber":2,"episodeNumber":3},""" else ""}
+                    "audioTracks":[{"index":1,"label":"English 5.1","language":"eng","default":true},{"index":2,"label":"Commentary","language":"eng","default":false}],
+                    "subtitles":[{"index":3,"label":"English","language":"eng","forced":false,"burnIn":false,"url":"/api/subtitles/3"},
+                                 {"index":4,"label":"Español","language":"spa","forced":false,"burnIn":false,"url":"/api/subtitles/4"},
+                                 {"index":5,"label":"Pictures","language":"fra","forced":false,"burnIn":true}]}}""")
+            }
             api == "playback/items/gone" -> refusal(404, "That film is no longer in the library.")
             asked.method == "GET" && api.startsWith("playback/items/") -> {
                 val high = "quality=high" in path
@@ -78,9 +106,19 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
             }
             asked.method == "POST" && api.startsWith("playback/items/") -> MockResponse().setResponseCode(204)
             path == "/api/film" -> MockResponse().setHeader("Content-Type", "video/mp4").setBody(Buffer().write(film)).apply { stallsAfter?.let { throttleBody(it, 1, TimeUnit.MINUTES) } }
+            path.startsWith("/api/subtitles/") -> MockResponse().setHeader("Content-Type", "text/vtt")
+                .setBody("WEBVTT\n\n00:00.000 --> 02:00.000\nWords in track ${path.last()}\n")
             path == "/api/broken" -> MockResponse().setBody(Buffer().write(broken ?: ByteArray(0)))
             else -> refusal(404, "Not here")
         }
+    }
+
+    /** "2-3 Sundae"; the last one isn't in the library, and the first season has been watched. */
+    private fun episode(line: String): String {
+        val (season, number) = line.substringBefore(' ').split('-')
+        val here = if (number == "4") """"availability":"upcoming"""" else """"availability":"jellyfin","jellyfinId":"${if (season == "1") "d" else "e"}$number""""
+        return """{"key":"$season-$number","seasonNumber":$season,"episodeNumber":$number,"title":"${line.substringAfter(' ')}","runtimeMinutes":30.4,
+            "played":${season == "1"},$here}"""
     }
 
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)

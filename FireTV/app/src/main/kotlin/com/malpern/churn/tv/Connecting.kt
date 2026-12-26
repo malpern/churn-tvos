@@ -46,6 +46,7 @@ sealed interface Stage {
 /** Finds Churn, and signs this TV in by having someone approve a code on their phone. */
 class Connecting(
     private val http: ChurnHttp, private val store: AccountStore, private val discovery: Discovery, private val deviceName: String,
+    private val kept: Kept = KeptInMemory(),
     private val codeLasts: Duration = CODE_LASTS,
 ) : ViewModel() {
     var stage by mutableStateOf<Stage>(Stage.Looking)
@@ -73,6 +74,7 @@ class Connecting(
     private fun signedOut(account: Account, @StringRes why: Int) {
         store.account = null
         http.account = null
+        kept.forget()
         stage = Stage.Stopped(account.server.toHttpUrl(), why)
     }
 
@@ -133,7 +135,7 @@ class Connecting(
 
     private fun enter(account: Account) {
         http.account = account
-        stage = Stage.Ready(AppModel(ServerChurn(http, account), viewModelScope) { why -> signedOut(account, why) })
+        stage = Stage.Ready(AppModel(ServerChurn(http, account), viewModelScope, kept) { why -> signedOut(account, why) })
     }
 
     @Serializable private data class Asking(val deviceName: String, val deviceKind: String)

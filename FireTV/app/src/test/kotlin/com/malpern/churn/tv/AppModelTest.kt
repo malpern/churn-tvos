@@ -13,9 +13,9 @@ class AppModelTest {
     /** Converting takes until [converted]. */
     private class SlowChurn(private val demo: DemoChurn = DemoChurn("file:///film", pictures = false)) : Churn by demo {
         val converted = CompletableDeferred<Unit>()
-        override suspend fun open(itemId: String, quality: Quality): PlayRequest {
+        override suspend fun open(itemId: String, quality: Quality, sound: Int?): PlayRequest {
             if (quality == Quality.HIGH) converted.await()
-            return demo.open(itemId, quality)
+            return demo.open(itemId, quality, sound)
         }
     }
 
@@ -27,6 +27,19 @@ class AppModelTest {
         model.stopped(Duration.ZERO, finished = false)
         churn.converted.complete(Unit)
         assertNull(model.playing)
+    }
+
+    @Test fun `titles opened from Search are kept, newest first and once each`() {
+        val model = AppModel(DemoChurn("file:///film", pictures = false), CoroutineScope(Dispatchers.Unconfined))
+        val (one, two) = checkNotNull(model.home).movies
+        for (film in listOf(one, two, one)) {
+            model.go(Page.Search)
+            model.go(Page.Title(film))
+            model.back()
+            model.back()
+        }
+        model.go(Page.Title(two)) // Not from Search.
+        assertEquals(listOf(one.name, two.name), model.kept.searches)
     }
 
     @Test fun `staying gets the converted one`() {

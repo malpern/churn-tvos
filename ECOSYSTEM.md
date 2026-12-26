@@ -135,8 +135,8 @@ which has code sign-in, ratings and notes) and watch on a Fire TV Stick a few ye
   Digital Plus sound, but not AV1. What runs well there runs on the later ones.
 - **Built 2026-12-26** (`FireTV/`): it finds the server, signs in by a code approved on a phone, and
   shows Home and plays from the real library. A film the TV can't show is asked for again, converted.
-- **Next, before a friend tries it:** film and show pages, search, subtitles and audio, Skip Intro and
-  the next episode. Then a signed app they can install, and a way to update it.
+  Film and show pages, search, subtitles and audio, Skip Intro and the next episode are there as well.
+- **Next, before a friend tries it:** a signed app they can install, and a way to update it.
 - No stick of our own, so the friend's is the first real one. Until then speed, 4K, HDR and Dolby are
   untested, and the app has to cope by itself with what it finds.
 - Build in the Android TV emulator. On Apple silicon the
