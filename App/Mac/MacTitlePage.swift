@@ -70,7 +70,8 @@ struct MacTitlePage: View {
     static func heroHeight(viewport: CGSize, series: Bool) -> CGFloat {
         let natural = viewport.width * 9 / 16
         let room = viewport.height * (series ? 0.72 : 1)
-        return max(420, min(natural, room))
+        // Tall enough for the buttons on several lines, as in a narrow window.
+        return max(480, min(natural, room))
     }
 
     /// The picture across the top, the poster, facts and overview over its foot.
@@ -117,13 +118,14 @@ struct MacTitlePage: View {
                             Text(verbatim: overview)
                                 .font(.title3)
                                 .foregroundStyle(.primary.opacity(0.9))
-                                .lineLimit(6)
+                                // Room for the buttons on more lines in a narrow window.
+                                .lineLimit(viewport.width < 700 ? 4 : 6)
                                 .frame(maxWidth: 640, alignment: .leading)
                                 .help(overview)
                         }
                         playButtons
-                        // Beside the thumbs: the row above is full in a narrow window.
-                        HStack(alignment: .top, spacing: 10) {
+                        // Beside the thumbs, or under them in a narrow window.
+                        WrappingRow(spacing: 10) {
                             RatingThumbs(item: item)
                             Group {
                                 TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
@@ -179,43 +181,62 @@ struct MacTitlePage: View {
                       label: String(localized: "Play \(Format.episode(first.seasonNumber, first.episodeNumber) ?? "")"))
     }
 
-    @ViewBuilder private var playButtons: some View {
-        HStack(spacing: 10) {
-            if let choice {
-                Button {
-                    model.play(choice.request)
-                } label: {
-                    Label { Text(verbatim: choice.label) } icon: { Image(systemName: "play.fill") }
-                        .padding(.horizontal, 8)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(.white)
-                .foregroundStyle(.black)
-                .controlSize(.extraLarge)
-                // Return plays, as Space does in the player.
-                .keyboardShortcut(.defaultAction)
+    /// With words where they fit. In a narrow window only Play keeps its own;
+    /// the others are their pictures, whose names show under the pointer.
+    private var playButtons: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                playButton
+                otherPlayButtons
             }
-            if item.type == .movie, model.resumeItem(for: item.id) != nil {
-                Button("Start Over", systemImage: "arrow.counterclockwise") {
-                    model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
-                }
-                .buttonStyle(.glass)
-                .tint(nil)
-                .controlSize(.extraLarge)
+            .fixedSize()
+            WrappingRow(spacing: 10) {
+                playButton
+                otherPlayButtons.labelStyle(.iconOnly)
             }
-            if let choice {
-                // SharePlay: in a FaceTime call, the group watches it
-                // together; otherwise the system offers to start a call.
-                Button("Watch Together", systemImage: "shareplay") {
-                    Task { await SharePlay.shared.start(choice.request) }
-                }
-                .buttonStyle(.glass)
-                .tint(nil)
-                .controlSize(.extraLarge)
-            }
-            CaptionsToggle()
         }
         .padding(.top, 4)
+    }
+
+    @ViewBuilder private var playButton: some View {
+        if let choice {
+            Button {
+                model.play(choice.request)
+            } label: {
+                Label { Text(verbatim: choice.label) } icon: { Image(systemName: "play.fill") }
+                    .padding(.horizontal, 8)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(.white)
+            .foregroundStyle(.black)
+            .controlSize(.extraLarge)
+            // Return plays, as Space does in the player.
+            .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    @ViewBuilder private var otherPlayButtons: some View {
+        if item.type == .movie, model.resumeItem(for: item.id) != nil {
+            Button("Start Over", systemImage: "arrow.counterclockwise") {
+                model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
+            }
+            .help("Start Over")
+            .buttonStyle(.glass)
+            .tint(nil)
+            .controlSize(.extraLarge)
+        }
+        if let choice {
+            // SharePlay: in a FaceTime call, the group watches it
+            // together; otherwise the system offers to start a call.
+            Button("Watch Together", systemImage: "shareplay") {
+                Task { await SharePlay.shared.start(choice.request) }
+            }
+            .help("Watch Together")
+            .buttonStyle(.glass)
+            .tint(nil)
+            .controlSize(.extraLarge)
+        }
+        CaptionsToggle()
     }
 
     // MARK: Seasons and episodes
@@ -272,5 +293,35 @@ struct MacTitleWindow: View {
         }
         .frame(minWidth: 640, minHeight: 480)
         .playsRequests()
+    }
+}
+
+/// A row that goes on to the next line when it runs out of width. The views
+/// stay the same ones, so nothing they show is lost when a window is resized.
+struct WrappingRow: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let frames = frames(in: proposal.width ?? .infinity, subviews)
+        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, frames(in: bounds.width, subviews)) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: .unspecified)
+        }
+    }
+
+    private func frames(in width: CGFloat, _ subviews: Subviews) -> [CGRect] {
+        Self.frames(of: subviews.map { $0.sizeThatFits(.unspecified) }, in: width, spacing: spacing)
+    }
+
+    static func frames(of sizes: [CGSize], in width: CGFloat, spacing: CGFloat) -> [CGRect] {
+        var (x, y, tallest): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+        return sizes.map { size in
+            if x > 0, x + size.width > width + 0.5 { (x, y, tallest) = (0, y + tallest + spacing, 0) }
+            defer { x += size.width + spacing; tallest = max(tallest, size.height) }
+            return CGRect(origin: CGPoint(x: x, y: y), size: size)
+        }
     }
 }
