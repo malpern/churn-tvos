@@ -69,7 +69,8 @@ case "$WHAT" in
   tv) project; ui Churn "$TV_SIM" ;;
   mac) project; mac ;;
   firetv) firetv ;;
-  all) unit; project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM"; ui Churn "$TV_SIM"; mac; firetv ;;
+  all) unit; project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM"; ui Churn "$TV_SIM"; mac
+    if [ -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}" ]; then firetv; else echo "== NOT RUN: Fire TV, as the Android SDK isn't installed"; fi ;;
   *) echo "usage: Scripts/test.sh [all|unit|apps|phone|tv|mac|firetv]" >&2; exit 2 ;;
 esac
 echo "== passed: $WHAT"
