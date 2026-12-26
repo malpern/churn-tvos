@@ -171,8 +171,17 @@ private struct TrailerPresentation: ViewModifier {
     }
     #else
     @State private var didFail = false
+    /// The one on the screen, to silence once it isn't.
+    @State private var showing: TrailerSession?
 
     func body(content: Content) -> some View {
+        presented(content).onChange(of: session?.id) {
+            showing?.stop()
+            showing = session
+        }
+    }
+
+    private func presented(_ content: Content) -> some View {
         #if os(tvOS)
         content.fullScreenCover(item: $session, onDismiss: dismissed) { screen($0).ignoresSafeArea() }
         #else
