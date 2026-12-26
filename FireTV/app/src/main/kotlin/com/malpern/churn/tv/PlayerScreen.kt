@@ -49,10 +49,15 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import kotlin.time.Duration
@@ -71,6 +76,14 @@ class Playback(val player: ExoPlayer) : Player.Listener {
     var failed by mutableStateOf(false)
         private set
 
+    /** It has played, at the place it was to start from. */
+    var started by mutableStateOf(false)
+        private set
+    var skipped by mutableStateOf(0)
+
+    /** Churn knows it started. */
+    var told = false
+
     /** The whole film, once known. Until then nothing can be skipped. */
     val skipping get() = length.takeIf { it > Duration.ZERO }?.let { skips?.takeIf { s -> s.first == it }?.second ?: Skipping(it).also { s -> skips = it to s } }
     private var skips: Pair<Duration, Skipping>? = null
@@ -78,17 +91,31 @@ class Playback(val player: ExoPlayer) : Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) {
         wantsToPlay = player.playWhenReady
         ended = player.playbackState == Player.STATE_ENDED
-        if (player.playbackState == Player.STATE_READY) failed = false
+        if (player.playbackState == Player.STATE_READY) {
+            failed = false
+            started = true
+        }
         player.duration.takeIf { it != C.TIME_UNSET }?.let { length = it.milliseconds }
         update()
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        // Decoders and sound outputs have codes from 4000; files that can't be read, from 3000.
+        if (error.errorCode in 3000..5999) unplayable = true
         failed = true
     }
 
     fun update() {
         position = player.currentPosition.milliseconds
+    }
+
+    /** This TV has no way to show the picture, or play the sound, as it is. */
+    var unplayable by mutableStateOf(false)
+        private set
+
+    override fun onTracksChanged(tracks: Tracks) {
+        val missing = { type: Int -> tracks.containsType(type) && !tracks.isTypeSupported(type, true) }
+        if (missing(C.TRACK_TYPE_VIDEO) || missing(C.TRACK_TYPE_AUDIO)) unplayable = true
     }
 
     fun retry() {
@@ -99,15 +126,18 @@ class Playback(val player: ExoPlayer) : Player.Listener {
 }
 
 /** A film, filling the screen. Pressing anything shows where it is; the bar goes by itself while it plays. */
+@OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(request: PlayRequest, onStop: (Duration) -> Unit) {
+fun PlayerScreen(request: PlayRequest, model: AppModel) {
     val context = LocalContext.current
     val playback = remember(request) {
         val movie = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
-        val player = ExoPlayer.Builder(context).setAudioAttributes(movie, true).setHandleAudioBecomingNoisy(true).build()
+        val sources = DefaultMediaSourceFactory(context).setDataSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(model.films)))
+        val player = ExoPlayer.Builder(context).setMediaSourceFactory(sources).setAudioAttributes(movie, true).setHandleAudioBecomingNoisy(true).build()
         Playback(player).also {
             player.addListener(it)
-            player.setMediaItem(MediaItem.fromUri(request.stream), request.start.inWholeMilliseconds)
+            val film = MediaItem.Builder().setUri(request.stream).apply { if (request.isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+            player.setMediaItem(film, request.start.inWholeMilliseconds)
             player.playWhenReady = true
             player.prepare()
         }
@@ -117,13 +147,32 @@ fun PlayerScreen(request: PlayRequest, onStop: (Duration) -> Unit) {
     // Leaving for the stick's own Home pauses it, and coming back finds it paused there.
     LifecycleStartEffect(playback) { onStopOrDispose { playback.player.pause() } }
 
+    // Churn hears that it started, then where it is on every pause, resume and skip and each 10 seconds.
+    fun tell(kind: Report.Kind) = model.report(request, Report(kind, playback.player.currentPosition.milliseconds, !playback.wantsToPlay))
+    LaunchedEffect(playback.started, playback.wantsToPlay, playback.skipped, playback.unplayable) {
+        if (!playback.started || playback.unplayable) return@LaunchedEffect
+        if (!playback.told) tell(Report.Kind.START) else tell(Report.Kind.PROGRESS)
+        playback.told = true
+        while (playback.wantsToPlay) {
+            delay(10_000)
+            tell(Report.Kind.PROGRESS)
+        }
+    }
+
+    // Converted, it plays on anything; if even that fails, the screen says so.
+    LaunchedEffect(playback.unplayable) {
+        if (playback.unplayable && request.quality == Quality.MAX) model.simplify(request, playback.position.coerceAtLeast(request.start))
+    }
+
     // Counts presses, so each one keeps the bar up a little longer.
     var presses by remember { mutableStateOf(0) }
     var barAsked by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Duration?>(null) }
     // Leaving straight after a skip keeps the place skipped to.
     val stop by rememberUpdatedState {
-        onStop(if (playback.ended) Duration.ZERO else target ?: playback.player.currentPosition.milliseconds)
+        val at = target ?: playback.player.currentPosition.milliseconds
+        // One that never got going stays where it was.
+        model.stopped(if (playback.started) at else request.start, finished = playback.ended)
     }
     LaunchedEffect(playback.ended) { if (playback.ended) stop() }
     val barShown = barAsked || !playback.wantsToPlay || target != null
@@ -135,6 +184,7 @@ fun PlayerScreen(request: PlayRequest, onStop: (Duration) -> Unit) {
         if (target == null) return@LaunchedEffect
         delay(500)
         playback.skipping?.finish()?.let { playback.player.seekTo(it.inWholeMilliseconds) }
+        playback.skipped++
         playback.update()
         target = null
     }
@@ -177,7 +227,9 @@ fun PlayerScreen(request: PlayRequest, onStop: (Duration) -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Film(playback.player, barShown)
-        if (playback.failed) {
+        if (playback.unplayable && request.quality == Quality.MAX) {
+            // On its way, converted.
+        } else if (playback.failed) {
             Problem(request.title) { playback.retry() }
         } else {
             Box(Modifier.fillMaxSize().testTag("player").onKeyEvent(::press).focusRequester(focus).focusable())

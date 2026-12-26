@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android)
     alias(libs.plugins.kotlin)
     alias(libs.plugins.compose)
+    alias(libs.plugins.serialization)
 }
 
 android {
@@ -30,7 +31,15 @@ android {
         }
     }
 
-    buildFeatures.compose = true
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    // A made-up Churn server, for the unit tests and for those that press the remote.
+    sourceSets {
+        getByName("test").kotlin.srcDir("src/sharedTest/kotlin")
+        getByName("androidTest").kotlin.srcDir("src/sharedTest/kotlin")
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -56,10 +65,16 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.hls)
     implementation(libs.media3.ui)
+    implementation(libs.media3.okhttp)
+    implementation(libs.okhttp)
+    implementation(libs.serialization)
+    implementation(libs.zxing)
     implementation(libs.coil.compose)
     implementation(libs.coil.network)
 
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.server)
+    androidTestImplementation(libs.okhttp.server)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.test)
     androidTestImplementation(libs.androidx.test.runner)

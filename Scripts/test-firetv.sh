@@ -10,6 +10,7 @@ export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Con
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 ADB="$ANDROID_HOME/platform-tools/adb"
 APP=com.malpern.churn.tv
+SCREENS="$ROOT/FireTV/app/build/screens"
 WORK="$(mktemp -d)"
 STARTED=()
 finish() {
@@ -51,6 +52,9 @@ remote() {
   "$ADB" -s "$serial" install -r "$apk/androidTest/debug/app-debug-androidTest.apk" >/dev/null
   # `am instrument` succeeds even when tests fail, so its words decide.
   "$ADB" -s "$serial" shell am instrument -w "$APP.test/androidx.test.runner.AndroidJUnitRunner" >"$out" 2>&1 || true
+  # Pictures of the screens, for a person to look at.
+  rm -rf "$SCREENS/$serial" && mkdir -p "$SCREENS/$serial"
+  "$ADB" -s "$serial" pull "/sdcard/Android/data/$APP/files/screens/." "$SCREENS/$serial" >/dev/null 2>&1 || echo "$serial: no pictures"
   if grep -Eq '^OK \([1-9]' "$out"; then echo "$serial: $(grep '^OK' "$out")"; else echo "$serial: FAILED"; cat "$out"; return 1; fi
 }
 
@@ -63,4 +67,5 @@ remote emulator-5582 & second=$!
 failed=0
 wait $first || failed=1
 wait $second || failed=1
+echo "Pictures of the screens: $SCREENS"
 exit $failed

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,11 +72,14 @@ private val GAP = 20.dp
 
 /** Watching first: what's in progress, at the top, with Resume focused. */
 @Composable
-fun HomeScreen(home: Home, model: AppModel) {
+fun HomeScreen(home: Home, model: AppModel, onSignOut: () -> Unit) {
     // The picture behind the page: the hero's, or that of the card in focus.
     var shelfArt by remember { mutableStateOf<String?>(null) }
     val start = remember { FocusRequester() }
-    val startAt = remember(home.hero == null) { model.lastFocus ?: if (home.hero != null) HERO else null }
+    val startAt = remember {
+        val first = home.library.firstOrNull { it.isMovie } ?: home.library.firstOrNull()
+        model.lastFocus ?: if (home.hero != null) HERO else first?.let { (if (it.isMovie) "movies/" else "shows/") + it.id }
+    }
 
     fun Modifier.card(key: String, art: String?): Modifier = this
         .testTag(key)
@@ -108,20 +112,30 @@ fun HomeScreen(home: Home, model: AppModel) {
             item(HERO) {
                 // Back at the top, show all of it and not only the button.
                 val whole = Modifier.onFocusChanged { if (it.isFocused) scope.launch { page.animateScrollToItem(0) } }
-                Hero(hero, Modifier.card(HERO, null).then(whole)) { model.play(hero.id) }
+                Hero(hero, Modifier.card(HERO, null).then(whole)) { model.play(hero.id, hero.title) }
             }
         }
         shelf("continue", home.inProgress, { it.id }, { stringResource(R.string.continue_watching) }) { item, key ->
-            StillCard(item, Modifier.card(key, item.backdrop)) { model.play(item.id) }
+            StillCard(item, Modifier.card(key, item.backdrop)) { model.play(item.id, item.title) }
         }
         shelf("next", home.upNext, { it.id }, { stringResource(R.string.up_next) }) { item, key ->
-            StillCard(item, Modifier.card(key, item.backdrop)) { model.play(item.id) }
+            StillCard(item, Modifier.card(key, item.backdrop)) { model.play(item.id, item.title) }
         }
         shelf("movies", home.movies, { it.id }, { stringResource(R.string.movies) }) { item, key ->
-            PosterCard(item, Modifier.card(key, item.backdrop)) { model.play(item.id) }
+            PosterCard(item, Modifier.card(key, item.backdrop)) { model.play(item.id, item.name) }
         }
         shelf("shows", home.shows, { it.id }, { stringResource(R.string.shows) }) { item, key ->
-            PosterCard(item, Modifier.card(key, item.backdrop)) { model.play(item.id) }
+            PosterCard(item, Modifier.card(key, item.backdrop)) { model.play(item.id, item.name) }
+        }
+        model.signedIn?.let { signedIn ->
+            item("account") {
+                Row(Modifier.padding(horizontal = EDGE), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                    Pill(stringResource(R.string.sign_out), Modifier.card("account", null), onSignOut)
+                    val (server, person) = signedIn
+                    Text(if (person.isEmpty()) stringResource(R.string.signed_in, server) else stringResource(R.string.signed_in_as, server, person),
+                        fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f))
+                }
+            }
         }
     } }
 }

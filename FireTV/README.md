@@ -3,8 +3,15 @@
 A native Android TV app modelled on the Apple TV one, aimed at the oldest 4K stick: the 2018 Fire TV
 Stick 4K (Fire OS 6, which is Android 7.1; 1.5 GB of memory).
 
-**Now, a prototype:** Home and one film playing, from demo data. Nothing connects to a server yet;
-`Churn.kt` is the one place that will. What comes next is in `ECOSYSTEM.md`.
+**Now:** it finds Churn (by its tailnet name, or on port 4000 in the same home), signs in by a code
+approved on a phone, and shows and plays the real library. What comes next is in `ECOSYSTEM.md`.
+
+- `Connecting.kt` finds the server and signs in; `ServerChurn.kt` is everything it asks afterwards.
+- `ChurnHttp.kt` is the only way out to the network. It gives the token to the signed-in server alone.
+- A film the TV can't show as it is is asked for again, converted (`AppModel.simplify`).
+- To look at it without a server, in a debug build:
+  `adb shell am start -n com.malpern.churn.tv/.MainActivity --ez demo true`
+- The check leaves a picture of each screen in `app/build/screens`. Look at them before a pull request.
 
 ## Build and test
 

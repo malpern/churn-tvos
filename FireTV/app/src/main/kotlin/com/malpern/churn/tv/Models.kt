@@ -31,9 +31,33 @@ data class WatchingItem(
 data class Episode(val season: Int, val number: Int, val name: String)
 
 /** What to play, and where to start. */
-data class PlayRequest(val itemId: String, val title: String, val subtitle: String?, val stream: String, val start: Duration)
+data class PlayRequest(
+    val itemId: String,
+    val title: String,
+    val subtitle: String?,
+    val stream: String,
+    val start: Duration,
+    val isHls: Boolean = false,
+    val quality: Quality = Quality.MAX,
+    val session: PlaySession? = null,
+)
+
+/** MAX is the film as it is wherever possible; HIGH is converted to what any TV can show. */
+enum class Quality(val word: String) { MAX("max"), HIGH("high") }
+
+/** What Churn calls this playing of it. */
+data class PlaySession(val id: String?, val source: String?, val method: String)
+
+/** Where playback is, for Churn to remember. */
+data class Report(val kind: Kind, val position: Duration, val paused: Boolean, val finished: Boolean = false) {
+    enum class Kind(val word: String) { START("start"), PROGRESS("progress"), STOP("stop") }
+}
+
+data class SignedIn(val server: String, val person: String)
 
 data class Home(val watching: List<WatchingItem> = emptyList(), val library: List<LibraryItem> = emptyList()) {
+    val isEmpty get() = watching.isEmpty() && library.isEmpty()
+
     /** The large one at the top. */
     val hero get() = watching.firstOrNull()
     val inProgress get() = watching.filterNot { it.isUpNext }

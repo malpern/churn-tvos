@@ -3,16 +3,22 @@ package com.malpern.churn.tv
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import okhttp3.OkHttpClient
 
-/** What the app asks Churn. Only the demo answers so far; the server's API comes next. */
+/** What the app asks Churn. Everything may throw a [ChurnProblem]. */
 interface Churn {
+    /** Fetches films, as Churn must know who is asking. */
+    val films: OkHttpClient
+    val signedIn: SignedIn?
+
     suspend fun home(): Home
 
     /** What to play for a library or Continue Watching item. */
-    suspend fun open(itemId: String): PlayRequest?
+    suspend fun open(itemId: String, quality: Quality = Quality.MAX): PlayRequest
 
-    /** Where playback stopped. */
-    suspend fun stopped(itemId: String, position: Duration)
+    suspend fun report(request: PlayRequest, report: Report)
+
+    suspend fun signOut()
 }
 
 /**
@@ -21,6 +27,9 @@ interface Churn {
  */
 class DemoChurn(private val stream: String = STREAM, private val pictures: Boolean = true) : Churn {
     private val positions = linkedMapOf("j1" to 150.seconds, "e202" to Duration.ZERO)
+
+    override val films by lazy { OkHttpClient() }
+    override val signedIn = null
 
     override suspend fun home(): Home {
         val watching = positions.mapNotNull { (id, position) ->
@@ -34,19 +43,23 @@ class DemoChurn(private val stream: String = STREAM, private val pictures: Boole
         return Home(watching, LIBRARY.map { it.copy(poster = picture(it.poster), backdrop = picture(it.backdrop)) })
     }
 
-    override suspend fun open(itemId: String): PlayRequest? {
+    override suspend fun open(itemId: String, quality: Quality): PlayRequest {
         if (itemId == BEAR.id || itemId == "j3") {
-            return PlayRequest(BEAR.id, BEAR.episode.name, "The Bear", stream, positions[BEAR.id] ?: Duration.ZERO)
+            return PlayRequest(BEAR.id, BEAR.episode.name, "The Bear", stream, positions[BEAR.id] ?: Duration.ZERO, stream.endsWith(".m3u8"), quality)
         }
-        val film = LIBRARY.find { it.id == itemId } ?: return null
-        return PlayRequest(itemId, film.name, null, stream, positions[itemId] ?: Duration.ZERO)
+        val film = LIBRARY.find { it.id == itemId } ?: throw ChurnProblem.Refused(404, null)
+        return PlayRequest(itemId, film.name, null, stream, positions[itemId] ?: Duration.ZERO, stream.endsWith(".m3u8"), quality)
     }
 
-    override suspend fun stopped(itemId: String, position: Duration) {
+    override suspend fun signOut() = Unit
+
+    override suspend fun report(request: PlayRequest, report: Report) {
+        if (report.kind != Report.Kind.STOP) return
+        val itemId = request.itemId
         // The latest watched goes first, as on the server.
         val before = positions.toMap() - itemId
         positions.clear()
-        if (position > 5.seconds) positions[itemId] = position
+        if (report.position > 5.seconds && !report.finished) positions[itemId] = report.position
         positions.putAll(before)
         if (BEAR.id !in positions) positions[BEAR.id] = Duration.ZERO
     }
