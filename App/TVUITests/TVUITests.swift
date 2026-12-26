@@ -123,6 +123,43 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Science Fiction"].waitForExistence(timeout: 10))
     }
 
+    /// Little is typed: a slip is forgiven, a name finds the person, and what
+    /// was opened is offered next time without typing anything.
+    func testSearchForgivesAndRemembers() {
+        let app = launched()
+        moveToTab("Search", in: app)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        remote.press(.down)
+        field.typeText("severence")
+        XCTAssertTrue(app.buttons["Did you mean Severance?"].waitForExistence(timeout: 10))
+        captureScreen(named: "search-did-you-mean")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9) + "villeneuve")
+        XCTAssertTrue(app.staticTexts["Denis Villeneuve in your library"].waitForExistence(timeout: 10))
+        captureScreen(named: "search-person")
+        let arrival = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Arrival'")).firstMatch
+        for _ in 0..<8 where !(arrival.exists && arrival.hasFocus) { remote.press(.down) }
+        XCTAssertTrue(arrival.hasFocus, app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(arrival.waitForNonExistence(timeout: 10))
+        remote.press(.menu)
+        XCTAssertTrue(arrival.waitForExistence(timeout: 10))
+        // Back returns to the poster. Up to the tab bar, then down one to the keyboard.
+        let tab = app.tabBars.buttons["Search"]
+        for _ in 0..<8 where !tab.hasFocus { remote.press(.up) }
+        XCTAssertTrue(tab.wait(for: \.hasFocus, toEqual: true, timeout: 5), app.debugDescription)
+        // A press while the page is still moving can be lost.
+        for _ in 0..<3 where tab.hasFocus {
+            remote.press(.down)
+            _ = tab.wait(for: \.hasFocus, toEqual: false, timeout: 2)
+        }
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10))
+        XCTAssertTrue(app.buttons["Clear Recent Searches"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Arrival'")).firstMatch.exists,
+                      app.debugDescription)
+        captureScreen(named: "search-recent")
+    }
+
     func testAStoryScrollsWithTheRemoteToItsMovies() {
         let app = launched()
         moveToTab("Discover", in: app)

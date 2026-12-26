@@ -561,12 +561,34 @@ final class DemoServer: HTTPTransport {
         return ["person": details, "library": library, "more": ["state": "ok", "results": more]]
     }
 
+    /// Forgiving, and with people, as Churn's is.
     private func search(_ text: String) -> [String: Any] {
-        let needle = text.lowercased()
+        let typed = TitleMatch.words(text)
         let added = state.withLock { $0.added }
-        let results: [[String: Any]] = Self.catalogue.filter { $0.title.lowercased().contains(needle) }
-            .map { result($0, added: added) }
-        return ["query": text, "results": results, "services": [["id": "radarr", "state": "ok"], ["id": "sonarr", "state": "ok"]]]
+        let results = Self.catalogue
+            .compactMap { title in TitleMatch.rank(typed, in: TitleMatch.words(title.title)).map { (title, $0) } }
+            .sorted { $0.1 < $1.1 }
+        var seen: Set<String> = []
+        let everyone = DemoTitle.all.flatMap(\.people).filter { seen.insert($0.id).inserted }
+        // A whole first or last name finds someone, as on Churn.
+        let people = everyone.filter { person in
+            let name = TitleMatch.words(person.name).text
+            return !typed.isEmpty && typed.text.allSatisfy(name.contains)
+        }
+        let names = DemoTitle.all.map(\.title) + everyone.map(\.name)
+        var answer: [String: Any] = [
+            "query": text, "results": results.map { result($0.0, added: added) },
+            "people": people.map { person in credit(person).filter { $0.key != "role" } },
+            "peopleFirst": !people.isEmpty && results.isEmpty,
+            "completions": Array(names.filter { TitleMatch.rank(typed, in: TitleMatch.words($0)) == 1 }.prefix(5)),
+            "services": [["id": "radarr", "state": "ok"], ["id": "sonarr", "state": "ok"]],
+        ]
+        if results.isEmpty, people.isEmpty {
+            answer["didYouMean"] = names
+                .compactMap { name in TitleMatch.slips(typed, from: TitleMatch.words(name)).map { (name, $0) } }
+                .min { $0.1 < $1.1 }?.0
+        }
+        return answer
     }
 
     /// How long a demo download takes before it is in the library.

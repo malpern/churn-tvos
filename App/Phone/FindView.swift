@@ -10,19 +10,12 @@ struct FindView: View {
     @FocusState private var searchFocused: Bool
     /// What's in the field; Siri's "Search Churn for…" fills it too.
     @Binding var query: String
-    @State private var response: SearchResponse?
-    @State private var problem: String?
+    @State private var search = TitleSearch()
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var matches: SearchMatches {
-        // Churn's answer for an older query isn't shown against a newer one.
-        let results = response?.query == trimmed ? response?.results ?? [] : []
-        return SearchMatches(query: trimmed, library: model.library, results: results)
-    }
-
     var body: some View {
-        let matches = matches
+        let matches = search.matches(trimmed, in: model.library)
         NavigationStack {
             Group {
                 if trimmed.isEmpty {
@@ -41,7 +34,7 @@ struct FindView: View {
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: Text("Movies and shows"))
+                        prompt: Text("Movies, shows and people"))
             .searchFocused($searchFocused)
             // The keyboard's Search key puts the keyboard away, so all the
             // results show; they appear as you type anyway.
@@ -52,67 +45,62 @@ struct FindView: View {
             searchFocused = true
             focusSearch = false
         }
-        .task(id: trimmed) { await search(trimmed) }
+        .task(id: trimmed) { await search.search(trimmed, client: model.client) }
     }
 
-    /// What was found: the library first, then titles Churn can get.
+    /// What was found: the library first, then titles Churn can get. Someone
+    /// searched for by name comes before both.
     private func results(_ matches: SearchMatches) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                if !matches.inLibrary.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ShelfTitle("In Your Library")
-                        LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
-                            ForEach(matches.inLibrary) { LibraryCard(item: $0) }
-                        }
+                if let name = matches.didYouMean {
+                    DidYouMeanLine(name: name) {
+                        query = $0
+                        searchFocused = false
                     }
+                    .padding(.horizontal, layout.margin)
                 }
-                if !matches.elsewhere.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ShelfTitle("Get Something New")
-                        LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
-                            ForEach(matches.elsewhere) { ResultCard(result: $0) }
-                        }
-                    }
+                if matches.peopleFirst {
+                    PeopleFound(people: matches.people, films: search.films(for: matches))
                 }
-                if let problem {
+                grid("In Your Library", matches.inLibrary) { LibraryCard(item: $0) }
+                grid("Closest in Your Library", matches.closest) { LibraryCard(item: $0) }
+                if !matches.peopleFirst {
+                    PeopleFound(people: matches.people, films: nil)
+                }
+                grid("Get Something New", matches.elsewhere) { ResultCard(result: $0) }
+                if let problem = search.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(.secondary)
+                        .padding(.horizontal, layout.margin)
                 }
             }
-            .padding(.horizontal, layout.margin)
             .padding(.bottom, 24)
+            .discoverMetrics()
         }
         .scrollDismissesKeyboard(.immediately)
         .overlay {
-            if response?.query == trimmed, matches.inLibrary.isEmpty, matches.elsewhere.isEmpty, problem == nil {
-                ContentUnavailableView.search(text: trimmed)
-            } else if response?.query != trimmed, matches.inLibrary.isEmpty {
-                ProgressView()
+            if matches.isEmpty {
+                if !search.isAnswered(trimmed), search.problem == nil {
+                    ProgressView()
+                } else if search.problem == nil {
+                    ContentUnavailableView.search(text: trimmed)
+                }
             }
         }
     }
 
-    private func search(_ text: String) async {
-        guard let client = model.client, !text.isEmpty else {
-            response = nil
-            problem = nil
-            return
-        }
-        // Wait for a pause in typing before asking Churn.
-        do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-        do {
-            let answer = try await client.search(text)
-            guard !Task.isCancelled else { return }
-            response = answer
-            let down = answer.services.filter { $0.state != "ok" }.map(\.id.localizedCapitalized)
-            problem = down.isEmpty ? nil
-                : String(localized: "\(down.formatted(.list(type: .and))) didn't answer, so some titles may be missing.")
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            problem = error.localizedDescription
+    @ViewBuilder
+    private func grid<Item: Identifiable>(_ title: LocalizedStringKey, _ items: [Item],
+                                          @ViewBuilder card: @escaping (Item) -> some View) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                ShelfTitle(title)
+                LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
+                    ForEach(items) { card($0) }
+                }
+            }
+            .padding(.horizontal, layout.margin)
         }
     }
 }

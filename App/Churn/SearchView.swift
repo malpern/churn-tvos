@@ -1,70 +1,89 @@
 import ChurnAPI
 import SwiftUI
 
-/// Search: titles in the library first, which play, then titles Churn could get.
+/// Search: titles in the library first, which play, then titles Churn could
+/// get. Someone searched for by name comes before both. Typing with a remote
+/// is slow, so what could be meant is under the keyboard throughout: what was
+/// opened before, then ways to finish what is typed.
 struct SearchView: View {
     @Environment(AppModel.self) private var model
-    @State private var response: SearchResponse?
-    @State private var problem: String?
+    @State private var search = TitleSearch()
+    @FocusState private var focused: String?
+    /// The card focused last. It is the one opened, when Search gives way to a page.
+    @State private var last: String?
 
     private var trimmed: String { model.searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var matches: SearchMatches {
-        // Churn's answer for an older query isn't shown against a newer one.
-        let results = response?.query == trimmed ? response?.results ?? [] : []
-        return SearchMatches(query: trimmed, library: model.library, results: results)
-    }
-
     var body: some View {
         @Bindable var model = model
-        let matches = matches
+        let matches = search.matches(trimmed, in: model.library)
+        let films = search.films(for: matches)
         ScrollView {
             SearchResults {
-                if !matches.inLibrary.isEmpty {
-                    Shelf("In your library") { ForEach(matches.inLibrary) { PosterCard(item: $0) } }
+                if trimmed.isEmpty, !model.recentSearches.names.isEmpty {
+                    Button("Clear Recent Searches") { model.recentSearches.clear() }
                 }
+                if let name = matches.didYouMean {
+                    Button { model.searchText = name } label: {
+                        Text("Did you mean \(Text(verbatim: name).fontWeight(.bold))?")
+                    }
+                }
+                if matches.peopleFirst { people(matches) }
+                if let films, !films.library.isEmpty {
+                    Shelf(title: Text("\(films.person.name) in your library")) {
+                        ForEach(films.library) { PosterCard(item: $0).focused($focused, equals: $0.name) }
+                    }
+                }
+                if let films, !films.more.results.isEmpty {
+                    Shelf(title: Text("More from \(films.person.name)")) { cards(films.more.results) }
+                }
+                library("In your library", matches.inLibrary)
+                library("Closest in your library", matches.closest)
+                if !matches.peopleFirst { people(matches) }
                 if !matches.elsewhere.isEmpty {
-                    Shelf("Not in your library") { ForEach(matches.elsewhere) { TitleCard(result: $0) } }
+                    Shelf("Not in your library") { cards(matches.elsewhere) }
                 }
-                if let problem {
+                if let problem = search.problem {
                     Text(problem).foregroundStyle(.secondary)
                 }
-                if !trimmed.isEmpty, matches.inLibrary.isEmpty, matches.elsewhere.isEmpty,
-                   response?.query == trimmed {
+                if !trimmed.isEmpty, matches.isEmpty, search.isAnswered(trimmed) {
                     ContentUnavailableView.search(text: trimmed)
                 }
             }
         }
-        .searchable(text: $model.searchText, prompt: Text("Movies and shows"))
+        .searchable(text: $model.searchText, prompt: Text("Movies, shows and people"))
         .searchSuggestions {
-            ForEach(matches.inLibrary.prefix(5)) { item in
-                Text(verbatim: item.name).searchCompletion(item.name)
+            ForEach(trimmed.isEmpty ? model.recentSearches.names : matches.suggestions, id: \.self) { name in
+                Text(verbatim: name).searchCompletion(name)
             }
         }
-        .task(id: trimmed) { await search(trimmed) }
+        .onChange(of: focused) { if let focused { last = focused } }
+        .onChange(of: trimmed) { last = nil }
+        .onDisappear {
+            // Leaving for another tab isn't opening anything.
+            if model.tab == .search, let last { model.recentSearches.add(last) }
+        }
+        .task(id: trimmed) { await search.search(trimmed, client: model.client, pause: .milliseconds(400)) }
         .watchesDownloads()
     }
 
-    private func search(_ text: String) async {
-        guard let client = model.client, !text.isEmpty else {
-            response = nil
-            problem = nil
-            return
+    @ViewBuilder
+    private func library(_ title: LocalizedStringKey, _ items: [LibraryItem]) -> some View {
+        if !items.isEmpty {
+            Shelf(title) { ForEach(items) { PosterCard(item: $0).focused($focused, equals: $0.name) } }
         }
-        // Wait for a pause in typing (or dictation) before asking Churn.
-        do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-        do {
-            let answer = try await client.search(text)
-            guard !Task.isCancelled else { return }
-            response = answer
-            let down = answer.services.filter { $0.state != "ok" }.map(\.id.localizedCapitalized)
-            problem = down.isEmpty ? nil
-                : String(localized: "\(down.formatted(.list(type: .and))) didn't answer, so some titles may be missing.")
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            problem = error.localizedDescription
+    }
+
+    private func cards(_ results: [SearchResult]) -> some View {
+        ForEach(results) { TitleCard(result: $0).focused($focused, equals: $0.title) }
+    }
+
+    @ViewBuilder
+    private func people(_ matches: SearchMatches) -> some View {
+        if !matches.people.isEmpty {
+            Shelf("People") {
+                ForEach(matches.people) { PersonCard(person: $0).focused($focused, equals: $0.name) }
+            }
         }
     }
 }
@@ -77,5 +96,6 @@ struct SearchResults<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 56) { content }
             .padding(.horizontal, 80)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
