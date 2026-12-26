@@ -184,7 +184,11 @@ final class TVUITests: XCTestCase {
         moveToTab("Discover", in: app)
         let face = app.buttons["Ada Example"].firstMatch
         XCTAssertTrue(face.waitForExistence(timeout: 10))
-        for _ in 0..<5 where !face.hasFocus { remote.press(.down) }
+        // Down lands on the nearest face, not always the first.
+        let faces = ["Ada Example", "Bo Sample", "Cleo Placeholder", "Dev Specimen", "Esme Instance", "Finn Prototype", "Gus Template"]
+        let focused = app.buttons.matching(NSPredicate(format: "label IN %@ AND hasFocus == true", faces)).firstMatch
+        for _ in 0..<5 where !focused.waitForExistence(timeout: 1) { remote.press(.down) }
+        for _ in 0..<7 where !face.hasFocus { remote.press(.left) }
         XCTAssertTrue(face.hasFocus, app.debugDescription)
         captureScreen(named: "directors-row")
         remote.press(.select)
@@ -387,7 +391,9 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(save.wait(for: \.isSelected, toEqual: true, timeout: 5), app.debugDescription)
         captureScreen(named: "saved")
         remote.press(.menu)
-        moveToTab("Home", in: app)
+        // A press while the page is still closing is lost.
+        XCTAssertTrue(app.buttons["Paddington 2"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        moveToTab("Home", going: .left, in: app)
         XCTAssertTrue(app.staticTexts["Watch Later"].waitForExistence(timeout: 10), app.debugDescription)
         let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Perfect Days'")).firstMatch
         for _ in 0..<6 where !saved.isHittable { remote.press(.down) }
@@ -474,11 +480,11 @@ final class TVUITests: XCTestCase {
 
     /// Up to the tab bar, then across until the tab has focus (a tvOS tab
     /// opens as it takes focus).
-    private func moveToTab(_ name: String, in app: XCUIApplication) {
+    private func moveToTab(_ name: String, going direction: XCUIRemote.Button = .right, in app: XCUIApplication) {
         remote.press(.up)
         let tab = app.tabBars.buttons[name]
         for _ in 0..<8 where !tab.hasFocus {
-            remote.press(.right)
+            remote.press(direction)
         }
         XCTAssertTrue(tab.hasFocus, "Couldn't move focus to \(name)")
     }

@@ -13,12 +13,18 @@ final class WatchLater {
     /// Counts changes made here, so an older answer doesn't undo a newer one.
     @ObservationIgnored private var changes = 0
     @ObservationIgnored private var saving: Task<Void, Never>?
+    /// What Churn last said the list is: what a failed change goes back to.
+    @ObservationIgnored private var confirmed: [SearchResult] = []
+    /// The latest change to each title.
+    @ObservationIgnored private var latest: [String: Int] = [:]
 
     func clear() {
         titles = nil
         unsaved = nil
         client = nil
         saving = nil
+        confirmed = []
+        latest = [:]
         changes += 1
     }
 
@@ -28,6 +34,7 @@ final class WatchLater {
         // Out of reach: what's known stays.
         guard let found = try? await client.watchLater(), before == changes else { return }
         titles = found
+        confirmed = found
     }
 
     func offers(_ title: SearchResult) -> Bool { titles != nil && title.canWatchLater }
@@ -38,18 +45,21 @@ final class WatchLater {
     /// another, so the last press is the one kept.
     @discardableResult
     func toggle(_ title: SearchResult) -> Task<Void, Never> {
-        guard let client, let before = titles else { return Task {} }
+        guard let client, let shown = titles else { return Task {} }
         let save = !has(title)
         changes += 1
         let (change, earlier) = (changes, saving)
+        latest[title.key] = change
         unsaved = nil
-        titles = (save ? [title] : []) + before.filter { $0.key != title.key }
+        titles = (save ? [title] : []) + shown.filter { $0.key != title.key }
         let task = Task {
             await earlier?.value
             let saved = try? await client.watchLater(title, save)
-            guard change == changes else { return }
-            titles = saved ?? before
-            if saved == nil { unsaved = title }
+            // Signed out meanwhile.
+            guard self.client == client else { return }
+            if let saved { confirmed = saved }
+            if saved == nil, latest[title.key] == change { unsaved = title }
+            if change == changes { titles = confirmed }
         }
         saving = task
         return task

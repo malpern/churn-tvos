@@ -193,9 +193,20 @@ struct SavedCard: View {
         if let item = model.library.item(for: title) {
             ShelfPoster(item: item)
         } else {
-            ResultCard(result: title)
-                .contextMenu { DiscoveryMenu(result: title) }
-                .frame(width: layout.shelfPosterWidth)
+            // One line, as beside it: the row is as tall as its first poster,
+            // and a taller card would shrink to fit.
+            NavigationLink(value: StoryTitleRow.page(for: title, in: model.library)) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Poster(url: model.image(title.imageUrl), title: title.title, symbol: title.kind == .movie ? "film" : "tv")
+                        .overlay { PosterBadge(status: model.status(of: title)) }
+                    Text(verbatim: title.title).font(.footnote).lineLimit(1)
+                }
+                .frame(width: layout.shelfPosterWidth, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .contextMenu { DiscoveryMenu(result: title) }
+            .accessibilityElement(children: .combine)
         }
     }
 }

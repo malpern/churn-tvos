@@ -62,6 +62,30 @@ import Testing
         #expect(list.unsaved == film)
     }
 
+    /// The second change's starting point held the first, which Churn never saved.
+    @Test func twoChangesThatCannotBeSavedBothGoBack() async throws {
+        answer("GET watch-later", 5)
+        await list.load(client)
+        let titles = try await library()
+        let (film, show) = (try #require(titles.first), try #require(titles.last))
+        list.toggle(film)
+        await list.toggle(show).value
+        #expect(list.titles?.map(\.key) == ["movie:5"])
+        #expect(list.unsaved == show)
+    }
+
+    @Test func anEarlierFailureIsSaidEvenWhenALaterChangeIsSaved() async throws {
+        answer("GET watch-later")
+        answer("PUT watch-later/series/400001", 5)
+        await list.load(client)
+        let titles = try await library()
+        let film = try #require(titles.first)
+        list.toggle(film)
+        await list.toggle(try #require(titles.last)).value
+        #expect(list.titles?.map(\.key) == ["movie:5"])
+        #expect(list.unsaved == film)
+    }
+
     @Test func theLastPressIsTheOneKept() async throws {
         answer("GET watch-later")
         answer("PUT watch-later/movie/329865", 329_865)

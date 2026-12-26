@@ -27,7 +27,8 @@ struct DirectorsShelf: View {
             if !directors.isEmpty {
                 header
                 ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: Self.spacing) {
+                    // Not lazy: a lazy row is as tall as its first name, and cuts longer ones.
+                    HStack(alignment: .top, spacing: Self.spacing) {
                         ForEach(directors) { DirectorCard(director: $0, size: size) }
                         #if os(tvOS)
                         // A heading can't take focus, so the way to the page ends the row.
@@ -72,11 +73,12 @@ struct DirectorsShelf: View {
                 Image(systemName: "chevron.forward").font(.title2)
                     .frame(width: size, height: size)
                     .background(.quaternary, in: .circle)
+                    .modifier(FaceFocus())
                 Text("See All").font(.caption)
             }
             .frame(width: size + 40)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(FaceButtonStyle())
         .accessibilityLabel("See All Directors")
     }
 
@@ -186,7 +188,7 @@ private struct DirectorCard: View {
             #endif
         }
         #if os(tvOS)
-        .buttonStyle(.borderless)
+        .buttonStyle(FaceButtonStyle())
         #else
         .buttonStyle(.plain)
         .pointerHover()
@@ -209,6 +211,9 @@ private struct DirectorCard: View {
         }
         .frame(width: size, height: size)
         .clipShape(.circle)
+        #if os(tvOS)
+        .modifier(FaceFocus())
+        #endif
         .accessibilityHidden(true)
     }
 
@@ -222,3 +227,26 @@ private struct DirectorCard: View {
     private static let overhang: CGFloat = 24
     #endif
 }
+
+#if os(tvOS)
+/// The system's styles lift a poster, but show nothing on a round face, so
+/// this rings and lifts the one in focus.
+private struct FaceFocus: ViewModifier {
+    @Environment(\.isFocused) private var focused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .overlay { Circle().strokeBorder(.white, lineWidth: 6).opacity(focused ? 1 : 0) }
+            .scaleEffect(focused && !reduceMotion ? 1.1 : 1)
+            .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 18, y: 10)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: focused)
+    }
+}
+
+private struct FaceButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+#endif
