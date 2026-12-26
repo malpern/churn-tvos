@@ -274,14 +274,12 @@ struct MacArrivalTile: View {
 struct MacFindPage: View {
     @Environment(PhoneModel.self) private var model
     @Environment(MacNavigator.self) private var navigator
-    @State private var response: SearchResponse?
-    @State private var problem: String?
+    @State private var search = TitleSearch()
 
     private var trimmed: String { navigator.query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let results = response?.query == trimmed ? response?.results ?? [] : []
-        let matches = SearchMatches(query: trimmed, library: model.library, results: results)
+        let matches = search.matches(trimmed, in: model.library)
         Group {
             if trimmed.isEmpty {
                 ContentUnavailableView {
@@ -292,29 +290,32 @@ struct MacFindPage: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
-                        if !matches.inLibrary.isEmpty {
-                            ShelfTitle("In Your Library")
-                            LazyVGrid(columns: posterColumns, spacing: 26) {
-                                ForEach(matches.inLibrary) { MacPosterTile(item: $0) }
-                            }
+                        if let name = matches.didYouMean {
+                            DidYouMeanLine(name: name) { navigator.query = $0 }.padding(.horizontal, 24)
                         }
-                        if !matches.elsewhere.isEmpty {
-                            ShelfTitle("Get Something New")
-                            LazyVGrid(columns: posterColumns, spacing: 26) {
-                                ForEach(matches.elsewhere) { ResultCard(result: $0) }
-                            }
+                        if matches.peopleFirst {
+                            PeopleFound(people: matches.people, films: search.films(for: matches))
                         }
-                        if let problem {
+                        grid("In Your Library", matches.inLibrary) { MacPosterTile(item: $0) }
+                        grid("Closest in Your Library", matches.closest) { MacPosterTile(item: $0) }
+                        if !matches.peopleFirst {
+                            PeopleFound(people: matches.people, films: nil)
+                        }
+                        grid("Get Something New", matches.elsewhere) { ResultCard(result: $0) }
+                        if let problem = search.problem {
                             Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                                .padding(.horizontal, 24)
                         }
                     }
-                    .padding(24)
+                    .padding(.vertical, 24)
                 }
                 .overlay {
-                    if response?.query == trimmed, matches.inLibrary.isEmpty, matches.elsewhere.isEmpty, problem == nil {
-                        ContentUnavailableView.search(text: trimmed)
-                    } else if response?.query != trimmed, matches.inLibrary.isEmpty {
-                        ProgressView()
+                    if matches.isEmpty {
+                        if !search.isAnswered(trimmed), search.problem == nil {
+                            ProgressView()
+                        } else if search.problem == nil {
+                            ContentUnavailableView.search(text: trimmed)
+                        }
                     }
                 }
             }
@@ -326,29 +327,18 @@ struct MacFindPage: View {
             navigator.query = text
             return true
         }
-        .task(id: trimmed) { await search(trimmed) }
+        .task(id: trimmed) { await search.search(trimmed, client: model.client) }
     }
 
-    private func search(_ text: String) async {
-        guard let client = model.client, !text.isEmpty else {
-            response = nil
-            problem = nil
-            return
-        }
-        // Wait for a pause in typing before asking Churn.
-        do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-        do {
-            let answer = try await client.search(text)
-            guard !Task.isCancelled else { return }
-            response = answer
-            let down = answer.services.filter { $0.state != "ok" }.map(\.id.localizedCapitalized)
-            problem = down.isEmpty ? nil
-                : String(localized: "\(down.formatted(.list(type: .and))) didn't answer, so some titles may be missing.")
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            problem = error.localizedDescription
+    @ViewBuilder
+    private func grid<Item: Identifiable>(_ title: LocalizedStringKey, _ items: [Item],
+                                          @ViewBuilder tile: @escaping (Item) -> some View) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 28) {
+                ShelfTitle(title)
+                LazyVGrid(columns: posterColumns, spacing: 26) { ForEach(items) { tile($0) } }
+            }
+            .padding(.horizontal, 24)
         }
     }
 }

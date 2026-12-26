@@ -84,6 +84,8 @@ final class AppModel {
     let phones: PhoneRequests
     /// What the person watching thought of things.
     let ratings = YourRatings()
+    /// What the person watching opened from Search on this Apple TV.
+    let recentSearches: RecentSearches
 
     init(services: AppServices = .live()) {
         store = services.store
@@ -100,6 +102,7 @@ final class AppModel {
         nearby = services.nearby
         phoneHearing = services.phones
         phones = PhoneRequests(defaults: services.defaults)
+        recentSearches = RecentSearches(defaults: services.defaults)
         demoArrivals = services.demoArrivals
         server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
         address = server.saved ?? ""
@@ -314,6 +317,7 @@ final class AppModel {
         pairingQR = nil
         self.client = client
         self.user = user
+        recentSearches.show(for: household?.current?.userId ?? user?.id)
         launchFocusGiven = false
         // AVPlayer can't send an Authorization header, so media requests are
         // signed in with Churn's session cookie instead. One cookie at a time:
@@ -347,6 +351,7 @@ final class AppModel {
     /// of paired devices until it is removed there.
     private func unpair(_ id: String, saying text: String?) {
         homeCache.remove(for: id)
+        recentSearches.forget(id)
         guard var household else { return forgetEveryone(saying: text) }
         household.remove(id)
         guard !household.people.isEmpty else { return forgetEveryone(saying: text) }
@@ -366,6 +371,7 @@ final class AppModel {
         phones.forgetAll()
         store.delete()
         homeCache.clear()
+        recentSearches.forgetEveryone()
         topShelf?.clear()
         reloadTopShelf()
         clearSession()
@@ -394,6 +400,7 @@ final class AppModel {
         favourites = []
         ratings.clear()
         homePath = NavigationPath()
+        recentSearches.show(for: nil)
         searchText = ""
     }
 

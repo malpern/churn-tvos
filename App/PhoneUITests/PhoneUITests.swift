@@ -570,6 +570,42 @@ final class PhoneUITests: XCTestCase {
                       "Selecting a movie should offer Download on its preview.")
     }
 
+    /// Slips are forgiven: the library's own title is shown, another is offered.
+    func testAMisspeltSearchStillFindsIt() {
+        let app = signedIn()
+        openTab("Search", in: app)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("padington")
+        XCTAssertTrue(app.staticTexts["Closest in Your Library"].waitForExistence(timeout: 10))
+        attach(app, "search-closest")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9) + "severence")
+        let offer = app.buttons["Did you mean Severance?"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 10))
+        attach(app, "search-did-you-mean")
+        offer.tap()
+        XCTAssertEqual(field.value as? String, "Severance")
+        XCTAssertTrue(app.staticTexts["Get Something New"].waitForExistence(timeout: 10))
+        XCTAssertFalse(offer.exists)
+    }
+
+    /// A name finds the person, then what they were in, the library's first.
+    func testSearchingForSomeoneShowsWhatTheyWereIn() {
+        let app = signedIn()
+        openTab("Search", in: app)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("villeneuve")
+        XCTAssertTrue(app.staticTexts["People"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Denis Villeneuve in Your Library"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["More from Denis Villeneuve"].exists)
+        attach(app, "search-person")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Denis Villeneuve'")).firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Denis Villeneuve"].waitForExistence(timeout: 10))
+    }
+
     /// The whole way through: find a movie, get it, and see it coming.
     func testGettingAMovieShowsItOnItsWay() {
         let app = signedIn()

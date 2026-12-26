@@ -192,7 +192,7 @@ struct MacMainView: View {
             // Each section keeps its own pages.
             .id(navigator.current)
         }
-        .searchable(text: $navigator.query, placement: .toolbar, prompt: Text("Movies and shows"))
+        .searchable(text: $navigator.query, placement: .toolbar, prompt: Text("Movies, shows and people"))
         .searchFocused($searchFocused)
         // ⌘F: ready to type, even with the toolbar hidden.
         .onChange(of: navigator.focusFind) {

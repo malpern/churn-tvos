@@ -58,7 +58,7 @@ apps share:
 | --- | --- |
 | API client, errors, compatibility check | `ChurnClientTests`, `FetchingTests` |
 | Finding the server, pairing | `ServerDiscoveryTests` |
-| Search, requests, people | `FindingTests`, `SearchAndPeopleTests` |
+| Search, requests, people | `FindingTests`, `SearchAndPeopleTests`, `TitleMatchTests` (the same examples as the server's) |
 | On Its Way, arrivals, ready notices, Live Activity summary and push | `ArrivalTests`, `OnItsWaySummaryTests`, `ReadyNoticeTests`, `LiveActivityPushTests` |
 | Shows, seasons, next episode | `ShowBrowsingTests` |
 | Home cache, who is watching | `HomeCacheTests`, `WatchingMemoryTests` |
@@ -95,6 +95,7 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | | Refresh, Home's rows, the Top Shelf | `TVLibraryTests` |
 | | Poster title wrapping and Home backdrop selection as focus changes | `HomePresentationTests` |
 | | Deep links, Siri, search, resume | `TVLinksTests` |
+| | What each person opened from Search | `RecentSearchesTests` |
 | | Getting titles, On Its Way, arrivals, hide and favourite | `TVGettingTests` |
 | | Formatting, captions labels, the player's helpers, the QR code | `TVHelpersTests` |
 
@@ -153,6 +154,8 @@ minute or more before every tap.
 | Today in Fiction with one event opens its movie with the calendar's blurb, and Back returns to Discover | `testTodayInFictionWithOneEventOpensItsMovie` | both |
 | A story shows its text, and its links and rows open their movies | `testAStoryReadsAndOpensItsMovies` | both |
 | Search explains previews and opens a movie with Download available | `testSearchFindsTitlesChurnCanGet` | both |
+| A misspelt search shows the library's closest title, or offers what was meant | `testAMisspeltSearchStillFindsIt` | both |
+| Searching for a person shows them, then what they were in | `testSearchingForSomeoneShowsWhatTheyWereIn` | both |
 | Search, get a movie, and see it in On Its Way | `testGettingAMovieShowsItOnItsWay` | both |
 | Play a movie, see its picture, close it, and Resume is offered | `testPlayingAMovieThenGoingOnFromThere` | both |
 | Download a movie, stop it partway, and nothing is left | `testStoppingADownloadRemovesIt` | both |
@@ -171,6 +174,7 @@ XCUITest with the Siri Remote (`XCUIRemote`) against the same demo Churn.
 | Pairing reaches Home, with Resume first | `testPairingShowsHome` |
 | The Movies tab shows the library | `testTheMoviesTabShowsTheLibrary` |
 | A show page lists its episodes | `testAShowPageListsItsEpisodes` |
+| Search forgives a slip, finds a person, and offers what was opened before | `testSearchForgivesAndRemembers` |
 | A story scrolls with the remote, through its text to its last movie | `testAStoryScrollsWithTheRemoteToItsMovies` |
 | Play a movie, see its picture, go back, and Resume is offered | `testPlayingAMovieThenGoingOnFromThere` |
 

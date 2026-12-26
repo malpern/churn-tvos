@@ -106,6 +106,20 @@ order; unlike the ranked plan, most of these need the server too.
 | 5 | **After the film**: what you may have missed (spoilers allowed) and what to watch next | Afterwards | On request |
 | 6 | **Full film guides** on a director, genre, movement or technique | Afterwards, or from search | On request, then saved |
 
+### Search
+
+Done 2026-12-26, on every app and the web.
+
+- Punctuation, spaces, "the" and numerals don't matter, and words can be in any order.
+- When nothing fits, one line offers what was probably meant. The search never changes by itself. A
+  title in the library that is a slip away is shown instead, as Closest in your library.
+- A person's name finds them, then their films, the library's first.
+- On the Apple TV typing is slow, so there is always something to choose under the keyboard: titles
+  and people opened from Search before (kept on that Apple TV, for each person), then ways to
+  finish what is typed. The other apps don't list recent searches.
+- The well-known titles and names come from Wikidata and are part of the server, so what is typed
+  goes nowhere new.
+
 ### Later: a Fire TV app
 
 Agreed 2026-12-26, after the features above. For people who run their own Churn server (this fork's,

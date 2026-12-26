@@ -38,6 +38,7 @@ targets:
       - Shared/PlayOnTV.swift
       # Learn's subjects, shared with the iPhone and Mac apps.
       - Shared/Discovery.swift
+      - Shared/TitleSearch.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift
       - Shared/DiscoveryHero.swift
@@ -191,6 +192,7 @@ targets:
       # Play on Apple TV: the iPhone asks, the TV plays.
       - Shared/PlayOnTV.swift
       - Shared/Discovery.swift
+      - Shared/TitleSearch.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift
       - Shared/DiscoveryHero.swift
@@ -488,6 +490,7 @@ targets:
       - Phone/WaitingDevicePrompt.swift
       - Phone/WaitingForPhoneView.swift
       - Phone/DiscoverViews.swift
+      - Phone/SearchViews.swift
       - Phone/Accent.swift
       - Phone/PosterCards.swift
       - Phone/MoviePreview.swift
@@ -512,6 +515,7 @@ targets:
       # Play on Apple TV: the iPhone asks, the TV plays.
       - Shared/PlayOnTV.swift
       - Shared/Discovery.swift
+      - Shared/TitleSearch.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift
       - Shared/DiscoveryHero.swift

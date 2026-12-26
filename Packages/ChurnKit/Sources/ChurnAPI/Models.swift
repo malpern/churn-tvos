@@ -373,35 +373,103 @@ public struct SearchResponse: Decodable, Sendable {
     public let query: String
     public let results: [SearchResult]
     public let services: [Service]
+    /// People by that name, the likeliest first. Older Churns leave this and
+    /// the rest out.
+    public let people: [PersonCredit]?
+    /// The search was somebody's name, so they come before titles.
+    public let peopleFirst: Bool?
+    /// The title or name probably meant, when nothing fits what was typed.
+    public let didYouMean: String?
+    /// Well-known titles and names that finish what was typed.
+    public let completions: [String]?
 
-    public init(query: String, results: [SearchResult], services: [Service]) {
+    public init(query: String, results: [SearchResult], services: [Service], people: [PersonCredit]? = nil,
+                peopleFirst: Bool? = nil, didYouMean: String? = nil, completions: [String]? = nil) {
         self.query = query
         self.results = results
         self.services = services
+        self.people = people
+        self.peopleFirst = peopleFirst
+        self.didYouMean = didYouMean
+        self.completions = completions
+    }
+}
+
+/// The library's titles, ready to be compared with what is typed.
+public struct LibraryTitles: Sendable, Equatable {
+    public let items: [LibraryItem]
+    let words: [[String]]
+    let owned: Set<String>
+
+    public init(_ items: [LibraryItem] = []) {
+        self.items = items
+        words = items.map { TitleMatch.words($0.name) }
+        owned = Set(items.map { Self.identity($0.name, $0.year) })
+    }
+
+    static func identity(_ title: String, _ year: Int?) -> String {
+        let folded = title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .trimmingCharacters(in: .whitespaces)
+        return "\(folded)|\(year ?? 0)"
     }
 }
 
 /// What Search shows: titles in the library first, which play, then the rest.
 public struct SearchMatches: Sendable, Equatable {
+    /// Library titles that fit, the closest fit first.
     public let inLibrary: [LibraryItem]
+    /// Library titles a typing slip away, when nothing fits.
+    public let closest: [LibraryItem]
     public let elsewhere: [SearchResult]
+    public let people: [PersonCredit]
+    /// The search was somebody's name, so they come before titles.
+    public let peopleFirst: Bool
+    /// What to offer instead, unless `closest` already shows it.
+    public let didYouMean: String?
+    /// How the search could be finished, for a keyboard that is slow to use:
+    /// the library's titles, then well-known ones.
+    public let suggestions: [String]
 
-    /// Library titles whose name contains the query, then Churn's results that
-    /// aren't one of them (same title and year, ignoring case and accents).
+    public var isEmpty: Bool {
+        inLibrary.isEmpty && closest.isEmpty && elsewhere.isEmpty && people.isEmpty && didYouMean == nil
+    }
+
+    /// - Parameter response: Churn's answer to this query, once there is one.
+    public init(query: String, library: LibraryTitles, response: SearchResponse?) {
+        let typed = TitleMatch.words(query)
+        let ranked = zip(library.items, library.words)
+            .compactMap { item, words in TitleMatch.rank(typed, in: words).map { (item: item, order: $0) } }
+        inLibrary = Self.inOrder(ranked)
+        let results = response?.results ?? []
+        elsewhere = results.filter { !library.owned.contains(LibraryTitles.identity($0.title, $0.year)) }
+        people = response?.people ?? []
+        peopleFirst = response?.peopleFirst == true && !people.isEmpty
+
+        let meant = response?.didYouMean
+        if let response, inLibrary.isEmpty, people.isEmpty, meant != nil || response.results.isEmpty {
+            closest = Self.inOrder(zip(library.items, library.words).compactMap { item, words in
+                TitleMatch.slips(typed, from: words).map { (item: item, order: $0) }
+            })
+        } else {
+            closest = []
+        }
+        let shown = Set(closest.map { TitleMatch.words($0.name) })
+        didYouMean = meant.flatMap { shown.contains(TitleMatch.words($0)) ? nil : $0 }
+
+        var seen: Set = [typed]
+        suggestions = Array((inLibrary.prefix(5).map(\.name) + (response?.completions ?? []))
+            .filter { !typed.isEmpty && seen.insert(TitleMatch.words($0)).inserted }.prefix(8))
+    }
+
     public init(query: String, library: [LibraryItem], results: [SearchResult]) {
-        let needle = Self.fold(query)
-        let mine = needle.isEmpty ? [] : library.filter { Self.fold($0.name).contains(needle) }
-        let owned = Set(library.map { Self.identity($0.name, $0.year) })
-        inLibrary = mine
-        elsewhere = results.filter { !owned.contains(Self.identity($0.title, $0.year)) }
+        self.init(query: query, library: LibraryTitles(library),
+                  response: SearchResponse(query: query, results: results, services: []))
     }
 
-    static func fold(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .trimmingCharacters(in: .whitespaces)
+    /// Lowest first; titles that fit equally well stay as the library has them.
+    private static func inOrder(_ found: [(item: LibraryItem, order: Int)]) -> [LibraryItem] {
+        found.enumerated().sorted { ($0.element.order, $0.offset) < ($1.element.order, $1.offset) }.map(\.element.item)
     }
-
-    static func identity(_ title: String, _ year: Int?) -> String { "\(fold(title))|\(year ?? 0)" }
 }
 
 // MARK: People on this Apple TV

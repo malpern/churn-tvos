@@ -168,6 +168,30 @@ struct TitleRow: View {
     }
 }
 
+/// A row of titles the household has, each opening its page.
+struct LibraryRow: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.discoverMetrics) private var metrics
+    let title: Text
+    let items: [ChurnAPI.LibraryItem]
+
+    var body: some View {
+        ShelfRow(title: title) {
+            ForEach(items) { item in
+                NavigationLink(value: Page.title(item)) {
+                    PosterCard(url: model.image(item.id, width: 300), title: item.name,
+                               symbol: item.type == .movie ? "film" : "tv", status: nil) {
+                        Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .pointerHover()
+                .frame(width: metrics.cardWidth)
+            }
+        }
+    }
+}
+
 /// A titled row that scrolls sideways, edge to edge.
 struct ShelfRow<Content: View>: View {
     @Environment(\.discoverMetrics) private var metrics
@@ -511,7 +535,8 @@ struct PersonCard: View {
         NavigationLink(value: Page.person(id: person.id, name: person.name)) {
             VStack(spacing: 6) {
                 PersonPhoto(url: model.image(person.imageUrl), name: person.name, size: metrics.personSize)
-                Text(verbatim: person.name).font(.footnote.weight(.semibold)).lineLimit(1)
+                Text(verbatim: person.name).font(.footnote.weight(.semibold)).multilineTextAlignment(.center)
+                    .lineLimit(person.role == nil ? 2 : 1)
                 if let role = person.role {
                     Text(verbatim: role).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -560,19 +585,7 @@ struct PersonPage: View {
             VStack(alignment: .leading, spacing: metrics.spacing) {
                 header.padding(.horizontal, metrics.margin)
                 if let page, !page.library.isEmpty {
-                    ShelfRow(title: Text("In Your Library")) {
-                        ForEach(page.library) { item in
-                            NavigationLink(value: Page.title(item)) {
-                                PosterCard(url: model.image(item.id, width: 300), title: item.name,
-                                           symbol: item.type == .movie ? "film" : "tv", status: nil) {
-                                    Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .pointerHover()
-                            .frame(width: metrics.cardWidth)
-                        }
-                    }
+                    LibraryRow(title: Text("In Your Library"), items: page.library)
                 }
                 if let page {
                     TitleRow(title: Text("More from \(page.person.name)"), results: page.more.results)
