@@ -147,3 +147,121 @@ struct FilmIdeasShelf: View {
         }
     }
 }
+
+/// The introduction to a movie: why watch it, what to notice, and what it came
+/// from and led to. One button until someone presses it; written once for the
+/// household. Nothing at all until an admin switches Claude on.
+struct TitleNotesSection: View {
+    @Environment(AppModel.self) private var model
+    let tmdbId: Int
+    @State private var request = TitleNotesRequest()
+    @State private var asking: Task<Void, Never>?
+    @FocusState private var reading: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            if request.isOffered, let notes = request.notes {
+                if request.canAsk {
+                    Button("About This Film") {
+                        guard let client = model.client else { return }
+                        asking = Task { await request.ask(tmdbId: tmdbId, client: client) }
+                        // The button is gone; without this, focus jumps to the top of the page.
+                        Task {
+                            await Task.yield()
+                            reading = true
+                        }
+                    }
+                    (request.problem ?? Text("Why watch it, and what to notice")).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    text(notes)
+                    if !notes.cameFrom.isEmpty { films(Text("Came From"), notes.cameFrom).transition(.opacity) }
+                    if !notes.ledTo.isEmpty { films(Text("Led To"), notes.ledTo).transition(.opacity) }
+                }
+            }
+        }
+        .focusSection()
+        // Fades in only while someone watches it being written.
+        .animation(request.watched ? .easeOut(duration: 0.5) : nil, value: request.pieces)
+        .task(id: tmdbId) {
+            if let client = model.client { await request.follow(tmdbId: tmdbId, client: client) }
+        }
+        .onDisappear { asking?.cancel() }
+    }
+
+    /// Takes focus as one piece, so the remote can bring it into view to read.
+    private func text(_ notes: TitleNotes) -> some View {
+        VStack(alignment: .leading, spacing: 28) {
+            Text("About This Film").font(.title3).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+            if let why = notes.why {
+                Text(verbatim: why).font(.body).frame(maxWidth: 1200, alignment: .leading).transition(.opacity)
+            }
+            if !notes.notice.isEmpty {
+                HStack(alignment: .top, spacing: 56) {
+                    ForEach(notes.notice) { note in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(verbatim: note.heading).font(.callout).fontWeight(.semibold)
+                            Text(verbatim: note.text).font(.callout).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: 480, alignment: .leading)
+                        .transition(.opacity)
+                    }
+                }
+            }
+            if request.writing {
+                HStack(spacing: 16) {
+                    ProgressView()
+                    if notes.why == nil { Text("Reading about it…") } else { Text("Writing…") }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            } else if let problem = request.problem {
+                problem.font(.callout).foregroundStyle(.secondary)
+            } else if let source = notes.source {
+                Text("Written by Claude from \(source.name). It can be wrong.").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(28)
+        // Room for all of it from the start: the page scrolls only when focus
+        // moves, so text growing past the bottom of the screen would stay there.
+        .frame(maxWidth: .infinity, minHeight: request.watched ? 640 : nil, alignment: .topLeading)
+        .background(.quaternary.opacity(reading ? 1 : 0), in: .rect(cornerRadius: 24))
+        // Lines up with the other headings when it isn't lit.
+        .padding(.horizontal, -28)
+        .focusable()
+        .focused($reading)
+        .focusEffectDisabled()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func films(_ title: Text, _ ideas: [FilmIdeas.Idea]) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            title.font(.callout).fontWeight(.semibold).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            HStack(alignment: .top, spacing: 40) {
+                ForEach(ideas) { idea in
+                    Group {
+                        if let item = model.library.item(for: idea.result) {
+                            NavigationLink(value: item) { card(idea) }
+                        } else {
+                            NavigationLink(value: Route.movie(idea.result)) { card(idea) }
+                        }
+                    }
+                    .buttonStyle(.card)
+                }
+            }
+        }
+        .focusSection()
+    }
+
+    private func card(_ idea: FilmIdeas.Idea) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(verbatim: [idea.result.title, idea.result.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
+                .font(.callout).fontWeight(.semibold).lineLimit(1)
+            Text(verbatim: idea.reason).font(.caption).foregroundStyle(.secondary).lineLimit(4)
+            Spacer(minLength: 0)
+        }
+        .multilineTextAlignment(.leading)
+        .padding(28)
+        .frame(width: 540, height: 230, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+    }
+}

@@ -170,6 +170,34 @@ final class TVUITests: XCTestCase {
         captureScreen(named: "where-to-go-next")
     }
 
+    /// Written only when asked for; the remote stays with it, and goes on to the films it names.
+    func testAMoviePageIntroducesTheFilmWhenAsked() {
+        let app = launched()
+        moveToTab("Movies", in: app)
+        XCTAssertTrue(app.buttons["Arrival"].waitForExistence(timeout: 10))
+        remote.press(.down)
+        if !app.buttons["Arrival"].hasFocus { remote.press(.left) }
+        remote.press(.select)
+        let about = app.buttons["About This Film"]
+        XCTAssertTrue(about.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<6 where !about.hasFocus { remote.press(.down) }
+        XCTAssertTrue(about.hasFocus, app.debugDescription)
+        captureScreen(named: "notes-before")
+        remote.press(.select)
+        let film = app.buttons.matching(NSPredicate(format: "label CONTAINS 'borrowed for the opening'")).firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 15), app.debugDescription)
+        // Focus stays with the notes, not back at the top of the page.
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch.hasFocus)
+        captureScreen(named: "notes-done")
+        // All of it can be read without pressing anything.
+        let notes = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'It can be wrong'")).firstMatch
+        XCTAssertTrue(notes.exists, app.debugDescription)
+        XCTAssertLessThanOrEqual(notes.frame.maxY, app.frame.maxY)
+        remote.press(.down)
+        XCTAssertTrue(film.wait(for: \.hasFocus, toEqual: true, timeout: 3), app.debugDescription)
+        captureScreen(named: "notes-films")
+    }
+
     func testAShowPageListsItsEpisodes() {
         let app = launched()
         moveToTab("Shows", in: app)

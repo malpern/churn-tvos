@@ -26,6 +26,7 @@ struct MoviePreviewPage: View {
             VStack(alignment: .leading, spacing: metrics.spacing) {
                 header.padding(.horizontal, metrics.margin)
                 if let tmdbId = result.tmdbId { CriticsRow(kind: .movie, tmdbId: tmdbId) }
+                if let tmdbId = result.tmdbId { TitleNotesRow(tmdbId: tmdbId) }
                 if let collection {
                     TitleRow(title: Text(verbatim: collection.name), results: collection.results)
                 }

@@ -418,6 +418,27 @@ final class PhoneUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Add ratings and reviews"].exists)
     }
 
+    /// Nothing is written until someone asks; then it appears, with its source, and leads to other films.
+    func testAMoviePageIntroducesTheFilmWhenAsked() {
+        let app = signedIn()
+        app.buttons["Arrival"].firstMatch.tap()
+        let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About This Film'")).firstMatch
+        XCTAssertTrue(about.waitForExistence(timeout: 10), app.debugDescription)
+        scrollTo(about, in: app)
+        attach(app, "notes-before")
+        XCTAssertFalse(app.staticTexts["What to Notice"].exists)
+        about.tap()
+        XCTAssertTrue(app.staticTexts["What to Notice"].waitForExistence(timeout: 10), app.debugDescription)
+        attach(app, "notes-writing")
+        let credit = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Written by Claude from Wikipedia'")).firstMatch
+        XCTAssertTrue(credit.waitForExistence(timeout: 10), app.debugDescription)
+        let film = app.buttons.matching(NSPredicate(format: "label CONTAINS 'borrowed for the opening'")).firstMatch
+        scrollTo(film, in: app)
+        attach(app, "notes-done")
+        film.tap()
+        XCTAssertTrue(film.waitForNonExistence(timeout: 5))
+    }
+
     /// From the quiet line on a page to the key, without going to the web.
     func testAnAdminAddsRatingsFromAMoviePage() {
         let app = signedIn(.portrait, ["CHURN_DEMO_ADMIN": "1"])
@@ -444,7 +465,7 @@ final class PhoneUITests: XCTestCase {
         let app = signedIn(.portrait, ["CHURN_DEMO_ADMIN": "1"])
         app.buttons["Account"].firstMatch.tap()
         app.buttons["Settings…"].firstMatch.tap()
-        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Suggestions from Claude'")).firstMatch
+        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Film notes from Claude'")).firstMatch
         XCTAssertTrue(app.switches["Captions"].firstMatch.waitForExistence(timeout: 10))
         for _ in 0..<5 where !(claude.exists && claude.isHittable) { app.swipeUp() }
         attach(app, "extras")
@@ -453,7 +474,7 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(key.waitForExistence(timeout: 5), app.debugDescription)
         key.tap()
         key.typeText("good\n")
-        let on = app.switches["Suggestions"].firstMatch
+        let on = app.switches["Use Claude"].firstMatch
         XCTAssertTrue(on.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(on.value as? String, "0")
         on.switches.firstMatch.tap()

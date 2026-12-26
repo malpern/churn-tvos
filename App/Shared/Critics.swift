@@ -100,3 +100,81 @@ final class FilmIdeasRequest {
         movie = tmdbId
     }
 }
+
+/// The introduction to the movie on the page: written only when someone asks,
+/// and shown piece by piece while it is.
+@MainActor @Observable
+final class TitleNotesRequest {
+    private(set) var notes: TitleNotes?
+    private var movie: Int?
+    /// Whether it was written while this page was open, when its pieces fade in.
+    private(set) var watched = false
+    private var asked = false
+    private let pause: @Sendable () async throws -> Void
+
+    init(pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }) {
+        self.pause = pause
+    }
+
+    /// Nothing to show unless an administrator switched Claude on.
+    var isOffered: Bool { notes.map { $0.state != .off } ?? false }
+    var writing: Bool { asked || notes?.state == .writing }
+    /// Changes as each piece arrives.
+    var pieces: Int {
+        guard let notes else { return 0 }
+        return (notes.why == nil ? 0 : 1) + notes.notice.count + notes.cameFrom.count + notes.ledTo.count
+    }
+    /// Whether pressing the heading would do something.
+    var canAsk: Bool { !writing && notes?.why == nil && notes?.state != .unsourced }
+
+    var problem: Text? {
+        switch notes?.state {
+        case .limit: Text("This month's spending limit for Claude is used up.")
+        case .refused: Text("Claude no longer accepts Churn's key. An admin can fix it in Settings.")
+        case .unavailable: Text("Claude couldn't write this just now. Try again in a while.")
+        case .unsourced: Text("Too little has been written about this film to introduce it.")
+        default: nil
+        }
+    }
+
+    /// Follows the notes until they are finished, for as long as the page is open.
+    func follow(tmdbId: Int, client: ChurnClient) async {
+        if movie != tmdbId {
+            notes = nil
+            watched = false
+            asked = false
+        }
+        movie = tmdbId
+        await keepUp(tmdbId, client, first: try? await client.titleNotes(tmdbId: tmdbId))
+    }
+
+    func ask(tmdbId: Int, client: ChurnClient) async {
+        guard movie == tmdbId, canAsk else { return }
+        asked = true
+        watched = true
+        let started = (try? await client.askForTitleNotes(tmdbId: tmdbId)) ?? TitleNotes(state: .unavailable)
+        guard movie == tmdbId else { return }
+        asked = false
+        await keepUp(tmdbId, client, first: started)
+    }
+
+    private func keepUp(_ tmdbId: Int, _ client: ChurnClient, first: TitleNotes?) async {
+        var next = first
+        var missed = 0
+        while !Task.isCancelled, movie == tmdbId {
+            if let next {
+                if !asked { notes = next }
+                guard next.state == .writing else { return }
+                watched = true
+                missed = 0
+            } else {
+                missed += 1
+                // The server goes on writing; only this page has lost touch.
+                guard notes?.state == .writing else { return }
+                if missed > 5 { return notes = TitleNotes(state: .unavailable) }
+            }
+            do { try await pause() } catch { return }
+            next = try? await client.titleNotes(tmdbId: tmdbId)
+        }
+    }
+}

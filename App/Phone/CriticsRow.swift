@@ -232,3 +232,133 @@ struct FilmIdeasRow: View {
         }
     }
 }
+
+/// The introduction to a movie: why watch it, what to notice, and what it came
+/// from and led to. One quiet line until someone presses it; written once for
+/// the household. Nothing at all until an admin switches Claude on.
+struct TitleNotesRow: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.discoverMetrics) private var metrics
+    let tmdbId: Int
+    @State private var request = TitleNotesRequest()
+    @State private var asking: Task<Void, Never>?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if request.isOffered, let notes = request.notes {
+                heading
+                if let why = notes.why {
+                    Text(verbatim: why).font(.body).transition(.opacity)
+                }
+                if !notes.notice.isEmpty { noticing(notes.notice).transition(.opacity) }
+                if !notes.cameFrom.isEmpty { films(Text("Came From"), notes.cameFrom).transition(.opacity) }
+                if !notes.ledTo.isEmpty { films(Text("Led To"), notes.ledTo).transition(.opacity) }
+                if request.writing {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        if notes.why == nil { Text("Reading about it…") } else { Text("Writing…") }
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityElement(children: .combine)
+                } else if let source = notes.source {
+                    credit(source)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 640, alignment: .leading)
+        // Fades in only while someone watches it being written.
+        .animation(request.watched ? .easeOut(duration: 0.5) : nil, value: request.pieces)
+        .padding(.horizontal, metrics.margin)
+        .task(id: "\(tmdbId) \(model.extras.revision)") {
+            if let client = model.client { await request.follow(tmdbId: tmdbId, client: client) }
+        }
+        .onDisappear { asking?.cancel() }
+    }
+
+    @ViewBuilder private var heading: some View {
+        if request.canAsk {
+            Button {
+                guard let client = model.client else { return }
+                asking = Task { await request.ask(tmdbId: tmdbId, client: client) }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("About This Film").font(.title3.bold())
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    (request.problem ?? Text("Why watch it, and what to notice")).font(.callout).foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits([.isHeader, .isButton])
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("About This Film").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                if let problem = request.problem { problem.font(.callout).foregroundStyle(.secondary) }
+            }
+        }
+    }
+
+    private func noticing(_ notes: [TitleNotes.Note]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            part(Text("What to Notice"))
+            ForEach(notes) { note in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: note.heading).font(.callout.weight(.semibold))
+                    Text(verbatim: note.text).font(.callout).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func films(_ title: Text, _ ideas: [FilmIdeas.Idea]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            part(title)
+            ForEach(ideas) { idea in
+                NavigationLink(value: model.library.item(for: idea.result).map(Page.title) ?? Page.movie(idea.result)) {
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(verbatim: idea.result.title).font(.callout.weight(.semibold))
+                                if let year = idea.result.year {
+                                    Text(verbatim: String(year)).font(.callout).foregroundStyle(.secondary)
+                                }
+                            }
+                            Text(verbatim: idea.reason).font(.callout).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    private func part(_ title: Text) -> some View {
+        title.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private func credit(_ source: TitleRatings.Source) -> some View {
+        let text = Text("Written by Claude from \(source.name). It can be wrong.")
+        Group {
+            if let link = source.link {
+                Link(destination: link) { text.underline() }.buttonStyle(.plain)
+            } else {
+                text
+            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+    }
+}

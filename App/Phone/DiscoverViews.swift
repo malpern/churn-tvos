@@ -638,6 +638,7 @@ struct TitleExtras: View {
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.spacing) {
             if let tmdbId = item.tmdbId { CriticsRow(kind: kind, tmdbId: tmdbId) }
+            if kind == .movie, let tmdbId = item.tmdbId { TitleNotesRow(tmdbId: tmdbId) }
             CreditsRow(itemId: item.id)
             if let collection {
                 TitleRow(title: Text(verbatim: collection.name), results: collection.results)
