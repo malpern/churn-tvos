@@ -100,7 +100,12 @@ class Connecting(
             stage = Stage.Stopped(server, R.string.pair_failed, (problem as? ChurnProblem.Refused)?.said, R.string.cannot_reach_detail)
             return
         }
-        stage = Stage.Pairing(start.code, server.resolve(start.approvePath).toString(), server.host)
+        val approve = server.resolve(start.approvePath)
+        if (approve == null) {
+            stage = Stage.Stopped(server, R.string.pair_failed)
+            return
+        }
+        stage = Stage.Pairing(start.code, approve.toString(), server.host)
         val answer = wait(server, start)
         stage = when {
             answer.status == "approved" && answer.token != null -> {

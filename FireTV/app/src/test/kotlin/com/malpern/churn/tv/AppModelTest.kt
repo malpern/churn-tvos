@@ -29,6 +29,23 @@ class AppModelTest {
         assertNull(model.playing)
     }
 
+    @Test fun `a film played to its end stops there, even if the player ended a little short`() {
+        val stops = mutableListOf<Report>()
+        val demo = DemoChurn("file:///film", pictures = false)
+        val churn = object : Churn by demo {
+            override suspend fun report(request: PlayRequest, report: Report) {
+                stops += report
+            }
+        }
+        val model = AppModel(churn, CoroutineScope(Dispatchers.Unconfined))
+        for (finished in listOf(true, false)) {
+            model.play("j1", "Arrival")
+            val runtime = checkNotNull(model.playing).runtime
+            model.stopped(runtime / 2, finished)
+            assertEquals(if (finished) runtime else runtime / 2, stops.last().position)
+        }
+    }
+
     @Test fun `titles opened from Search are kept, newest first and once each`() {
         val model = AppModel(DemoChurn("file:///film", pictures = false), CoroutineScope(Dispatchers.Unconfined))
         val (one, two) = checkNotNull(model.home).movies

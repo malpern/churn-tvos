@@ -140,6 +140,14 @@ class ServerTest {
         assertEquals(listOf(Track(2, "Director")), churn.commentaries("f1"))
     }
 
+    @Test fun aFilmWithAnAddressThatMakesNoSenseSaysSo() = runBlocking {
+        try {
+            churn.open("nowhere")
+            fail()
+        } catch (_: ChurnProblem.Unreadable) {
+        }
+    }
+
     @Test fun whyItDidNotWork() = runBlocking {
         try {
             churn.open("gone")

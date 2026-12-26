@@ -156,7 +156,9 @@ class AppModel(private val churn: Churn, private val scope: CoroutineScope, val 
         // A converted one still on its way must not start after the person has left.
         opening?.cancel()
         playing = null
-        val told = report(request, Report(Report.Kind.STOP, at, paused = true, finished))
+        // Churn counts a film as watched by how near its end it stopped, and a player can end a little short.
+        val place = if (finished) maxOf(at, request.runtime) else at
+        val told = report(request, Report(Report.Kind.STOP, place, paused = true, finished))
         scope.launch {
             told.join()
             load()

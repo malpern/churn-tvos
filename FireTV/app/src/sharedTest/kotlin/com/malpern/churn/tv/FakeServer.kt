@@ -30,6 +30,8 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
     @Volatile var stallsAfter: Long? = null
     @Volatile var positionSeconds = 0L
 
+    @Volatile var approvePath = "/#/pair?code=K7QX42"
+
     /** Where the episode S2, E2 was left. */
     @Volatile var episodeSeconds = 0L
 
@@ -51,7 +53,7 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
             path == "/" -> return MockResponse().setBody("<html>")
             api == "meta" -> return json("""{"api":{"versions":[1],"current":1},"features":[${features.joinToString { "\"$it\"" }}]}""")
             api == "tv/pair/start" -> return json("""{"code":"K7QX42","pollToken":"poll","expiresAt":"2030-01-01T00:00:00Z",
-                "approvePath":"/#/pair?code=K7QX42","signInPath":"/","pollIntervalSeconds":0.2}""")
+                "approvePath":"$approvePath","signInPath":"/","pollIntervalSeconds":0.2}""")
             api == "tv/pair/K7QX42" -> return when {
                 failing -> refusal(500, "Something broke")
                 request.getHeader("x-churn-pair-token") != "poll" -> refusal(404, "No such code")
@@ -96,6 +98,8 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
                                  {"index":4,"label":"Español","language":"spa","forced":false,"burnIn":false,"url":"/api/subtitles/4"},
                                  {"index":5,"label":"Pictures","language":"fra","forced":false,"burnIn":true}]}}""")
             }
+            api == "playback/items/nowhere" -> json("""{"state":"ok","item":{"id":"nowhere","type":"Movie","name":"Nowhere","streamUrl":"http://[",
+                "playbackMethod":"direct","quality":"max"}}""")
             api == "playback/items/gone" -> refusal(404, "That film is no longer in the library.")
             asked.method == "GET" && api.startsWith("playback/items/") -> {
                 val high = "quality=high" in path

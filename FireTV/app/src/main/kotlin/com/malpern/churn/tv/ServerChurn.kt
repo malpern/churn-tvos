@@ -78,7 +78,7 @@ class ServerChurn(private val http: ChurnHttp, private val account: Account) : C
         val answer = http.get<PlaybackAnswer>(base.api("playback/items/$itemId", *asked.toTypedArray()))
         val item = answer.item ?: throw ChurnProblem.Refused(404, answer.detail)
         return PlayRequest(
-            item.id, item.name, item.seriesName, base.resolve(item.streamUrl).toString(), start(item),
+            item.id, item.name, item.seriesName, base.resolve(item.streamUrl)?.toString() ?: throw ChurnProblem.Unreadable(), start(item),
             isHls = item.playbackMethod == "hls", quality = quality,
             session = PlaySession(item.playSessionId, item.mediaSourceId, item.playbackMethod),
             episode = item.seasonNumber?.let { Episode(it, item.episodeNumber ?: 0, item.name) },
@@ -86,7 +86,7 @@ class ServerChurn(private val http: ChurnHttp, private val account: Account) : C
             segments = item.segments?.let { Segments(it.intro?.segment, it.recap?.segment, it.outro?.segment) } ?: Segments(),
             next = item.nextEpisode?.let { NextEpisode(it.id, Episode(it.seasonNumber, it.episodeNumber, it.name)) },
             subtitles = item.subtitles.mapNotNull { track ->
-                track.url?.let { Track(track.index, track.label, track.language, track.forced, base.resolve(it).toString()) }
+                track.url?.let(base::resolve)?.let { Track(track.index, track.label, track.language, track.forced, it.toString()) }
             },
             sounds = item.audioTracks.map { Track(it.index, it.label, it.language) },
             sound = sound ?: (item.audioTracks.firstOrNull { it.default } ?: item.audioTracks.firstOrNull())?.index,

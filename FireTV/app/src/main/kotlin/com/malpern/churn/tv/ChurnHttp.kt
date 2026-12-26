@@ -30,7 +30,7 @@ sealed class ChurnProblem(message: String) : Exception(message) {
     class Unreachable(cause: Exception) : ChurnProblem(cause.message ?: "unreachable")
 
     /** The answer wasn't one this app understands. */
-    class Unreadable(cause: Exception) : ChurnProblem(cause.message ?: "unreadable")
+    class Unreadable(cause: Exception? = null) : ChurnProblem(cause?.message ?: "unreadable")
 
     /** Churn's own words for what went wrong, when it gave any. */
     class Refused(val status: Int, val said: String?) : ChurnProblem(said ?: "HTTP $status")

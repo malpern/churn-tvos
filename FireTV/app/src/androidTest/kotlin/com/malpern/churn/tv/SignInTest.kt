@@ -65,6 +65,12 @@ class SignInTest : ScreenTest() {
         focusIsOn("choice0")
     }
 
+    @Test fun aCodeWithNowhereToApproveItSaysSo() {
+        server.approvePath = "http://["
+        open()
+        focusIsOn("choice0")
+    }
+
     @Test fun anAddressCanBeTyped() {
         open(near = false)
         appears("Where is your Churn?")
