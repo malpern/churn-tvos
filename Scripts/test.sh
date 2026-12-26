@@ -9,6 +9,7 @@
 #   Scripts/test.sh phone      # iPhone and iPad: unit and UI tests
 #   Scripts/test.sh tv         # Apple TV: unit and UI tests
 #   Scripts/test.sh mac        # Mac: unit tests (runs on this Mac, no simulator)
+#   Scripts/test.sh firetv     # Fire TV: unit tests, lint, and the remote on Android 7.1 and 12
 #
 # Simulators by name; override with IPHONE_SIM, IPAD_SIM and TV_SIM.
 # Heavy steps go through build-slot when it is installed, so parallel agents
@@ -57,13 +58,19 @@ ui() {
     -derivedDataPath "$DERIVED" -quiet
 }
 
+firetv() {
+  slot "$ROOT/Scripts/test-firetv.sh"
+}
+
 case "$WHAT" in
   unit) unit ;;
   apps) project; appunit ChurnPhone ChurnPhoneTests iOS "$IPHONE_SIM"; mac; appunit Churn ChurnTVTests tvOS "$TV_SIM" ;;
   phone) project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM" ;;
   tv) project; ui Churn "$TV_SIM" ;;
   mac) project; mac ;;
-  all) unit; project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM"; ui Churn "$TV_SIM"; mac ;;
-  *) echo "usage: Scripts/test.sh [all|unit|apps|phone|tv|mac]" >&2; exit 2 ;;
+  firetv) firetv ;;
+  all) unit; project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM"; ui Churn "$TV_SIM"; mac
+    if [ -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}" ]; then firetv; else echo "== NOT RUN: Fire TV, as the Android SDK isn't installed"; fi ;;
+  *) echo "usage: Scripts/test.sh [all|unit|apps|phone|tv|mac|firetv]" >&2; exit 2 ;;
 esac
 echo "== passed: $WHAT"
