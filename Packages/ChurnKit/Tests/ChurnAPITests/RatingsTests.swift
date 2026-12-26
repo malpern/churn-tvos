@@ -42,6 +42,25 @@ import Testing
         #expect(try JSONDecoder().decode(FilmIdeas.self, from: Data(#"{"state":"dreaming","ideas":[]}"#.utf8)).state == .off)
     }
 
+    @Test func readsNotesStillBeingWritten() async throws {
+        let transport = Transport(#"""
+            {"state":"writing","why":"A patient film.","notice":[{"heading":"The lamp","text":"Watch it."}],"cameFrom":[],"ledTo":[]}
+            """#)
+        let notes = try await client(transport).askForTitleNotes(tmdbId: 7)
+        #expect(notes.state == .writing)
+        #expect(notes.why == "A patient film.")
+        #expect(notes.notice.map(\.heading) == ["The lamp"])
+        #expect(notes.source == nil)
+        let sent = try #require(transport.requests.withLock { $0.first })
+        #expect(sent.httpMethod == "POST")
+        #expect(sent.url?.path == "/api/v1/title-notes/7")
+    }
+
+    @Test func notesInAStateFromANewerChurnOfferNothing() throws {
+        let answer = Data(#"{"state":"dreaming","notice":[],"cameFrom":[],"ledTo":[]}"#.utf8)
+        #expect(try JSONDecoder().decode(TitleNotes.self, from: answer).state == .off)
+    }
+
     /// An extra in a state this app doesn't know must not hide the others.
     @Test func anExtraInANewStateLeavesTheOthers() async throws {
         let transport = Transport(#"""

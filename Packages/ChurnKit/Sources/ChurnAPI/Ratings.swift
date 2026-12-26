@@ -88,7 +88,69 @@ public struct FilmIdeas: Decodable, Sendable {
     }
 }
 
+/// A short introduction to a movie, written once for the household when
+/// someone asks. While it is being written, only the pieces finished so far.
+public struct TitleNotes: Decodable, Sendable {
+    public enum State: String, Sendable {
+        case ok
+        /// Nobody has asked about this movie yet, and asking is allowed.
+        case ready
+        case writing
+        /// Too little has been written about the movie to say anything.
+        case unsourced
+        /// Not connected, or switched off.
+        case off
+        case limit, refused, unavailable
+    }
+
+    /// Something to look or listen for.
+    public struct Note: Decodable, Sendable, Hashable, Identifiable {
+        public let heading: String
+        public let text: String
+        public var id: String { heading }
+    }
+
+    public let state: State
+    public let why: String?
+    public let notice: [Note]
+    /// Films it drew on, and films that drew on it, where the source says so.
+    public let cameFrom: [FilmIdeas.Idea]
+    public let ledTo: [FilmIdeas.Idea]
+    public let source: TitleRatings.Source?
+
+    public init(state: State) {
+        self.state = state
+        why = nil
+        notice = []
+        cameFrom = []
+        ledTo = []
+        source = nil
+    }
+
+    private enum Key: String, CodingKey { case state, why, notice, cameFrom, ledTo, source }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Key.self)
+        // A state a newer server has: offer nothing rather than fail.
+        state = State(rawValue: try values.decode(String.self, forKey: .state)) ?? .off
+        why = try values.decodeIfPresent(String.self, forKey: .why)
+        notice = try values.decode([Note].self, forKey: .notice)
+        cameFrom = try values.decode([FilmIdeas.Idea].self, forKey: .cameFrom)
+        ledTo = try values.decode([FilmIdeas.Idea].self, forKey: .ledTo)
+        source = try values.decodeIfPresent(TitleRatings.Source.self, forKey: .source)
+    }
+}
+
 public extension ChurnClient {
+    /// What is written about a movie so far, or whether Claude can be asked. Costs nothing.
+    func titleNotes(tmdbId: Int) async throws -> TitleNotes { try await send(request(url("title-notes/\(tmdbId)"))) }
+
+    /// Has Claude start writing, which costs the household a little, once per
+    /// movie. Answers at once; `titleNotes` then shows each piece as it is done.
+    func askForTitleNotes(tmdbId: Int) async throws -> TitleNotes {
+        try await send(request(url("title-notes/\(tmdbId)"), method: "POST"))
+    }
+
     func ratings(_ kind: SearchResult.Kind, tmdbId: Int) async throws -> TitleRatings {
         try await send(request(url("ratings/\(kind == .movie ? "movie" : "show")/\(tmdbId)")))
     }

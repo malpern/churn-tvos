@@ -45,6 +45,8 @@ final class DemoServer: HTTPTransport {
         var aiOn = false
         var aiLimit = 500
         var askedClaude = false
+        /// How often the notes on a movie were looked at since someone asked for them.
+        var notesSeen: [Int: Int] = [:]
         /// This person's ratings by "kind/tmdbId"; an empty one was only asked about.
         var yourRatings: [String: String] = [:]
     }
@@ -200,6 +202,8 @@ final class DemoServer: HTTPTransport {
             json = ratings(Int(p.split(separator: "/").last ?? "") ?? 0, extras: state.withLock { $0.keys.contains("mdblist") })
         case let (method, p) where p.hasPrefix("film-ideas/"):
             json = filmIdeas(asking: method == "POST")
+        case let (method, p) where p.hasPrefix("title-notes/"):
+            json = titleNotes(Int(p.split(separator: "/").last ?? "") ?? 0, asking: method == "POST")
         case ("PUT", "settings/connections/claude/options"):
             state.withLock {
                 $0.aiOn = body["enabled"] as? Bool ?? false
@@ -398,6 +402,30 @@ final class DemoServer: HTTPTransport {
         return ["state": "ok", "ideas": zip(reasons, results(movies: true).suffix(2)).map { ["reason": $0, "result": $1] }]
     }
 
+    /// Made-up notes, a piece more each time they are looked at.
+    private func titleNotes(_ id: Int, asking: Bool) -> [String: Any] {
+        let seen: Int? = state.withLock { s in
+            if asking { s.notesSeen[id] = s.notesSeen[id] ?? 0 } else if let seen = s.notesSeen[id] { s.notesSeen[id] = seen + 1 }
+            return s.notesSeen[id]
+        }
+        var answer: [String: Any] = ["state": "ready", "notice": [] as [Any], "cameFrom": [] as [Any], "ledTo": [] as [Any]]
+        guard let seen else { return answer }
+        answer["state"] = seen < 5 ? "writing" : "ok"
+        guard seen > 0 else { return answer }
+        answer["why"] = "A made-up introduction: a patient film that trusts you to listen, and is stranger and warmer than it first looks."
+        answer["notice"] = Array([
+            ["heading": "The foghorn", "text": "Listen for how long it takes to answer. The pauses do more than the notes."],
+            ["heading": "Doors left open", "text": "Watch the edges of rooms. Someone is nearly always about to leave one."],
+            ["heading": "One warm lamp", "text": "Most of the light is cold. Notice who is standing near the exception."],
+        ].prefix(seen - 1))
+        guard seen >= 5 else { return answer }
+        let films = results(movies: true).filter { $0["tmdbId"] as? Int != id }
+        answer["cameFrom"] = films.prefix(1).map { ["reason": "Its long silences, borrowed for the opening.", "result": $0] as [String: Any] }
+        answer["ledTo"] = films.dropFirst().prefix(1).map { ["reason": "It took the lamp, and the idea of waiting beside it.", "result": $0] as [String: Any] }
+        answer["source"] = ["name": "Wikipedia", "url": "https://example.com/wikipedia"]
+        return answer
+    }
+
     private func connections() -> [String: Any] {
         let (keys, ai, limit, quiet) = state.withLock { ($0.keys, $0.aiOn, $0.aiLimit, $0.quiet) }
         func extra(_ id: String, _ name: String, _ adds: String, _ detail: String, _ note: String, suggest: Bool = false) -> [String: Any] {
@@ -411,8 +439,8 @@ final class DemoServer: HTTPTransport {
         return ["connections": [
             extra("mdblist", "MDBList", "Ratings and reviews", "See what audiences thought too, with more reviews and scores for shows.",
                   "Free. MDBList is told which titles are opened, never by whom.", suggest: true),
-            extra("claude", "Claude", "Suggestions from Claude", "Ask what to watch after a movie, and why.",
-                  "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is told the title and year, never who asked.", suggest: true),
+            extra("claude", "Claude", "Film notes from Claude", "A short introduction to a movie, and what to watch after it.",
+                  "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is sent the title, year and Wikipedia article, never who asked.", suggest: true),
             extra("tmdb", "TMDB", "Full filmographies", "See everything an actor or director has made, not only what you have.",
                   "Free. TMDB is told which people are looked up, never by whom."),
             extra("home-assistant", "Home Assistant", "Open Churn on Apple TV", "Start something from your phone, even when Churn isn’t open on the TV.",

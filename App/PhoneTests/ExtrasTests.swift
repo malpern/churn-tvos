@@ -108,3 +108,57 @@ import Testing
         #expect(request.ratings != nil)
     }
 }
+
+/// The introduction to a movie, against a demo Churn of each test's own.
+@MainActor
+@Suite struct TitleNotesTests {
+    private let client = ChurnClient(baseURL: Demo.baseURL, token: "demo-token", transport: DemoServer())
+
+    @Test func isWrittenOnlyWhenAskedAndFollowedToItsEnd() async throws {
+        let request = TitleNotesRequest(pause: {})
+        await request.follow(tmdbId: 1, client: client)
+        #expect(request.isOffered && request.canAsk && !request.writing)
+        #expect(request.notes?.why == nil)
+        await request.ask(tmdbId: 1, client: client)
+        #expect(request.notes?.state == .ok)
+        #expect(request.notes?.notice.count == 3)
+        #expect(request.watched && !request.canAsk && !request.writing)
+        // Whoever opens the page next has it at once, without it fading in.
+        let next = TitleNotesRequest(pause: {})
+        await next.follow(tmdbId: 1, client: client)
+        #expect(next.notes?.state == .ok)
+        #expect(!next.watched)
+    }
+
+    @Test func joinsNotesSomeoneElseAskedFor() async throws {
+        _ = try await client.askForTitleNotes(tmdbId: 1)
+        let request = TitleNotesRequest(pause: {})
+        await request.follow(tmdbId: 1, client: client)
+        #expect(request.notes?.state == .ok)
+        #expect(request.watched)
+    }
+
+    @Test func neverShowsOneFilmsNotesOnAnother() async throws {
+        let request = TitleNotesRequest(pause: {})
+        await request.follow(tmdbId: 1, client: client)
+        await request.ask(tmdbId: 1, client: client)
+        await request.follow(tmdbId: 2, client: client)
+        #expect(request.notes?.why == nil)
+        #expect(request.canAsk && !request.watched)
+    }
+
+    @Test func aChurnThatStopsAnsweringSaysSoAndCanBeAskedAgain() async throws {
+        let request = TitleNotesRequest(pause: {})
+        let gone = ChurnClient(baseURL: Demo.baseURL, token: "demo-token", transport: Unreachable())
+        await request.follow(tmdbId: 1, client: gone)
+        // An older or unreachable Churn: nothing is offered.
+        #expect(!request.isOffered)
+        await request.ask(tmdbId: 1, client: gone)
+        #expect(request.notes?.state == .unavailable)
+        #expect(request.canAsk && request.problem != nil)
+    }
+
+    private struct Unreachable: HTTPTransport {
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw URLError(.cannotConnectToHost) }
+    }
+}

@@ -223,7 +223,7 @@ struct ExtraPage: View {
 
     private func options(_ ai: ServiceConnection.AI) -> some View {
         Section {
-            Toggle("Suggestions", isOn: Binding(get: { ai.enabled }, set: { on in
+            Toggle("Use Claude", isOn: Binding(get: { ai.enabled }, set: { on in
                 act { try await $0.setAI(enabled: on, monthlyLimitCents: ai.monthlyLimitCents) }
             }))
             if ai.enabled {
