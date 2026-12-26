@@ -104,7 +104,7 @@ order; unlike the ranked plan, most of these need the server too.
 | 3 | **Commentary tracks**: labelled on the film's page, played from there or the player's audio menu. Done | Watching | No |
 | 4 | **What to notice** (was "Did you know"): the title notes' things to notice, in the Apple TV player's info panel, and when paused elsewhere. Nothing pops up. Done | Watching | Reuses 2 |
 | 4b | **Trailers**: a button on every movie and show, here or not. Done, off by default (below) | Deciding | No |
-| 4c | **Watch Later**: save any movie or show, with a row on Home | Deciding | No |
+| 4c | **Watch Later**: save any movie or show, here or not, with a row on Home. A movie leaves once watched, a show once started. Done | Deciding | No |
 | 4d | **Directors**: twenty of the best known, each with a story about their style, influences and films | Browsing | Written once, no running cost |
 | 5 | **Full film guides** on a director, genre, movement or technique | Afterwards, or from search | On request, then saved |
 

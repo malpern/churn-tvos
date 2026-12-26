@@ -18,6 +18,9 @@ struct HomeView: View {
                             ForEach(model.continueWatching) { ContinueCard(item: $0) }
                         }
                     }
+                    if let saved = model.watchLater.titles, !saved.isEmpty {
+                        Shelf("Watch Later") { ForEach(saved) { SavedCard(title: $0) } }
+                    }
                     if !model.movies.isEmpty {
                         Shelf("Movies") {
                             ForEach(model.movies) { ShelfPoster(item: $0) }
@@ -176,6 +179,24 @@ struct Still: View {
                 }
             }
             .clipShape(.rect(cornerRadius: 10))
+    }
+}
+
+/// Something saved for later: a library poster once it's here, and until then
+/// the card search shows, which opens the page that gets it.
+struct SavedCard: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
+    let title: SearchResult
+
+    var body: some View {
+        if let item = model.library.item(for: title) {
+            ShelfPoster(item: item)
+        } else {
+            ResultCard(result: title)
+                .contextMenu { DiscoveryMenu(result: title) }
+                .frame(width: layout.shelfPosterWidth)
+        }
     }
 }
 

@@ -21,6 +21,20 @@ struct MacHomePage: View {
                         ForEach(model.continueWatching) { MacContinueCard(item: $0) }
                     }
                 }
+                if let saved = model.watchLater.titles, !saved.isEmpty {
+                    MacShelf("Watch Later") {
+                        ForEach(saved) { title in
+                            Group {
+                                if let item = model.library.item(for: title) {
+                                    MacPosterTile(item: item)
+                                } else {
+                                    ResultCard(result: title).contextMenu { DiscoveryMenu(result: title) }
+                                }
+                            }
+                            .frame(width: 150)
+                        }
+                    }
+                }
                 if !model.movies.isEmpty {
                     MacShelf("Movies", seeAll: { navigator.show(.movies) }) {
                         ForEach(model.movies) { MacPosterTile(item: $0).frame(width: 150) }

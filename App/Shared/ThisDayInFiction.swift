@@ -339,6 +339,7 @@ struct DiscoveryMenu: View {
     let result: SearchResult
 
     var body: some View {
+        WatchLaterMenuItem(title: result)
         if result.kind == .movie, result.tmdbId != nil {
             if !model.favourites.contains(result.key) {
                 Button("Favourite", systemImage: "heart") { Task { await model.favourite(result) } }

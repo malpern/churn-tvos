@@ -114,6 +114,7 @@ struct ShowResultCard: View {
             .frame(width: CardSize.posterWidth, alignment: .leading)
         }
         .buttonStyle(.borderless)
+        .contextMenu { DiscoveryMenu(result: result) }
     }
 }
 

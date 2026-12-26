@@ -317,6 +317,32 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(trailer.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
     }
 
+    /// Saved from its page, a movie waits on Home beside one nobody has yet,
+    /// and goes when the bookmark is pressed again.
+    func testAMovieIsSavedForLaterAndTakenOffAgain() {
+        let app = signedIn(.portrait, ["CHURN_DEMO_SAVED": "1"])
+        let shelf = app.staticTexts["Watch Later"]
+        XCTAssertTrue(shelf.waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let save = app.buttons["Watch Later"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(save.isSelected)
+        save.tap()
+        XCTAssertTrue(save.wait(for: \.isSelected, toEqual: true, timeout: 5), app.debugDescription)
+        attach(app, "saved")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(shelf.waitForExistence(timeout: 10), app.debugDescription)
+        let paddington = app.buttons.matching(identifier: "Paddington 2")
+        XCTAssertTrue(paddington.wait(for: \.count, toEqual: 2, timeout: 5), app.debugDescription)
+        attach(app, "watch later at home")
+        paddington.firstMatch.tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+        save.tap()
+        XCTAssertTrue(save.wait(for: \.isSelected, toEqual: false, timeout: 5), app.debugDescription)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(paddington.wait(for: \.count, toEqual: 1, timeout: 5), app.debugDescription)
+    }
+
     /// Closed near its end, a movie is asked about; the answer shows on its
     /// page, and names it as the reason for what's recommended.
     func testAFinishedMovieIsAskedAboutAndShapesWhatIsRecommended() throws {

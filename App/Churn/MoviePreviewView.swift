@@ -19,6 +19,7 @@ struct MoviePreviewView: View {
                                 width: CardSize.posterWidth * 1.4, height: CardSize.posterHeight * 1.4)
                         GetMovieButton(result: result)
                         TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
+                        WatchLaterButton(title: result, named: true)
                     }
                     .frame(width: CardSize.posterWidth * 1.4)
                     VStack(alignment: .leading, spacing: 20) {

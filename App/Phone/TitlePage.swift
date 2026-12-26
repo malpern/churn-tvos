@@ -375,7 +375,7 @@ struct TitlePage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 6)
-                if trailer != nil || !commentary.isEmpty {
+                if trailer != nil || !commentary.isEmpty || model.watchLater.offers(SearchResult(item)) {
                     HStack(spacing: 10) {
                         trailerButton
                         CommentaryButton(tracks: commentary) { track in
@@ -383,6 +383,7 @@ struct TitlePage: View {
                             request.audio = track.index
                             model.play(request)
                         }
+                        WatchLaterButton(title: SearchResult(item))
                     }
                     .buttonStyle(.glass)
                     .tint(.primary)
@@ -396,10 +397,13 @@ struct TitlePage: View {
             }
         } else {
             // A show with nothing to play yet.
-            trailerButton
-                .buttonStyle(.glass)
-                .tint(.primary)
-                .hoverEffect(.highlight)
+            HStack(spacing: 10) {
+                trailerButton
+                WatchLaterButton(title: SearchResult(item), named: true)
+            }
+            .buttonStyle(.glass)
+            .tint(.primary)
+            .hoverEffect(.highlight)
         }
     }
 

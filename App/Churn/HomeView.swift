@@ -32,6 +32,9 @@ struct HomeView: View {
                 if !model.upNext.isEmpty {
                     Shelf("Up next") { ForEach(model.upNext) { ContinueCard(item: $0) } }
                 }
+                if let saved = model.watchLater.titles, !saved.isEmpty {
+                    Shelf("Watch Later") { ForEach(saved) { TitleCard(result: $0) } }
+                }
                 if !model.movies.isEmpty {
                     Shelf("Movies") { ForEach(model.movies) { PosterCard(item: $0) } }
                 }

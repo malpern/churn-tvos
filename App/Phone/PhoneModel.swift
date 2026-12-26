@@ -88,6 +88,7 @@ final class PhoneModel {
     let extras = Extras()
     /// What this person thought of things.
     let ratings = YourRatings()
+    let watchLater = WatchLater()
     private(set) var arrivals = ArrivalList()
     private(set) var fetchSteps: [String: FetchStep] = [:]
     private(set) var downloads = Downloads()
@@ -411,6 +412,7 @@ final class PhoneModel {
         houseTVs = []
         extras.clear()
         ratings.clear()
+        watchLater.clear()
         defaults.removeObject(forKey: "usedPlayOnTV")
         Task { await offline.removeAll() }
         store.delete()
@@ -473,6 +475,7 @@ final class PhoneModel {
         }
         await findHouseTVs(client)
         await ratings.load(client)
+        await watchLater.load(client)
         let requests = try? await client.requested()
         if let requests { requested = requests }
         lastLibraryCheck = .now

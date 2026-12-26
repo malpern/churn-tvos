@@ -201,6 +201,7 @@ struct PhoneTabs: View {
         }
         // Clear of a phone's tab bar.
         .asksForRatings(above: sizeClass == .regular ? 24 : 72)
+        .saysWhenWatchLaterFails(model.watchLater)
         // Download progress, here and on every card, while the app is open.
         .task {
             while !Task.isCancelled {

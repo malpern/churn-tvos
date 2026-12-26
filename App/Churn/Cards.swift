@@ -36,6 +36,7 @@ struct PosterCard: View {
         }
         .buttonStyle(.borderless)
         .focusedValue(\.shelfBackdrop, model.imageURL(item.id, .backdrop, width: 1920))
+        .contextMenu { WatchLaterMenuItem(title: SearchResult(item)) }
         .accessibilityAction(named: Text("Play"), play)
         // Play/Pause on the remote plays it without opening its page: a movie
         // from where it was left, a show from the episode in progress or up next.

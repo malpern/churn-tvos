@@ -351,6 +351,29 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(trailer.wait(for: \.hasFocus, toEqual: true, timeout: 5), app.debugDescription)
     }
 
+    /// The bookmark beside Play saves a movie, and Home has it in a row.
+    func testAMovieIsSavedForLaterFromItsPage() throws {
+        let app = launched(["CHURN_DEMO_SAVED": "1"])
+        openPaddington(in: app)
+        XCTAssertTrue(app.buttons["Play"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        let save = app.buttons["Watch Later"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<4 where !save.hasFocus {
+            remote.press(.right)
+            _ = save.wait(for: \.hasFocus, toEqual: true, timeout: 2)
+        }
+        remote.press(.select)
+        XCTAssertTrue(save.wait(for: \.isSelected, toEqual: true, timeout: 5), app.debugDescription)
+        captureScreen(named: "saved")
+        remote.press(.menu)
+        moveToTab("Home", in: app)
+        XCTAssertTrue(app.staticTexts["Watch Later"].waitForExistence(timeout: 10), app.debugDescription)
+        let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Perfect Days'")).firstMatch
+        for _ in 0..<6 where !saved.isHittable { remote.press(.down) }
+        captureScreen(named: "watch later at home")
+        XCTAssertTrue(saved.exists, app.debugDescription)
+    }
+
     /// Closed near its end, a movie is asked about, and one press answers.
     func testAFinishedMovieIsAskedAboutWithOnePress() throws {
         let movie = try TestMovie()

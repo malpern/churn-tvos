@@ -49,6 +49,7 @@ targets:
       - Shared/Critics.swift
       - Shared/PlayerNotes.swift
       - Shared/YourRatings.swift
+      - Shared/WatchLater.swift
       - Shared/Commentary.swift
       - Shared/Trailers.swift
       - Shared/Ratings.xcassets
@@ -204,6 +205,7 @@ targets:
       - Shared/Critics.swift
       - Shared/PlayerNotes.swift
       - Shared/YourRatings.swift
+      - Shared/WatchLater.swift
       - Shared/Commentary.swift
       - Shared/Trailers.swift
       - Shared/Ratings.xcassets
@@ -528,6 +530,7 @@ targets:
       - Shared/Critics.swift
       - Shared/PlayerNotes.swift
       - Shared/YourRatings.swift
+      - Shared/WatchLater.swift
       - Shared/Commentary.swift
       - Shared/Trailers.swift
       - Shared/Ratings.xcassets

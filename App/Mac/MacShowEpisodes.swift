@@ -220,10 +220,13 @@ struct MacShowPage: View {
                         if let overview = getting?.detail?.series.overview ?? result.overview {
                             Text(verbatim: overview).font(.title3).lineLimit(6).frame(maxWidth: 640, alignment: .leading)
                         }
-                        TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
-                            .buttonStyle(.glass)
-                            .tint(nil)
-                            .controlSize(.extraLarge)
+                        HStack(spacing: 10) {
+                            TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
+                            WatchLaterButton(title: result, named: true)
+                        }
+                        .buttonStyle(.glass)
+                        .tint(nil)
+                        .controlSize(.extraLarge)
                     }
                 }
                 if let getting {
