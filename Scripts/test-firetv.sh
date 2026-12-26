@@ -48,6 +48,12 @@ remote() {
   local serial=$1 out="$WORK/$1.txt" apk="$ROOT/FireTV/app/build/outputs/apk"
   ready "$serial"
   "$ADB" -s "$serial" uninstall "$APP" >/dev/null 2>&1 || true
+  # Just after starting, Android can remove the app but leave its folder, which the new one can't write to.
+  local folder="/sdcard/Android/data/$APP"
+  for _ in $(seq 30); do
+    [ "$("$ADB" -s "$serial" shell "ls -d /sdcard/Android/data >/dev/null 2>&1 && rm -rf $folder && [ ! -e $folder ] && echo clear" 2>/dev/null | tr -d '\r')" = clear ] && break
+    sleep 1
+  done
   "$ADB" -s "$serial" install -r "$apk/debug/app-debug.apk" >/dev/null
   "$ADB" -s "$serial" install -r "$apk/androidTest/debug/app-debug-androidTest.apk" >/dev/null
   # `am instrument` succeeds even when tests fail, so its words decide.
