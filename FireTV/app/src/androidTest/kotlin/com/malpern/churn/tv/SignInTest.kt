@@ -1,6 +1,7 @@
 package com.malpern.churn.tv
 
 import android.view.KeyEvent
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.platform.app.InstrumentationRegistry
@@ -81,6 +82,24 @@ class SignInTest : ScreenTest() {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         appears("❚❚  0:0", part = true)
         picture("converted")
+    }
+
+    /** On a slow network the length is known well before there is a picture. */
+    @Test fun skippingBeforeThePictureComesKeepsThePlace() {
+        server.stallsAfter = 62_000 // What the film says of itself, and hardly any of it.
+        open(signedIn = true)
+        focusIsOn(HERO)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focusIsOn("player")
+        press(KeyEvent.KEYCODE_DPAD_CENTER) // Paused, so that Back leaves at once.
+        eventually("skips") {
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            rule.onAllNodes(hasText("0:3", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        press(KeyEvent.KEYCODE_BACK)
+        eventually("stop") { server.asked("POST", "/api/v1/playback/items/f1/stop").size == 1 }
+        val ticks = server.asked("POST", "/api/v1/playback/items/f1/stop").single().body.substringAfter("positionTicks\":").substringBefore(',').toLong()
+        assertTrue("$ticks", ticks >= 30 * FakeServer.TICKS)
     }
 
     @Test fun signedOutElsewhereItSignsInAgain() {

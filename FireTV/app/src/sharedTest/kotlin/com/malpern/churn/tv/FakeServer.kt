@@ -1,6 +1,8 @@
 package com.malpern.churn.tv
 
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -22,6 +24,8 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
     @Volatile var tokenWorks = true
     /** The film as it is can't be played, only converted. */
     @Volatile var broken: ByteArray? = null
+    /** The film stops arriving after this much of it. */
+    @Volatile var stallsAfter: Long? = null
     @Volatile var positionSeconds = 0L
 
     init {
@@ -70,7 +74,7 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
                     "runtimeTicks":${6960 * TICKS},"playSessionId":"p1","mediaSourceId":"m1","subtitles":[]}}""")
             }
             asked.method == "POST" && api.startsWith("playback/items/") -> MockResponse().setResponseCode(204)
-            path == "/api/film" -> MockResponse().setHeader("Content-Type", "video/mp4").setBody(Buffer().write(film))
+            path == "/api/film" -> MockResponse().setHeader("Content-Type", "video/mp4").setBody(Buffer().write(film)).apply { stallsAfter?.let { throttleBody(it, 1, TimeUnit.MINUTES) } }
             path == "/api/broken" -> MockResponse().setBody(Buffer().write(broken ?: ByteArray(0)))
             else -> refusal(404, "Not here")
         }
@@ -79,7 +83,10 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
     private fun refusal(status: Int, said: String) = json("""{"error":{"code":"x","message":"$said"}}""").setResponseCode(status)
 
-    override fun close() = server.shutdown()
+    /** One that is stalling is slow to stop, and says so. */
+    override fun close() {
+        try { server.shutdown() } catch (problem: IOException) { if (stallsAfter == null) throw problem }
+    }
 
     companion object {
         const val TOKEN = "tv-token"

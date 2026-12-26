@@ -179,8 +179,9 @@ fun PlayerScreen(request: PlayRequest, model: AppModel) {
     // Leaving straight after a skip keeps the place skipped to.
     val stop by rememberUpdatedState {
         val at = target ?: playback.player.currentPosition.milliseconds
-        // One that never got going stays where it was.
-        model.stopped(if (playback.started) at else request.start, finished = playback.ended)
+        // One that never got going stays where it was, unless the person moved it.
+        val moved = target != null || playback.skipped > 0
+        model.stopped(if (playback.started || moved) at else request.start, finished = playback.ended)
     }
     LaunchedEffect(playback.ended) { if (playback.ended) stop() }
     val barShown = barAsked || !playback.wantsToPlay || target != null
