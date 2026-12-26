@@ -107,6 +107,22 @@ order; unlike the ranked plan, most of these need the server too.
 | 6 | **After the film**: what you may have missed (spoilers allowed) and what to watch next | Afterwards | On request |
 | 7 | **Full film guides** on a director, genre, movement or technique | Afterwards, or from search | On request, then saved |
 
+### Later: a Fire TV app
+
+Agreed 2026-12-26, after the features above. For people who run their own Churn server (this fork's,
+which has code sign-in, ratings and notes) and watch on a Fire TV Stick a few years old.
+
+- A real Android TV app modelled on the Apple TV one, not the web page in a frame. The web's TV
+  layout works in the stick's browser today, but it feels like a web page: the focus ring is cut
+  off, focus stops at "See all" and scroll buttons on the way to a poster, and a browser can't play
+  common soundtracks such as Dolby without converting them.
+- **First version:** find the server and approve a code on a phone, Home, film and show pages,
+  search, and the stick's own video player with skipping, subtitles and audio. Requests come next.
+- Build in the Android TV emulator; tune playback on a real stick.
+- Fire OS only. Newer sticks with Vega OS need a separate app from Amazon's store.
+- Earlier research is in the server repository, `plans/fire-tv-release.md`. It recommends wrapping
+  the web app; this decision replaces that.
+
 Later, if those prove useful: notes tied to scenes (subtitles could give the timing), synced
 commentary from podcasts (different cuts drift out of step), double features, and pages that
 teach one technique.
