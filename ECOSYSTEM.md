@@ -123,6 +123,9 @@ teach one technique.
   source (5 of 7 films tried had linked quotes), so they are the first source to try.
 - Rotten Tomatoes says using its data needs a request to it, attribution wherever a score
   appears, and a link to the film's page. Settle this before Churn goes beyond the household.
+- Register Churn with MDBList before other people install it, so they approve a code instead of
+  finding a key. The sign-in is built, and stays hidden until the server has a client ID
+  (`docs/RATINGS.md`). Micah has to do the registering, from their MDBList account.
 
 ### Your rating
 
