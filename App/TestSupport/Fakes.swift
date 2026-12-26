@@ -15,6 +15,7 @@ final class StubChurn: HTTPTransport {
     private struct State {
         var answers: [String: Answer] = [:]
         var seen: [String] = []
+        var queries: [String] = []
         var bodies: [String: Data] = [:]
         var offline = false
         var unreachable: Set<String> = []
@@ -66,6 +67,9 @@ final class StubChurn: HTTPTransport {
     /// Every request so far, as "METHOD path".
     var requests: [String] { state.withLock { $0.seen } }
 
+    /// What followed the "?" in each request.
+    var queries: [String] { state.withLock { $0.queries } }
+
     func requested(_ route: String) -> Bool { requests.contains(route) }
 
     /// The JSON body last sent to `route`, if any.
@@ -80,6 +84,7 @@ final class StubChurn: HTTPTransport {
         let route = "\(request.httpMethod ?? "GET") \(path)"
         let (answer, offline) = state.withLock { s -> (Answer?, Bool) in
             s.seen.append(route)
+            s.queries.append(url.query() ?? "")
             if let body = request.httpBody { s.bodies[route] = body }
             return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""))
         }

@@ -11,6 +11,7 @@ struct MacTitlePage: View {
     var inOwnWindow = false
     /// A show's seasons and episodes, and getting the ones not here yet.
     @State private var getting: ShowGetting?
+    @State private var commentary: [CommentaryTrack] = []
     private var detail: ShowDetail? { getting?.detail }
     private var problem: String? { getting?.problem }
     /// The window's content area, which sizes the picture across the top.
@@ -58,6 +59,7 @@ struct MacTitlePage: View {
             activity.isEligibleForHandoff = true
         }
         .task(id: item.id) { await load() }
+        .findsCommentary(for: item, client: model.client, into: $commentary)
     }
 
     /// The picture's height: as tall as its shape at this width, but no taller
@@ -118,7 +120,22 @@ struct MacTitlePage: View {
                                 .help(overview)
                         }
                         playButtons
-                        RatingThumbs(item: item)
+                        // Beside the thumbs: the row above is full in a narrow window.
+                        HStack(alignment: .top, spacing: 10) {
+                            RatingThumbs(item: item)
+                            if let choice {
+                                CommentaryButton(tracks: commentary) { track in
+                                    var request = choice.request
+                                    request.audio = track.index
+                                    model.play(request)
+                                }
+                                .buttonStyle(.glass)
+                                .tint(nil)
+                                .controlSize(.extraLarge)
+                                .fixedSize()
+                                .frame(height: 44) // The thumbs' height.
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 40)

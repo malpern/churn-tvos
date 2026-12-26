@@ -201,6 +201,27 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
     }
 
+    /// A film with commentaries says so, and choosing one plays the film.
+    func testAMovieIsPlayedWithACommentary() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = launched(["CHURN_DEMO_MOVIE": movie.address])
+        openPaddington(in: app)
+        XCTAssertTrue(app.buttons["Play"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        let commentary = app.buttons["Commentary"].firstMatch
+        XCTAssertTrue(commentary.waitForExistence(timeout: 10), app.debugDescription)
+        remote.press(.right)
+        // A menu's focus is on something inside its button.
+        let focused = commentary.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        XCTAssertTrue(focused.waitForExistence(timeout: 5), app.debugDescription)
+        captureScreen(named: "commentary")
+        remote.press(.select)
+        XCTAssertTrue(app.descendants(matching: .any)["Director's Commentary"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        captureScreen(named: "commentary menu")
+        remote.press(.select)
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+    }
+
     /// Closed near its end, a movie is asked about, and one press answers.
     func testAFinishedMovieIsAskedAboutWithOnePress() throws {
         let movie = try TestMovie()

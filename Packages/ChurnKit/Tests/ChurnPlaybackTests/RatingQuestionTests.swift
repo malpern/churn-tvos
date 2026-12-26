@@ -38,6 +38,8 @@ import Testing
         #expect(RatingQuestion.after(try item("\(show), \(next(season: 2))"), position: 6000) == .show("s"))
         #expect(RatingQuestion.after(try item(show), position: 6000) == .show("s"))
         #expect(RatingQuestion.after(try item(show), position: 600) == nil)
+        // The newest episode of a season that is still airing.
+        #expect(RatingQuestion.after(try item("\(show), \"seasonContinues\": true"), position: 6000) == nil)
         #expect(RatingQuestion.after(try item(#""type": "Episode", "seriesId": "s", "seasonNumber": 0"#), position: 6000) == nil)
         // An older Churn doesn't say which show it is.
         #expect(RatingQuestion.after(try item(#""type": "Episode", "seasonNumber": 1"#), position: 6000) == nil)

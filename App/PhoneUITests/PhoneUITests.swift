@@ -232,6 +232,23 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(movie.isOnScreen(false, timeout: 5), "The player is still on the screen.")
     }
 
+    /// A film with commentaries says so, and choosing one plays the film.
+    func testAMovieIsPlayedWithACommentary() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let commentary = app.buttons["Commentary"].firstMatch
+        XCTAssertTrue(commentary.waitForExistence(timeout: 10), app.debugDescription)
+        attach(app, "commentary")
+        commentary.tap()
+        let director = app.buttons["Director's Commentary"].firstMatch
+        XCTAssertTrue(director.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "commentary menu")
+        director.tap()
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+    }
+
     /// Closed near its end, a movie is asked about; the answer shows on its
     /// page, and names it as the reason for what's recommended.
     func testAFinishedMovieIsAskedAboutAndShapesWhatIsRecommended() throws {

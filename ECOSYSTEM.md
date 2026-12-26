@@ -101,7 +101,7 @@ order; unlike the ranked plan, most of these need the server too.
 | 1b | **Your rating**, asked for after watching, and used by Recommended for you. Done | Afterwards | No |
 | 1c | **AI settings**, and Claude's "Where to go next" on a movie. Done, off by default | Setup | Sets it up |
 | 2 | **Title notes**: why watch it, three things to notice without spoilers, and "Came from / led to" | Deciding | On request, once per film |
-| 3 | **Commentary tracks**: find them, label them, choose them in the player | Watching | No to play; maybe to identify |
+| 3 | **Commentary tracks**: labelled on the film's page, played from there or the player's audio menu. Done | Watching | No |
 | 4 | **Did you know**: the title notes in the player's info panel or when paused. Nothing pops up | Watching | Reuses 2 |
 | 5 | **Search angles**: "Start here", "What influenced it", "Less obvious", each a short list of films with a line on why | Searching | On tap |
 | 6 | **After the film**: what you may have missed (spoilers allowed) and what to watch next | Afterwards | On request |
@@ -159,9 +159,10 @@ teach one technique.
 
 ### Commentary
 
-- **Play:** list a file's audio tracks and let the viewer choose, on every device. Churn's
-  server can already play a chosen audio track; the apps don't offer the choice yet.
-- **Identify:** first the file's own labels (the "comment" flag, or a title such as "Director's
+- **Play (done):** a film whose file has a commentary says "Commentary" on its page and plays
+  it from there, for that viewing only. The player's own audio menu switches at any moment.
+  The media worker keeps the tracks' names where Jellyfin and Apple's players look for them.
+- **Identify (names done, sound later):** first the file's own labels (the "comment" flag, or a title such as "Director's
   commentary"). Many files have none, so next compare the extra tracks' sound with the main
   one: a commentary differs clearly, a stereo mix doesn't. Then a short transcript could tell
   a commentary from audio description or another language, and perhaps say who is speaking.

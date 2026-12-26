@@ -18,6 +18,7 @@ struct TitlePage: View {
     @State private var height = 0.0
     /// Its safe area at the top and bottom, which a full page stays inside.
     @State private var insets = 0.0
+    @State private var commentary: [CommentaryTrack] = []
     /// Its safe area at the top alone: the status bar and the back button.
     @State private var topInset = 0.0
 
@@ -59,6 +60,7 @@ struct TitlePage: View {
             activity.isEligibleForHandoff = true
         }
         .task(id: item.id) { await load() }
+        .findsCommentary(for: item, client: model.client, into: $commentary)
     }
 
     /// One page that changes shape, so folding and unfolding keep the chosen
@@ -371,6 +373,14 @@ struct TitlePage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 6)
+                CommentaryButton(tracks: commentary) { track in
+                    var request = choice.request
+                    request.audio = track.index
+                    model.play(request)
+                }
+                .buttonStyle(.glass)
+                .tint(.primary)
+                .hoverEffect(.highlight)
                 RatingThumbs(item: item).padding(.top, 8)
                 if item.type == .movie, let problem = model.offline.problem(item.id) {
                     Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary)

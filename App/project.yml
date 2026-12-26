@@ -47,6 +47,7 @@ targets:
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
       - Shared/YourRatings.swift
+      - Shared/Commentary.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
@@ -198,6 +199,7 @@ targets:
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
       - Shared/YourRatings.swift
+      - Shared/Commentary.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
@@ -517,6 +519,7 @@ targets:
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
       - Shared/YourRatings.swift
+      - Shared/Commentary.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
