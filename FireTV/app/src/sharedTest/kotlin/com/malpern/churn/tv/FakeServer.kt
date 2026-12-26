@@ -21,6 +21,8 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
     @Volatile var features = listOf("device-pairing", "playback-client-android")
     @Volatile var approved = false
     @Volatile var denied = false
+    /** Sign-in has stopped answering. */
+    @Volatile var failing = false
     @Volatile var tokenWorks = true
     /** The film as it is can't be played, only converted. */
     @Volatile var broken: ByteArray? = null
@@ -48,6 +50,7 @@ class FakeServer(private val film: ByteArray = ByteArray(0)) : AutoCloseable {
             api == "tv/pair/start" -> return json("""{"code":"K7QX42","pollToken":"poll","expiresAt":"2030-01-01T00:00:00Z",
                 "approvePath":"/#/pair?code=K7QX42","signInPath":"/","pollIntervalSeconds":0.2}""")
             api == "tv/pair/K7QX42" -> return when {
+                failing -> refusal(500, "Something broke")
                 request.getHeader("x-churn-pair-token") != "poll" -> refusal(404, "No such code")
                 approved -> json("""{"status":"approved","token":"$TOKEN","user":{"id":"u1","name":"Sam","isAdmin":false}}""")
                 denied -> json("""{"status":"denied"}""").also { denied = false }

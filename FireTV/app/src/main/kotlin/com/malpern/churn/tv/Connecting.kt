@@ -8,10 +8,13 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -43,6 +46,7 @@ sealed interface Stage {
 /** Finds Churn, and signs this TV in by having someone approve a code on their phone. */
 class Connecting(
     private val http: ChurnHttp, private val store: AccountStore, private val discovery: Discovery, private val deviceName: String,
+    private val codeLasts: Duration = CODE_LASTS,
 ) : ViewModel() {
     var stage by mutableStateOf<Stage>(Stage.Looking)
         private set
@@ -107,13 +111,17 @@ class Connecting(
         }
     }
 
-    private suspend fun wait(server: HttpUrl, start: Start): Status {
+    /** Churn says when a code runs out. If it stops answering, the TV goes by its own time. */
+    private suspend fun wait(server: HttpUrl, start: Start): Status =
+        withTimeoutOrNull(codeLasts) { poll(server, start) } ?: Status("expired")
+
+    private suspend fun poll(server: HttpUrl, start: Start): Status {
         while (true) {
             delay(start.pollIntervalSeconds.coerceAtLeast(MIN_POLL).seconds)
             val status = try {
                 http.get<Status>(server.api("tv/pair/${start.code}"), mapOf("x-churn-pair-token" to start.pollToken))
             } catch (problem: ChurnProblem.Refused) {
-                if (problem.status == 404 || problem.status == 410) return Status("expired")
+                if (problem.status in setOf(401, 403, 404, 410)) return Status("expired")
                 continue
             } catch (_: ChurnProblem) {
                 // The network may come back before the code runs out.
@@ -135,5 +143,8 @@ class Connecting(
 
     private companion object {
         const val MIN_POLL = 0.2
+
+        /** A little over the server's ten minutes, so it has the first say. */
+        val CODE_LASTS = 11.minutes
     }
 }

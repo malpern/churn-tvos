@@ -5,6 +5,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -20,12 +23,12 @@ class SignInTest : ScreenTest() {
 
     @After fun close() = server.close()
 
-    private fun open(near: Boolean = true, signedIn: Boolean = false) {
+    private fun open(near: Boolean = true, signedIn: Boolean = false, codeLasts: Duration = 1.minutes) {
         if (signedIn) store.account = Account(server.address, FakeServer.TOKEN, "Sam")
         val http = ChurnHttp()
         // Never the real network: a name nobody answers to, and no neighbours but the made-up server.
         val discovery = Discovery(http, "http://127.0.0.1:1", server.port) { if (near) listOf("127.0.0.1") else emptyList() }
-        val connecting = Connecting(http, store, discovery, "Test TV")
+        val connecting = Connecting(http, store, discovery, "Test TV", codeLasts)
         rule.setContent { App(connecting) }
     }
 
@@ -52,6 +55,14 @@ class SignInTest : ScreenTest() {
         press(KeyEvent.KEYCODE_BACK)
         eventually("stop") { server.asked("POST", "/api/v1/playback/items/f1/stop").size == 1 }
         focusIsOn(HERO)
+    }
+
+    @Test fun aCodeRunsOutWhenChurnStopsAnswering() {
+        server.failing = true
+        open(codeLasts = 2.seconds)
+        appears("K7QX42")
+        appears("That code ran out")
+        focusIsOn("choice0")
     }
 
     @Test fun anAddressCanBeTyped() {

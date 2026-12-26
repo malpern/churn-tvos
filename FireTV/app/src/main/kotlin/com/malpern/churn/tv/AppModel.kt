@@ -77,6 +77,8 @@ class AppModel(private val churn: Churn, private val scope: CoroutineScope, priv
     /** Continue watching is right only once Churn knows where this stopped. */
     fun stopped(at: Duration, finished: Boolean) {
         val request = playing ?: return
+        // A converted one still on its way must not start after the person has left.
+        opening?.cancel()
         playing = null
         val told = report(request, Report(Report.Kind.STOP, at, paused = true, finished))
         scope.launch {
