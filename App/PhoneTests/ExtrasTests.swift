@@ -61,4 +61,50 @@ import Testing
         #expect(request.answer?.ideas.isEmpty == false)
         #expect(request.problem == nil)
     }
+
+    /// Answers about the first title only when told to, as a slow server would.
+    private final class SlowFirst: HTTPTransport {
+        private let (gate, open) = AsyncStream<Void>.makeStream()
+        private let (reached, reach) = AsyncStream<Void>.makeStream()
+        private let demo = DemoServer()
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            if request.url?.lastPathComponent == "1" {
+                reach.yield()
+                for await _ in gate { break }
+            }
+            return try await demo.send(request)
+        }
+        func waitUntilAsked() async { for await _ in reached { break } }
+        func answer() { open.yield() }
+    }
+
+    @Test func aSlowAnswerNeverLandsOnTheNextMovie() async {
+        let slow = SlowFirst()
+        let client = ChurnClient(baseURL: Demo.baseURL, token: "demo-token", transport: slow)
+        let request = FilmIdeasRequest()
+        let first = Task { await request.ask(tmdbId: 1, client: client) }
+        await slow.waitUntilAsked()
+        #expect(request.asking)
+        await request.load(tmdbId: 2, client: client)
+        #expect(!request.asking)
+        slow.answer()
+        await first.value
+        // The second movie can still be asked about, and shows nothing of the first's.
+        #expect(request.isOffered)
+        #expect(request.answer?.ideas.isEmpty == true)
+    }
+
+    @Test func criticsOfTheLastTitleLeaveAtOnce() async {
+        let slow = SlowFirst()
+        let client = ChurnClient(baseURL: Demo.baseURL, token: "demo-token", transport: slow)
+        let request = RatingsRequest()
+        await request.load(.movie, tmdbId: 2, client: client)
+        #expect(request.ratings != nil)
+        let next = Task { await request.load(.movie, tmdbId: 1, client: client) }
+        await slow.waitUntilAsked()
+        #expect(request.ratings == nil)
+        slow.answer()
+        await next.value
+        #expect(request.ratings != nil)
+    }
 }

@@ -43,11 +43,28 @@ extension TitleRatings.Split {
     }
 }
 
+/// What critics thought of the title on the page, and never of the one before it.
+@MainActor @Observable
+final class RatingsRequest {
+    private(set) var ratings: TitleRatings?
+    private var title: String?
+
+    func load(_ kind: SearchResult.Kind, tmdbId: Int, client: ChurnClient) async {
+        let wanted = "\(kind.rawValue) \(tmdbId)"
+        if title != wanted { ratings = nil }
+        title = wanted
+        let found = try? await client.ratings(kind, tmdbId: tmdbId)
+        if !Task.isCancelled, title == wanted { ratings = found }
+    }
+}
+
 /// Claude's suggestions for one movie: asked for only when someone asks.
 @MainActor @Observable
 final class FilmIdeasRequest {
     private(set) var answer: FilmIdeas?
-    private(set) var asking = false
+    private var movie: Int?
+    private var asked: Int?
+    var asking: Bool { asked != nil && asked == movie }
 
     /// Nothing to show unless an administrator switched Claude on.
     var isOffered: Bool { answer.map { $0.state != .off } ?? false }
@@ -62,15 +79,24 @@ final class FilmIdeasRequest {
     }
 
     func load(tmdbId: Int, client: ChurnClient) async {
+        show(tmdbId)
         let found = try? await client.filmIdeas(tmdbId: tmdbId)
-        guard !Task.isCancelled, !asking else { return }
+        guard !Task.isCancelled, movie == tmdbId, !asking else { return }
         answer = found
     }
 
     func ask(tmdbId: Int, client: ChurnClient) async {
+        show(tmdbId)
         guard !asking else { return }
-        asking = true
-        defer { asking = false }
-        answer = (try? await client.askForFilmIdeas(tmdbId: tmdbId)) ?? FilmIdeas(state: .unavailable)
+        asked = tmdbId
+        defer { if asked == tmdbId { asked = nil } }
+        let found = (try? await client.askForFilmIdeas(tmdbId: tmdbId)) ?? FilmIdeas(state: .unavailable)
+        // Someone may have gone on to another movie; the server keeps this answer for next time.
+        if movie == tmdbId { answer = found }
+    }
+
+    private func show(_ tmdbId: Int) {
+        if movie != tmdbId { answer = nil }
+        movie = tmdbId
     }
 }

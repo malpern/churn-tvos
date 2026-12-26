@@ -42,6 +42,16 @@ import Testing
         #expect(try JSONDecoder().decode(FilmIdeas.self, from: Data(#"{"state":"dreaming","ideas":[]}"#.utf8)).state == .off)
     }
 
+    /// An extra in a state this app doesn't know must not hide the others.
+    @Test func anExtraInANewStateLeavesTheOthers() async throws {
+        let transport = Transport(#"""
+            {"connections":[
+              {"id":"new","name":"New","adds":"A","detail":"D","note":"N","state":"pending","methods":["key"],"suggest":false},
+              {"id":"mdblist","name":"MDBList","adds":"A","detail":"D","note":"N","state":"connected","methods":["key"],"suggest":false}]}
+            """#)
+        #expect(try await client(transport).connections().map(\.state) == [.off, .connected])
+    }
+
     @Test func handsOverAKeyAndReadsWhatChanged() async throws {
         let transport = Transport(#"""
             {"connections":[{"id":"claude","name":"Claude","adds":"S","detail":"D","note":"N","state":"connected",

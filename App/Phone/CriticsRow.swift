@@ -11,12 +11,12 @@ struct CriticsRow: View {
     @Environment(\.discoverMetrics) private var metrics
     let kind: SearchResult.Kind
     let tmdbId: Int
-    @State private var ratings: TitleRatings?
+    @State private var request = RatingsRequest()
     @State private var showingAll = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let ratings, !ratings.isEmpty {
+            if let ratings = request.ratings, !ratings.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     heading(ratings)
                     if let split = ratings.split, let audience = ratings.audience {
@@ -32,12 +32,10 @@ struct CriticsRow: View {
             }
         }
         .sheet(isPresented: $showingAll) {
-            if let ratings { RatingsSheet(ratings: ratings) }
+            if let ratings = request.ratings { RatingsSheet(ratings: ratings) }
         }
-        .task(id: "\(tmdbId) \(model.extras.revision)") {
-            guard let client = model.client else { return }
-            let found = try? await client.ratings(kind, tmdbId: tmdbId)
-            if !Task.isCancelled { ratings = found }
+        .task(id: "\(kind) \(tmdbId) \(model.extras.revision)") {
+            if let client = model.client { await request.load(kind, tmdbId: tmdbId, client: client) }
         }
     }
 
