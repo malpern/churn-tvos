@@ -112,7 +112,7 @@ final class TVUITests: XCTestCase {
         let genres = app.buttons["Genres"]
         XCTAssertTrue(genres.waitForExistence(timeout: 10))
         remote.press(.down)
-        for _ in 0..<4 where !genres.hasFocus { remote.press(.left) }
+        press(.left, atMost: 4, toReach: genres)
         XCTAssertTrue(genres.hasFocus)
         remote.press(.select)
         let featured = app.buttons["discovery-feature"]
@@ -138,7 +138,7 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Denis Villeneuve in your library"].waitForExistence(timeout: 10))
         captureScreen(named: "search-person")
         let arrival = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Arrival'")).firstMatch
-        for _ in 0..<8 where !(arrival.exists && arrival.hasFocus) { remote.press(.down) }
+        press(.down, atMost: 8, toReach: arrival)
         XCTAssertTrue(arrival.hasFocus, app.debugDescription)
         remote.press(.select)
         XCTAssertTrue(arrival.waitForNonExistence(timeout: 10))
@@ -165,14 +165,14 @@ final class TVUITests: XCTestCase {
         moveToTab("Discover", in: app)
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Films Worth Staying In For'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
-        for _ in 0..<6 where !card.hasFocus { remote.press(.down) }
+        press(.down, atMost: 6, toReach: card)
         XCTAssertTrue(card.hasFocus)
         remote.press(.select)
         XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10))
         captureScreen(named: "story")
         // Down through the text, a paragraph at a time, to the last movie.
         let last = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Arrival'")).firstMatch
-        for _ in 0..<12 where !(last.exists && last.hasFocus) { remote.press(.down) }
+        press(.down, atMost: 12, toReach: last)
         XCTAssertTrue(last.hasFocus)
         captureScreen(named: "story-end")
         remote.press(.select)
@@ -188,17 +188,15 @@ final class TVUITests: XCTestCase {
         let faces = ["Ada Example", "Bo Sample", "Cleo Placeholder", "Dev Specimen", "Esme Instance", "Finn Prototype", "Gus Template"]
         let focused = app.buttons.matching(NSPredicate(format: "label IN %@ AND hasFocus == true", faces)).firstMatch
         for _ in 0..<5 where !focused.waitForExistence(timeout: 1) { remote.press(.down) }
-        for _ in 0..<7 where !face.hasFocus { remote.press(.left) }
+        press(.left, atMost: 7, toReach: face)
         XCTAssertTrue(face.hasFocus, app.debugDescription)
         captureScreen(named: "directors-row")
         remote.press(.select)
         XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10))
-        remote.press(.menu)
-        // A press while the page is still closing is lost.
-        XCTAssertTrue(face.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        goBack(to: face, in: app)
 
         let all = app.buttons["See All Directors"].firstMatch
-        for _ in 0..<9 where !(all.exists && all.hasFocus) { remote.press(.right) }
+        press(.right, atMost: 9, toReach: all)
         XCTAssertTrue(all.hasFocus)
         remote.press(.select)
         XCTAssertTrue(app.staticTexts["Every color but green"].firstMatch.waitForExistence(timeout: 10))
@@ -215,17 +213,15 @@ final class TVUITests: XCTestCase {
         remote.press(.select)
         let review = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Robin Vale'")).firstMatch
         XCTAssertTrue(review.waitForExistence(timeout: 10), app.debugDescription)
-        for _ in 0..<4 where !review.hasFocus { remote.press(.down) }
+        press(.down, atMost: 4, toReach: review)
         XCTAssertTrue(review.hasFocus, app.debugDescription)
         captureScreen(named: "critics")
         remote.press(.select)
         XCTAssertTrue(app.images["QR code that opens the review"].waitForExistence(timeout: 5), app.debugDescription)
         captureScreen(named: "review")
-        remote.press(.menu)
-        // A press while the review is still closing is lost.
-        XCTAssertTrue(review.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        goBack(to: review, in: app)
         let ask = app.buttons["Ask Claude"]
-        for _ in 0..<8 where !(ask.exists && ask.hasFocus) { remote.press(.down) }
+        press(.down, atMost: 8, toReach: ask)
         XCTAssertTrue(ask.hasFocus, app.debugDescription)
         remote.press(.select)
         XCTAssertTrue(app.staticTexts["Suggested by Claude, which can be wrong"].waitForExistence(timeout: 10), app.debugDescription)
@@ -246,7 +242,7 @@ final class TVUITests: XCTestCase {
         remote.press(.select)
         let about = app.buttons["About This Film"]
         XCTAssertTrue(about.waitForExistence(timeout: 10), app.debugDescription)
-        for _ in 0..<6 where !about.hasFocus { remote.press(.down) }
+        press(.down, atMost: 6, toReach: about)
         XCTAssertTrue(about.hasFocus, app.debugDescription)
         captureScreen(named: "notes-before")
         remote.press(.select)
@@ -393,9 +389,7 @@ final class TVUITests: XCTestCase {
         remote.press(.select)
         XCTAssertTrue(save.wait(for: \.isSelected, toEqual: true, timeout: 5), app.debugDescription)
         captureScreen(named: "saved")
-        remote.press(.menu)
-        // A press while the page is still closing is lost.
-        XCTAssertTrue(app.buttons["Paddington 2"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        goBack(to: app.buttons["Paddington 2"].firstMatch, in: app)
         moveToTab("Home", going: .left, in: app)
         XCTAssertTrue(app.staticTexts["Watch Later"].waitForExistence(timeout: 10), app.debugDescription)
         let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Perfect Days'")).firstMatch
@@ -434,7 +428,7 @@ final class TVUITests: XCTestCase {
         let paddington = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Paddington 2'")).firstMatch
         XCTAssertTrue(paddington.waitForExistence(timeout: 10))
         remote.press(.down)
-        for _ in 0..<4 where !paddington.hasFocus { remote.press(.right) }
+        press(.right, atMost: 4, toReach: paddington)
         XCTAssertTrue(paddington.hasFocus, app.debugDescription)
         remote.press(.select)
     }
@@ -463,6 +457,19 @@ final class TVUITests: XCTestCase {
         let covered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"),
                                                 object: app.tabBars.buttons["Home"])
         XCTAssertEqual(XCTWaiter.wait(for: [covered], timeout: 15), .completed)
+    }
+
+    /// Presses until the element has focus, looking before each press so as
+    /// not to pass it. The caller says what should have focus at the end.
+    private func press(_ button: XCUIRemote.Button, atMost presses: Int, toReach element: XCUIElement) {
+        for _ in 0..<presses where !(element.exists && element.hasFocus) { remote.press(button) }
+    }
+
+    /// Back, and wait for the page underneath to have focus again: a press
+    /// while the old one is still closing is lost.
+    private func goBack(to element: XCUIElement, in app: XCUIApplication) {
+        remote.press(.menu)
+        XCTAssertTrue(element.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
     }
 
     private func launched(_ extra: [String: String] = [:]) -> XCUIApplication {
