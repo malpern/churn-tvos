@@ -65,13 +65,16 @@ val QUIET = Color.White.copy(alpha = 0.7f)
  */
 class PageFocus(private val model: AppModel, private val page: String, private val first: String?) {
     internal val requester = FocusRequester()
-    private var landed = false
+    val pressesBefore = model.presses
+    var landed = false
+        private set
     var start by mutableStateOf(model.lastFocus[page] ?: first)
         private set
 
+    /** Android gives focus to the first button by itself as a page appears. That isn't landing. */
     fun landedOn(key: String) {
-        landed = true
-        model.lastFocus[page] = key
+        if (key == start) landed = true
+        if (landed) model.lastFocus[page] = key
     }
 
     /** What it is for may take a moment to be laid out, or to arrive from Churn. */
@@ -82,6 +85,11 @@ class PageFocus(private val model: AppModel, private val page: String, private v
             delay(if (tries < 20) 50 else 200)
             if (++tries == 20) start = first
         }
+    }
+
+    /** Someone has moved, so the page leaves the focus to them. */
+    fun moved() {
+        landed = true
     }
 }
 
@@ -99,6 +107,7 @@ fun Modifier.card(focus: PageFocus, key: String, onFocus: () -> Unit = {}): Modi
 @Composable
 fun rememberPageFocus(model: AppModel, page: String, first: String?): PageFocus {
     val focus = remember { PageFocus(model, page, first) }
+    LaunchedEffect(focus, model.presses) { if (model.presses != focus.pressesBefore) focus.moved() }
     LaunchedEffect(focus) { focus.land() }
     return focus
 }

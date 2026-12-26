@@ -37,6 +37,9 @@ class AppModel(private val churn: Churn, private val scope: CoroutineScope, val 
     /** The card last used on each page, to come back to. Plain, as nothing is drawn from it. */
     val lastFocus = mutableMapOf<String, String>()
 
+    /** Presses of the remote's arrows. */
+    var presses by mutableIntStateOf(0)
+
     /** What is being searched for, kept while a title found is looked at. */
     var searchText by mutableStateOf("")
 

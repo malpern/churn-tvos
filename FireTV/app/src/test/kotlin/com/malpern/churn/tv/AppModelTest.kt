@@ -42,6 +42,19 @@ class AppModelTest {
         assertEquals(listOf(one.name, two.name), model.kept.searches)
     }
 
+    @Test fun `focus that Android gives by itself isn't where a page starts`() {
+        val model = AppModel(DemoChurn("file:///film", pictures = false), CoroutineScope(Dispatchers.Unconfined))
+        val focus = PageFocus(model, HOME, first = HERO)
+        focus.landedOn("search")
+        assertEquals(false, focus.landed)
+        assertNull(model.lastFocus[HOME])
+        focus.landedOn(HERO)
+        focus.landedOn("search")
+        assertEquals("search", model.lastFocus[HOME])
+        // A film that left Continue watching has no card to come back to.
+        assertEquals(HERO, PageFocus(model, "title/x", first = HERO).start)
+    }
+
     @Test fun `staying gets the converted one`() {
         val churn = SlowChurn()
         val model = AppModel(churn, CoroutineScope(Dispatchers.Unconfined))

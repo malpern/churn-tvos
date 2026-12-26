@@ -22,6 +22,11 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -78,6 +83,8 @@ fun Look(content: @Composable () -> Unit) {
     }
 }
 
+private val ARROWS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
+
 @Composable
 fun Library(model: AppModel) {
     // What was watched on another device since shows on coming back.
@@ -112,13 +119,16 @@ fun Library(model: AppModel) {
                 model.back()
                 places.removeState(page.key)
             }
-            places.SaveableStateProvider(page?.key ?: HOME) {
+            Box(Modifier.fillMaxSize().onPreviewKeyEvent {
+                if (it.type == KeyEventType.KeyDown && it.key in ARROWS) model.presses++
+                false
+            }) { places.SaveableStateProvider(page?.key ?: HOME) {
                 when (page) {
                     null -> HomeScreen(home, model) { signingOut = true }
                     is Page.Title -> TitleScreen(page.item, model)
                     Page.Search -> SearchScreen(home, model)
                 }
-            }
+            } }
         }
         model.problem != null -> Message(stringResource(R.string.cannot_reach),
             (model.problem as? ChurnProblem.Refused)?.said ?: stringResource(R.string.cannot_reach_detail),
