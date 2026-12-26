@@ -40,11 +40,11 @@ import Testing
     @Test func aStreamWithOneTrackIsAskedForWithTheCommentary() async throws {
         let converted = StubChurn()
         _ = try await ChurnStream.open("j1", audio: 2, client: client(converted, method: "hls"))
-        #expect(converted.requests.count == 2)
+        #expect(converted.queries.map { $0.contains("audio=2") } == [false, true])
         // The player and Churn count differently, so guessing could play the wrong one.
         let unsure = StubChurn()
         _ = try await ChurnStream.open("j1", audio: 2, client: client(unsure, tracks: 4))
-        #expect(unsure.requests.count == 2)
+        #expect(unsure.queries.map { $0.contains("audio=2") } == [false, true])
     }
 
     @Test func aFilmsCommentariesAreReadAndOlderChurnHasNone() throws {
