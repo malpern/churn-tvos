@@ -58,7 +58,7 @@ data class PlayRequest(
     /** The subtitles to start with: the language last chosen here, else only lines the sound leaves foreign. */
     fun subtitlesToStart(language: String?): Int? {
         if (language == Kept.OFF) return null
-        val chosen = subtitles.firstOrNull { language != null && it.language == language && !it.forced }
+        val chosen = subtitles.firstOrNull { it.spoken == language && !it.forced }
         val spoken = sounds.firstOrNull { it.index == sound }?.language
         return (chosen ?: subtitles.firstOrNull { it.forced && it.language != null && it.language == spoken })?.index
     }
@@ -67,7 +67,10 @@ data class PlayRequest(
 /** Subtitles, or a sound such as another language or a commentary. */
 data class Track(
     val index: Int, val label: String, val language: String? = null, val forced: Boolean = false, val url: String? = null,
-)
+) {
+    /** What to remember a choice by. Some have no language, only a name. */
+    val spoken get() = language ?: label
+}
 
 /** MAX is the film as it is wherever possible; HIGH is converted to what any TV can show. */
 enum class Quality(val word: String) { MAX("max"), HIGH("high") }

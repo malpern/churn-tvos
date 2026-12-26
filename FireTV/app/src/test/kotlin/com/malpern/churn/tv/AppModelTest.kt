@@ -29,6 +29,25 @@ class AppModelTest {
         assertNull(model.playing)
     }
 
+    @Test fun `a soundtrack chosen while a film is being converted is the one that plays`() {
+        val stops = mutableListOf<Report>()
+        val slow = SlowChurn()
+        val churn = object : Churn by slow {
+            override suspend fun open(itemId: String, quality: Quality, sound: Int?) = slow.open(itemId, quality, sound).copy(sound = sound)
+            override suspend fun report(request: PlayRequest, report: Report) {
+                stops += report
+            }
+        }
+        val model = AppModel(churn, CoroutineScope(Dispatchers.Unconfined))
+        model.play("j1", "Arrival")
+        val request = checkNotNull(model.playing)
+        model.simplify(request, Duration.ZERO)
+        model.hear(request, 2, Duration.ZERO)
+        slow.converted.complete(Unit)
+        assertEquals(2, model.playing?.sound)
+        assertEquals(1, stops.size)
+    }
+
     @Test fun `a film played to its end stops there, even if the player ended a little short`() {
         val stops = mutableListOf<Report>()
         val demo = DemoChurn("file:///film", pictures = false)

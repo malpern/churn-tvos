@@ -8,7 +8,7 @@ interface Kept {
     /** Titles opened from Search, newest first: choosing one is much quicker than typing it. */
     var searches: List<String>
 
-    /** The language subtitles were last chosen in, [OFF], or null when nobody has chosen. */
+    /** The language (or name) of the subtitles last chosen, [OFF], or null when nobody has chosen. */
     var subtitles: String?
 
     fun opened(title: String) {

@@ -110,19 +110,25 @@ class AppModel(private val churn: Churn, private val scope: CoroutineScope, val 
     fun play(itemId: String, title: String, startAt: Duration? = null, sound: Int? = null) = open(itemId, title, Quality.MAX, startAt, sound)
 
     /** This TV can't show the film as it is, so Churn converts it, from where it had got to. */
-    fun simplify(request: PlayRequest, at: Duration) = again(request, at, Quality.HIGH, request.sound)
+    fun simplify(request: PlayRequest, at: Duration) {
+        // One already on its way replaces this film anyway.
+        if (opening?.isActive != true) again(request, at, Quality.HIGH, request.sound)
+    }
 
     /** Another language or a commentary, from the same place. */
     fun hear(request: PlayRequest, sound: Int, at: Duration) = again(request, at, request.quality, sound)
 
     private fun again(request: PlayRequest, at: Duration, quality: Quality, sound: Int?) {
-        report(request, Report(Report.Kind.STOP, at, paused = true))
+        // What someone chooses replaces what was on its way, and Churn has already heard that this stopped.
+        if (opening?.isActive == true) opening?.cancel() else report(request, Report(Report.Kind.STOP, at, paused = true))
+        opening = null
         open(request.itemId, request.title, quality, at, sound)
     }
 
     /** Goes on to the next episode. This one counts as watched, credits and all. */
     fun goOn(request: PlayRequest) {
         val next = request.next ?: return
+        if (opening?.isActive == true) return
         report(request, Report(Report.Kind.STOP, request.runtime, paused = true, finished = true))
         open(next.id, next.episode.name, Quality.MAX, startAt = null, sound = null)
     }

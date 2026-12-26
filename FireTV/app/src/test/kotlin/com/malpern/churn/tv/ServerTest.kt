@@ -46,6 +46,7 @@ class ServerTest {
         assertEquals(Found.Nothing, discovery().look())
         server.features = emptyList()
         assertEquals(Found.TooOld, discovery().check(server.address))
+        assertEquals(Found.TooOld, discovery(near = listOf("127.0.0.1")).look())
     }
 
     @Test fun anotherWebsiteIsNotChurn() = runBlocking {
@@ -129,6 +130,9 @@ class ServerTest {
         // Only the lines the sound leaves in another language.
         val foreign = request.copy(subtitles = request.subtitles + Track(9, "Forced", "eng", forced = true))
         assertEquals(9, foreign.subtitlesToStart(null))
+        // One without a language is remembered by its name.
+        val unnamed = Track(10, "Signs and songs")
+        assertEquals(10, request.copy(subtitles = request.subtitles + unnamed).subtitlesToStart(unnamed.spoken))
         assertEquals(3, foreign.subtitlesToStart("eng"))
     }
 

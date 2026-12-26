@@ -336,7 +336,7 @@ fun PlayerScreen(request: PlayRequest, model: AppModel) {
             AnimatedVisibility(choosing, Modifier.align(Alignment.CenterEnd), enter = fadeIn(), exit = fadeOut()) {
                 TracksPanel(request, playback.subtitles, onSubtitles = { track ->
                     playback.show(track?.index)
-                    model.kept.subtitles = if (track == null) Kept.OFF else track.language
+                    model.kept.subtitles = track?.spoken ?: Kept.OFF
                 }, onSound = { track ->
                     leaving = true
                     playback.player.pause()
