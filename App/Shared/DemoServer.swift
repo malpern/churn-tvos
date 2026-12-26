@@ -40,7 +40,9 @@ final class DemoServer: HTTPTransport {
         /// Show episodes got, by "sonarrId-season-episode", with when their download started.
         var episodes: [String: Date] = [:]
         /// Extras connected, and ones not to suggest again.
-        var keys: Set<String> = []
+        var keys: Set<String> = ["trailers"]
+        /// Trailers asked for, which take a moment the first time.
+        var trailers: Set<String> = []
         var quiet: Set<String> = []
         var aiOn = false
         var aiLimit = 500
@@ -201,6 +203,8 @@ final class DemoServer: HTTPTransport {
             ]]
         case let (_, p) where p.hasPrefix("ratings/"):
             json = ratings(Int(p.split(separator: "/").last ?? "") ?? 0, extras: state.withLock { $0.keys.contains("mdblist") })
+        case let (method, p) where p.hasPrefix("trailers/"):
+            json = trailer(p, asking: method == "POST")
         case let (method, p) where p.hasPrefix("film-ideas/"):
             json = filmIdeas(asking: method == "POST")
         case let (method, p) where p.hasPrefix("title-notes/"):
@@ -220,6 +224,7 @@ final class DemoServer: HTTPTransport {
                 state.withLock {
                     switch method {
                     case "PUT": $0.keys.insert(parts[2])
+                    case "POST" where parts.last == "on": $0.keys.insert(parts[2])
                     case "DELETE": $0.keys.remove(parts[2])
                     default: $0.quiet.insert(parts[2])
                     }
@@ -429,13 +434,27 @@ final class DemoServer: HTTPTransport {
         return answer
     }
 
+    /// Every title has the same trailer, fetched in a moment the first time.
+    private func trailer(_ path: String, asking: Bool) -> [String: Any] {
+        let file: String = state.withLock {
+            guard $0.keys.contains("trailers") else { return "off" }
+            if $0.trailers.contains(path) { return "ready" }
+            guard asking else { return "available" }
+            $0.trailers.insert(path)
+            return "fetching"
+        }
+        var answer: [String: Any] = ["state": "ok", "youtubeId": "demodemodem", "file": file]
+        if file == "ready" { answer["fileUrl"] = movie ?? Self.file }
+        return answer
+    }
+
     private func connections() -> [String: Any] {
         let (keys, ai, limit, quiet) = state.withLock { ($0.keys, $0.aiOn, $0.aiLimit, $0.quiet) }
         func extra(_ id: String, _ name: String, _ adds: String, _ detail: String, _ note: String, suggest: Bool = false) -> [String: Any] {
             let on = keys.contains(id)
             var one: [String: Any] = ["id": id, "name": name, "adds": adds, "detail": detail, "note": note,
                                       "state": on ? "connected" : "off", "suggest": suggest && !on && !quiet.contains(id),
-                                      "methods": id == "home-assistant" ? ["web"] : ["key"], "keyUrl": "https://example.com/key"]
+                                      "methods": id == "home-assistant" ? ["web"] : id == "trailers" ? ["switch"] : ["key"], "keyUrl": "https://example.com/key"]
             if on, id == "claude" { one["ai"] = ["enabled": ai, "monthlyLimitCents": limit, "spentCents": 0] }
             return one
         }
@@ -446,6 +465,8 @@ final class DemoServer: HTTPTransport {
                   "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is sent the title, year and Wikipedia article, never who asked.", suggest: true),
             extra("tmdb", "TMDB", "Full filmographies", "See everything an actor or director has made, not only what you have.",
                   "Free. TMDB is told which people are looked up, never by whom."),
+            extra("trailers", "YouTube", "Trailers", "Play trailers inside Churn on every device. Without it, they open in YouTube.",
+                  "Free. Your server gets the trailer from YouTube, which YouTube’s terms don’t allow. It may stop working at times."),
             extra("home-assistant", "Home Assistant", "Open Churn on Apple TV", "Start something from your phone, even when Churn isn’t open on the TV.",
                   "Free. Nothing leaves your home network."),
         ]]

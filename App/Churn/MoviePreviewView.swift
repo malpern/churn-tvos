@@ -7,6 +7,7 @@ struct MoviePreviewView: View {
     @Environment(AppModel.self) private var model
     let result: SearchResult
     @State private var similar: [SearchResult] = []
+    @State private var trailer: Trailer?
     @State private var collection: CollectionResponse.Collection?
 
     var body: some View {
@@ -17,6 +18,7 @@ struct MoviePreviewView: View {
                         Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) }, symbol: "film",
                                 width: CardSize.posterWidth * 1.4, height: CardSize.posterHeight * 1.4)
                         GetMovieButton(result: result)
+                        TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
                     }
                     .frame(width: CardSize.posterWidth * 1.4)
                     VStack(alignment: .leading, spacing: 20) {
@@ -40,6 +42,7 @@ struct MoviePreviewView: View {
                 if let tmdbId = result.tmdbId { FilmIdeasShelf(tmdbId: tmdbId) }
             }
         }
+        .findsTrailer(of: TrailerOf(result), client: model.client, into: $trailer)
         .task(id: result.key) {
             guard let tmdbId = result.tmdbId, let client = model.client else { return }
             async let s = client.similar(tmdbId: tmdbId)

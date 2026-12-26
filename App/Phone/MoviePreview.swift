@@ -11,6 +11,7 @@ struct MoviePreviewPage: View {
     #endif
     let result: SearchResult
     @State private var similar: [SearchResult] = []
+    @State private var trailer: Trailer?
     @State private var collection: CollectionResponse.Collection?
 
     private var wide: Bool {
@@ -39,6 +40,7 @@ struct MoviePreviewPage: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .findsTrailer(of: TrailerOf(result), client: model.client, revision: model.extras.revision, into: $trailer)
         .task(id: result.key) {
             guard let tmdbId = result.tmdbId, let client = model.client else { return }
             async let s = client.similar(tmdbId: tmdbId)
@@ -69,6 +71,9 @@ struct MoviePreviewPage: View {
             Poster(url: model.image(result.imageUrl), title: result.title, symbol: "film")
                 .clipShape(.rect(cornerRadius: 12))
             GetMovieButton(result: result)
+            TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client) { model.stopPlayer() }
+                .buttonStyle(.glass)
+                .tint(.primary)
         }
     }
 

@@ -19,6 +19,7 @@ struct TitlePage: View {
     /// Its safe area at the top and bottom, which a full page stays inside.
     @State private var insets = 0.0
     @State private var commentary: [CommentaryTrack] = []
+    @State private var trailer: Trailer?
     /// Its safe area at the top alone: the status bar and the back button.
     @State private var topInset = 0.0
 
@@ -61,6 +62,7 @@ struct TitlePage: View {
         }
         .task(id: item.id) { await load() }
         .findsCommentary(for: item, client: model.client, into: $commentary)
+        .findsTrailer(of: TrailerOf(item), client: model.client, revision: model.extras.revision, into: $trailer)
     }
 
     /// One page that changes shape, so folding and unfolding keep the chosen
@@ -373,21 +375,37 @@ struct TitlePage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 6)
-                CommentaryButton(tracks: commentary) { track in
-                    var request = choice.request
-                    request.audio = track.index
-                    model.play(request)
+                if trailer != nil || !commentary.isEmpty {
+                    HStack(spacing: 10) {
+                        trailerButton
+                        CommentaryButton(tracks: commentary) { track in
+                            var request = choice.request
+                            request.audio = track.index
+                            model.play(request)
+                        }
+                    }
+                    .buttonStyle(.glass)
+                    .tint(.primary)
+                    .hoverEffect(.highlight)
                 }
-                .buttonStyle(.glass)
-                .tint(.primary)
-                .hoverEffect(.highlight)
                 RatingThumbs(item: item).padding(.top, 8)
                 if item.type == .movie, let problem = model.offline.problem(item.id) {
                     Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+        } else {
+            // A show with nothing to play yet.
+            trailerButton
+                .buttonStyle(.glass)
+                .tint(.primary)
+                .hoverEffect(.highlight)
         }
+    }
+
+    private var trailerButton: some View {
+        // A movie still in its small window makes way for the trailer.
+        TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client) { model.stopPlayer() }
     }
 
     // MARK: Seasons and episodes

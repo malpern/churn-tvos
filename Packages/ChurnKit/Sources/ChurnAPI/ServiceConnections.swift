@@ -29,7 +29,7 @@ public struct ServiceConnection: Decodable, Sendable, Identifiable, Equatable {
     /// What it costs, and what the service is told.
     public let note: String
     public let state: State
-    /// `key`, `code` or `web`; a newer server may have more.
+    /// `key`, `code`, `web` or `switch`; a newer server may have more.
     public let methods: [String]
     public let keyUrl: String?
     /// A title page may mention it, in one quiet line.
@@ -39,6 +39,8 @@ public struct ServiceConnection: Decodable, Sendable, Identifiable, Equatable {
     public var isOn: Bool { state == .connected && ai?.enabled != false }
     public var takesKey: Bool { methods.contains("key") }
     public var takesCode: Bool { methods.contains("code") }
+    /// Needs no account, only turning on.
+    public var isSwitch: Bool { methods.contains("switch") }
 }
 
 /// A code to approve on the service's own page.
@@ -57,6 +59,11 @@ public extension ChurnClient {
 
     func connect(_ id: String, apiKey: String) async throws -> [ServiceConnection] {
         try await changed(request(connection(id), method: "PUT", body: ["apiKey": apiKey]))
+    }
+
+    /// For an extra that is a switch; `disconnect` turns it off again.
+    func turnOn(_ id: String) async throws -> [ServiceConnection] {
+        try await changed(request(connection("\(id)/on"), method: "POST"))
     }
 
     func disconnect(_ id: String) async throws -> [ServiceConnection] {

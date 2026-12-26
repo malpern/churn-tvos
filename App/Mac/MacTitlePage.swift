@@ -12,6 +12,7 @@ struct MacTitlePage: View {
     /// A show's seasons and episodes, and getting the ones not here yet.
     @State private var getting: ShowGetting?
     @State private var commentary: [CommentaryTrack] = []
+    @State private var trailer: Trailer?
     private var detail: ShowDetail? { getting?.detail }
     private var problem: String? { getting?.problem }
     /// The window's content area, which sizes the picture across the top.
@@ -60,6 +61,7 @@ struct MacTitlePage: View {
         }
         .task(id: item.id) { await load() }
         .findsCommentary(for: item, client: model.client, into: $commentary)
+        .findsTrailer(of: TrailerOf(item), client: model.client, revision: model.extras.revision, into: $trailer)
     }
 
     /// The picture's height: as tall as its shape at this width, but no taller
@@ -123,18 +125,21 @@ struct MacTitlePage: View {
                         // Beside the thumbs: the row above is full in a narrow window.
                         HStack(alignment: .top, spacing: 10) {
                             RatingThumbs(item: item)
-                            if let choice {
-                                CommentaryButton(tracks: commentary) { track in
-                                    var request = choice.request
-                                    request.audio = track.index
-                                    model.play(request)
+                            Group {
+                                TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
+                                if let choice {
+                                    CommentaryButton(tracks: commentary) { track in
+                                        var request = choice.request
+                                        request.audio = track.index
+                                        model.play(request)
+                                    }
                                 }
-                                .buttonStyle(.glass)
-                                .tint(nil)
-                                .controlSize(.extraLarge)
-                                .fixedSize()
-                                .frame(height: 44) // The thumbs' height.
                             }
+                            .buttonStyle(.glass)
+                            .tint(nil)
+                            .controlSize(.extraLarge)
+                            .fixedSize()
+                            .frame(height: 44) // The thumbs' height.
                         }
                     }
                 }

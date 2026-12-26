@@ -201,6 +201,7 @@ struct MacShowPage: View {
     @Environment(PhoneModel.self) private var model
     let route: ShowRoute
     @State private var getting: ShowGetting?
+    @State private var trailer: Trailer?
 
     private var result: SearchResult { route.result }
 
@@ -219,6 +220,10 @@ struct MacShowPage: View {
                         if let overview = getting?.detail?.series.overview ?? result.overview {
                             Text(verbatim: overview).font(.title3).lineLimit(6).frame(maxWidth: 640, alignment: .leading)
                         }
+                        TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
+                            .buttonStyle(.glass)
+                            .tint(nil)
+                            .controlSize(.extraLarge)
                     }
                 }
                 if let getting {
@@ -234,6 +239,7 @@ struct MacShowPage: View {
             .padding(32)
         }
         .navigationTitle(result.title)
+        .findsTrailer(of: TrailerOf(result), client: model.client, revision: model.extras.revision, into: $trailer)
         .task(id: route) {
             guard let made = model.showGetting(.search(result)) else { return }
             getting = made
