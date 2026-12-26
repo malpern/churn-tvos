@@ -15,6 +15,7 @@ final class TestMovie {
         let end = Date.now + 5
         while server.baseURL == nil, server.failure == nil, Date.now < end { RunLoop.current.run(until: .now + 0.02) }
         address = try XCTUnwrap(server.baseURL, server.failure ?? "The test's server has no port").appending(path: "movie.mp4").absoluteString
+        TapsWhilePlaying.dontWaitForAnimations(during: self)
     }
 
     /// Waits until the middle of the screen is the movie's green, or isn't.

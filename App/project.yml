@@ -46,6 +46,7 @@ targets:
       - Shared/ShowGetting.swift
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
+      - Shared/PlayerNotes.swift
       - Shared/YourRatings.swift
       - Shared/Commentary.swift
       - Shared/Ratings.xcassets
@@ -198,6 +199,7 @@ targets:
       - Shared/ShowGetting.swift
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
+      - Shared/PlayerNotes.swift
       - Shared/YourRatings.swift
       - Shared/Commentary.swift
       - Shared/Ratings.xcassets
@@ -518,6 +520,7 @@ targets:
       - Shared/ShowGetting.swift
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
+      - Shared/PlayerNotes.swift
       - Shared/YourRatings.swift
       - Shared/Commentary.swift
       - Shared/Ratings.xcassets

@@ -128,11 +128,17 @@ never takes the keyboard from whoever is using the Mac.
 | --- | --- |
 | ⌘F puts the cursor in the search field, from any section | `findPutsTheCursorInTheSearchField` |
 | ⌘F shows a hidden toolbar first | `findShowsAHiddenToolbar` |
+| Pausing a film offers What to Notice, and playing on takes it away | `pausingAFilmOffersWhatToNotice` |
 
 ### iPhone and iPad UI tests (`App/PhoneUITests`)
 
 XCUITest against the demo Churn. They run on an iPhone and an iPad simulator at once, with one
 clone per test. Tests for one kind of device skip on the other.
+
+A test that runs past three minutes fails by name, with its recording: open that before blaming the
+simulator. While a test's movie plays, taps don't wait for the app's animations to end
+(`App/UITestSupport/TapsWhilePlaying.swift`): on a busy Mac XCTest can lose track of one and wait a
+minute or more before every tap.
 
 | Flow | Test | Devices |
 | --- | --- | --- |

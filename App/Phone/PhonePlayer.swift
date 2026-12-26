@@ -59,6 +59,7 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     private var client: ChurnClient?
     private var offline: OfflineLibrary?
     private var churnPosition: (String) -> Int? = { _ in nil }
+    private var tmdbId: (String) -> Int? = { _ in nil }
 
     /// - Parameter presenter: what to show the player over.
     init(presenter: @escaping @MainActor () -> UIViewController? = PhonePlayer.topViewController) {
@@ -71,11 +72,13 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     /// - Parameters:
     ///   - client: Churn, or nil with no connection (a saved title still plays).
     ///   - churnPosition: where Churn says an item stopped, from Continue Watching.
+    ///   - tmdbId: which movie an item is, for what to notice in it.
     func present(_ request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary,
-                 churnPosition: @escaping (String) -> Int?) {
+                 churnPosition: @escaping (String) -> Int?, tmdbId: @escaping (String) -> Int? = { _ in nil }) {
         self.client = client
         self.offline = offline
         self.churnPosition = churnPosition
+        self.tmdbId = tmdbId
         if controller != nil, !inPictureInPicture {
             if session?.request.itemId != request.itemId { load(request) }
             return
@@ -110,7 +113,7 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         guard let controller, let offline else { return }
         closeSession()
         let session = ItemSession(request: request, client: client, offline: offline,
-                                  churnPosition: churnPosition(request.itemId))
+                                  churnPosition: churnPosition(request.itemId), tmdbId: tmdbId(request.itemId))
         session.ended = { [weak self] next in
             if let next {
                 self?.load(PlayRequest(itemId: next.id, title: next.name))
@@ -236,6 +239,7 @@ final class ItemSession {
     private let client: ChurnClient?
     private let offline: OfflineLibrary
     private let churnPosition: Int?
+    private let tmdbId: Int?
     private let coordinate: @MainActor (AVPlayer, PlayRequest) -> Void
     /// The title ended: with the next episode to go on to, or nil to close.
     var ended: (NextEpisode?) -> Void = { _ in }
@@ -248,6 +252,7 @@ final class ItemSession {
     private(set) var question: RatingQuestion?
     private var ask: (Double) -> RatingQuestion? = { _ in nil }
     private(set) var skipButton: SkipButton?
+    private(set) var noticeButton: NoticeButton?
     /// Playing in the small window, which carries on outside the app.
     var inPictureInPicture = false {
         didSet {
@@ -264,7 +269,7 @@ final class ItemSession {
     private var lastPaused: Bool?
     private var closed = false
 
-    init(request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary, churnPosition: Int?,
+    init(request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary, churnPosition: Int?, tmdbId: Int? = nil,
          coordinate: @escaping @MainActor (AVPlayer, PlayRequest) -> Void = {
              SharePlay.shared.coordinate($0, playing: $1)
          }) {
@@ -272,6 +277,7 @@ final class ItemSession {
         self.client = client
         self.offline = offline
         self.churnPosition = churnPosition
+        self.tmdbId = tmdbId
         self.coordinate = coordinate
     }
 
@@ -377,6 +383,7 @@ final class ItemSession {
             guard !closed else { return }
             observe(player, playerItem)
             skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
+            if let client, let tmdbId { noticeButton = NoticeButton(in: controller, tmdbId: tmdbId, client: client) }
             let captions = CaptionsDriver(player: player, item: playerItem, controller: controller,
                                           tracks: source.tracks, saved: source.savedCaptions,
                                           load: source.loadCaptions)
@@ -401,6 +408,7 @@ final class ItemSession {
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         captions?.stop()
         skipButton?.remove()
+        noticeButton?.remove()
         tokens.forEach(NotificationCenter.default.removeObserver)
         rateObservation?.invalidate()
         // Read now: the player goes on to the next episode.
@@ -479,6 +487,7 @@ final class ItemSession {
         guard player?.timeControlStatus != .waitingToPlayAtSpecifiedRate, paused != lastPaused else { return }
         lastPaused = paused
         if !paused { pausedByLeaving = false }
+        noticeButton?.setPaused(paused)
         reportNow()
     }
 

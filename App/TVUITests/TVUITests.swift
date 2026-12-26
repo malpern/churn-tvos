@@ -1,4 +1,5 @@
 import UIKit
+import Vision
 import XCTest
 
 /// The Apple TV app, driven with the Siri Remote against its demo Churn in
@@ -227,6 +228,48 @@ final class TVUITests: XCTestCase {
         closePlayer(showing: movie)
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    /// Swiping down while a film plays has What to Notice beside the film's information.
+    func testAFilmsInformationHasWhatToNotice() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = launched(["CHURN_DEMO_MOVIE": movie.address])
+        openPaddington(in: app)
+        XCTAssertTrue(app.buttons["Play"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+        // Down opens the first tab, the film's own information.
+        for _ in 0..<3 where !seesOnScreen("odd jobs", timeout: 2) { remote.press(.down) }
+        XCTAssertTrue(seesOnScreen("odd jobs"), "The film's own information is gone.")
+        XCTAssertTrue(seesOnScreen("What to Notice"))
+        captureScreen(named: "notice-tabs")
+        for _ in 0..<3 where !seesOnScreen("Ask Claude", timeout: 2) { remote.press(.right) }
+        XCTAssertTrue(seesOnScreen("Ask Claude"))
+        XCTAssertTrue(movie.isOnScreen(timeout: 1), "The film should carry on behind it.")
+        remote.press(.down)
+        captureScreen(named: "notice-ask")
+        remote.press(.select)
+        // The last line of it, so all of it fits.
+        let read = seesOnScreen("It can be wrong", timeout: 25)
+        captureScreen(named: "notice-reading")
+        XCTAssertTrue(read)
+    }
+
+    /// Reads the picture for words: the player doesn't list its panels' elements for tests.
+    private func seesOnScreen(_ words: String, timeout: TimeInterval = 10) -> Bool {
+        let end = Date.now + timeout
+        repeat {
+            if let screen = XCUIScreen.main.screenshot().image.cgImage {
+                let request = VNRecognizeTextRequest()
+                request.usesLanguageCorrection = false
+                try? VNImageRequestHandler(cgImage: screen).perform([request])
+                let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                if lines.contains(where: { $0.localizedCaseInsensitiveContains(words) }) { return true }
+            }
+            RunLoop.current.run(until: .now + 0.25)
+        } while Date.now < end
+        return false
     }
 
     /// A film with commentaries says so, and choosing one plays the film.
