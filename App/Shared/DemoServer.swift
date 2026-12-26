@@ -45,6 +45,8 @@ final class DemoServer: HTTPTransport {
         var aiOn = false
         var aiLimit = 500
         var askedClaude = false
+        /// This person's ratings by "kind/tmdbId"; an empty one was only asked about.
+        var yourRatings: [String: String] = [:]
     }
     private let state = Mutex(State())
     /// Whether to hand out the titles' real artwork, loaded live from TMDB and
@@ -55,7 +57,13 @@ final class DemoServer: HTTPTransport {
     /// (CHURN_DEMO_MOVIE, an address on this machine), so it needs no internet.
     private let movie = ProcessInfo.processInfo.environment["CHURN_DEMO_MOVIE"]
 
-    init(artwork: Bool = false) { self.artwork = artwork }
+    init(artwork: Bool = false) {
+        self.artwork = artwork
+        // CHURN_DEMO_POSITION: how many seconds of Paddington 2 were watched before.
+        if let seconds = ProcessInfo.processInfo.environment["CHURN_DEMO_POSITION"].flatMap(Double.init) {
+            state.withLock { $0.positions["j2"] = Ticks.ticks(seconds) }
+        }
+    }
 
     /// The library: its Jellyfin ids and titles.
     private static let owned: [(id: String, title: String)] = [("j1", "Arrival"), ("j2", "Paddington 2"), ("j3", "The Bear")]
@@ -71,6 +79,8 @@ final class DemoServer: HTTPTransport {
                                     "runtimeMinutes": title.runtime]
         entry["officialRating"] = title.certificate
         entry[title.kind == "movie" ? "tmdbId" : "tvdbId"] = title.id
+        // The Bear on TMDB, as Churn would say.
+        if title.kind != "movie" { entry["tmdbId"] = 136_315 }
         return entry
     }
 
@@ -169,7 +179,9 @@ final class DemoServer: HTTPTransport {
             json = search(query.first { $0.name == "q" }?.value ?? "")
         // Finding something new: the catalogue in a few rows.
         case (_, "recommendations/movies"):
-            json = ["state": "ok", "results": Array(results(movies: true).reversed())]
+            json = recommendations()
+        case let (method, p) where p.hasPrefix("your-ratings"):
+            json = yourRatings(method, p, body)
         case (_, "discover/movies"):
             json = ["state": "ok", "rows": [
                 ["id": "trending", "title": "Trending", "results": results(movies: true)],
@@ -308,6 +320,7 @@ final class DemoServer: HTTPTransport {
             let e = DemoTitle.episodes[index]
             item["name"] = e.title
             item["type"] = "Episode"
+            item["seriesId"] = "j3"
             item["seriesName"] = "The Bear"
             item["seasonNumber"] = e.season
             item["episodeNumber"] = e.number
@@ -440,6 +453,37 @@ final class DemoServer: HTTPTransport {
     }
 
     /// The catalogue's movies, or all of it, as Discover's results.
+    /// The catalogue, and with a film loved, that as the reason for the first ones not here yet.
+    private func recommendations() -> [String: Any] {
+        let results = Array(results(movies: true).reversed())
+        let loved = state.withLock { $0.yourRatings.first { $0.key.hasPrefix("movie/") && $0.value == "loved" }?.key }
+        let title = Self.library.first { "movie/\($0["tmdbId"] ?? 0)" == loved }?["name"]
+        let because = results.filter { $0["available"] as? Bool != true }.prefix(3).compactMap { result in
+            title.map { ["tmdbId": result["tmdbId"]!, "title": $0] }
+        }
+        return ["state": "ok", "results": results, "because": because]
+    }
+
+    private func yourRatings(_ method: String, _ path: String, _ body: [String: Any]) -> [String: Any] {
+        let parts = path.split(separator: "/").map(String.init)
+        return state.withLock { state in
+            if parts.count >= 3 {
+                let key = "\(parts[1])/\(parts[2])"
+                switch method {
+                case "PUT": state.yourRatings[key] = body["verdict"] as? String
+                case "DELETE": state.yourRatings[key] = ""
+                default: state.yourRatings[key] = state.yourRatings[key] ?? ""
+                }
+            }
+            return ["ratings": state.yourRatings.map { key, verdict in
+                let id = key.split(separator: "/")
+                var entry: [String: Any] = ["kind": String(id[0]), "tmdbId": Int(id[1]) ?? 0]
+                if !verdict.isEmpty { entry["verdict"] = verdict }
+                return entry
+            }]
+        }
+    }
+
     private func results(movies: Bool) -> [[String: Any]] {
         let added = state.withLock { $0.added }
         return Self.catalogue.filter { ($0.kind == "movie") == movies || !movies }.map { result($0, added: added) }

@@ -86,6 +86,7 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
     /// What Radarr (movies) and Sonarr (shows) know it by, for matching Discover's titles.
     public let tmdbId: Int?
     public let tvdbId: Int?
+    public var genres: [String]? = nil
 }
 
 public struct LibraryResponse: Decodable, Sendable {
@@ -253,6 +254,7 @@ public struct PlaybackItem: Decodable, Sendable {
     public let id: String
     public let name: String
     public let type: String
+    public var seriesId: String? = nil
     public let seriesName: String?
     public let seasonNumber: Int?
     public let episodeNumber: Int?

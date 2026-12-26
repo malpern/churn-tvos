@@ -161,6 +161,8 @@ struct PosterCard<Line: View>: View {
 struct ResultCard: View {
     @Environment(PhoneModel.self) private var model
     let result: SearchResult
+    /// The film this person loved that led to it.
+    var because: String?
 
     var body: some View {
         if result.kind == .series, model.library.item(for: result) == nil {
@@ -193,6 +195,8 @@ struct ResultCard: View {
                     status.text.foregroundStyle(status.tint)
                 } else if item != nil {
                     Text("In your library").foregroundStyle(.secondary)
+                } else if let because {
+                    BecauseYouLoved(title: because).foregroundStyle(.secondary).lineLimit(2)
                 } else {
                     Text(result.year.map(String.init) ?? "").foregroundStyle(.secondary)
                 }

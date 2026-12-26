@@ -80,6 +80,8 @@ final class AppModel {
     @ObservationIgnored private let phoneHearing: any PlayHearing
     /// iPhones allowed to play here, and one waiting to be.
     let phones: PhoneRequests
+    /// What the person watching thought of things.
+    let ratings = YourRatings()
 
     init(services: AppServices = .live()) {
         store = services.store
@@ -388,6 +390,7 @@ final class AppModel {
         lastRequested = nil
         hidden = []
         favourites = []
+        ratings.clear()
         homePath = NavigationPath()
         searchText = ""
     }
@@ -421,6 +424,7 @@ final class AppModel {
                 checkArrivals()
             }
             updateTopShelf(resume.items)
+            Task { await ratings.load(client) }
             if lib.state == .ok, let person = watching {
                 try? homeCache.save(HomeSnapshot(library: lib.items, continueWatching: resume.items), for: person.userId)
             }
@@ -453,6 +457,7 @@ final class AppModel {
 
     func play(_ request: PlayRequest) {
         phones.dismiss()
+        ratings.doneAsking()
         playing = request
         if let item = library.first(where: { $0.id == request.itemId }) { markSeen(item) }
     }

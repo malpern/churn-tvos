@@ -13,10 +13,25 @@ public struct DiscoverRow: Decodable, Sendable, Hashable, Identifiable {
 
 /// Radarr's suggestions for this person, ranked by what they watch and favourite.
 public struct RecommendationsResponse: Decodable, Sendable {
+    /// A suggestion, and the film this person loved that led to it.
+    struct Because: Decodable {
+        let tmdbId: Int
+        let title: String
+    }
+
     /// `ok`, or why Radarr didn't answer.
     public let state: String
     public let detail: String?
     public let results: [SearchResult]
+    let because: [Because]?
+
+    /// The loved film that led to each suggestion that has one, by its key.
+    public var lovedFilms: [SearchResult.ID: String] {
+        let titles = Dictionary((because ?? []).map { ($0.tmdbId, $0.title) }) { first, _ in first }
+        return Dictionary(results.compactMap { result in
+            result.tmdbId.flatMap { titles[$0] }.map { (result.id, $0) }
+        }) { first, _ in first }
+    }
 }
 
 public struct DiscoverResponse: Decodable, Sendable {

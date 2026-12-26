@@ -186,13 +186,7 @@ final class TVUITests: XCTestCase {
         let movie = try TestMovie()
         defer { movie.server.stop() }
         let app = launched(["CHURN_DEMO_MOVIE": movie.address])
-        moveToTab("Movies", in: app)
-        let paddington = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Paddington 2'")).firstMatch
-        XCTAssertTrue(paddington.waitForExistence(timeout: 10))
-        remote.press(.down)
-        for _ in 0..<4 where !paddington.hasFocus { remote.press(.right) }
-        XCTAssertTrue(paddington.hasFocus, app.debugDescription)
-        remote.press(.select)
+        openPaddington(in: app)
         let play = app.buttons["Play"].firstMatch
         XCTAssertTrue(play.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
         XCTAssertFalse(movie.isOnScreen(timeout: 0))
@@ -202,19 +196,56 @@ final class TVUITests: XCTestCase {
         // Long enough to have somewhere to go on from.
         RunLoop.current.run(until: .now + 3)
 
-        // The first Back may only hide the player's controls. Once the player
-        // has closed, another would leave for Home, which has a Resume too.
+        closePlayer(showing: movie)
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    /// Closed near its end, a movie is asked about, and one press answers.
+    func testAFinishedMovieIsAskedAboutWithOnePress() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = launched(["CHURN_DEMO_MOVIE": movie.address, "CHURN_DEMO_POSITION": "560"])
+        openPaddington(in: app)
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from 9:'")).firstMatch
+        XCTAssertTrue(resume.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        captureScreen(named: "thumbs")
+        remote.press(.select)
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+        closePlayer(showing: movie)
+
+        let question = app.staticTexts["What did you think of Paddington 2?"]
+        XCTAssertTrue(question.waitForExistence(timeout: 10), app.debugDescription)
+        captureScreen(named: "question")
+        remote.press(.right)
+        remote.press(.select)
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["I Loved It"].wait(for: \.isSelected, toEqual: true, timeout: 5), app.debugDescription)
+        captureScreen(named: "rated")
+    }
+
+    // MARK: Helpers
+
+    private func openPaddington(in app: XCUIApplication) {
+        moveToTab("Movies", in: app)
+        let paddington = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Paddington 2'")).firstMatch
+        XCTAssertTrue(paddington.waitForExistence(timeout: 10))
+        remote.press(.down)
+        for _ in 0..<4 where !paddington.hasFocus { remote.press(.right) }
+        XCTAssertTrue(paddington.hasFocus, app.debugDescription)
+        remote.press(.select)
+    }
+
+    /// The first Back may only hide the player's controls. Once the player
+    /// has closed, another would leave the page.
+    private func closePlayer(showing movie: TestMovie) {
         var closed = false
         for _ in 0..<2 where !closed {
             remote.press(.menu)
             closed = movie.isOnScreen(false, timeout: 4)
         }
         XCTAssertTrue(closed, "The player is still on the screen.")
-        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch
-        XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
     }
-
-    // MARK: Helpers
 
     func testAnIPhoneIsAllowedToPlay() {
         let app = launched(["CHURN_DEMO_PHONE": "1"])

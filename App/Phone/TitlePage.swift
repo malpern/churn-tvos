@@ -371,6 +371,7 @@ struct TitlePage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 6)
+                RatingThumbs(item: item).padding(.top, 8)
                 if item.type == .movie, let problem = model.offline.problem(item.id) {
                     Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)

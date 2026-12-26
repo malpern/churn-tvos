@@ -226,15 +226,43 @@ final class PhoneUITests: XCTestCase {
         // Long enough to have somewhere to go on from.
         RunLoop.current.run(until: .now + 3)
 
-        let close = app.buttons["Close"].firstMatch
-        for _ in 0..<4 where !close.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
-            _ = close.waitForExistence(timeout: 2)
-        }
-        close.tap()
+        closePlayer(in: app)
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from 0:'")).firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(movie.isOnScreen(false, timeout: 5), "The player is still on the screen.")
+    }
+
+    /// Closed near its end, a movie is asked about; the answer shows on its
+    /// page, and names it as the reason for what's recommended.
+    func testAFinishedMovieIsAskedAboutAndShapesWhatIsRecommended() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address, "CHURN_DEMO_POSITION": "560"])
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from 9:'")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 10), app.debugDescription)
+        let loved = app.buttons.matching(NSPredicate(format: "label == 'I Loved It'"))
+        XCTAssertTrue(loved.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "thumbs")
+        resume.tap()
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+        closePlayer(in: app)
+
+        let question = app.staticTexts["What did you think of Paddington 2?"]
+        XCTAssertTrue(question.waitForExistence(timeout: 10), app.debugDescription)
+        attach(app, "question")
+        // The page has thumbs too, higher up; either answers the question.
+        let lowest = try XCTUnwrap(loved.allElementsBoundByIndex.max { $0.frame.minY < $1.frame.minY })
+        lowest.tap()
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(loved.firstMatch.isSelected, app.debugDescription)
+        attach(app, "rated")
+
+        openTab("Discover", in: app)
+        let because = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Because you loved Paddington 2'")).firstMatch
+        for _ in 0..<6 where !because.exists { app.swipeUp() }
+        XCTAssertTrue(because.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "because")
     }
 
     /// The server sends half the movie and no more, so there is always a
@@ -496,6 +524,15 @@ final class PhoneUITests: XCTestCase {
         }
         XCTAssertTrue(home.waitForExistence(timeout: 15), "Signing in to the demo Churn didn't reach Home")
         return app
+    }
+
+    private func closePlayer(in app: XCUIApplication) {
+        let close = app.buttons["Close"].firstMatch
+        for _ in 0..<4 where !close.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+            _ = close.waitForExistence(timeout: 2)
+        }
+        close.tap()
     }
 
     /// A tab, from the tab bar on a phone or in iPad portrait, or the sidebar.

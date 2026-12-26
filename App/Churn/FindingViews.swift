@@ -8,6 +8,8 @@ import SwiftUI
 struct TitleCard: View {
     @Environment(AppModel.self) private var model
     let result: SearchResult
+    /// The film this person loved that led to it.
+    var because: String?
 
     var body: some View {
         if let item = model.library.item(for: result) {
@@ -15,7 +17,7 @@ struct TitleCard: View {
         } else if result.kind == .series {
             ShowResultCard(result: result)
         } else {
-            RequestCard(result: result)
+            RequestCard(result: result, because: because)
         }
     }
 }
@@ -27,6 +29,7 @@ struct TitleCard: View {
 struct RequestCard: View {
     @Environment(AppModel.self) private var model
     let result: SearchResult
+    var because: String?
     @State private var confirming = false
 
     private var status: Arrival.Status? { model.requestStatus(for: result) }
@@ -82,7 +85,8 @@ struct RequestCard: View {
                     }
                 }
             ShelfTitleLabel(title: name)
-            line.font(.caption).foregroundStyle(.secondary)
+            Group { if status == nil, let because { BecauseYouLoved(title: because) } else { line } }
+                .font(.caption).foregroundStyle(.secondary)
                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: CardSize.posterWidth, alignment: .leading)
@@ -118,9 +122,12 @@ struct TitleShelf: View {
     @Environment(AppModel.self) private var model
     let title: Text
     let results: [SearchResult]
+    /// The loved film behind a title, by its key.
+    var because: [SearchResult.ID: String] = [:]
 
-    init(_ title: LocalizedStringKey, results: [SearchResult]) {
+    init(_ title: LocalizedStringKey, results: [SearchResult], because: [SearchResult.ID: String] = [:]) {
         self.init(title: Text(title), results: results)
+        self.because = because
     }
 
     init(title: Text, results: [SearchResult]) {
@@ -131,7 +138,7 @@ struct TitleShelf: View {
     var body: some View {
         let shown = results.filter { !model.hidden.contains($0.key) }
         if !shown.isEmpty {
-            Shelf(title: title) { ForEach(shown) { TitleCard(result: $0) } }
+            Shelf(title: title) { ForEach(shown) { TitleCard(result: $0, because: because[$0.id]) } }
         }
     }
 }
@@ -171,7 +178,7 @@ struct DiscoverView: View {
                 let rows = rowsAroundLearn(shelves.discover?.rows ?? [])
                 if let problem = shelves.problem { Text(problem).foregroundStyle(.secondary) }
                 if let recommended = shelves.recommended {
-                    TitleShelf("Recommended for you", results: recommended.results)
+                    TitleShelf("Recommended for you", results: recommended.results, because: recommended.lovedFilms)
                 }
                 ForEach(rows.above) { row in
                     TitleShelf(title: Text(verbatim: row.title), results: row.results)

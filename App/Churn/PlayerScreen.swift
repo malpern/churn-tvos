@@ -45,10 +45,12 @@ struct PlayerScreen: View {
         }
         .onDisappear {
             let report = session.close()
+            model.ratings.watched(session.question)
             Task {
                 // Continue Watching is right only once Churn knows where this stopped.
                 await report?.value
                 await model.refresh()
+                await model.ratings.ask(in: model.library) { model.playing != nil }
             }
         }
     }
@@ -81,6 +83,8 @@ final class PlayerSession {
     private(set) var finished = false
     /// The episode to go on to: the viewer took the offer, or let it count down.
     private(set) var nextUp: NextEpisode?
+    /// Once closed: what to ask this person about, if they watched most of it.
+    @ObservationIgnored private(set) var question: RatingQuestion?
     @ObservationIgnored let nextEpisodeDelegate = NextEpisodeDelegate()
     @ObservationIgnored private var declinedNext = false
     /// While the offer shows, Skip Credits would only compete with it.
@@ -172,6 +176,7 @@ final class PlayerSession {
         guard !closed else { return nil }
         closed = true
         let (reporter, position, now) = (reporter, position, now)
+        question = item.flatMap { RatingQuestion.after($0, position: position) }
         player?.pause()
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         captions?.stop()
