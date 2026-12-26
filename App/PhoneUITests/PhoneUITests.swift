@@ -12,6 +12,8 @@ final class PhoneUITests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        // Turning the device waits for the app to settle, which a closing film can hold up for a minute.
+        XCUIApplication().terminate()
         XCUIDevice.shared.orientation = .portrait
     }
 
@@ -269,9 +271,8 @@ final class PhoneUITests: XCTestCase {
         notice.tap()
         XCTAssertTrue(credit.waitForExistence(timeout: 5), app.debugDescription)
         attach(app, "notice-sideways")
-        if !credit.isHittable { app.scrollViews.firstMatch.swipeUp() }
-        XCTAssertTrue(credit.isHittable, "The end of the notes is out of sight.")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.15)).tap()
+        XCTAssertLessThan(credit.frame.maxY, notice.frame.minY, "The end of the notes is out of sight.")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.15)).tap()
         XCTAssertTrue(credit.waitForNonExistence(timeout: 5))
         let again = app.buttons["Play"].firstMatch
         for _ in 0..<4 where !again.isHittable {

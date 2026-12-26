@@ -78,11 +78,14 @@ final class NoticeButton: NSObject, UIPopoverPresentationControllerDelegate {
         if notes.canAsk {
             tasks.append(Task { [notes, tmdbId, client] in await notes.ask(tmdbId: tmdbId, client: client) })
         }
-        let host = UIHostingController(rootView: Reading(notes: notes) { _ in })
-        host.rootView = Reading(notes: notes) { [weak host] height in
-            host?.preferredContentSize = CGSize(width: Reading.width, height: height)
+        // An iPhone on its side is too short for them one above another.
+        let columns = controller.traitCollection.verticalSizeClass == .compact
+        let width = columns ? min(680, controller.view.bounds.width - 160) : 360
+        let host = UIHostingController(rootView: Reading(notes: notes, columns: columns) { _ in })
+        host.rootView = Reading(notes: notes, columns: columns) { [weak host] height in
+            host?.preferredContentSize = CGSize(width: width, height: height)
         }
-        host.preferredContentSize = CGSize(width: Reading.width, height: 120)
+        host.preferredContentSize = CGSize(width: width, height: 120)
         host.modalPresentationStyle = .popover
         // A bright card would glare over a film in a dark room.
         host.overrideUserInterfaceStyle = .dark
@@ -99,13 +102,13 @@ final class NoticeButton: NSObject, UIPopoverPresentationControllerDelegate {
                                    traitCollection: UITraitCollection) -> UIModalPresentationStyle { .none }
 
     private struct Reading: View {
-        static let width = 360.0
         let notes: TitleNotesRequest
+        let columns: Bool
         let resized: (CGFloat) -> Void
 
         var body: some View {
             ScrollView {
-                PlayerNotes(request: notes)
+                PlayerNotes(request: notes, columns: columns)
                     .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { resized($0) }

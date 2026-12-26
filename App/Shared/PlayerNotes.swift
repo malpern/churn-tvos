@@ -18,12 +18,14 @@ struct PlayerNotes: View {
     let request: TitleNotesRequest
 
     #if os(tvOS)
-    private let columns = true
+    var columns = true
+    private let gap = 56.0
     private let spacing = 20.0
     private let line = 8.0
     private let small = Font.caption2
     #else
-    private let columns = false
+    var columns = false
+    private let gap = 24.0
     private let spacing = 14.0
     private let line = 2.0
     private let small = Font.caption
@@ -32,7 +34,7 @@ struct PlayerNotes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: spacing) {
             if let notes = request.notes {
-                let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 56))
+                let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: gap))
                                      : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
                 if !notes.notice.isEmpty {
                     layout {
