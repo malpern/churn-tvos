@@ -9,7 +9,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 ADB="$ANDROID_HOME/platform-tools/adb"
-APP=com.malpern.churn.tv
+APP=com.malpern.churn.tv.debug # never the app a person uses
+SCREENS="$ROOT/FireTV/app/build/screens"
 WORK="$(mktemp -d)"
 STARTED=()
 finish() {
@@ -47,10 +48,19 @@ remote() {
   local serial=$1 out="$WORK/$1.txt" apk="$ROOT/FireTV/app/build/outputs/apk"
   ready "$serial"
   "$ADB" -s "$serial" uninstall "$APP" >/dev/null 2>&1 || true
+  # Just after starting, Android can remove the app but leave its folder, which the new one can't write to.
+  local folder="/sdcard/Android/data/$APP"
+  for _ in $(seq 30); do
+    [ "$("$ADB" -s "$serial" shell "ls -d /sdcard/Android/data >/dev/null 2>&1 && rm -rf $folder && [ ! -e $folder ] && echo clear" 2>/dev/null | tr -d '\r')" = clear ] && break
+    sleep 1
+  done
   "$ADB" -s "$serial" install -r "$apk/debug/app-debug.apk" >/dev/null
   "$ADB" -s "$serial" install -r "$apk/androidTest/debug/app-debug-androidTest.apk" >/dev/null
   # `am instrument` succeeds even when tests fail, so its words decide.
   "$ADB" -s "$serial" shell am instrument -w "$APP.test/androidx.test.runner.AndroidJUnitRunner" >"$out" 2>&1 || true
+  # Pictures of the screens, for a person to look at.
+  rm -rf "$SCREENS/$serial" && mkdir -p "$SCREENS/$serial"
+  "$ADB" -s "$serial" pull "/sdcard/Android/data/$APP/files/screens/." "$SCREENS/$serial" >/dev/null 2>&1 || echo "$serial: no pictures"
   if grep -Eq '^OK \([1-9]' "$out"; then echo "$serial: $(grep '^OK' "$out")"; else echo "$serial: FAILED"; cat "$out"; return 1; fi
 }
 
@@ -63,4 +73,5 @@ remote emulator-5582 & second=$!
 failed=0
 wait $first || failed=1
 wait $second || failed=1
+echo "Pictures of the screens: $SCREENS"
 exit $failed

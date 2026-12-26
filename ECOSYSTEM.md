@@ -133,9 +133,13 @@ which has code sign-in, ratings and notes) and watch on a Fire TV Stick a few ye
 - **Built for the oldest 4K stick** (Fire TV Stick 4K, 2018): Fire OS 6, which is Android 7.1 (API 25),
   32-bit apps, 1.5 GB of memory. It plays 4K H.264 and HEVC with HDR10 and Dolby Vision, and Dolby
   Digital Plus sound, but not AV1. What runs well there runs on the later ones.
-- **Built 2026-12-26:** Home and one film playing, from demo data (`FireTV/`). Next: try it on a real
-  stick, then connect it to a server.
-- Build in the Android TV emulator; tune speed and playback on a real stick. On Apple silicon the
+- **Built 2026-12-26** (`FireTV/`): it finds the server, signs in by a code approved on a phone, and
+  shows Home and plays from the real library. A film the TV can't show is asked for again, converted.
+  Film and show pages, search, subtitles and audio, Skip Intro and the next episode are there as well.
+- **Next, before a friend tries it:** a signed app they can install, and a way to update it.
+- No stick of our own, so the friend's is the first real one. Until then speed, 4K, HDR and Dolby are
+  untested, and the app has to cope by itself with what it finds.
+- Build in the Android TV emulator. On Apple silicon the
   TV emulator starts at Android 12, so check Android 7.1 separately.
 - Fire OS only. Newer sticks with Vega OS need a separate app from Amazon's store.
 - Earlier research is in the server repository, `plans/fire-tv-release.md`. It recommends wrapping
