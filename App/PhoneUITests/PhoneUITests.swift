@@ -232,6 +232,57 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(movie.isOnScreen(false, timeout: 5), "The player is still on the screen.")
     }
 
+    /// Pausing a film offers what to notice in it; nothing is over it while it plays.
+    func testPausingAFilmOffersWhatToNotice() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let play = app.buttons["Play"].firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 10), app.debugDescription)
+        play.tap()
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+        let notice = app.buttons["What to Notice"].firstMatch
+        XCTAssertFalse(notice.exists)
+
+        let pause = app.buttons["Pause"].firstMatch
+        for _ in 0..<4 where !pause.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+            _ = pause.waitForExistence(timeout: 2)
+        }
+        pause.tap()
+        XCTAssertTrue(notice.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "notice-paused")
+        notice.tap()
+        let credit = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Written by Claude from Wikipedia'")).firstMatch
+        XCTAssertTrue(credit.waitForExistence(timeout: 20), app.debugDescription)
+        attach(app, "notice-reading")
+        XCTAssertTrue(credit.isHittable, "The end of the notes is out of sight.")
+
+        // A tap outside closes it, and playing on takes the button away.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        XCTAssertTrue(credit.waitForNonExistence(timeout: 5))
+
+        // Sideways, as most people watch, all of it can still be read.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(notice.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        notice.tap()
+        XCTAssertTrue(credit.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "notice-sideways")
+        if !credit.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(credit.isHittable, "The end of the notes is out of sight.")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.15)).tap()
+        XCTAssertTrue(credit.waitForNonExistence(timeout: 5))
+        let again = app.buttons["Play"].firstMatch
+        for _ in 0..<4 where !again.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+            _ = again.waitForExistence(timeout: 2)
+        }
+        again.tap()
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+        closePlayer(in: app)
+    }
+
     /// A film with commentaries says so, and choosing one plays the film.
     func testAMovieIsPlayedWithACommentary() throws {
         let movie = try TestMovie()

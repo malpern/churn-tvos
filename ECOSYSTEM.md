@@ -102,7 +102,7 @@ order; unlike the ranked plan, most of these need the server too.
 | 1c | **AI settings**, and Claude's "Where to go next" on a movie. Done, off by default | Setup | Sets it up |
 | 2 | **Title notes**: why watch it, three things to notice without spoilers, and "Came from / led to". Done | Deciding | On request, once per film |
 | 3 | **Commentary tracks**: labelled on the film's page, played from there or the player's audio menu. Done | Watching | No |
-| 4 | **Did you know**: the title notes in the player's info panel or when paused. Nothing pops up | Watching | Reuses 2 |
+| 4 | **What to notice** (was "Did you know"): the title notes' things to notice, in the Apple TV player's info panel, and when paused elsewhere. Nothing pops up. Done | Watching | Reuses 2 |
 | 5 | **Search angles**: "Start here", "What influenced it", "Less obvious", each a short list of films with a line on why | Searching | On tap |
 | 6 | **After the film**: what you may have missed (spoilers allowed) and what to watch next | Afterwards | On request |
 | 7 | **Full film guides** on a director, genre, movement or technique | Afterwards, or from search | On request, then saved |

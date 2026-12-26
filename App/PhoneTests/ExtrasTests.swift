@@ -158,6 +158,28 @@ import Testing
         #expect(request.canAsk && request.problem != nil)
     }
 
+    @Test func thePlayerOffersOnlyWhatIsThereOrCanBeAskedFor() async throws {
+        let request = TitleNotesRequest(pause: {})
+        #expect(!request.isWorthOffering)
+        await request.follow(tmdbId: 1, client: client)
+        #expect(request.isWorthOffering)
+        await request.ask(tmdbId: 1, client: client)
+        #expect(request.isWorthOffering && request.notes?.notice.isEmpty == false)
+        for state in ["off", "unsourced", "limit", "refused"] {
+            let request = TitleNotesRequest(pause: {})
+            await request.follow(tmdbId: 1, client: ChurnClient(baseURL: Demo.baseURL, token: "demo-token", transport: Answering(state: state)))
+            #expect(!request.isWorthOffering, "\(state)")
+        }
+    }
+
+    private struct Answering: HTTPTransport {
+        let state: String
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            (Data(#"{"state":"\#(state)","notice":[],"cameFrom":[],"ledTo":[]}"#.utf8),
+             HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
     private struct Unreachable: HTTPTransport {
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw URLError(.cannotConnectToHost) }
     }

@@ -99,6 +99,8 @@ final class PlayerSession {
     @ObservationIgnored private var notificationTokens: [any NSObjectProtocol] = []
     @ObservationIgnored private var rateObservation: NSKeyValueObservation?
     @ObservationIgnored private var closed = false
+    @ObservationIgnored private let notes = TitleNotesRequest()
+    @ObservationIgnored private var noteTasks: [Task<Void, Never>] = []
 
     /// Keep this cheap and free of side effects: SwiftUI can make and drop a
     /// PlayerSession each time PlayerScreen is re-created. Work starts in load().
@@ -159,6 +161,7 @@ final class PlayerSession {
             }
             offerNextEpisode(item, on: playerItem, stillURL: stillURL)
             addChapters(item, asset: asset, to: playerItem)
+            if let tmdbId = movies.first(where: { $0.id == item.id })?.tmdbId { offerNotes(tmdbId, client: client) }
             player.play()
             // "start" once the resume seek has landed.
             await reporter?.start(position: position, now: now)
@@ -178,6 +181,7 @@ final class PlayerSession {
         player?.pause()
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         captions?.stop()
+        noteTasks.forEach { $0.cancel() }
         notificationTokens.forEach(NotificationCenter.default.removeObserver)
         rateObservation?.invalidate()
         return Task { await reporter?.stop(position: position, now: now) }
@@ -206,6 +210,21 @@ final class PlayerSession {
                 }
             },
         ]
+    }
+
+    /// What to Notice, as a tab beside the film's own information (swipe down
+    /// while playing). The film carries on behind it.
+    private func offerNotes(_ tmdbId: Int, client: ChurnClient) {
+        noteTasks.append(Task { [weak self, notes] in
+            await notes.follow(tmdbId: tmdbId, client: client)
+            guard let self, !closed, notes.isWorthOffering else { return }
+            let tab = UIHostingController(rootView: NoticeTab(notes: notes) { [weak self] in
+                self?.noteTasks.append(Task { await notes.ask(tmdbId: tmdbId, client: client) })
+            })
+            tab.title = String(localized: "What to Notice")
+            tab.preferredContentSize = CGSize(width: 0, height: NoticeTab.height)
+            controller?.customInfoViewControllers = [tab]
+        })
     }
 
     /// Arms the player's offer of the next episode, to appear as the credits start.
@@ -401,5 +420,43 @@ final class PlayerSession {
             entry(.commonIdentifierCreationDate, year),
             entry(.commonIdentifierDescription, item.overview),
         ].compactMap { $0 }
+    }
+}
+
+/// The player's What to Notice tab. Coming to the tab costs nothing: Claude is
+/// asked only when someone presses the button.
+private struct NoticeTab: View {
+    static let height = 380.0
+    let notes: TitleNotesRequest
+    let ask: () -> Void
+    @FocusState private var reading: Bool
+
+    var body: some View {
+        Group {
+            if notes.canAsk {
+                VStack(alignment: .leading, spacing: 20) {
+                    Button("Ask Claude") {
+                        ask()
+                        // The button is gone; keep focus here, not on the tabs.
+                        Task {
+                            await Task.yield()
+                            reading = true
+                        }
+                    }
+                    (notes.problem ?? Text("Three things to look and listen for in this film"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                PlayerNotes(request: notes)
+                    .padding(28)
+                    .frame(maxWidth: .infinity, minHeight: Self.height - 40, alignment: .topLeading)
+                    .background(.quaternary.opacity(reading ? 1 : 0), in: .rect(cornerRadius: 24))
+                    .focusable()
+                    .focused($reading)
+                    .focusEffectDisabled()
+                    .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

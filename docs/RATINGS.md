@@ -19,6 +19,12 @@ Then a sentence or two on why to watch it, three things to notice, and the films
 and **led to**. Anyone in the house can ask. It is written once, appears piece by piece as it is
 written, and is there at once for whoever opens the page next. See "Notes about a film" below.
 
+**What to notice**, in the player, for anyone who started a movie without reading its page. On Apple
+TV it is a tab beside the film's information (swipe down); on iPhone, iPad, Mac and the web a small
+button while the film is paused, gone when it plays on. It has only the things to notice: following
+"came from" would mean leaving the film. If nobody has asked yet, it can be asked for there. It
+isn't offered when there is nothing to show or ask for, for episodes, or in the web's Fire TV layout.
+
 **Where to go next**, under "More Like This" on a movie: made by Claude only when someone
 asks, never in advance, and kept so asking again is free. Films in the same series are left out.
 

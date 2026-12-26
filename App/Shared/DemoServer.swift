@@ -57,10 +57,11 @@ final class DemoServer: HTTPTransport {
 
     /// A UI test's own movie, played and downloaded as Paddington 2
     /// (CHURN_DEMO_MOVIE, an address on this machine), so it needs no internet.
-    private let movie = ProcessInfo.processInfo.environment["CHURN_DEMO_MOVIE"]
+    private let movie: String?
 
-    init(artwork: Bool = false) {
+    init(artwork: Bool = false, movie: String? = ProcessInfo.processInfo.environment["CHURN_DEMO_MOVIE"]) {
         self.artwork = artwork
+        self.movie = movie
         // CHURN_DEMO_POSITION: how many seconds of Paddington 2 were watched before.
         if let seconds = ProcessInfo.processInfo.environment["CHURN_DEMO_POSITION"].flatMap(Double.init) {
             state.withLock { $0.positions["j2"] = Ticks.ticks(seconds) }
@@ -343,7 +344,9 @@ final class DemoServer: HTTPTransport {
                 item["nextEpisode"] = ["id": n.id, "name": n.title, "seasonNumber": n.season, "episodeNumber": n.number]
             }
         } else {
-            item["name"] = Self.library.first { $0["id"] as? String == id }?["name"] ?? "Demo"
+            let film = Self.library.first { $0["id"] as? String == id }
+            item["name"] = film?["name"] ?? "Demo"
+            item["overview"] = film?["overview"]
         }
         if id == "j2" {
             item["streamUrl"] = movie ?? Self.file

@@ -15,6 +15,14 @@ struct MacPlayerWindow: View {
     @State private var playback = MacPlayback()
     @State private var problem: String?
     @State private var controls = PlayerControls()
+    @State private var notes = TitleNotesRequest()
+    @State private var asking: Task<Void, Never>?
+    @State private var reading = false
+
+    /// Which movie is playing; nil for an episode.
+    private var tmdbId: Int? {
+        playback.current.flatMap { current in model.movies.first { $0.id == current.itemId }?.tmdbId }
+    }
 
     var body: some View {
         PlayerSurface(player: playback.player, showControls: controls.visible) { controls.pointerMoved() }
@@ -43,6 +51,29 @@ struct MacPlayerWindow: View {
                         .padding(.top, 16)
                         .allowsHitTesting(false)
                 }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if playback.isPaused, notes.isWorthOffering, let tmdbId {
+                    Button("What to Notice") {
+                        if notes.canAsk, let client = model.client {
+                            asking = Task { await notes.ask(tmdbId: tmdbId, client: client) }
+                        }
+                        reading = true
+                    }
+                    .buttonStyle(.glass)
+                    .popover(isPresented: $reading, arrowEdge: .top) {
+                        PlayerNotes(request: notes).padding(20).frame(width: 360, alignment: .leading)
+                    }
+                    .padding(.leading, 20)
+                    // Clear of the player's own bar along the bottom.
+                    .padding(.bottom, 76)
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.25), value: playback.isPaused)
+            .onChange(of: playback.isPaused) { _, paused in if !paused { reading = false } }
+            .task(id: tmdbId) {
+                if let tmdbId, let client = model.client { await notes.follow(tmdbId: tmdbId, client: client) }
             }
             .background(.black)
             .navigationTitle(playback.title ?? request.title)
@@ -86,6 +117,7 @@ struct MacPlayerWindow: View {
             }
             .onDisappear {
                 controls.stop()
+                asking?.cancel()
                 let report = playback.close()
                 Task {
                     // Continue Watching is right only once Churn knows where this stopped.
@@ -325,6 +357,8 @@ final class MacPlayback {
     /// and changing rarely enough not to redraw the window every second.
     private(set) var handoffSeconds = 0.0
     private(set) var seekTimestamp: String?
+    /// Paused by someone, rather than loading or still to start.
+    private(set) var isPaused = false
     @ObservationIgnored private var hideTimestamp: Task<Void, Never>?
 
     var ended: () -> Void = {}
@@ -360,6 +394,7 @@ final class MacPlayback {
         }
         stopObserving()
         isLoading = true
+        isPaused = false
         current = request
         title = request.title
         caption = nil
@@ -516,6 +551,7 @@ final class MacPlayback {
     private func playStateChanged() {
         guard player.timeControlStatus != .waitingToPlayAtSpecifiedRate, paused != lastPaused else { return }
         lastPaused = paused
+        isPaused = paused
         nowPlaying?.update()
         reportNow()
     }

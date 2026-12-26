@@ -128,6 +128,7 @@ never takes the keyboard from whoever is using the Mac.
 | --- | --- |
 | ⌘F puts the cursor in the search field, from any section | `findPutsTheCursorInTheSearchField` |
 | ⌘F shows a hidden toolbar first | `findShowsAHiddenToolbar` |
+| Pausing a film offers What to Notice, and playing on takes it away | `pausingAFilmOffersWhatToNotice` |
 
 ### iPhone and iPad UI tests (`App/PhoneUITests`)
 

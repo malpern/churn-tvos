@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import ChurnAPI
 import SwiftUI
 import Testing
@@ -38,21 +39,62 @@ import Testing
         try await waitFor { window.toolbar?.isVisible == true && isSearching(window) }
     }
 
-    /// Home, signed in to the demo Churn in memory.
-    private func signedInWindow(_ navigator: MacNavigator) async throws -> NSWindow {
+    /// What to Notice is with the controls while a film is paused, and never over one that is playing.
+    @Test func pausingAFilmOffersWhatToNotice() async throws {
+        let clip = try #require(Bundle(for: OffscreenWindow.self).url(forResource: "PlaybackClock", withExtension: "mp4"))
+        let model = try await signedInModel(movie: clip.absoluteString)
+        let window = offscreenWindow()
+        window.contentViewController = NSHostingController(
+            rootView: MacPlayerWindow(request: PlayRequest(itemId: "j2", title: "Paddington 2")).environment(model))
+        window.setContentSize(NSSize(width: 1000, height: 600))
+        defer { window.close() }
+        try await waitFor { window.playerView?.player?.timeControlStatus == .playing }
+        let player = try #require(window.playerView?.player)
+        player.isMuted = true
+        #expect(!offersNotes(in: window))
+
+        player.pause()
+        try await waitFor { offersNotes(in: window) }
+        player.play()
+        try await waitFor { !offersNotes(in: window) }
+        player.pause()
+    }
+
+    /// Whether a click at the bottom left, above the player's bar, is for What to Notice rather than
+    /// the film. A picture taken off screen would do, but has none of the window's glass.
+    private func offersNotes(in window: NSWindow) -> Bool {
+        window.layoutIfNeeded()
+        guard let view = window.contentView, let player = window.playerView else { return false }
+        let point = NSPoint(x: 77, y: view.isFlipped ? view.bounds.height - 88 : 88)
+        guard let hit = view.hitTest(view.convert(point, to: view.superview)) else { return false }
+        return !hit.isDescendant(of: player)
+    }
+
+    /// Signed in to the demo Churn in memory.
+    private func signedInModel(movie: String? = nil) async throws -> PhoneModel {
         let model = PhoneModel(services: PhoneServices(
-            transport: DemoServer(artwork: false), store: MemoryPairingStore(), defaults: freshDefaults(),
+            transport: DemoServer(artwork: false, movie: movie), store: MemoryPairingStore(), defaults: freshDefaults(),
             cookies: MemoryCookieJar(), notices: FakeNotices(), activity: FakeActivity(),
             offline: OfflineLibrary(directory: freshFolder(), sessions: nil, artwork: StubChurn()),
             builtInServer: nil, demo: true, wait: { _ in try Task.checkCancellation() }))
         await model.start()
         model.signIn(presenting: FakeApprovalPage())
         try #require(await eventually(.seconds(30)) { model.phase == .ready })
+        return model
+    }
 
+    private func offscreenWindow() -> NSWindow {
         let window = OffscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                                      styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                                      backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        return window
+    }
+
+    /// Home, signed in.
+    private func signedInWindow(_ navigator: MacNavigator) async throws -> NSWindow {
+        let model = try await signedInModel()
+        let window = offscreenWindow()
         window.contentViewController = NSHostingController(rootView: MacMainView(navigator: navigator).environment(model))
         // The search field arrives with the toolbar.
         try await waitFor { window.toolbar != nil && window.searchField != nil }
@@ -78,6 +120,12 @@ private final class OffscreenWindow: NSWindow {
 }
 
 private extension NSWindow {
+    var playerView: AVPlayerView? { contentView.flatMap(Self.playerView(in:)) }
+
+    private static func playerView(in view: NSView) -> AVPlayerView? {
+        (view as? AVPlayerView) ?? view.subviews.lazy.compactMap(playerView(in:)).first
+    }
+
     var searchField: NSSearchField? {
         contentView?.superview.flatMap(Self.searchField(in:))
     }
