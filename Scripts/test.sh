@@ -50,7 +50,10 @@ ui() {
   local platform=iOS dests=()
   [ "$scheme" = Churn ] && platform=tvOS
   for sim in "$@"; do dests+=(-destination "platform=$platform Simulator,name=$sim"); done
+  # A UI test takes under a minute. One that hangs fails after three, by name,
+  # with its recording, instead of holding up the rest.
   slot xcodebuild test -project "$ROOT/App/Churn.xcodeproj" -scheme "$scheme" "${dests[@]}" \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 180 \
     -derivedDataPath "$DERIVED" -quiet
 }
 
