@@ -18,6 +18,15 @@ import Testing
     }
 
     @Test func neverShorterThanTheFactsAndButtonsNeed() {
-        #expect(MacTitlePage.heroHeight(viewport: CGSize(width: 640, height: 480), series: true) == 420)
+        #expect(MacTitlePage.heroHeight(viewport: CGSize(width: 640, height: 480), series: true) == 480)
+    }
+
+    @Test func buttonsThatDontFitGoOnTheNextLine() {
+        let sizes = [CGSize(width: 186, height: 44), CGSize(width: 101, height: 44), CGSize(width: 49, height: 44)]
+        // What an 800-point window has left beside the poster.
+        #expect(WrappingRow.frames(of: sizes, in: 280, spacing: 10).map(\.origin)
+                == [CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 54), CGPoint(x: 111, y: 54)])
+        #expect(WrappingRow.frames(of: sizes, in: 356, spacing: 10).map(\.origin)
+                == [CGPoint(x: 0, y: 0), CGPoint(x: 196, y: 0), CGPoint(x: 307, y: 0)])
     }
 }
