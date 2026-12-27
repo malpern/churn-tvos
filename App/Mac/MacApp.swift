@@ -204,6 +204,9 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // The windows macOS brings (choosing a folder, a warning, an update)
+        // match Churn's own, which are always dark.
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         guard !UnitTests.running else { return }
         UNUserNotificationCenter.current().delegate = ReadyNotifications.shared
     }
