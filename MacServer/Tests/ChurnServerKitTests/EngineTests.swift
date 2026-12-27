@@ -1,0 +1,209 @@
+import Foundation
+import Testing
+@testable import ChurnServerKit
+
+/// A folder of its own for each test, gone afterwards.
+final class Scratch {
+    let url: URL
+    init() throws {
+        url = FileManager.default.temporaryDirectory.appending(path: "churn-server-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+    deinit { try? FileManager.default.removeItem(at: url) }
+}
+
+@Suite struct FolderTests {
+    @Test func foldersAreForThisUserOnly() throws {
+        let scratch = try Scratch()
+        let folder = ServerFolder(root: scratch.url.appending(path: "server"))
+        try folder.create()
+        let mode = try FileManager.default.attributesOfItem(atPath: folder.toGuest.path)[.posixPermissions]
+        #expect(mode as? Int == 0o700)
+    }
+
+    @Test func aNewDiskTakesNoSpaceAndAnOldOneIsKept() throws {
+        let scratch = try Scratch()
+        let disk = scratch.url.appending(path: "data.img")
+        try ServerFolder.makeDisk(at: disk, gigabytes: 64)
+        let values = try disk.resourceValues(forKeys: [.fileSizeKey, .totalFileAllocatedSizeKey])
+        #expect(values.fileSize == 64 << 30)
+        #expect((values.totalFileAllocatedSize ?? .max) < 1 << 20)
+        try Data("films".utf8).write(to: disk)
+        try ServerFolder.makeDisk(at: disk, gigabytes: 64)
+        #expect(try Data(contentsOf: disk) == Data("films".utf8))
+    }
+
+    @Test func goingBackBringsTheOldDataAndKeepsTheCopy() throws {
+        let scratch = try Scratch()
+        let folder = ServerFolder(root: scratch.url)
+        let backup = DataBackup(folder)
+        try Data("before".utf8).write(to: folder.data)
+        try backup.save()
+        try Data("broken".utf8).write(to: folder.data)
+        try backup.restore()
+        #expect(try Data(contentsOf: folder.data) == Data("before".utf8))
+        #expect(backup.exists)
+    }
+
+    @Test func aStatusFromAnEarlierStartIsNotBelieved() throws {
+        let scratch = try Scratch()
+        let file = scratch.url.appending(path: "status.json")
+        try Data(#"{"stage":"ready","version":"1","detail":"","boot":"old"}"#.utf8).write(to: file)
+        #expect(GuestStatus.read(file, boot: "new") == nil)
+        #expect(GuestStatus.read(file, boot: "old")?.stage == .ready)
+        try Data(#"{"stage":"rea"#.utf8).write(to: file)
+        #expect(GuestStatus.read(file, boot: "old") == nil)
+    }
+}
+
+@Suite struct ShapeTests {
+    @Test(arguments: [(8, 8, 4, 2), (4, 16, 2, 2), (14, 64, 4, 4), (10, 24, 4, 3)])
+    func takesAFairShare(cores: Int, memory: Int, wantCores: Int, wantMemory: Int) {
+        let shape = Machine.Shape.fitting(processors: cores, memoryGigabytes: memory)
+        #expect(shape.processors == wantCores)
+        #expect(shape.memoryGigabytes == wantMemory)
+    }
+}
+
+@Suite struct FilmsMessageTests {
+    @Test func onlyFilmsAndShowsAreReported() throws {
+        let scratch = try Scratch()
+        let films = scratch.url
+        func at(_ path: String) -> URL { films.appending(path: path) }
+        let message = FilmsMessage(films: films, changed: [
+            at("movies/Metropolis (1927)/Metropolis.mkv"), at("movies/Metropolis (1927)/Metropolis.mkv"),
+            at("movies/.DS_Store"), at("notes.txt"), URL(filePath: "/elsewhere/movies/x.mkv"), at("tv/Show"),
+        ])
+        #expect(message.paths == ["/data/media/movies/Metropolis (1927)/Metropolis.mkv", "/data/media/tv/Show"])
+    }
+}
+
+@Suite struct SignInTests {
+    @Test(arguments: ["", " spaced", "two\nlines"]) @MainActor
+    func aPasswordTheInstallerWouldMisreadIsRefused(password: String) async throws {
+        let scratch = try Scratch()
+        let folder = ServerFolder(root: scratch.url.appending(path: "server"))
+        let server = HomeServer(folder: folder, films: scratch.url,
+                                pieces: .init(guest: scratch.url, systemDisk: scratch.url))
+        await server.setUp(name: "someone", password: password)
+        #expect(server.state == .problem(.setupFailed))
+        #expect(!FileManager.default.fileExists(atPath: folder.root.path))
+    }
+}
+
+/// One end of a pair of connected sockets, standing in for Linux.
+final class PairLine: Line, @unchecked Sendable {
+    let descriptor: Int32
+    init(_ descriptor: Int32) { self.descriptor = descriptor }
+    func close() { Darwin.close(descriptor) }
+}
+
+@Suite struct RelayTests {
+    /// A server that reads until the other side says it's done, then answers
+    /// with how much it got and `reply` bytes.
+    static func answering(_ reply: Int) -> Relay {
+        Relay {
+            var pair: [Int32] = [0, 0]
+            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw POSIXError(.EIO) }
+            let far = pair[1]
+            Thread.detachNewThread {
+                var buffer = [UInt8](repeating: 0, count: 65536), got = 0
+                while true {
+                    let n = read(far, &buffer, buffer.count)
+                    guard n > 0 else { break }
+                    got += n
+                }
+                var answer = Data("\(got)\n".utf8) + Data(repeating: 7, count: reply)
+                var yes: Int32 = 1
+                setsockopt(far, SOL_SOCKET, SO_NOSIGPIPE, &yes, 4)
+                while !answer.isEmpty {
+                    let n = answer.withUnsafeBytes { write(far, $0.baseAddress!, $0.count) }
+                    guard n > 0 else { break }
+                    answer = Data(answer.dropFirst(n))
+                }
+                Darwin.close(far)
+            }
+            return PairLine(pair[0])
+        }
+    }
+
+    static func dial(_ port: UInt16) -> Int32 {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        var a = sockaddr_in()
+        a.sin_family = sa_family_t(AF_INET)
+        a.sin_port = port.bigEndian
+        a.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let ok = withUnsafePointer(to: &a) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        return ok == 0 ? fd : -1
+    }
+
+    static func talk(_ port: UInt16, sending count: Int) -> Data {
+        let fd = dial(port)
+        guard fd >= 0 else { return Data() }
+        defer { Darwin.close(fd) }
+        let out = [UInt8](repeating: 1, count: count)
+        var sent = 0
+        while sent < count {
+            let n = out.withUnsafeBytes { write(fd, $0.baseAddress! + sent, count - sent) }
+            guard n > 0 else { break }
+            sent += n
+        }
+        shutdown(fd, SHUT_WR)
+        var got = Data(), buffer = [UInt8](repeating: 0, count: 65536)
+        while true {
+            let n = read(fd, &buffer, buffer.count)
+            guard n > 0 else { break }
+            got.append(contentsOf: buffer[0..<n])
+        }
+        return got
+    }
+
+    @Test func passesEverythingBothWaysAtOnce() async throws {
+        let relay = Self.answering(3_000_000)
+        try relay.start(port: 0, local: true)
+        defer { relay.stop() }
+        let port = relay.port
+        await withTaskGroup(of: Bool.self) { group in
+            for i in 1...8 {
+                group.addTask {
+                    await withCheckedContinuation { done in
+                        Thread.detachNewThread {
+                            let got = Self.talk(port, sending: i * 100_000)
+                            let head = Data("\(i * 100_000)\n".utf8)
+                            done.resume(returning: got.count == head.count + 3_000_000 && got.starts(with: head))
+                        }
+                    }
+                }
+            }
+            for await good in group { #expect(good) }
+        }
+    }
+
+    @Test func aDeviceThatLeavesHalfwayDoesNoHarm() async throws {
+        let relay = Self.answering(20_000_000)
+        try relay.start(port: 0, local: true)
+        defer { relay.stop() }
+        let fd = Self.dial(relay.port)
+        shutdown(fd, SHUT_WR)
+        var some = [UInt8](repeating: 0, count: 1000)
+        _ = read(fd, &some, some.count)
+        Darwin.close(fd)
+        #expect(Self.talk(relay.port, sending: 10).starts(with: Data("10\n".utf8)))
+    }
+
+    @Test func aPortInUseIsReported() throws {
+        let first = Self.answering(0), second = Self.answering(0)
+        try first.start(port: 0, local: true)
+        defer { first.stop() }
+        #expect(throws: POSIXError.self) { try second.start(port: first.port, local: true) }
+    }
+
+    @Test func aServerThatIsOffClosesTheConnection() throws {
+        let relay = Relay { throw Machine.Failure.notRunning }
+        try relay.start(port: 0, local: true)
+        defer { relay.stop() }
+        #expect(Self.talk(relay.port, sending: 0).isEmpty)
+    }
+}
