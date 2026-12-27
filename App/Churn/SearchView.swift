@@ -11,6 +11,8 @@ struct SearchView: View {
     @FocusState private var focused: String?
     /// The card focused last. It is the one opened, when Search gives way to a page.
     @State private var last: String?
+    /// Not its title: a director's guide shares that with the director.
+    private static let guideCard = "guide-offer"
 
     private var trimmed: String { model.searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -44,7 +46,7 @@ struct SearchView: View {
                     Shelf("Not in your library") { cards(matches.elsewhere) }
                 }
                 if let guide = matches.guide {
-                    GuideOfferCard(offer: guide).focused($focused, equals: guide.title)
+                    GuideOfferCard(offer: guide).focused($focused, equals: Self.guideCard)
                 }
                 if let problem = search.problem {
                     Text(problem).foregroundStyle(.secondary)
@@ -64,7 +66,9 @@ struct SearchView: View {
         .onChange(of: trimmed) { last = nil }
         .onDisappear {
             // Leaving for another tab isn't opening anything.
-            if model.tab == .search, let last { model.recentSearches.add(last) }
+            if model.tab == .search, let last {
+                model.recentSearches.add(last == Self.guideCard ? matches.guide?.title ?? trimmed : last)
+            }
         }
         .task(id: trimmed) { await search.search(trimmed, client: model.client, pause: .milliseconds(400)) }
         .watchesDownloads()

@@ -583,7 +583,7 @@ final class PhoneUITests: XCTestCase {
         let app = signedIn(.portrait, ["CHURN_DEMO_ADMIN": "1"])
         app.buttons["Account"].firstMatch.tap()
         app.buttons["Settings…"].firstMatch.tap()
-        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Film notes from Claude'")).firstMatch
+        let claude = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Film notes and guides from Claude'")).firstMatch
         XCTAssertTrue(app.switches["Captions"].firstMatch.waitForExistence(timeout: 10))
         for _ in 0..<5 where !(claude.exists && claude.isHittable) { app.swipeUp() }
         attach(app, "extras")
