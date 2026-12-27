@@ -14,56 +14,49 @@ struct ExtraAudio: Equatable {
     var isEmpty: Bool { commentary.isEmpty && unnamed.isEmpty }
 }
 
-/// The commentary button, and one for tracks nobody named.
-struct ExtraAudioButtons: View {
+/// One button for what else a film has to hear: "Commentary" when it has one,
+/// otherwise "Other Audio". Nothing at all for a film with only its own sound.
+///
+/// A single commentary plays at once. Everything else is a menu, even one
+/// unnamed track, which says what little is known of it before it plays.
+///
+/// It lasts for this viewing only. The player's own audio menu switches
+/// between it and the film's sound at any moment.
+struct ExtraAudioButton: View {
     let audio: ExtraAudio
     let play: (CommentaryTrack) -> Void
 
     var body: some View {
-        CommentaryButton(tracks: audio.commentary, play: play)
-        // Always a menu, even for one: it says what little is known first.
-        if !audio.unnamed.isEmpty {
+        if let only = audio.commentary.first, audio.commentary.count == 1, audio.unnamed.isEmpty {
+            Button { play(only) } label: { label }
+                .accessibilityHint(Text("Plays with \(only.name)"))
+        } else if !audio.isEmpty {
             Menu {
-                Section("Tracks without a name") {
-                    ForEach(audio.unnamed) { track in
-                        Button { play(track) } label: { Text(verbatim: track.name) }
-                    }
-                }
-            } label: {
-                Label("Other Audio", systemImage: "waveform")
-            }
-            .accessibilityLabel(Text("Other Audio"))
-        }
-    }
-}
-
-/// Says a film has a commentary, and plays it: at once when there is one, or
-/// from a menu of their names. Nothing at all for a film without.
-///
-/// It lasts for this viewing only. The player's own audio menu switches
-/// between it and the film's sound at any moment.
-struct CommentaryButton: View {
-    let tracks: [CommentaryTrack]
-    let play: (CommentaryTrack) -> Void
-
-    var body: some View {
-        if tracks.count > 1 {
-            Menu {
-                ForEach(tracks) { track in
-                    Button { play(track) } label: { Text(verbatim: track.name) }
+                choices(audio.commentary)
+                if !audio.unnamed.isEmpty {
+                    Section("Tracks without a name") { choices(audio.unnamed) }
                 }
             } label: {
                 label
             }
             // On Apple TV a menu's button doesn't take its label's words.
-            .accessibilityLabel(Text("Commentary"))
-        } else if let only = tracks.first {
-            Button { play(only) } label: { label }
-                .accessibilityHint(Text("Plays with \(only.name)"))
+            .accessibilityLabel(audio.commentary.isEmpty ? Text("Other Audio") : Text("Commentary"))
         }
     }
 
-    private var label: some View { Label("Commentary", systemImage: "person.wave.2") }
+    private func choices(_ tracks: [CommentaryTrack]) -> some View {
+        ForEach(tracks) { track in
+            Button { play(track) } label: { Text(verbatim: track.name) }
+        }
+    }
+
+    @ViewBuilder private var label: some View {
+        if audio.commentary.isEmpty {
+            Label("Other Audio", systemImage: "waveform")
+        } else {
+            Label("Commentary", systemImage: "person.wave.2")
+        }
+    }
 }
 
 extension View {

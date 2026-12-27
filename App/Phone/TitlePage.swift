@@ -378,7 +378,7 @@ struct TitlePage: View {
                 if trailer != nil || !extraAudio.isEmpty || model.watchLater.offers(SearchResult(item)) {
                     HStack(spacing: 10) {
                         trailerButton
-                        ExtraAudioButtons(audio: extraAudio) { track in
+                        ExtraAudioButton(audio: extraAudio) { track in
                             var request = choice.request
                             request.audio = track.index
                             model.play(request)

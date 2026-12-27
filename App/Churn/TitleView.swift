@@ -68,7 +68,7 @@ struct MoviePage: View {
                     }
                     .focused($playFocused)
                 }
-                ExtraAudioButtons(audio: extraAudio) { track in
+                ExtraAudioButton(audio: extraAudio) { track in
                     model.play(PlayRequest(itemId: item.id, title: item.name,
                                            startSeconds: resume == nil ? 0 : nil, audio: track.index))
                 }

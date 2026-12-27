@@ -113,22 +113,31 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
         return [.banner, .list, .sound]
     }
 
+    /// Not the `async` form of this: that one tells iOS it has finished from a
+    /// background thread, and iOS stops the app for it.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            didReceive response: UNNotificationResponse) async {
-        let userInfo = response.notification.request.content.userInfo
-        if RemotePush.isSignInAlert(userInfo) {
-            // Sign In or Don't Allow on the alert: iOS has already had the
-            // phone unlocked. A plain tap opens the app's own prompt.
-            if let allow = RemotePush.answer(response.actionIdentifier),
-               let device = RemotePush.device(userInfo) {
-                await RemotePush.handle(device, allow: allow)
-            } else {
-                await MainActor.run { RemotePush.shared.signInAlert() }
+                                            didReceive response: UNNotificationResponse,
+                                            withCompletionHandler finished: @escaping @Sendable () -> Void) {
+        let request = response.notification.request
+        let userInfo = request.content.userInfo
+        let key = ReadyNotice.key(id: request.identifier, userInfo: userInfo)
+        let isSignIn = RemotePush.isSignInAlert(userInfo)
+        let allow = RemotePush.answer(response.actionIdentifier)
+        let device = RemotePush.device(userInfo)
+        Task { @MainActor in
+            if isSignIn {
+                // Sign In or Don't Allow on the alert: iOS has already had the
+                // phone unlocked. A plain tap opens the app's own prompt.
+                if let allow, let device {
+                    await RemotePush.handle(device, allow: allow)
+                } else {
+                    RemotePush.shared.signInAlert()
+                }
+            } else if let key {
+                opened = key
             }
-            return
+            finished()
         }
-        guard let key = ReadyNotice.key(id: response.notification.request.identifier, userInfo: userInfo) else { return }
-        await MainActor.run { opened = key }
     }
 }
 

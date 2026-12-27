@@ -130,7 +130,7 @@ struct MacTitlePage: View {
                             Group {
                                 TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
                                 if let choice {
-                                    ExtraAudioButtons(audio: extraAudio) { track in
+                                    ExtraAudioButton(audio: extraAudio) { track in
                                         var request = choice.request
                                         request.audio = track.index
                                         model.play(request)

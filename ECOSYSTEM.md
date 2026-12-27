@@ -281,7 +281,7 @@ directors already say what to watch next to a film, and why.
   The media worker keeps the tracks' names where Jellyfin and Apple's players look for them.
 - **Identify (done, by name only):** the file's own labels (the "comment" flag, or a title such as "Director's
   commentary"). Finding one by its sound was considered and dropped on 2026-12-26.
-- **Tracks without a name (done):** "Other Audio" on the film's page lists them by what is known
+- **Tracks without a name (done):** the Commentary button's menu, or "Other Audio" on a film without one, lists them by what is known
   ("Track 2: English, stereo") and plays the one chosen. Churn doesn't guess what they are.
 - AI notes are never presented as the director's or anyone else's words.
 

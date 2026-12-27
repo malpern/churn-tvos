@@ -159,7 +159,10 @@ final class DemoServer: HTTPTransport {
             var detail: [String: Any] = ["state": "ok", "jellyfinId": id,
                                          "movie": ["title": Self.library.first { $0["id"] as? String == id }?["name"] ?? "Demo"]]
             if id == "j2" {
-                detail["commentary"] = [["index": 2, "name": "Director's Commentary"], ["index": 3, "name": "Cast Commentary"]]
+                // CHURN_DEMO_COMMENTARY=0 leaves only the unnamed track.
+                if ProcessInfo.processInfo.environment["CHURN_DEMO_COMMENTARY"] != "0" {
+                    detail["commentary"] = [["index": 2, "name": "Director's Commentary"], ["index": 3, "name": "Cast Commentary"]]
+                }
                 detail["unnamedAudio"] = [["index": 4, "name": "Track 4: English, stereo"]]
             }
             json = detail

@@ -497,12 +497,12 @@ final class TVUITests: XCTestCase {
     func testAMovieIsPlayedWithAnUnnamedTrack() throws {
         let movie = try TestMovie()
         defer { movie.server.stop() }
-        let app = launched(["CHURN_DEMO_MOVIE": movie.address])
+        let app = launched(["CHURN_DEMO_MOVIE": movie.address, "CHURN_DEMO_COMMENTARY": "0"])
         openPaddington(in: app)
         XCTAssertTrue(app.buttons["Play"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
         let other = app.buttons["Other Audio"].firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 10), app.debugDescription)
-        remote.press(.right)
+        captureScreen(named: "movie page")
         remote.press(.right)
         let focused = other.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
         XCTAssertTrue(focused.waitForExistence(timeout: 5), app.debugDescription)

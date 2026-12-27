@@ -349,7 +349,7 @@ final class PhoneUITests: XCTestCase {
     func testAMovieIsPlayedWithAnUnnamedTrack() throws {
         let movie = try TestMovie()
         defer { movie.server.stop() }
-        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address, "CHURN_DEMO_COMMENTARY": "0"])
         app.buttons["Paddington 2"].firstMatch.tap()
         let other = app.buttons["Other Audio"].firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 10), app.debugDescription)
