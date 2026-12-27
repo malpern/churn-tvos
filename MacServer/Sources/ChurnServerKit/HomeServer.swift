@@ -129,6 +129,7 @@ public final class HomeServer {
     public func start() async {
         guard machine == nil else { return }
         guard let release = try? pieces.release else { return state = .problem(.couldNotStart) }
+        let backup = DataBackup(folder)
         let installed = installedVersion
         let isUpdate = installed != nil && installed != release.version
         state = installed == nil ? .settingUp : isUpdate ? .updating : .starting
@@ -140,16 +141,19 @@ public final class HomeServer {
             }
             defer { fetching = nil }
             try await fetching?.value
-            if isUpdate { try DataBackup(folder).save() }
+            try backup.recover()
+            if isUpdate { try backup.begin() }
             if try await run(release, hold: false) {
                 installedVersion = release.version
+                backup.finish()
                 finishStarting(release.version)
                 return
             }
             await halt()
             guard isUpdate, let installed else { return state = .problem(.setupFailed) }
             // Back to how it was, running what the restored disk came with.
-            try DataBackup(folder).restore()
+            try backup.restore()
+            backup.finish()
             state = .starting
             if try await run(release, hold: true) {
                 wentBack = true

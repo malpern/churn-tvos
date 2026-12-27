@@ -10,7 +10,7 @@ say() { # stage, version, detail
 have() { cat $D/app/version 2>/dev/null || true; }
 trap 'say failed "$(have)" "line $LINENO"; exit 1' ERR
 # Kept in the app's own private folder, for finding out what went wrong.
-(umask 077; : > $OUT/log.txt); exec > >(tee -a $OUT/log.txt) 2>&1
+[ ! -e $OUT/log.txt ] || mv $OUT/log.txt $OUT/log-before.txt; (umask 077; : > $OUT/log.txt); exec > >(tee -a $OUT/log.txt) 2>&1
 say starting "" ""
 
 # The data disk is the one without partitions; a new one is blank.
@@ -61,9 +61,12 @@ if [ "$WANT" != "$HAVE" ]; then
   [ -n "$HAVE" ] && STAGE=updating || STAGE=installing
   say $STAGE "$HAVE" "$WANT"
   IMAGE=$(cat $APP/dashboard-image)
-  # The connection can drop out for a bit.
+  # Tries again when the connection drops out, but not for an image that isn't
+  # there: then it's quicker to go back to the version before.
   for wait in 1 2 4 8 15 30 0; do
-    docker pull -q "$IMAGE" && break
+    if SAID=$(docker pull -q "$IMAGE" 2>&1); then break; fi
+    echo "$SAID"
+    if [[ $SAID == *"not found"* || $SAID == *"manifest unknown"* || $SAID == *denied* ]]; then false; fi
     [ $wait != 0 ]; sleep $wait
   done
   install -m 0755 $APP/churn $D/app/churn

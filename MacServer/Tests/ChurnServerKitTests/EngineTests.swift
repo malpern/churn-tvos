@@ -45,6 +45,24 @@ final class Scratch {
         #expect(backup.exists)
     }
 
+    @Test func anUpdateCutOffHalfwayIsUndoneBeforeTheNextOne() throws {
+        let scratch = try Scratch()
+        let folder = ServerFolder(root: scratch.url)
+        let backup = DataBackup(folder)
+        try Data("good".utf8).write(to: folder.data)
+        try backup.begin()
+        try Data("half".utf8).write(to: folder.data)
+        // The power goes. The next start:
+        try backup.recover()
+        #expect(try Data(contentsOf: folder.data) == Data("good".utf8))
+        // Finished updates are left alone.
+        try backup.begin()
+        try Data("new".utf8).write(to: folder.data)
+        backup.finish()
+        try backup.recover()
+        #expect(try Data(contentsOf: folder.data) == Data("new".utf8))
+    }
+
     @Test func aStatusFromAnEarlierStartIsNotBelieved() throws {
         let scratch = try Scratch()
         let file = scratch.url.appending(path: "status.json")

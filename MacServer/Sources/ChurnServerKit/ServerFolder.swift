@@ -92,9 +92,29 @@ public struct DataBackup: Sendable {
     let folder: ServerFolder
     public init(_ folder: ServerFolder) { self.folder = folder }
 
+    /// There while an update is under way.
+    private var marker: URL { folder.root.appending(path: "updating") }
+
+    /// Before an update: saves the data and notes that an update has begun.
+    public func begin() throws {
+        try save()
+        try Data().write(to: marker)
+    }
+
+    /// The update worked, or everything is back as it was.
+    public func finish() { try? FileManager.default.removeItem(at: marker) }
+
+    /// An update that was cut off, by a power cut say, may have left the data
+    /// half changed. Puts the copy back before anything can save over it.
+    public func recover() throws {
+        guard FileManager.default.fileExists(atPath: marker.path) else { return }
+        try restore()
+        finish()
+    }
+
     /// Copies the data disk. Instant and free on APFS, which shares the blocks
     /// until one side changes. The machine must be off.
-    public func save() throws {
+    func save() throws {
         let fresh = folder.dataBefore.appendingPathExtension("new")
         try? FileManager.default.removeItem(at: fresh)
         try FileManager.default.copyItem(at: folder.data, to: fresh)
