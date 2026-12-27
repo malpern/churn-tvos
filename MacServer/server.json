@@ -1,6 +1,6 @@
 {
-  "version": "b59c65b",
-  "dashboardImage": "ghcr.io/malpern/churn-dashboard:sha-b59c65b-arm64@sha256:b7090df0258b7f1be6c8e5f8e9ccbde5933b3d8d937cf75e0c713927c4e566b6",
+  "version": "b296222",
+  "dashboardImage": "ghcr.io/malpern/churn-dashboard:sha-b296222-arm64@sha256:a636ceddce49de66063bed188654be4d49222b60d27dcac793ab6005b3ac7e6d",
   "churnSHA256": "731f5f5bd6361e94691201959edb973012b27227ae31d54bd7809b3cbfe6d262",
   "linux": {
     "from": [
