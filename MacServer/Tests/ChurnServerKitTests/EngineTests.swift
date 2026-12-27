@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import ChurnServerKit
 
@@ -238,6 +239,21 @@ final class Scratch {
         #expect(try await waits(until: false))
     }
 }
+
+    /// Settings stays open while sharing is set up or deleted.
+    @MainActor @Test func aWindowShowingWhetherItIsSetUpHearsOfAChange() async throws {
+        let scratch = try Scratch()
+        let folder = ServerFolder(root: scratch.url.appending(path: "server"))
+        try folder.create()
+        try "1".write(to: folder.installed, atomically: true, encoding: .utf8)
+        let server = HomeServer(folder: folder, films: FilmsFolder(chosen: scratch.url, spare: scratch.url),
+                                pieces: .init(guest: scratch.url))
+        await confirmation { heard in
+            withObservationTracking { #expect(server.isSetUp) } onChange: { heard() }
+            try? await server.remove()
+        }
+        #expect(!server.isSetUp)
+    }
 
 @Suite struct SignInTests {
     @Test(arguments: ["", " spaced", "two\nlines"]) @MainActor

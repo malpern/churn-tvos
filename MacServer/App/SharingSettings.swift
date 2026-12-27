@@ -1,3 +1,4 @@
+import ChurnAPI
 import ChurnServerKit
 import CoreImage.CIFilterBuiltins
 import SwiftUI
@@ -142,18 +143,23 @@ enum QRCode {
 }
 
 extension View {
-    /// Films dropped on the library go into the films folder.
+    /// Films dropped on the library go into the films folder; a link to a title opens it.
     func takesFilms() -> some View { modifier(TakesFilms()) }
 }
 
 private struct TakesFilms: ViewModifier {
     @Environment(Cinema.self) private var cinema
+    @Environment(PhoneModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var over = false
 
     func body(content: Content) -> some View {
         content
             .dropDestination(for: URL.self) { urls, _ in
+                if let link = urls.lazy.compactMap(DeepLink.init(url:)).first {
+                    model.open(link)
+                    return true
+                }
                 guard cinema.server.isSetUp, cinema.isWatchingHere else { return false }
                 Task { await cinema.take(urls) }
                 return true

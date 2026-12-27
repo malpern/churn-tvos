@@ -67,7 +67,12 @@ public final class HomeServer {
         try? String(contentsOf: folder.installed, encoding: .utf8)
     }
 
-    public var isSetUp: Bool { installedVersion != nil }
+    /// The disk has the answer. Reading `version` and `state` as well lets a
+    /// window that shows it follow along.
+    public var isSetUp: Bool {
+        _ = (version, state)
+        return installedVersion != nil
+    }
 
     /// Before anything has started, the person can still choose another folder.
     public func use(_ films: FilmsFolder) {

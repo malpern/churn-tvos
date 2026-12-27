@@ -265,11 +265,15 @@ struct MacMainView: View {
         // SharePlay: what the group picks opens here (WatchTogether.swift).
         .task { if !UnitTests.running { SharePlay.shared.listen { model.open($0) } } }
         // A title dragged in from another window, or a churn:// link from anywhere.
+#if !SHARES_FILMS
+        // Where films can be dropped too, `takesFilms` sees to both: only one
+        // of two drop targets in the same place hears of a drop.
         .dropDestination(for: URL.self) { urls, _ in
             guard let link = urls.lazy.compactMap(DeepLink.init(url:)).first else { return false }
             model.open(link)
             return true
         }
+#endif
         .onContinueUserActivity(ChurnActivity.titleType) { model.continueActivity(type: $0.activityType, userInfo: $0.userInfo) }
         .onContinueUserActivity(ChurnActivity.watchingType) { model.continueActivity(type: $0.activityType, userInfo: $0.userInfo) }
     }
