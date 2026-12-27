@@ -113,6 +113,8 @@ struct PhoneServices {
     var push: any RemotePushing = NoRemotePush()
     /// TVs signing in on this Wi-Fi. Finds none unless given.
     var nearby: any NearbyFinding = NoNearbyTVs()
+    /// A Mac at home running Churn's server. Finds none unless given.
+    var home: any HomeFinding = NoHomeFinder()
     /// Apple TVs on this Wi-Fi with Churn open. Finds none unless given.
     var tvs: any TVPlaying = NoTVs()
 
@@ -179,7 +181,8 @@ struct PhoneServices {
                              builtInServer: builtIn?.isEmpty == false ? builtIn : nil, demo: demo,
                              confirmOwner: { await OwnerCheck.confirm($0) },
                              push: demo ? NoRemotePush() : pushes,
-                             nearby: demo ? NoNearbyTVs() : NearbyBrowser(), tvs: tvs)
+                             nearby: demo ? NoNearbyTVs() : NearbyBrowser(),
+                             home: demo ? NoHomeFinder() : HomeFinder(), tvs: tvs)
     }
 }
 

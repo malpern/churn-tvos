@@ -58,9 +58,36 @@ final class Scratch {
         // Finished updates are left alone.
         try backup.begin()
         try Data("new".utf8).write(to: folder.data)
-        backup.finish()
+        backup.finish(with: "2")
         try backup.recover()
         #expect(try Data(contentsOf: folder.data) == Data("new".utf8))
+        #expect(try String(contentsOf: folder.installed, encoding: .utf8) == "2")
+    }
+
+    @Test func aVersionIsNeverDownAsDoneWhileItCouldStillBeUndone() throws {
+        let scratch = try Scratch()
+        let folder = ServerFolder(root: scratch.url)
+        let backup = DataBackup(folder)
+        try Data("good".utf8).write(to: folder.data)
+        try backup.begin()
+        // The version can't be written: as if the power went at that moment.
+        try FileManager.default.createDirectory(at: folder.installed, withIntermediateDirectories: false)
+        try Data().write(to: folder.installed.appending(path: "x"))
+        try Data("new".utf8).write(to: folder.data)
+        backup.finish(with: "2")
+        try backup.recover()
+        #expect(try Data(contentsOf: folder.data) == Data("new".utf8))
+    }
+
+    @Test func aMissingCopyDoesntStopChurnFromStarting() throws {
+        let scratch = try Scratch()
+        let folder = ServerFolder(root: scratch.url)
+        let backup = DataBackup(folder)
+        try Data("good".utf8).write(to: folder.data)
+        try backup.begin()
+        try FileManager.default.removeItem(at: folder.dataBefore)
+        try backup.recover()
+        #expect(try Data(contentsOf: folder.data) == Data("good".utf8))
     }
 
     @Test func aStatusFromAnEarlierStartIsNotBelieved() throws {
@@ -304,5 +331,103 @@ final class PairLine: Line, @unchecked Sendable {
         try relay.start(port: 0, local: true)
         defer { relay.stop() }
         #expect(Self.talk(relay.port, sending: 0).isEmpty)
+    }
+}
+
+/// Churn, as far as the front door can tell.
+private actor PretendChurn {
+    var answers: [String: (Int, String)] = [:]
+    private(set) var asked: [(route: String, auth: String?, body: String)] = []
+    func answer(_ route: String, _ status: Int = 200, _ json: String = "{}") { answers[route] = (status, json) }
+    func hear(_ request: URLRequest) -> (Data, URLResponse) {
+        let route = "\(request.httpMethod!) \(request.url!.path.replacing("/api/v1/", with: ""))"
+        asked.append((route, request.value(forHTTPHeaderField: "Authorization") ?? request.value(forHTTPHeaderField: "Cookie"),
+                      String(decoding: request.httpBody ?? Data(), as: UTF8.self)))
+        let (status, json) = answers[route] ?? (404, "{}")
+        let headers = route == "POST auth/login" ? ["Set-Cookie": "churn_session=abc; Path=/; HttpOnly"] : [:]
+        return (Data(json.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!)
+    }
+    func count(_ route: String) -> Int { asked.count { $0.route == route } }
+}
+
+@MainActor
+@Suite struct FrontDoorTests {
+    private func door(_ churn: PretendChurn, in scratch: Scratch, key: Bool = true) throws -> FrontDoor {
+        let folder = ServerFolder(root: scratch.url)
+        if key { try Data("mac-key".utf8).write(to: scratch.url.appending(path: "door-key")) }
+        return FrontDoor(folder: folder, port: 1) { await churn.hear($0) }
+    }
+
+    @Test func theMacGetsItsOwnKeyAndForgetsThePassword() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("POST auth/login")
+        await churn.answer("POST tv/pair/start", 200, #"{"code":"ABC234","pollToken":"poll"}"#)
+        await churn.answer("POST tv/pair/ABC234/approve")
+        await churn.answer("GET tv/pair/ABC234", 200, #"{"status":"approved","token":"mac-key"}"#)
+        await churn.answer("POST auth/logout", 204)
+        let door = try door(churn, in: scratch, key: false)
+        #expect(!door.hasKey)
+        try await door.getKey(name: "Alex", password: "correct horse", macName: "Alex's Mac")
+        #expect(door.hasKey)
+        let asked = await churn.asked
+        #expect(asked.first { $0.route == "POST tv/pair/ABC234/approve" }?.auth == "churn_session=abc")
+        #expect(asked.contains { $0.route == "POST auth/logout" })
+        let file = scratch.url.appending(path: "door-key")
+        #expect(try String(contentsOf: file, encoding: .utf8) == "mac-key")
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+    }
+
+    @Test func aWaitingPhoneIsShownOnceAndLetIn() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/pairings/waiting", 200, #"{"pairings":[{"code":"ABC234","deviceName":"iPhone","expiresAt":"x"}]}"#)
+        await churn.answer("POST tv/pair/ABC234/approve")
+        let door = try door(churn, in: scratch)
+        await door.look()
+        let guest = try #require(door.guest)
+        #expect(guest.deviceName == "iPhone")
+        await door.answer(guest, letIn: true)
+        #expect(door.guest == nil)
+        #expect(door.welcomed == "iPhone")
+        // Still listed for a moment: not asked about twice.
+        await door.look()
+        #expect(door.guest == nil)
+        #expect(await churn.count("POST tv/pair/ABC234/approve") == 1)
+    }
+
+    @Test func aPhoneThatGaveUpIsNoLongerShown() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/pairings/waiting", 200, #"{"pairings":[{"code":"ABC234","deviceName":"iPhone","expiresAt":"x"}]}"#)
+        let door = try door(churn, in: scratch)
+        await door.look()
+        #expect(door.guest != nil)
+        await churn.answer("GET tv/pairings/waiting", 200, #"{"pairings":[]}"#)
+        await door.look()
+        #expect(door.guest == nil)
+    }
+
+    @Test func aUsedPassIsReplacedAndTheDeviceNamed() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("POST tv/invites", 200, ##"{"id":"one","pass":"p1","path":"/#/get?pass=p1","expiresAt":"x"}"##)
+        await churn.answer("GET tv/invites/one", 200, #"{"status":"waiting"}"#)
+        let door = try door(churn, in: scratch)
+        await door.look()
+        #expect(door.passPath == nil, "no pass is made until someone looks at the code")
+        door.showsPass = true
+        await door.look()
+        #expect(door.passPath == "/#/get?pass=p1")
+        await door.look()
+        #expect(await churn.count("POST tv/invites") == 1)
+        await churn.answer("GET tv/invites/one", 200, #"{"status":"used","deviceName":"Alex's iPhone"}"#)
+        await churn.answer("POST tv/invites", 200, ##"{"id":"two","pass":"p2","path":"/#/get?pass=p2","expiresAt":"x"}"##)
+        await door.look()
+        #expect(door.welcomed == "Alex's iPhone")
+        #expect(door.passPath == "/#/get?pass=p2")
+    }
+
+    @Test func theSignSaysTheAddress() {
+        let record = HomeSign.record(URL(string: "http://mini.local:4000")!)
+        #expect(record.first == 26)
+        #expect(String(decoding: record.dropFirst(), as: UTF8.self) == "url=http://mini.local:4000")
     }
 }

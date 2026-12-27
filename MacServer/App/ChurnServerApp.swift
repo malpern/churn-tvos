@@ -33,8 +33,10 @@ struct ChurnServerApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let cinema = Cinema()
     let updates = Updates()
+    private var knocks: KnockPanel?
 
     func applicationDidFinishLaunching(_: Notification) {
+        knocks = KnockPanel(door: cinema.door)
         if cinema.server.isSetUp { Task { await cinema.start() } }
     }
 

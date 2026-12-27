@@ -137,6 +137,8 @@ final class PhoneModel {
     @ObservationIgnored private let push: any RemotePushing
     @ObservationIgnored private var needsPushRegistration = false
     @ObservationIgnored private let nearby: any NearbyFinding
+    @ObservationIgnored private let home: any HomeFinding
+    @ObservationIgnored private var checkingHome: Task<Void, Never>?
     @ObservationIgnored private let tvPlayer: any TVPlaying
     @ObservationIgnored private var tvTask: Task<Void, Never>?
 
@@ -157,6 +159,7 @@ final class PhoneModel {
         offline = services.offline
         push = services.push
         nearby = services.nearby
+        home = services.home
         tvPlayer = services.tvs
         usedTV = services.defaults.bool(forKey: "usedPlayOnTV")
         server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
@@ -165,6 +168,7 @@ final class PhoneModel {
             guard let self else { return }
             Task { await self.checkWaitingDevices() }
         }
+        home.found = { [weak self] address in self?.foundAtHome(address) }
         nearby.changed = { [weak self] codes in self?.heard(codes) }
         tvPlayer.changed = { [weak self] in self?.tvs = $0 }
         push.answered = { [weak self] device, allow in await self?.answerFromAlert(device, allow: allow) }
@@ -187,9 +191,71 @@ final class PhoneModel {
         phase = .finding
         let candidates = ServerDiscovery.candidates(saved: address.isEmpty ? nil : address, builtIn: builtInServer)
         if let found = await ServerDiscovery(transport: transport).find(candidates) {
+            guard phase == .finding else { return }
             phase = .signIn(found)
         } else {
-            phase = .address
+            await lookAtHome()
+        }
+    }
+
+    /// Nothing Churn has been at before answers: perhaps a Mac at home runs
+    /// it. Finding one can take until the person lets Churn look at the
+    /// network, so it goes on while the address can be typed.
+    private func lookAtHome() async {
+        guard phase == .finding else { return }
+        home.start()
+        try? await wait(.seconds(3))
+        if phase == .finding { phase = .address }
+    }
+
+    /// A Mac at home says it runs Churn. Unless the person has an address
+    /// already, or is typing one, ask to be let in there: the Mac shows this
+    /// device's code and one button.
+    private func foundAtHome(_ address: URL) {
+        guard phase == .finding || phase == .address, self.address.isEmpty, checkingHome == nil else { return }
+        checkingHome = Task {
+            defer { checkingHome = nil }
+            guard let found = await ServerDiscovery(transport: transport).find([address]),
+                  phase == .finding || phase == .address, self.address.isEmpty else { return }
+            home.stop()
+            phase = .signIn(found)
+            signInFromPhone()
+        }
+    }
+
+    /// "Open Churn" on the page that Churn's Mac app shows a code for: signs
+    /// in with the pass it carries, with nothing to type or approve. Someone
+    /// already signed in stays where they are.
+    func accept(_ invitation: Invitation) {
+        guard phase != .ready, !demo, store.load()?.current == nil else { return }
+        home.stop()
+        checkingHome?.cancel()
+        pairingTask?.cancel()
+        message = nil
+        phase = .finding
+        pairingTask = Task {
+            guard let found = await ServerDiscovery(transport: transport).find([invitation.server]) else {
+                guard !Task.isCancelled else { return }
+                message = String(localized: "Couldn't reach your Mac. Check that this \(ThisDevice.name) is on the same Wi-Fi, and that the Mac is awake.")
+                phase = .address
+                return
+            }
+            let client = ChurnClient(baseURL: found, transport: transport)
+            do {
+                let start = try await startPairing(client)
+                try await client.useInvite(invitation.pass, for: start)
+                try await finishSigningIn(client, try await client.waitForApproval(start, sleep: wait))
+            } catch where Task.isCancelled || error is CancellationError {
+                // Something newer took over and set the phase already.
+            } catch {
+                phase = .signIn(found)
+                if case ChurnError.http(status: 404, _, _) = error {
+                    message = String(localized: "That code was used already, or is too old. Scan the one on your Mac again.")
+                } else {
+                    message = error.localizedDescription
+                }
+                finished(false)
+            }
         }
     }
 
@@ -203,6 +269,7 @@ final class PhoneModel {
         }
         phase = .finding
         if let found = await ServerDiscovery(transport: transport).find(candidates) {
+            home.stop()
             phase = .signIn(found)
         } else {
             message = String(localized: "Couldn't reach a Churn at that address. Check it, and that this \(ThisDevice.name) is on the same network or tailnet.")
@@ -212,6 +279,7 @@ final class PhoneModel {
 
     func changeServer() {
         pairingTask?.cancel()
+        home.stop()
         message = nil
         phase = .address
     }
@@ -282,8 +350,8 @@ final class PhoneModel {
         pairingTask = Task {
             let client = ChurnClient(baseURL: baseURL, transport: transport)
             do {
-                let start = try await client.startPairing(deviceName: String(localized: "Churn on \(ThisDevice.name)"),
-                                                          kind: Self.deviceKind, askPhones: true)
+                if HomeChurn.macName(baseURL) != nil { phase = .finding }
+                let start = try await startPairing(client, askPhones: true)
                 try Task.checkCancellation()
                 phase = .waitingForPhone(baseURL, code: start.code)
                 let approved = try await client.waitForApproval(start, sleep: wait)
@@ -293,12 +361,29 @@ final class PhoneModel {
                 // set the phase already; a newer sign-in may be under way.
             } catch ChurnError.pairingDenied {
                 phase = .signIn(baseURL)
-                message = String(localized: "Your iPhone didn't allow this \(ThisDevice.name).")
+                message = HomeChurn.macName(baseURL) == nil
+                    ? String(localized: "Your iPhone didn't allow this \(ThisDevice.name).")
+                    : String(localized: "Your Mac didn't allow this \(ThisDevice.name).")
                 finished(false)
             } catch {
                 phase = .signIn(baseURL)
                 message = error.localizedDescription
                 finished(false)
+            }
+        }
+    }
+
+    /// Asks Churn for a code. A Mac at home that was just switched on answers
+    /// before it can sign anyone in, so there it's worth asking again.
+    private func startPairing(_ client: ChurnClient, askPhones: Bool = false) async throws -> PairingStart {
+        var tries = HomeChurn.macName(client.baseURL) == nil ? 1 : 20
+        while true {
+            do {
+                return try await client.startPairing(deviceName: String(localized: "Churn on \(ThisDevice.name)"),
+                                                     kind: Self.deviceKind, askPhones: askPhones)
+            } catch ChurnError.http(status: 502...504, _, _) where tries > 1 {
+                tries -= 1
+                try await wait(.seconds(3))
             }
         }
     }

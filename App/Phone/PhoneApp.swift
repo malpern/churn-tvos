@@ -26,6 +26,8 @@ struct PhoneApp: App {
                         .showsTVPlay()
                 default:
                     SignInView()
+                        // "Open Churn" on the page the code on a Mac leads to.
+                        .onOpenURL { if let invitation = Invitation(url: $0) { model.accept(invitation) } }
                 }
             }
             .environment(model)

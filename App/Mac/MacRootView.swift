@@ -12,6 +12,8 @@ struct MacRootView: View {
                     .signsInWaitingDevices()
             } else {
                 MacSignInView()
+                    // "Open Churn" on the page Churn Server's code leads to.
+                    .onOpenURL { if let invitation = Invitation(url: $0) { model.accept(invitation) } }
             }
         }
         .animation(.smooth, value: model.phase)
@@ -78,8 +80,8 @@ struct MacSignInView: View {
                 signIn(url, waiting: true)
                 Text("Continue in Churn's page to finish.")
                     .font(.callout).foregroundStyle(.secondary)
-            case let .waitingForPhone(_, code):
-                WaitingForPhoneView(code: code)
+            case let .waitingForPhone(url, code):
+                WaitingForPhoneView(code: code, mac: HomeChurn.macName(url))
             }
         }
     }
@@ -93,7 +95,11 @@ struct MacSignInView: View {
                     if waiting {
                         ProgressView().controlSize(.small)
                     } else {
-                        Label("Sign In with Passkey", systemImage: "person.badge.key.fill")
+                        if HomeChurn.macName(url) == nil {
+                            Label("Sign In with Passkey", systemImage: "person.badge.key.fill")
+                        } else {
+                            Text("Sign In with Your Name")
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -108,7 +114,11 @@ struct MacSignInView: View {
             Button {
                 model.signInFromPhone()
             } label: {
-                Label("Sign In with iPhone", systemImage: "iphone").frame(maxWidth: .infinity)
+                if let mac = HomeChurn.macName(url) {
+                    Label("Ask \(mac)", systemImage: "macbook").frame(maxWidth: .infinity)
+                } else {
+                    Label("Sign In with iPhone", systemImage: "iphone").frame(maxWidth: .infinity)
+                }
             }
             .buttonStyle(.glass)
             .controlSize(.extraLarge)

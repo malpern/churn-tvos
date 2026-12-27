@@ -9,6 +9,8 @@ import SystemConfiguration
 @MainActor @Observable
 final class Cinema {
     let server: HomeServer
+    let door: FrontDoor
+    @ObservationIgnored private let sign = HomeSign()
     private let folder: ServerFolder
     @ObservationIgnored private var awake: NSObjectProtocol?
     /// Kept only until the first start has used it.
@@ -32,6 +34,7 @@ final class Cinema {
             folder: folder, films: FilmsFolder(chosen: films, spare: folder.noShows),
             pieces: .init(guest: Bundle.main.resourceURL!.appending(path: "Guest")),
             port: environment["CHURN_PORT"].flatMap(UInt16.init) ?? 4000)
+        door = FrontDoor(folder: folder, port: server.port)
     }
 
     // MARK: Films
@@ -73,7 +76,12 @@ final class Cinema {
         if let signIn, !server.isSetUp {
             await server.setUp(name: signIn.name, password: signIn.password)
             guard server.state == .on else { return }
+            // Without a key Churn still works; devices then sign in by name.
+            for _ in 0..<3 where !door.hasKey {
+                try? await door.getKey(name: signIn.name, password: signIn.password, macName: macName)
+            }
             self.signIn = nil
+            door.open()
             // Said on the last page, and in the menu to turn off.
             try? SMAppService.mainApp.register()
             stayAwake(true)
@@ -85,9 +93,23 @@ final class Cinema {
     func start() async {
         await server.start()
         stayAwake(server.state == .on)
+        guard server.state == .on else { return }
+        door.open()
+        announce()
     }
 
+    /// Says on the home network that Churn is here. After setup this waits for
+    /// the page about other screens, because macOS asks the person first.
+    func announce() {
+        guard server.state == .on, elsewhere != here else { return }
+        sign.put(up: elsewhere, name: macName, port: server.port)
+    }
+
+    private var macName: String { SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac" }
+
     func stop() async {
+        sign.takeDown()
+        door.close()
         await server.stop()
         stayAwake(false)
     }
@@ -124,6 +146,12 @@ final class Cinema {
         return URL(string: "http://\(name.lowercased()).local:\(server.port)") ?? here
     }
 
+    /// What the code on the "other screens" page opens: the page that gets the
+    /// app, with a pass that signs that one device in.
+    var invitation: URL {
+        URL(string: elsewhere.absoluteString + (door.passPath ?? "/#/get")) ?? elsewhere
+    }
+
     func open() { NSWorkspace.shared.open(here) }
 
     // MARK: Leaving
@@ -131,6 +159,8 @@ final class Cinema {
     /// Deletes everything but the films, puts the app in the Trash and quits.
     func remove() async {
         try? await SMAppService.mainApp.unregister()
+        sign.takeDown()
+        door.close()
         try? await server.remove()
         stayAwake(false)
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }

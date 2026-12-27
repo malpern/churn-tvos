@@ -33,5 +33,13 @@ Task { @MainActor in
     }
     print("\(server.state) version \(server.version ?? "-") went back \(server.wentBack) after \(clock.now - began)")
     if server.state != .on { exit(1) }
+    // This Mac's key, as the app gets it after setup, so the app can then be
+    // tried on the same folder.
+    let door = FrontDoor(folder: folder, port: server.port), e = ProcessInfo.processInfo.environment
+    if !door.hasKey, let password = e["CHURN_PASSWORD"] {
+        do { try await door.getKey(name: e["CHURN_NAME"] ?? "admin", password: password, macName: "Trial Mac") }
+        catch { print("no key: \(error)") }
+    }
+    print("has a key: \(door.hasKey)")
 }
 RunLoop.main.run()

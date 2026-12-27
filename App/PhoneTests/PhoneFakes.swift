@@ -77,6 +77,8 @@ struct PhoneRig {
     let owner = FakeOwnerCheck()
     let push = NoRemotePush()
     let nearby = NoNearbyTVs()
+    /// A Mac at home, found when the test says so.
+    let home = NoHomeFinder()
     let tvs = NoTVs()
     let model: PhoneModel
 
@@ -97,7 +99,7 @@ struct PhoneRig {
             widgets: widgets, reloadWidgets: { [widgetReloads] in widgetReloads.count += 1 },
             builtInServer: builtInServer, demo: demo,
             wait: wait,
-            confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby, tvs: tvs))
+            confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby, home: home, tvs: tvs))
     }
 
     /// Signed in as Sam and showing the library.

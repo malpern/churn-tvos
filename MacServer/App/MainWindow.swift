@@ -254,16 +254,27 @@ struct MainWindow: View {
 
     private var screens: some View {
         Page(title: "Now your other screens",
-             text: "Point your iPhone’s camera here, then sign in with the name and password you chose.") {
-            VStack(spacing: 10) {
-                if let code = QRCode.image(for: cinema.elsewhere.absoluteString) {
-                    Image(nsImage: code).interpolation(.none).resizable().frame(width: 160, height: 160)
+             text: "Point your iPhone’s camera here. It gets the app and signs you in, with nothing to type.") {
+            VStack(spacing: 12) {
+                if let code = QRCode.image(for: cinema.invitation.absoluteString) {
+                    Image(nsImage: code).interpolation(.none).resizable().frame(width: 168, height: 168)
                         .padding(12).background(.white, in: .rect(cornerRadius: 12))
-                        .accessibilityLabel("Code that opens Churn on a phone")
+                        .accessibilityLabel("Code that gets Churn for an iPhone or iPad and signs it in")
                 }
-                Text(verbatim: "\(cinema.elsewhere.host() ?? ""):\(cinema.server.port)").font(.callout).foregroundStyle(Color.soft).textSelection(.enabled)
-                Text(dropped ?? "Works for anything on your home network.").font(.callout).foregroundStyle(Color.soft)
+                if let welcomed = cinema.door.welcomed {
+                    Label("\(welcomed.replacing("Churn on ", with: "")) is in. Scan again for another.", systemImage: "checkmark.circle.fill")
+                        .symbolRenderingMode(.multicolor).transition(.opacity)
+                } else {
+                    Text(dropped ?? "On Apple TV, just open Churn. It finds this Mac by itself.")
+                        .foregroundStyle(Color.soft)
+                }
+                Text(verbatim: "\(cinema.elsewhere.host() ?? ""):\(cinema.server.port)")
+                    .font(.callout).foregroundStyle(Color.soft).textSelection(.enabled)
+                    .help("Open this in any browser at home")
             }
+            .animation(.easeOut(duration: 0.3), value: cinema.door.welcomed)
+            .onAppear { cinema.door.showsPass = true; cinema.announce() }
+            .onDisappear { cinema.door.showsPass = false }
             .frame(maxWidth: .infinity)
         } bar: {
             Button(returning ? "Done" : "Finish") {
@@ -327,14 +338,16 @@ private struct Check: View {
 
 struct LampButton: ButtonStyle {
     var large = false
+    /// The other choice beside a lit one.
+    var quiet = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: large ? 16 : 14, weight: .semibold))
             .padding(.horizontal, large ? 28 : 18).frame(minHeight: large ? 44 : 32)
-            .background(Color.lamp, in: .rect(cornerRadius: large ? 11 : 8))
-            .foregroundStyle(Color(red: 0.165, green: 0.1, blue: 0.05))
+            .background(quiet ? .white.opacity(0.1) : Color.lamp, in: .rect(cornerRadius: large ? 11 : 8))
+            .foregroundStyle(quiet ? Color.ink : Color(red: 0.165, green: 0.1, blue: 0.05))
             .opacity(enabled ? 1 : 0.4)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)

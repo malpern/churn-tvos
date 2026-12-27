@@ -5,3 +5,4 @@ build
 App/Info.plist
 App/ChurnServer.entitlements
 App/Resources/Guest
+dist

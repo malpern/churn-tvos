@@ -73,10 +73,10 @@ if [ "$WANT" != "$HAVE" ]; then
   install -m 0755 $D/app/churn /usr/local/bin/churn
   mkdir -p $SRV
   touch $SRV/.env; chmod 640 $SRV/.env
-  sed -i '/^CHURN_DASHBOARD_IMAGE=/d;/^CHURN_TRUST_PROXY=/d' $SRV/.env
+  sed -i '/^CHURN_DASHBOARD_IMAGE=/d;/^CHURN_TRUST_PROXY=/d;/^CHURN_APP_LINK=/d' $SRV/.env
   # Every device arrives through the app's relay, looking local, so an address
   # it claims to be forwarding for is never believed.
-  printf 'CHURN_DASHBOARD_IMAGE=%s\nCHURN_TRUST_PROXY=off\n' "$IMAGE" >> $SRV/.env
+  printf 'CHURN_DASHBOARD_IMAGE=%s\nCHURN_TRUST_PROXY=off\nCHURN_APP_LINK=%s\n' "$IMAGE" "$(cat $APP/app-link)" >> $SRV/.env
   # Answers (the sign-in) are only there the first time.
   A=(); if [ -s $APP/answers ]; then install -m 0600 $APP/answers /run/churn-answers; A=(--answers /run/churn-answers); fi
   CHURN_DASHBOARD_IMAGE=$IMAGE churn --stacks server --non-interactive --download-dir $D/downloads --media-dir /films "${A[@]}"

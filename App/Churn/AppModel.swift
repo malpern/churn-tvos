@@ -79,6 +79,7 @@ final class AppModel {
     /// How long to wait between asks whether a pairing was approved.
     @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let nearby: any NearbyAnnouncing
+    @ObservationIgnored private let home: any HomeFinding
     @ObservationIgnored private let phoneHearing: any PlayHearing
     /// iPhones allowed to play here, and one waiting to be.
     let phones: PhoneRequests
@@ -101,12 +102,14 @@ final class AppModel {
         demo = services.demo
         wait = services.wait
         nearby = services.nearby
+        home = services.home
         phoneHearing = services.phones
         phones = PhoneRequests(defaults: services.defaults)
         recentSearches = RecentSearches(defaults: services.defaults)
         demoArrivals = services.demoArrivals
         server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
         address = server.saved ?? ""
+        home.found = { [weak self] address in self?.foundAtHome(address) }
         phoneHearing.answer = { [weak self] ask, asking in
             await self?.answer(ask, asking: asking) ?? .unavailable
         }
@@ -177,6 +180,7 @@ final class AppModel {
         discoveryTask?.cancel()
         discoveryTask = nil
         discovering = false
+        home.stop()
     }
 
     /// Checks the address is a Churn this app can use, then shows a code to
@@ -197,12 +201,21 @@ final class AppModel {
         discoveryTask = Task {
             let found = await ServerDiscovery(transport: transport).find(candidates)
             guard !Task.isCancelled else { return }
-            discovering = false
             guard let found else {
+                if quietly {
+                    // Perhaps a Mac at home runs Churn. It keeps looking while
+                    // the address can be typed: tvOS may ask the person first.
+                    home.start()
+                    try? await wait(.seconds(3))
+                }
+                guard !Task.isCancelled else { return }
+                discovering = false
                 // Typed: pair with it anyway, so the error says what went wrong.
                 if !quietly, let first = candidates.first { startPairing(first) }
                 return
             }
+            discovering = false
+            home.stop()
             address = found.absoluteString
             server.remember(address)
             #if DEBUG
@@ -211,6 +224,14 @@ final class AppModel {
             #endif
             startPairing(found)
         }
+    }
+
+    /// A Mac at home says it runs Churn: show it a code, unless this Apple TV
+    /// has an address already or someone is typing one.
+    private func foundAtHome(_ found: URL) {
+        guard phase == .connect, address.isEmpty else { return }
+        home.stop()
+        search([found], quietly: true)
     }
 
     /// Someone else pairs this Apple TV from their own phone, as themselves.

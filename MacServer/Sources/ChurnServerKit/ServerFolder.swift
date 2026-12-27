@@ -16,6 +16,8 @@ public struct ServerFolder: Sendable {
     public var firmware: URL { root.appending(path: "firmware") }
     /// Linux's network identity, which has to stay the same.
     public var networkAddress: URL { root.appending(path: "network-address") }
+    /// The release that last worked.
+    public var installed: URL { root.appending(path: "installed") }
     public var seed: URL { root.appending(path: "seed.iso") }
     /// What the app tells Linux. Linux can only read it.
     public var toGuest: URL { root.appending(path: "to-guest") }
@@ -57,6 +59,8 @@ public struct ServerRelease: Codable, Equatable, Sendable {
     public var dashboardImage: String
     /// Linux itself, for the first start.
     public var linux: LinuxDisk
+    /// Where phones and TVs get Churn's app: TestFlight, for now.
+    public var appLink: String?
 
     public init(version: String, dashboardImage: String, linux: LinuxDisk) {
         self.version = version
@@ -101,14 +105,23 @@ public struct DataBackup: Sendable {
         try Data().write(to: marker)
     }
 
-    /// The update worked, or everything is back as it was.
+    /// Everything is back as it was.
     public func finish() { try? FileManager.default.removeItem(at: marker) }
+
+    /// `version` works. The mark goes before the version is written down, so a
+    /// power cut in between repeats the update, with a fresh copy, rather than
+    /// undoing one that's down as done.
+    public func finish(with version: String) {
+        finish()
+        try? version.write(to: folder.installed, atomically: true, encoding: .utf8)
+    }
 
     /// An update that was cut off, by a power cut say, may have left the data
     /// half changed. Puts the copy back before anything can save over it.
     public func recover() throws {
         guard FileManager.default.fileExists(atPath: marker.path) else { return }
-        try restore()
+        // Without the copy, what's there is all there is.
+        if exists { try restore() }
         finish()
     }
 

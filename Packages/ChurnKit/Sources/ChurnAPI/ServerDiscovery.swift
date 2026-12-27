@@ -24,6 +24,11 @@ public struct ServerDiscovery: Sendable {
     public static func candidates(saved: String?, builtIn: String?) -> [URL] {
         var urls: [URL] = []
         for text in [saved, builtIn].compactMap({ $0 }) { urls += typed(text) }
+        #if DEBUG
+        // CHURN_NO_TAILNET=1: as on a network where nothing is called churn,
+        // to try finding a Mac at home from a Mac that is on a tailnet.
+        if ProcessInfo.processInfo.environment["CHURN_NO_TAILNET"] == "1" { return urls }
+        #endif
         urls.append(URL(string: "http://\(tailnetName)")!)
         var seen = Set<URL>()
         return urls.filter { seen.insert($0).inserted }

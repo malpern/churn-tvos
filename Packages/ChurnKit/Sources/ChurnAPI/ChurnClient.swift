@@ -271,6 +271,15 @@ public struct ChurnClient: Sendable, Equatable {
         return try await send(req)
     }
 
+    /// Signs this device in with a pass from Churn's Mac app, which works once.
+    /// The next `pairingStatus` then brings the token.
+    public func useInvite(_ pass: String, for start: PairingStart) async throws {
+        struct Body: Encodable { let pass: String }
+        var req = try request(url("tv/pair/\(start.code)/use-invite"), method: "POST", body: Body(pass: pass))
+        req.setValue(start.pollToken, forHTTPHeaderField: "x-churn-pair-token")
+        try await perform(req)
+    }
+
     /// Where a person approves the code: Churn's own page, opened from the QR code.
     public func approveURL(_ start: PairingStart) -> URL? { resolve(start.approvePath) }
 

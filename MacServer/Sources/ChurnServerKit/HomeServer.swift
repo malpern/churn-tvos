@@ -63,13 +63,8 @@ public final class HomeServer {
         version = installedVersion
     }
 
-    /// The release that last worked, kept beside the disks.
     private var installedVersion: String? {
-        get { try? String(contentsOf: folder.root.appending(path: "installed"), encoding: .utf8) }
-        set {
-            try? newValue?.write(
-                to: folder.root.appending(path: "installed"), atomically: true, encoding: .utf8)
-        }
+        try? String(contentsOf: folder.installed, encoding: .utf8)
     }
 
     public var isSetUp: Bool { installedVersion != nil }
@@ -144,8 +139,7 @@ public final class HomeServer {
             try backup.recover()
             if isUpdate { try backup.begin() }
             if try await run(release, hold: false) {
-                installedVersion = release.version
-                backup.finish()
+                backup.finish(with: release.version)
                 finishStarting(release.version)
                 return
             }
@@ -274,6 +268,7 @@ public final class HomeServer {
         try tell("boot", boot)
         try tell("version", release.version)
         try tell("dashboard-image", release.dashboardImage)
+        try tell("app-link", release.appLink ?? "")
         let holdFile = folder.toGuest.appending(path: "hold")
         try? files.removeItem(at: holdFile)
         if hold { try tell("hold", "") }

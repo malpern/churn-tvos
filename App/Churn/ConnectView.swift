@@ -1,3 +1,4 @@
+import ChurnAPI
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
@@ -135,9 +136,15 @@ struct PairingPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
-            Text("Open Churn on your iPhone or Mac to sign in this TV. Or scan the code with your phone, or approve this code in Churn:")
-                .font(.title3)
-                .foregroundStyle(.secondary)
+            Group {
+                if let mac = approveURL.flatMap(HomeChurn.macName) {
+                    Text("Allow this TV on \(mac), or open Churn on your iPhone. Check that the code is the same:")
+                } else {
+                    Text("Open Churn on your iPhone or Mac to sign in this TV. Or scan the code with your phone, or approve this code in Churn:")
+                }
+            }
+            .font(.title3)
+            .foregroundStyle(.secondary)
             Text(code)
                 .font(.system(size: 120, weight: .bold, design: .monospaced))
                 .accessibilityLabel(code.map(String.init).joined(separator: " "))

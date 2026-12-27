@@ -412,3 +412,99 @@ import Testing
         #expect(rig.model.phase == .signIn(Demo.baseURL))
     }
 }
+
+/// Churn Server on a Mac at home: its code signs the phone in, and without it
+/// the phone finds the Mac and asks.
+@MainActor
+@Suite struct PhoneAtHomeTests {
+    private let mac = URL(string: "http://Alexs-Mac-mini.local:4000")!
+    private var invitation: Invitation {
+        Invitation(url: URL(string: "churn://connect?server=http://Alexs-Mac-mini.local:4000&pass=one-time")!)!
+    }
+
+    @Test func aPassSignsInWithNothingToTypeOrApprove() async {
+        let rig = PhoneRig()
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("POST tv/pair/ABC123/use-invite", [:] as [String: Any])
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        rig.model.accept(invitation)
+        #expect(await eventually { rig.model.phase == .ready })
+        #expect(rig.churn.body(of: "POST tv/pair/ABC123/use-invite")?["pass"] as? String == "one-time")
+        #expect(rig.store.saved?.baseURL == mac)
+        #expect(rig.defaults.string(forKey: "serverAddress") == "http://Alexs-Mac-mini.local:4000")
+    }
+
+    @Test func openingTheAppWithThePassDoesntAskForAnAddressFirst() async {
+        let rig = PhoneRig()
+        rig.churn.unreachableHosts = ["churn"]
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("POST tv/pair/ABC123/use-invite", [:] as [String: Any])
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        async let started: Void = rig.model.start()
+        rig.model.accept(invitation)
+        await started
+        #expect(await eventually { rig.model.phase == .ready })
+    }
+
+    @Test func aUsedPassSaysToScanAgain() async {
+        let rig = PhoneRig()
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("POST tv/pair/ABC123/use-invite", status: 404, ["error": ["code": "invite_not_found", "message": "No."]])
+        rig.model.accept(invitation)
+        #expect(await eventually { rig.model.message != nil })
+        #expect(rig.model.message?.contains("Scan the one on your Mac again") == true)
+        #expect(rig.model.phase == .signIn(mac))
+        #expect(rig.store.saved == nil)
+    }
+
+    @Test func aPassNeverMovesSomeoneSignedInElsewhere() async {
+        let rig = await PhoneRig.ready()
+        rig.model.accept(invitation)
+        #expect(rig.model.phase == .ready)
+        #expect(!rig.churn.requested("POST tv/pair/start"))
+        // Nor while the app is still opening.
+        let opening = PhoneRig(signedIn: household())
+        opening.model.accept(invitation)
+        await opening.model.start()
+        #expect(opening.store.saved?.baseURL == StubChurn.baseURL)
+    }
+
+    @Test func aMacFoundAtHomeIsAskedAtOnce() async {
+        let rig = PhoneRig()
+        rig.churn.unreachableHosts = ["churn"]
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("GET tv/pair/ABC123", ["status": "pending"])
+        await rig.model.start()
+        #expect(rig.model.phase == .address)
+        #expect(rig.home.running)
+        rig.home.found(mac)
+        #expect(await eventually { rig.model.phase == .waitingForPhone(mac, code: "ABC123") })
+        #expect(!rig.home.running)
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        #expect(await eventually { rig.model.phase == .ready })
+    }
+
+    @Test func aMacStillStartingIsAskedAgainUntilItsReady() async {
+        let rig = PhoneRig(wait: { _ in try await Task.sleep(for: .milliseconds(20)) })
+        rig.churn.unreachableHosts = ["churn"]
+        rig.churn.answer("POST tv/pair/start", status: 502, ["error": ["code": "upstream", "message": "Loading."]])
+        await rig.model.start()
+        rig.home.found(mac)
+        #expect(await eventually { rig.churn.requests.filter { $0 == "POST tv/pair/start" }.count >= 2 })
+        #expect(rig.model.message == nil)
+        rig.churn.answer("GET tv/pair/ABC123", ["status": "pending"])
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        #expect(await eventually { rig.model.phase == .waitingForPhone(mac, code: "ABC123") })
+    }
+
+    @Test func aMacAtHomeDoesntInterruptSomeoneTyping() async throws {
+        let rig = PhoneRig()
+        rig.churn.unreachableHosts = ["churn"]
+        await rig.model.start()
+        rig.model.address = "chu"
+        rig.home.found(mac)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(rig.model.phase == .address)
+        #expect(!rig.churn.requested("POST tv/pair/start"))
+    }
+}
