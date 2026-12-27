@@ -33,4 +33,14 @@ import Testing
         #expect(ReadyNotice.key(fromId: dune.id) == "movie:7")
         #expect(ReadyNotice.key(fromId: "something-else") == nil)
     }
+
+    /// The payload is what Churn's `ready-alerts.ts` sends.
+    @Test func aPushFromChurnAndANoticePostedHereNameTheirTitle() {
+        let push: [AnyHashable: Any] = ["aps": ["thread-id": "ready"], "churnReady": ["key": "movie:329865"]]
+        #expect(ReadyNotice.key(id: "8E1B-from-apple", userInfo: push) == "movie:329865")
+        #expect(ReadyNotice.key(id: "ready.series:403294", userInfo: [:]) == "series:403294")
+        let signIn: [AnyHashable: Any] = ["churnSignIn": ["code": "123456"]]
+        #expect(ReadyNotice.key(id: "churn-sign-in-123456", userInfo: signIn) == nil)
+        #expect(ReadyNotice.key(id: "x", userInfo: ["churnReady": "movie:1"]) == nil)
+    }
 }
