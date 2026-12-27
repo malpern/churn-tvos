@@ -56,7 +56,7 @@ targets:
         CHURN_FEED: https:/$()/raw.githubusercontent.com/malpern/churn-tvos/main/MacServer/appcast.xml
         # The public half. The private one is in the maintainer's Keychain, account
         # "churn-server". Debug builds leave this empty, so they never update.
-        CHURN_UPDATE_KEY: LPl9fda3GKVoqM3kC2jpN1Ji0fwp3xkzUyYj0S41E+E=
+        CHURN_UPDATE_KEY: 21s7vVCxRAD5HO782jcVjYyQLpwqVS8hBQ179YOejj8=
         SWIFT_VERSION: "6.0"
         ENABLE_HARDENED_RUNTIME: YES
         ARCHS: arm64

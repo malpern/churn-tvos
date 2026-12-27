@@ -7,7 +7,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=${1:?version, such as 1.0}; build=${2:?build number, higher than the last}
-account=churn-server
+# The update key stays out of arguments, files and logs. CHURN_UPDATE_PRIVATE_KEY
+# or, on our own Mac, the encrypted secrets file. Never the Keychain, which
+# stops an unattended release to ask for a password.
+export SOPS_AGE_KEY_FILE=${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}
+update_key=${CHURN_UPDATE_PRIVATE_KEY:-$(sops -d "${CHURN_SECRETS:-$HOME/dotfiles/secrets.env}" | sed -n 's/^CHURN_SERVER_SPARKLE_PRIVATE_KEY=//p')}
+export -n CHURN_UPDATE_PRIVATE_KEY 2>/dev/null || true
+[[ -n $update_key ]] || { echo "no update signing key" >&2; exit 1; }
 tools=build/SourcePackages/artifacts/sparkle/Sparkle/bin
 identity=${SIGN_IDENTITY:-Developer ID Application}
 out=dist/$version
@@ -23,8 +29,9 @@ app="$PWD/build/Build/Products/Release/Churn Server.app"
 plist="$app/Contents/Info.plist"
 
 # An app with the wrong key could never be updated again.
-[[ $(plutil -extract SUPublicEDKey raw "$plist") == "$($tools/generate_keys --account $account -p)" ]] \
-  || { echo "the app's update key isn't the one in the Keychain" >&2; exit 1; }
+public=$(printf %s "$update_key" | xcrun swift Scripts/public-key.swift)
+[[ -n $public && $(plutil -extract SUPublicEDKey raw "$plist") == "$public" ]] \
+  || { echo "the app's update key doesn't match the signing key" >&2; exit 1; }
 
 # Inside out: Sparkle's helpers, then Sparkle, the installer, and the app.
 sign() { codesign --force --timestamp --options runtime --sign "$identity" "$@"; }
@@ -59,7 +66,7 @@ notarize "$dmg"
 [[ -n ${SKIP_NOTARY:-} ]] || { xcrun stapler staple "$dmg"; spctl --assess --type execute "$app"; }
 
 [[ ! -f appcast.xml ]] || cp appcast.xml "$out/updates/"
-$tools/generate_appcast --account $account \
+printf %s "$update_key" | $tools/generate_appcast --ed-key-file - \
   --download-url-prefix "${CHURN_DOWNLOADS:-https://github.com/malpern/churn-tvos/releases/download/mac-server-$version/}" "$out/updates"
 grep -q "sparkle-signatures\|edSignature" "$out/updates/appcast.xml"
 echo "Ready in MacServer/$out. Publishing is a separate step."
