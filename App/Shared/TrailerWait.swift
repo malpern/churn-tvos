@@ -64,7 +64,7 @@ struct TrailerWait: View {
                     .font(.title.weight(.semibold))
                     .multilineTextAlignment(.center)
                 ProgressView()
-                    #if os(iOS)
+                    #if !os(macOS) // where a tint hides it
                     .tint(.white)
                     #endif
                     .accessibilityLabel(Text("Getting the trailer"))
