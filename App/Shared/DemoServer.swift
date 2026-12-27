@@ -41,8 +41,8 @@ final class DemoServer: HTTPTransport {
         var episodes: [String: Date] = [:]
         /// Extras connected, and ones not to suggest again.
         var keys: Set<String> = ["trailers"]
-        /// Trailers asked for, which take a moment the first time.
-        var trailers: Set<String> = []
+        /// Trailers asked for, and when: they take a moment the first time.
+        var trailers: [String: Date] = [:]
         var quiet: Set<String> = []
         var aiOn = false
         var aiLimit = 500
@@ -153,13 +153,17 @@ final class DemoServer: HTTPTransport {
             return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/jpeg"])!)
         case (_, "library/resume"):
             json = ["state": "ok", "items": continueWatching()]
-        // Paddington 2 has two commentaries.
+        // Paddington 2 has two commentaries, and a track nobody named.
         case let (_, p) where p.hasPrefix("library/movies/jellyfin/"):
             let id = String(p.dropFirst("library/movies/jellyfin/".count))
             var detail: [String: Any] = ["state": "ok", "jellyfinId": id,
                                          "movie": ["title": Self.library.first { $0["id"] as? String == id }?["name"] ?? "Demo"]]
             if id == "j2" {
-                detail["commentary"] = [["index": 2, "name": "Director's Commentary"], ["index": 3, "name": "Cast Commentary"]]
+                // CHURN_DEMO_COMMENTARY=0 leaves only the unnamed track.
+                if ProcessInfo.processInfo.environment["CHURN_DEMO_COMMENTARY"] != "0" {
+                    detail["commentary"] = [["index": 2, "name": "Director's Commentary"], ["index": 3, "name": "Cast Commentary"]]
+                }
+                detail["unnamedAudio"] = [["index": 4, "name": "Track 4: English, stereo"]]
             }
             json = detail
         case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):
@@ -465,9 +469,11 @@ final class DemoServer: HTTPTransport {
     private func trailer(_ path: String, asking: Bool) -> [String: Any] {
         let file: String = state.withLock {
             guard $0.keys.contains("trailers") else { return "off" }
-            if $0.trailers.contains(path) { return "ready" }
+            // CHURN_DEMO_TRAILER_WAIT is how many seconds the first time takes.
+            let wait = ProcessInfo.processInfo.environment["CHURN_DEMO_TRAILER_WAIT"].flatMap(Double.init) ?? 0
+            if let asked = $0.trailers[path] { return Date.now.timeIntervalSince(asked) >= wait ? "ready" : "fetching" }
             guard asking else { return "available" }
-            $0.trailers.insert(path)
+            $0.trailers[path] = .now
             return "fetching"
         }
         var answer: [String: Any] = ["state": "ok", "youtubeId": "demodemodem", "file": file]

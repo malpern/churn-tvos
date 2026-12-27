@@ -103,6 +103,7 @@ struct MacCommands: Commands {
             Button("Refresh") { Task { await model.refresh() } }
                 .keyboardShortcut("r")
                 .disabled(model.phase != .ready)
+            PlayTrailerCommand()
         }
         CommandGroup(after: .textEditing) {
             Button("Find Something New…") { navigator?.show(.find) }

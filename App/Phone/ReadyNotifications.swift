@@ -10,15 +10,16 @@ import AppKit
 
 /// "Ready to watch" notifications: one per title that arrives, with its
 /// poster. Permission is asked the first time someone gets a title, when the
-/// reason is plain. While the app is closed, a background refresh looks now
-/// and then (iOS decides when) as long as something is on its way.
+/// reason is plain. While the app is closed, Churn pushes the same notice, and
+/// a background refresh looks now and then (iOS decides when) as long as
+/// something is on its way, for a Churn that can't push.
 @MainActor @Observable
 final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     static let shared = ReadyNotifications()
     /// The background refresh's identifier, also listed in Info.plist.
     static let refreshTask = "com.malpern.churn.ready"
 
-    /// The On Its Way entry a tapped notice asked to open.
+    /// The arrival a tapped notice asked to open.
     var opened: String?
 
     private var center: UNUserNotificationCenter { .current() }
@@ -56,7 +57,9 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// Clears notices already seen in On Its Way, or after signing out.
     func clear() {
         center.getDeliveredNotifications { delivered in
-            let ids = delivered.map(\.request.identifier).filter { $0.hasPrefix(ReadyNotice.prefix) }
+            let ids = delivered.map(\.request)
+                .filter { ReadyNotice.key(id: $0.identifier, userInfo: $0.content.userInfo) != nil }
+                .map(\.identifier)
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
         }
     }
@@ -110,22 +113,31 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
         return [.banner, .list, .sound]
     }
 
+    /// Not the `async` form of this: that one tells iOS it has finished from a
+    /// background thread, and iOS stops the app for it.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            didReceive response: UNNotificationResponse) async {
-        let userInfo = response.notification.request.content.userInfo
-        if RemotePush.isSignInAlert(userInfo) {
-            // Sign In or Don't Allow on the alert: iOS has already had the
-            // phone unlocked. A plain tap opens the app's own prompt.
-            if let allow = RemotePush.answer(response.actionIdentifier),
-               let device = RemotePush.device(userInfo) {
-                await RemotePush.handle(device, allow: allow)
-            } else {
-                await MainActor.run { RemotePush.shared.signInAlert() }
+                                            didReceive response: UNNotificationResponse,
+                                            withCompletionHandler finished: @escaping @Sendable () -> Void) {
+        let request = response.notification.request
+        let userInfo = request.content.userInfo
+        let key = ReadyNotice.key(id: request.identifier, userInfo: userInfo)
+        let isSignIn = RemotePush.isSignInAlert(userInfo)
+        let allow = RemotePush.answer(response.actionIdentifier)
+        let device = RemotePush.device(userInfo)
+        Task { @MainActor in
+            if isSignIn {
+                // Sign In or Don't Allow on the alert: iOS has already had the
+                // phone unlocked. A plain tap opens the app's own prompt.
+                if let allow, let device {
+                    await RemotePush.handle(device, allow: allow)
+                } else {
+                    RemotePush.shared.signInAlert()
+                }
+            } else if let key {
+                opened = key
             }
-            return
+            finished()
         }
-        guard let key = ReadyNotice.key(fromId: response.notification.request.identifier) else { return }
-        await MainActor.run { opened = key }
     }
 }
 

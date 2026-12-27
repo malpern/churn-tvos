@@ -3,49 +3,75 @@ import ChurnAPI
 import ChurnPlayback
 import SwiftUI
 
-// Films with people talking about them on an extra audio track.
+// Films with more to hear than their own sound: people talking about them on an
+// extra audio track, and extra tracks nobody named.
 
-/// Says a film has a commentary, and plays it: at once when there is one, or
-/// from a menu of their names. Nothing at all for a film without.
+/// What a film's page offers to hear instead of its own sound.
+struct ExtraAudio: Equatable {
+    var commentary: [CommentaryTrack] = []
+    /// Tracks the file doesn't name. One may be a commentary.
+    var unnamed: [CommentaryTrack] = []
+    var isEmpty: Bool { commentary.isEmpty && unnamed.isEmpty }
+}
+
+/// One button for what else a film has to hear: "Commentary" when it has one,
+/// otherwise "Other Audio". Nothing at all for a film with only its own sound.
+///
+/// A single commentary plays at once. Everything else is a menu, even one
+/// unnamed track, which says what little is known of it before it plays.
 ///
 /// It lasts for this viewing only. The player's own audio menu switches
 /// between it and the film's sound at any moment.
-struct CommentaryButton: View {
-    let tracks: [CommentaryTrack]
+struct ExtraAudioButton: View {
+    let audio: ExtraAudio
     let play: (CommentaryTrack) -> Void
 
     var body: some View {
-        if tracks.count > 1 {
+        if let only = audio.commentary.first, audio.commentary.count == 1, audio.unnamed.isEmpty {
+            Button { play(only) } label: { label }
+                .accessibilityHint(Text("Plays with \(only.name)"))
+        } else if !audio.isEmpty {
             Menu {
-                ForEach(tracks) { track in
-                    Button { play(track) } label: { Text(verbatim: track.name) }
+                choices(audio.commentary)
+                if !audio.unnamed.isEmpty {
+                    Section("Tracks without a name") { choices(audio.unnamed) }
                 }
             } label: {
                 label
             }
             // On Apple TV a menu's button doesn't take its label's words.
-            .accessibilityLabel(Text("Commentary"))
-        } else if let only = tracks.first {
-            Button { play(only) } label: { label }
-                .accessibilityHint(Text("Plays with \(only.name)"))
+            .accessibilityLabel(audio.commentary.isEmpty ? Text("Other Audio") : Text("Commentary"))
         }
     }
 
-    private var label: some View { Label("Commentary", systemImage: "person.wave.2") }
+    private func choices(_ tracks: [CommentaryTrack]) -> some View {
+        ForEach(tracks) { track in
+            Button { play(track) } label: { Text(verbatim: track.name) }
+        }
+    }
+
+    @ViewBuilder private var label: some View {
+        if audio.commentary.isEmpty {
+            Label("Other Audio", systemImage: "waveform")
+        } else {
+            Label("Commentary", systemImage: "person.wave.2")
+        }
+    }
 }
 
 extension View {
-    /// Asks Churn which commentaries a film has. It appears with a short fade,
+    /// Asks Churn what else a film has to hear. It appears with a short fade,
     /// below or after what was there, so nothing moves under a finger.
-    func findsCommentary(for item: ChurnAPI.LibraryItem, client: ChurnClient?,
-                         into tracks: Binding<[CommentaryTrack]>) -> some View {
+    func findsExtraAudio(for item: ChurnAPI.LibraryItem, client: ChurnClient?,
+                         into audio: Binding<ExtraAudio>) -> some View {
         task(id: item.id) {
-            tracks.wrappedValue = []
+            audio.wrappedValue = ExtraAudio()
             guard item.type == .movie, let client else { return }
             // Out of reach, or an older Churn: the page just doesn't mention it.
-            let found = (try? await client.movie(jellyfinId: item.id))?.commentary ?? []
+            guard let movie = try? await client.movie(jellyfinId: item.id) else { return }
+            let found = ExtraAudio(commentary: movie.commentary ?? [], unnamed: movie.unnamedAudio ?? [])
             guard !Task.isCancelled, !found.isEmpty else { return }
-            withAnimation(.easeOut(duration: 0.2)) { tracks.wrappedValue = found }
+            withAnimation(.easeOut(duration: 0.2)) { audio.wrappedValue = found }
         }
     }
 }

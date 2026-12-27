@@ -34,6 +34,7 @@ import Testing
         let start = Task { await session.start() }
         while churn.requests.count < 3 { try await Task.sleep(for: .milliseconds(2)) }
         #expect(session.player == nil)
+        #expect(!session.isMoving)
         answer("ready", url: "/api/trailers/file/abcdefghijk")
         await start.value
         #expect(playing(session) == "https://churn.test/api/trailers/file/abcdefghijk")

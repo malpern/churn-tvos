@@ -221,7 +221,8 @@ struct MacShowPage: View {
                             Text(verbatim: overview).font(.title3).lineLimit(6).frame(maxWidth: 640, alignment: .leading)
                         }
                         HStack(spacing: 10) {
-                            TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
+                            TrailerButton(trailer: trailer, title: TrailerOf(result), art: model.image(result.imageUrl),
+                                          client: model.client)
                             WatchLaterButton(title: result, named: true)
                         }
                         .buttonStyle(.glass)

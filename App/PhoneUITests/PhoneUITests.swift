@@ -345,6 +345,24 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
     }
 
+    /// An extra track nobody named can still be chosen.
+    func testAMovieIsPlayedWithAnUnnamedTrack() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address, "CHURN_DEMO_COMMENTARY": "0"])
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let other = app.buttons["Other Audio"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 10), app.debugDescription)
+        reveal(other, in: app)
+        attach(app, "other audio")
+        other.tap()
+        let track = app.buttons["Track 4: English, stereo"].firstMatch
+        XCTAssertTrue(track.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "other audio menu")
+        track.tap()
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+    }
+
     /// The trailer plays in the app, and Close returns to the movie's page.
     func testATrailerPlaysAndClosesBackToThePage() throws {
         let movie = try TestMovie()
@@ -357,6 +375,22 @@ final class PhoneUITests: XCTestCase {
         trailer.tap()
         XCTAssertTrue(movie.isOnScreen(), "The trailer's picture never appeared.")
         attach(app, "trailer")
+        closePlayer(in: app)
+        XCTAssertTrue(trailer.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+    }
+
+    /// While Churn gets a trailer the movie's name is there, and Close gives up on it.
+    func testATrailerOnItsWayCanBeLeft() {
+        let app = signedIn(.portrait, ["CHURN_DEMO_TRAILER_WAIT": "600"])
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let trailer = app.buttons["Trailer"].firstMatch
+        XCTAssertTrue(trailer.waitForExistence(timeout: 10), app.debugDescription)
+        // ⌘T is the button's shortcut, for an iPad with a keyboard.
+        if isPad { app.typeKey("t", modifierFlags: .command) } else { trailer.tap() }
+        let slow = app.staticTexts["The first time takes a few seconds."].firstMatch
+        XCTAssertTrue(slow.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["Skip Forward"].exists, app.debugDescription)
+        attach(app, "trailer wait")
         closePlayer(in: app)
         XCTAssertTrue(trailer.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
     }

@@ -288,7 +288,8 @@ struct ShowPage: View {
                     Text(verbatim: overview).font(.callout)
                 }
                 HStack(spacing: 10) {
-                    TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client) { model.stopPlayer() }
+                    TrailerButton(trailer: trailer, title: TrailerOf(result), art: model.image(result.imageUrl),
+                                  client: model.client) { model.stopPlayer() }
                     WatchLaterButton(title: result, named: true)
                 }
                 .buttonStyle(.glass)

@@ -125,6 +125,20 @@ extension PhoneModel {
         onceReady { [self] in destination = .search(term) }
     }
 
+    /// A tapped "Ready to watch.": the title's own page, or On Its Way if it
+    /// has left the library since.
+    func openReady(_ key: String) {
+        onceReady { [self] in
+            let item = library.first { item in
+                switch item.type {
+                case .movie: item.tmdbId.map { "movie:\($0)" } == key
+                case .series: item.tvdbId.map { "series:\($0)" } == key
+                }
+            }
+            destination = (item ?? arrivals[key].flatMap { library.item(for: $0) }).map(Destination.page) ?? .onItsWay
+        }
+    }
+
     func showOnItsWay() {
         onceReady { [self] in destination = .onItsWay }
     }

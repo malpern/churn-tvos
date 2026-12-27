@@ -11,7 +11,7 @@ struct MacTitlePage: View {
     var inOwnWindow = false
     /// A show's seasons and episodes, and getting the ones not here yet.
     @State private var getting: ShowGetting?
-    @State private var commentary: [CommentaryTrack] = []
+    @State private var extraAudio = ExtraAudio()
     @State private var trailer: Trailer?
     private var detail: ShowDetail? { getting?.detail }
     private var problem: String? { getting?.problem }
@@ -60,7 +60,7 @@ struct MacTitlePage: View {
             activity.isEligibleForHandoff = true
         }
         .task(id: item.id) { await load() }
-        .findsCommentary(for: item, client: model.client, into: $commentary)
+        .findsExtraAudio(for: item, client: model.client, into: $extraAudio)
         .findsTrailer(of: TrailerOf(item), client: model.client, revision: model.extras.revision, into: $trailer)
     }
 
@@ -128,9 +128,10 @@ struct MacTitlePage: View {
                         WrappingRow(spacing: 10) {
                             RatingThumbs(item: item)
                             Group {
-                                TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
+                                TrailerButton(trailer: trailer, title: TrailerOf(item), art: model.image(item.id, .backdrop, width: 1920),
+                                              client: model.client)
                                 if let choice {
-                                    CommentaryButton(tracks: commentary) { track in
+                                    ExtraAudioButton(audio: extraAudio) { track in
                                         var request = choice.request
                                         request.audio = track.index
                                         model.play(request)

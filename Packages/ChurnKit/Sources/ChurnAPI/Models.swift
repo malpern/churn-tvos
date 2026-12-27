@@ -142,6 +142,9 @@ public struct MovieDetail: Decodable, Sendable {
     /// People talking about the film, as extra audio tracks in its file.
     /// Missing when there are none, and from older Churn.
     public let commentary: [CommentaryTrack]?
+    /// Extra audio tracks the file doesn't name, by what is known of them:
+    /// "Track 2: English, stereo". Missing as above.
+    public var unnamedAudio: [CommentaryTrack]? = nil
 }
 
 public struct CommentaryTrack: Decodable, Sendable, Hashable, Identifiable {

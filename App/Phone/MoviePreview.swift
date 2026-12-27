@@ -72,7 +72,8 @@ struct MoviePreviewPage: View {
             Poster(url: model.image(result.imageUrl), title: result.title, symbol: "film")
                 .clipShape(.rect(cornerRadius: 12))
             GetMovieButton(result: result)
-            TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client) { model.stopPlayer() }
+            TrailerButton(trailer: trailer, title: TrailerOf(result), art: model.image(result.imageUrl),
+                          client: model.client) { model.stopPlayer() }
                 .buttonStyle(.glass)
                 .tint(.primary)
             WatchLaterButton(title: result, named: true)
