@@ -80,7 +80,11 @@ struct StoryCard: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
-            StoryImage(path: story.imageUrl)
+            if let films = story.films, !films.isEmpty {
+                PictureStrip(paths: films.map(\.imageUrl), ratio: 16 / 9)
+            } else {
+                StoryImage(path: story.imageUrl)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 if showsKicker, let kicker = story.kicker {
                     Text(verbatim: kicker).font(.caption.weight(.semibold)).textCase(.uppercase).foregroundStyle(.tint)
@@ -93,11 +97,46 @@ struct StoryCard: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
+            Spacer(minLength: 0)
         }
+        .frame(maxHeight: .infinity)
         .background(.primary.opacity(0.08))
         .clipShape(.rect(cornerRadius: 14))
         .contentShape(.rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Posters side by side, for something better known by its films.
+struct PictureStrip: View {
+    @Environment(StoryModel.self) private var model
+    let paths: [String?]
+    let ratio: CGFloat
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(ratio, contentMode: .fit)
+            .overlay(alignment: .top) {
+                HStack(spacing: 2) {
+                    ForEach(paths.indices, id: \.self) { picture(paths[$0]) }
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
+    }
+
+    private func picture(_ path: String?) -> some View {
+        Color.clear.overlay(alignment: .top) {
+            AsyncImage(url: path.flatMap { model.client?.resolve($0) }) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    Rectangle().fill(.quaternary)
+                        .overlay { Image(systemName: "film").foregroundStyle(.tertiary) }
+                }
+            }
+        }
+        .clipped()
     }
 }
 

@@ -70,6 +70,20 @@ import Testing
         #expect(Set(after).count == after.count)
     }
 
+    @Test func aGuideThatComesWithChurnGoesByItsFilms() throws {
+        let some = Data(#"{"guides":[{"id":"heist-films","title":"Heist films","films":[{"title":"Heat","imageUrl":"/a"}]}],"ideas":[],"groups":[]}"#.utf8)
+        let catalogue = try JSONDecoder().decode(GuideCatalogue.self, from: some)
+        #expect(catalogue.guides.first?.films?.map(\.title) == ["Heat"])
+        #expect(!catalogue.isEmpty)
+    }
+
+    @Test func aMovieLeadsToGuidesAndStories() throws {
+        let some = Data(#"{"guides":[{"id":"heist-films","title":"Heist films"}],"stories":[{"id":"ada","title":"Ada"}]}"#.utf8)
+        let reading = try JSONDecoder().decode(MovieReading.self, from: some)
+        #expect(reading.guides.map(\.id) == ["heist-films"])
+        #expect(reading.stories.map(\.id) == ["ada"])
+    }
+
     @Test func anOlderChurnListsOnlyItsFinishedGuides() throws {
         let old = Data(#"{"guides":[{"id":"film-noir","title":"Film noir"}]}"#.utf8)
         let catalogue = try JSONDecoder().decode(GuideCatalogue.self, from: old)

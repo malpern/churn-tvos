@@ -254,6 +254,11 @@ final class DemoServer: HTTPTransport {
             json = story().merging(director) { $1 }.merging(["kicker": "Directors", "director": true]) { $1 }
         case (_, "guides"):
             json = guideCatalogue()
+        case let (_, p) where p.hasPrefix("guides/movie/"):
+            let id = Int(p.split(separator: "/").last ?? "")
+            let isIn = guideFilms().contains { $0["tmdbId"] as? Int == id }
+            json = ["guides": isIn ? [readyGuide()] : [],
+                    "stories": isIn ? directors().prefix(1).map { $0.merging(["kicker": "Directors"]) { $1 } } : []]
         case let (method, p) where p.hasPrefix("guides/"):
             json = guide(String(p.dropFirst("guides/".count)), asking: method == "POST")
         case (_, "discover/this-day"):
@@ -567,9 +572,19 @@ final class DemoServer: HTTPTransport {
                 "state": id == "lighthouse-noir" ? "ok" : seen.map { $0 < 6 ? "writing" : "ok" } ?? "ready"]
     }
 
+    /// Recommended by every guide here: one in the library, and two that aren't.
+    private func guideFilms() -> [[String: Any]] {
+        results(movies: true).filter { ["Paddington 2", "Oppenheimer", "Dune: Part Two"].contains($0["title"] as? String) }
+    }
+
+    /// One that comes with Churn, so it goes by its films.
+    private func readyGuide() -> [String: Any] {
+        ["id": "lighthouse-noir", "title": "Lighthouse noir", "kicker": "Guide", "subtitle": "Trouble, fog and one bad lamp",
+         "films": guideFilms().map { ["title": $0["title"] ?? "", "imageUrl": $0["imageUrl"] as? String ?? "/none"] }]
+    }
+
     private func guideCatalogue() -> [String: Any] {
-        ["guides": [["id": "lighthouse-noir", "title": "Lighthouse noir", "kicker": "Guide",
-                                "subtitle": "Trouble, fog and one bad lamp"]],
+        ["guides": [readyGuide()],
          "ideas": Self.guideIdeas.map(guideOffer).filter { $0["state"] as? String != "ok" },
          "groups": Self.guideGroups.map { ["title": $0.key, "subjects": $0.value.map(guideOffer)] as [String: Any] }]
     }
@@ -585,7 +600,7 @@ final class DemoServer: HTTPTransport {
         let isDone = seen >= 6
         var answer: [String: Any] = ["state": isDone ? "ok" : "writing", "id": id, "title": title]
         guard seen > 1 else { return answer }
-        let films = Array(results(movies: true).prefix(3))
+        let films = guideFilms()
         let sections: [[[String: Any]]] = [
             [["type": "heading", "text": "Trouble After Dark"],
              ["type": "text", "text": "This guide is **made up**. People in these films want one quiet night, and never get it.\n\nMost were made quickly, on a single stretch of coast, with whatever weather turned up."]],

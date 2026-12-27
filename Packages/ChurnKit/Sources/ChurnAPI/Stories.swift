@@ -12,7 +12,8 @@ public struct StorySummary: Decodable, Sendable, Hashable, Identifiable {
     public let kicker: String?
     public let subtitle: String?
     public let imageUrl: String?
-    /// A director's best known, three at most. Nil from an older server.
+    /// The best known of a director or a guide's subject, three at most. Nil
+    /// from an older server, and for a story about anything else.
     public let films: [Film]?
 
     public init(id: String, title: String, kicker: String? = nil, subtitle: String? = nil, imageUrl: String? = nil,

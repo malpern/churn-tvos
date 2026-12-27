@@ -105,8 +105,8 @@ order; unlike the ranked plan, most of these need the server too.
 | 4 | **What to notice** (was "Did you know"): the title notes' things to notice, in the Apple TV player's info panel, and when paused elsewhere. Nothing pops up. Done | Watching | Reuses 2 |
 | 4b | **Trailers**: a button on every movie and show, here or not. Done, off by default (below) | Deciding | No |
 | 4c | **Watch Later**: save any movie or show, here or not, with a row on Home. A movie leaves once watched, a show once started. Done | Deciding | No |
-| 4d | **Directors**: twenty of the best known on Discover, each shown by three famous films, as the names mean less, with a story about their style, influences and films. Done | Browsing | Written once, no running cost |
-| 5 | **Full film guides** on a director, genre, movement or technique. Done | Browsing, search | On request, then saved |
+| 4d | **Directors**: thirty-three of the best known on Discover, modern ones first, each shown by three famous films, as the names mean less, with a story about their style, influences and films. Done | Browsing | Written once, no running cost |
+| 5 | **Full film guides** on a director, genre, movement or technique. Ten are ready-made, and a movie's page leads to the guides it is in. Done | Browsing, search, a movie's page | Ten written once; others on request, then saved |
 
 ### Search
 
@@ -128,9 +128,15 @@ Done 2026-12-26, on every app and the web.
 
 - Search for a director, a kind of film, a movement or a technique and, below the results, Churn
   offers to write a guide. Only pressing that writes one. It appears section by section, then
-  stays on Discover beside the directors for the whole household. The twenty directors who
+  stays on Discover beside the directors for the whole household. The thirty-three directors who
   already have a story open that instead.
-- **Browsing**: Discover always has a Guides row while Claude is on, the finished ones first, then six
+- **Ready-made**: ten come with the server (heists, time travel, superheroes, gangsters, plot twists,
+  car chases, Pixar, Studio Ghibli, film noir, spaghetti westerns), so they cost nothing and are there
+  with Claude off. Each goes by three films people know, like the directors.
+- **From a movie**: its page has Guides and Stories, with every finished guide, director and story that
+  recommends it, whether or not the movie is here. One only mentioned in passing doesn't count. This
+  Day in Fiction opens those pages, so it leads there too.
+- **Browsing**: Discover has a Guides row, the finished ones first, then, while Claude is on, six
   subjects to try, others each day. See All lists every subject: genres, movements, countries and
   filmmaking. One that isn't written says so, and opening it costs nothing; the button on its page
   writes it. Directors without a story are only in search, as there are thousands.

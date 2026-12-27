@@ -679,6 +679,26 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Trouble After Dark"].waitForExistence(timeout: 15))
     }
 
+    /// From a movie here to its guide, on to one that isn't, and to the guide again.
+    func testAMoviePageLeadsToItsGuides() {
+        let app = signedIn()
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let guide = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouse noir'")).firstMatch
+        XCTAssertTrue(guide.waitForExistence(timeout: 10), app.debugDescription)
+        scrollTo(guide, in: app)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ada Example'")).firstMatch.exists)
+        attach(app, "film-guides")
+        guide.tap()
+        XCTAssertTrue(app.staticTexts["Trouble After Dark"].waitForExistence(timeout: 10), app.debugDescription)
+        let dune = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Dune: Part Two'")).firstMatch
+        scrollTo(dune, in: app)
+        dune.tap()
+        XCTAssertTrue(app.buttons["Download"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(guide.waitForExistence(timeout: 10), app.debugDescription)
+        scrollTo(guide, in: app)
+        attach(app, "film-guides-preview")
+    }
+
     /// Slips are forgiven: the library's own title is shown, another is offered.
     func testAMisspeltSearchStillFindsIt() {
         let app = signedIn()
