@@ -84,6 +84,7 @@ struct SetupView: View {
         if step == .focus { focused = true }
         heroIn = false
         withAnimation(still ? .easeOut(duration: 0.3) : .spring(duration: 0.55, bounce: 0)) { step = next }
+        cinema.leftSetupAt = [.focus, .notes, .screens].contains(next) ? next : nil
         sound()
         if next == .done {
             cinema.openAtLoginFromNowOn()
@@ -130,9 +131,9 @@ struct SetupView: View {
             (lit, step) = (true, .films)
             return sound()
         }
-        if cinema.settingUp {
+        if let left = cinema.leftSetupAt {
             // The window was closed while Churn carried on.
-            (lit, step) = (true, .focus)
+            (lit, step, focused) = (true, left, left != .focus)
             return sound()
         }
         if case .signIn(let url) = model.phase {

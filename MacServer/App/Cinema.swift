@@ -18,6 +18,8 @@ final class Cinema {
     @ObservationIgnored private let model: PhoneModel
     /// The first run is on screen, or being gone through again from Settings.
     var inSetup = false
+    /// Where the setup was when its window closed, once Churn itself was going in.
+    @ObservationIgnored var leftSetupAt: SetupView.Step?
     /// Settings asked for sharing: the setup starts at the films.
     var startsAtFilms = false
     /// Churn is on, but this Mac's own app didn't get in.

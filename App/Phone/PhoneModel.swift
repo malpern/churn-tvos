@@ -248,7 +248,11 @@ final class PhoneModel {
     /// in with the pass it carries, with nothing to type or approve. Someone
     /// already signed in stays where they are.
     func accept(_ invitation: Invitation) {
-        guard phase != .ready, !demo, store.load()?.current == nil else { return }
+        guard !demo else { return }
+        guard phase != .ready, store.load()?.current == nil else {
+            deviceProblem = String(localized: "This \(ThisDevice.name) is already signed in to Churn. To change who it's for, sign out first, then open the link again.")
+            return
+        }
         home.stop()
         checkingHome?.cancel()
         pairingTask?.cancel()

@@ -446,13 +446,22 @@ import Testing
         #expect(await eventually { rig.model.phase == .ready })
     }
 
+    /// Whoever is signed in stays, and hears why the link did nothing.
+    @Test func aLinkOnAPhoneInUseChangesNothingAndSaysSo() async {
+        let rig = await PhoneRig.ready()
+        rig.model.accept(invitation)
+        #expect(rig.model.phase == .ready)
+        #expect(rig.model.deviceProblem?.contains("already signed in") == true)
+        #expect(!rig.churn.requested("POST tv/pair/start"))
+    }
+
     @Test func aUsedPassSaysToScanAgain() async {
         let rig = PhoneRig()
         rig.churn.answer("POST tv/pair/start", Fixture.pairing())
         rig.churn.answer("POST tv/pair/ABC123/use-invite", status: 404, ["error": ["code": "invite_not_found", "message": "No."]])
         rig.model.accept(invitation)
         #expect(await eventually { rig.model.message != nil })
-        #expect(rig.model.message?.contains("Scan the one on your Mac again") == true)
+        #expect(rig.model.message?.contains("Ask for a new link, or scan the code on the Mac again") == true)
         #expect(rig.model.phase == .signIn(mac))
         #expect(rig.store.saved == nil)
     }
