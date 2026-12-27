@@ -138,7 +138,7 @@ struct SignInView: View {
                 .padding(.horizontal, 16)
                 .frame(height: 52)
                 .glassEffect(.regular.interactive(), in: .capsule)
-            Text("The address you open Churn at in Safari. On a tailnet, “churn” is usually enough.")
+            Text("The address you open Churn at in Safari, or the name of the Mac it’s on, like living-room.local.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Button {

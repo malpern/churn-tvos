@@ -204,6 +204,41 @@ final class Scratch {
     }
 }
 
+@Suite struct GettingReadyTests {
+    /// The download is from a server that never answers, so only stopping it
+    /// can end it in time.
+    @Test @MainActor func choosingAnotherComputerStopsTheDownloadAndLeavesNothing() async throws {
+        let scratch = try Scratch(), silent = Relay {
+            try await Task.sleep(for: .seconds(600))
+            throw Machine.Failure.notRunning
+        }
+        try silent.start(port: 0, local: true)
+        defer { silent.stop() }
+        let release = #"{"version":"a","dashboardImage":"b","churnSHA256":"c","linux":{"from":["http://127.0.0.1:\#(silent.port)/x"],"sha512":"d"}}"#
+        try Data(release.utf8).write(to: scratch.url.appending(path: "release.json"))
+        let folder = ServerFolder(root: scratch.url.appending(path: "server"))
+        let server = HomeServer(folder: folder, films: FilmsFolder(chosen: scratch.url, spare: scratch.url),
+                                pieces: .init(guest: scratch.url))
+        func waits(until there: Bool) async throws -> Bool {
+            for _ in 0..<200 {
+                if FileManager.default.fileExists(atPath: folder.root.path) == there { return true }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return false
+        }
+        server.getReady()
+        #expect(try await waits(until: true))
+        server.neverMind()
+        #expect(try await waits(until: false))
+        #expect(server.progress == 0)
+        // And they can change their mind again.
+        server.getReady()
+        #expect(try await waits(until: true))
+        server.neverMind()
+        #expect(try await waits(until: false))
+    }
+}
+
 @Suite struct SignInTests {
     @Test(arguments: ["", " spaced", "two\nlines"]) @MainActor
     func aPasswordTheInstallerWouldMisreadIsRefused(password: String) async throws {

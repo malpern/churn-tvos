@@ -86,13 +86,19 @@ private func network(_ replies: [String: FakeNetwork.Reply]) -> ServerDiscovery 
 
     @Test func noRepeatsAndNoBlanks() {
         let urls = ServerDiscovery.candidates(saved: "churn", builtIn: "  ").map(\.absoluteString)
-        #expect(urls == ["https://churn", "http://churn"])
+        #expect(urls == ["https://churn", "http://churn", "http://churn:4000"])
     }
 
-    @Test func aBareNameIsAlsoTriedOverHTTP() {
-        #expect(ServerDiscovery.typed("churn").map(\.absoluteString) == ["https://churn", "http://churn"])
-        #expect(ServerDiscovery.typed("churn.example.net").map(\.absoluteString) == ["https://churn.example.net"])
-        #expect(ServerDiscovery.typed("http://churn").map(\.absoluteString) == ["http://churn"])
-        #expect(ServerDiscovery.typed("192.168.1.5:4000").map(\.absoluteString) == ["https://192.168.1.5:4000"])
+    @Test func onlyAHomeAddressIsAlsoTriedInTheOpen() {
+        func typed(_ text: String) -> [String] { ServerDiscovery.typed(text).map(\.absoluteString) }
+        #expect(typed("churn") == ["https://churn", "http://churn", "http://churn:4000"])
+        #expect(typed("living-room.local") == ["https://living-room.local", "http://living-room.local", "http://living-room.local:4000"])
+        #expect(typed("192.168.1.5:4000") == ["https://192.168.1.5:4000", "http://192.168.1.5:4000"])
+        #expect(typed("172.31.0.9:80").count == 2)
+        #expect(typed("http://churn") == ["http://churn"])
+        // Never in the open where it could cross the internet.
+        for far in ["churn.example.net", "8.8.8.8", "172.32.0.1", "10.example.net", "10.1.2.3.example.net", "local.example.net"] {
+            #expect(typed(far) == ["https://\(far)"])
+        }
     }
 }

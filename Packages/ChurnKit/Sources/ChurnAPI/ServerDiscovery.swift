@@ -34,15 +34,35 @@ public struct ServerDiscovery: Sendable {
         return urls.filter { seen.insert($0).inserted }
     }
 
-    /// What someone typed: as given, and for a bare name like `churn`, also
-    /// over http, where a tailnet node redirects to its HTTPS address.
+    /// The port a Churn answers on when nothing stands in front of it, as on a Mac.
+    static let usualPort = 4000
+
+    /// What someone typed: as given, and for an address that only means
+    /// something at home, also over http. There a tailnet node redirects to its
+    /// HTTPS address, and a Mac sharing films answers on Churn's own port.
+    /// Anything that could be on the internet is only ever tried over HTTPS.
     public static func typed(_ text: String) -> [URL] {
         guard let url = ChurnClient.parseAddress(text) else { return [] }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.contains("://"), let host = url.host(), !host.contains("."), !host.contains(":") else { return [url] }
+        guard !trimmed.contains("://"), let host = url.host(), isAtHome(host) else { return [url] }
         var plain = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         plain.scheme = "http"
-        return [url, plain.url!]
+        var urls = [url, plain.url!]
+        if plain.port == nil {
+            plain.port = usualPort
+            urls.append(plain.url!)
+        }
+        return urls
+    }
+
+    /// A bare name, a `.local` one, or a private IPv4 address.
+    static func isAtHome(_ host: String) -> Bool {
+        let host = host.lowercased()
+        if host.contains(":") { return false }
+        if !host.contains(".") || host.hasSuffix(".local") { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false).map { UInt8($0) }
+        guard parts.count == 4, let a = parts[0], let b = parts[1], parts[2] != nil, parts[3] != nil else { return false }
+        return a == 10 || (a == 192 && b == 168) || (a == 172 && (16...31).contains(b)) || (a == 169 && b == 254)
     }
 
     /// The first candidate that is a Churn this app can use, as its base URL.

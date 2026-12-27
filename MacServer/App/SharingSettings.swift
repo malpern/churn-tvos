@@ -70,7 +70,7 @@ struct SharingSettings: View {
                 Button("Connect…") { openWindow(id: "connect") }.disabled(cinema.server.state != .on)
             }
             LabeledContent("People and signed-in devices") {
-                Link("Manage…", destination: cinema.here).disabled(cinema.server.state != .on)
+                Button("Manage…") { NSWorkspace.shared.open(cinema.here) }.disabled(cinema.server.state != .on)
             }
         }
         Section {

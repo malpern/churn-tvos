@@ -290,7 +290,7 @@ final class PhoneModel {
             home.stop()
             phase = .signIn(found)
         } else {
-            message = String(localized: "Couldn't reach a Churn at that address. Check it, and that this \(ThisDevice.name) is on the same network or tailnet.")
+            message = String(localized: "Couldn't reach a Churn at that address. Check it, and that this \(ThisDevice.name) is on the same network, or connected to it with Tailscale.")
             phase = .address
         }
     }

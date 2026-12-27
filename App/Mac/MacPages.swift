@@ -51,7 +51,7 @@ struct MacHomePage: View {
         .overlay {
             if !model.reachable && model.library.isEmpty {
                 ContentUnavailableView("Can't Reach Churn", systemImage: "wifi.slash",
-                                       description: Text("Check that this Mac is on the same network or tailnet as Churn."))
+                                       description: Text("Check that this Mac is on the same network as Churn, or connected to it with Tailscale."))
             } else if model.library.isEmpty && model.continueWatching.isEmpty {
                 NothingHereYet("Nothing to Watch Yet", symbol: "play.rectangle",
                                text: "Movies and shows in Churn's library appear here.")

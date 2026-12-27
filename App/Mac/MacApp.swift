@@ -90,6 +90,8 @@ struct MacApp: App {
                 .environment(cinema)
                 #endif
                 .tint(Brand.accent)
+                // Like every other window, and the lamp's peach needs the dark.
+                .preferredColorScheme(.dark)
         }
 
         // Like a Live Activity: there while something is on its way.

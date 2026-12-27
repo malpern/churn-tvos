@@ -78,14 +78,31 @@ public final class HomeServer {
     /// Starts fetching Linux while the person is still answering questions.
     public func getReady() {
         guard fetching == nil, let release = try? pieces.release else { return }
-        fetching = Task { [weak self, folder] in
+        fetching = Task { [weak self, folder, clearing] in
+            await clearing?.value
             try folder.create()
             try await release.linux.fetch(to: folder.system) { part in
-                Task { @MainActor in self?.reached(part * Self.linuxShare) }
+                Task { @MainActor in
+                    if let self, self.fetching != nil { self.reached(part * Self.linuxShare) }
+                }
             }
         }
     }
     @ObservationIgnored private var fetching: Task<Void, Error>?
+    @ObservationIgnored private var clearing: Task<Void, Never>?
+
+    /// They'd rather watch from another computer: stops the download and leaves
+    /// nothing behind. Only before setting up has begun.
+    public func neverMind() {
+        guard let fetching, !isSetUp, machine == nil, state == .off else { return }
+        fetching.cancel()
+        self.fetching = nil
+        progress = 0
+        clearing = Task { [folder] in
+            _ = try? await fetching.value
+            try? FileManager.default.removeItem(at: folder.root)
+        }
+    }
     /// Linux's part of the wait; the rest is what Linux downloads itself.
     private static let linuxShare = 0.2
 

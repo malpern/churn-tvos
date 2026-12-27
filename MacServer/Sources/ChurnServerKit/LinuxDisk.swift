@@ -87,10 +87,13 @@ private final class Fetch: NSObject, URLSessionDownloadDelegate, @unchecked Send
     func run(_ source: URL, resume: Data?) async throws {
         let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            done = c
-            (resume.map(session.downloadTask(withResumeData:)) ?? session.downloadTask(with: source)).resume()
-        }
+        let task = resume.map(session.downloadTask(withResumeData:)) ?? session.downloadTask(with: source)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                done = c
+                task.resume()
+            }
+        } onCancel: { task.cancel() }
     }
 
     func urlSession(_: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,

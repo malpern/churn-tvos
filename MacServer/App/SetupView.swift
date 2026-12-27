@@ -20,6 +20,7 @@ struct SetupView: View {
     @State private var striking = false
     @State private var heroIn = false
     @State private var looking = false
+    @State private var foundNone = false
     @State private var focused = false
     @State private var name = ""
     @State private var password = ""
@@ -90,6 +91,7 @@ struct SetupView: View {
         withAnimation(still ? .easeOut(duration: 0.3) : .spring(duration: 0.55, bounce: 0)) { step = next }
         sound()
         if next == .done {
+            cinema.openAtLoginFromNowOn()
             booth.lightsUp()
             withAnimation(.spring(duration: 0.9, bounce: 0).delay(still ? 0 : 0.5)) { heroIn = true }
         }
@@ -282,6 +284,7 @@ struct SetupView: View {
                 if NSApp.isActive { left -= 1 }
             }
             looking = false
+            foundNone = true
             if step == .look, !Task.isCancelled { go(.place) }
         }
     }
@@ -302,7 +305,10 @@ struct SetupView: View {
             Button("Share films from this Mac instead") { foundOne = nil; hosting = true; cinema.server.getReady(); go(.films) }
                 .buttonStyle(.plain).foregroundStyle(Color.soft)
             Spacer()
-            next("Use This One") { go(.letIn) }
+            next("Use This One") {
+                cinema.server.neverMind()
+                go(.letIn)
+            }
         }
     }
 
@@ -358,7 +364,7 @@ struct SetupView: View {
     }
 
     private var place: some View {
-        SetupPage(title: "Where are your films?", text: "Churn didn’t find another Churn on your network.") {
+        SetupPage(title: "Where are your films?", text: foundNone ? "Churn didn’t find another Churn on your network." : "Churn can play them from this Mac, or from another computer at home.") {
             Picker("Where are your films?", selection: $hosting) {
                 choice("On this Mac", "Or on a drive plugged in to it. Other devices at home can watch them too.").tag(true)
                 choice("On another computer", "A home server or another Mac that already runs Churn.").tag(false)
@@ -372,7 +378,10 @@ struct SetupView: View {
                     // The download uses up part of the wait during the questions.
                     cinema.server.getReady()
                     go(.films)
-                } else { go(.address) }
+                } else {
+                    cinema.server.neverMind()
+                    go(.address)
+                }
             }
         }
     }

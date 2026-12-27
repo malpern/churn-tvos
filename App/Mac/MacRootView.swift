@@ -172,7 +172,7 @@ private struct AddressForm: View {
                 .controlSize(.large)
                 .autocorrectionDisabled()
                 .onSubmit { Task { await model.connect() } }
-            Text("The address you open Churn at in Safari. On a tailnet, “churn” is usually enough.")
+            Text("The address you open Churn at in Safari, or the name of the Mac it’s on, like living-room.local.")
                 .font(.callout).foregroundStyle(.secondary)
             Button {
                 Task { await model.connect() }

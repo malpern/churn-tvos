@@ -46,6 +46,7 @@ final class Cinema {
     }()
 
     private static let filmsKey = "filmsFolder"
+    private static let loginKey = "opensAtLoginSet"
 
     static var suggestedFolder: URL {
         FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0].appending(path: "Churn")
@@ -164,8 +165,6 @@ final class Cinema {
             guard door.hasKey else { return cantSignIn = true }
             setSharing(on: true)
             door.open()
-            // Said during setup, and in Settings to turn off.
-            try? SMAppService.mainApp.register()
             stayAwake(true)
             await signInHere()
             if cantSignIn { return }
@@ -180,9 +179,18 @@ final class Cinema {
         stayAwake(server.state == .on)
         guard server.state == .on else { return }
         door.open()
+        openAtLoginFromNowOn()
         announce()
         // Opened before its own server was up.
         if isWatchingHere { await model.refresh() }
+    }
+
+    /// Said during setup, and in Settings to turn off. Once only, and not
+    /// before setup ends: macOS's notice about it would cover the page.
+    func openAtLoginFromNowOn() {
+        guard sharing, door.hasKey, !UserDefaults.standard.bool(forKey: Self.loginKey) else { return }
+        UserDefaults.standard.set(true, forKey: Self.loginKey)
+        try? SMAppService.mainApp.register()
     }
 
     /// This Mac's own app watches from its own server, with nothing to type.
@@ -271,7 +279,7 @@ final class Cinema {
         let wasHere = isWatchingHere
         try? await server.remove()
         stayAwake(false)
-        for key in [Self.filmsKey, "sharingOff", "anyTime"] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in [Self.filmsKey, Self.loginKey, "sharingOff", "anyTime"] { UserDefaults.standard.removeObject(forKey: key) }
         sharing = true
         if wasHere { model.signOut() }
     }
