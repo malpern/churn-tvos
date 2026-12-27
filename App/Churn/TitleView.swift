@@ -41,7 +41,7 @@ struct TitleHeader<Actions: View>: View {
 struct MoviePage: View {
     @Environment(AppModel.self) private var model
     let item: LibraryItem
-    @State private var commentary: [CommentaryTrack] = []
+    @State private var extraAudio = ExtraAudio()
     @State private var trailer: Trailer?
     @FocusState private var playFocused: Bool
 
@@ -68,7 +68,7 @@ struct MoviePage: View {
                     }
                     .focused($playFocused)
                 }
-                CommentaryButton(tracks: commentary) { track in
+                ExtraAudioButtons(audio: extraAudio) { track in
                     model.play(PlayRequest(itemId: item.id, title: item.name,
                                            startSeconds: resume == nil ? 0 : nil, audio: track.index))
                 }
@@ -87,7 +87,7 @@ struct MoviePage: View {
           }
         }
         .defaultFocus($playFocused, true)
-        .findsCommentary(for: item, client: model.client, into: $commentary)
+        .findsExtraAudio(for: item, client: model.client, into: $extraAudio)
         .findsTrailer(of: TrailerOf(item), client: model.client, into: $trailer)
         .watchesDownloads()
     }

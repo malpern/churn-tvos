@@ -51,6 +51,9 @@ import Testing
         let movie: [String: Any] = ["title": "Film", "source": "jellyfin"]
         let listed: MovieDetail = try decode(["movie": movie, "commentary": [["index": 2, "name": "Commentary 1"]]])
         #expect(listed.commentary?.map(\.name) == ["Commentary 1"])
+        #expect(listed.unnamedAudio == nil)
+        let unnamed: MovieDetail = try decode(["movie": movie, "unnamedAudio": [["index": 2, "name": "Track 2: English, stereo"]]])
+        #expect(unnamed.unnamedAudio?.map(\.index) == [2])
         let older: MovieDetail = try decode(["movie": movie])
         #expect(older.commentary == nil)
     }

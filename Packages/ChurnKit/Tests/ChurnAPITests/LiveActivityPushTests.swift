@@ -70,6 +70,23 @@ import Testing
         #expect(request.url?.absoluteString == "https://churn.example.net/api/v1/sign-in-alerts")
         let body = try JSONDecoder().decode(PushRegistration.self, from: try #require(request.httpBody))
         #expect(body == registration)
+        let sent = try #require(request.httpBody)
+        let raw = try JSONSerialization.jsonObject(with: sent) as? [String: Any]
+        #expect(raw?["ready"] as? Bool == true)
+    }
+
+    @Test func onlyWhatChurnLeavesToThisDeviceIsAnnounced() async throws {
+        let fake = FakeTransport([.init(status: 200, body: #"{"keys":["movie:2"]}"#)])
+        let mine = await ChurnClient(baseURL: base, token: "t", transport: fake).claimReady(["movie:1", "movie:2"])
+        #expect(mine == ["movie:2"])
+        #expect(fake.requests.first?.url?.path == "/api/v1/ready-alerts/claim")
+    }
+
+    @Test(arguments: [404, 500, 501])
+    func aChurnThatCantSayLeavesThemAll(status: Int) async throws {
+        let fake = FakeTransport([.init(status: status, body: "")])
+        let mine = await ChurnClient(baseURL: base, token: "t", transport: fake).claimReady(["movie:1"])
+        #expect(mine == ["movie:1"])
     }
 
     @Test(arguments: [404, 501])

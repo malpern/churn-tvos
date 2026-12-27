@@ -184,10 +184,10 @@ struct PhoneTabs: View {
             tab = .search
             focusSearch = true
         }
-        // A tapped "ready to watch" opens the server queue inside Downloads.
+        // A tapped "ready to watch" opens what is ready.
         .onChange(of: notifications.opened, initial: true) { _, key in
-            guard key != nil else { return }
-            showDownloads(.onItsWay)
+            guard let key else { return }
+            model.openReady(key)
             notifications.opened = nil
         }
         .modifier(Arrivals(tab: $tab, homePath: $homePath, query: $query,

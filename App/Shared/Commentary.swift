@@ -3,7 +3,39 @@ import ChurnAPI
 import ChurnPlayback
 import SwiftUI
 
-// Films with people talking about them on an extra audio track.
+// Films with more to hear than their own sound: people talking about them on an
+// extra audio track, and extra tracks nobody named.
+
+/// What a film's page offers to hear instead of its own sound.
+struct ExtraAudio: Equatable {
+    var commentary: [CommentaryTrack] = []
+    /// Tracks the file doesn't name. One may be a commentary.
+    var unnamed: [CommentaryTrack] = []
+    var isEmpty: Bool { commentary.isEmpty && unnamed.isEmpty }
+}
+
+/// The commentary button, and one for tracks nobody named.
+struct ExtraAudioButtons: View {
+    let audio: ExtraAudio
+    let play: (CommentaryTrack) -> Void
+
+    var body: some View {
+        CommentaryButton(tracks: audio.commentary, play: play)
+        // Always a menu, even for one: it says what little is known first.
+        if !audio.unnamed.isEmpty {
+            Menu {
+                Section("Tracks without a name") {
+                    ForEach(audio.unnamed) { track in
+                        Button { play(track) } label: { Text(verbatim: track.name) }
+                    }
+                }
+            } label: {
+                Label("Other Audio", systemImage: "waveform")
+            }
+            .accessibilityLabel(Text("Other Audio"))
+        }
+    }
+}
 
 /// Says a film has a commentary, and plays it: at once when there is one, or
 /// from a menu of their names. Nothing at all for a film without.
@@ -35,17 +67,18 @@ struct CommentaryButton: View {
 }
 
 extension View {
-    /// Asks Churn which commentaries a film has. It appears with a short fade,
+    /// Asks Churn what else a film has to hear. It appears with a short fade,
     /// below or after what was there, so nothing moves under a finger.
-    func findsCommentary(for item: ChurnAPI.LibraryItem, client: ChurnClient?,
-                         into tracks: Binding<[CommentaryTrack]>) -> some View {
+    func findsExtraAudio(for item: ChurnAPI.LibraryItem, client: ChurnClient?,
+                         into audio: Binding<ExtraAudio>) -> some View {
         task(id: item.id) {
-            tracks.wrappedValue = []
+            audio.wrappedValue = ExtraAudio()
             guard item.type == .movie, let client else { return }
             // Out of reach, or an older Churn: the page just doesn't mention it.
-            let found = (try? await client.movie(jellyfinId: item.id))?.commentary ?? []
+            guard let movie = try? await client.movie(jellyfinId: item.id) else { return }
+            let found = ExtraAudio(commentary: movie.commentary ?? [], unnamed: movie.unnamedAudio ?? [])
             guard !Task.isCancelled, !found.isEmpty else { return }
-            withAnimation(.easeOut(duration: 0.2)) { tracks.wrappedValue = found }
+            withAnimation(.easeOut(duration: 0.2)) { audio.wrappedValue = found }
         }
     }
 }

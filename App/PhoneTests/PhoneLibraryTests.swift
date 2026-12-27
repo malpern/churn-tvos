@@ -320,6 +320,32 @@ import Testing
         #expect(rig.notices.allPosted.count == 1)
     }
 
+    @Test func whatChurnAlreadyPushedIsNotSaidAgain() async throws {
+        let defaults = freshDefaults()
+        try savedArrival(in: defaults)
+        let rig = PhoneRig(signedIn: household(), defaults: defaults)
+        rig.churn.answer("GET library", ["state": "ok", "items": StubChurn.library + [Fixture.duneInLibrary]])
+        rig.churn.answer("POST ready-alerts/claim", ["keys": [String]()])
+        await rig.model.start()
+        await rig.model.refreshDownloads()
+        #expect(rig.churn.requested("POST ready-alerts/claim"))
+        #expect(rig.model.arrivals[Fixture.duneKey]?.readyAt != nil)
+        #expect(rig.notices.allPosted.isEmpty)
+    }
+
+    @Test func aTappedNoticeOpensTheTitleOrOnItsWay() async throws {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.answer("GET library", ["state": "ok", "items": StubChurn.library + [Fixture.duneInLibrary]])
+        // Tapped before the app has loaded, as on a cold launch.
+        rig.model.openReady(Fixture.duneKey)
+        #expect(rig.model.destination == nil)
+        await rig.model.start()
+        guard case let .page(item) = rig.model.destination else { Issue.record("No page opened"); return }
+        #expect(item.tmdbId.map { "movie:\($0)" } == Fixture.duneKey)
+        rig.model.openReady("movie:1")
+        #expect(rig.model.destination == .onItsWay)
+    }
+
     @Test func downloadsChurnStartedElsewhereAppear() async throws {
         let rig = await PhoneRig.ready()
         rig.churn.answer("GET activity", ["items": [Fixture.downloading()]])

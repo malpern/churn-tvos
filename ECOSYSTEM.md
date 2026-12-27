@@ -39,7 +39,11 @@ can sign it in as themselves, without typing anything or scanning the QR code:
   TV?". Its Sign In and Don't Allow buttons need the phone unlocked, then answer Churn in the
   background. Tapping the alert opens the app's own prompt. Churn sends at most 3 such alerts
   a minute, and the alert says to allow it only if the TV shows that code, because a device
-  names itself. The Mac has no push entitlement, so it relies on Bonjour while open.
+  names itself. A Mac isn't sent these; it relies on Bonjour while open.
+- **"Ready to watch." arrives with the app closed**, on iPhone, iPad and Mac. Churn pushes it when a
+  title is really in that person's library: one per title, and one for a batch of episodes. An app
+  that is running says it itself, with the poster, and tells Churn first
+  (`POST /api/ready-alerts/claim`), so nobody hears twice. Tapping it opens the title.
 
 Only a phone or computer can sign in another device; a TV can't. Removing a phone from Churn's
 list of devices also signs out the TVs it signed in. These need Churn with device approval and
@@ -198,27 +202,31 @@ which has code sign-in, ratings and notes) and watch on a Fire TV Stick a few ye
 
 ### Later: Churn's server as a Mac app
 
-Discussed 2026-12-25, put here 2026-12-26. For someone who isn't technical and has a spare Mac to
+Started 2026-12-26. **It must be trivial to install and run:** drag, open, choose a name and
+password, play. The app updates itself with Sparkle. The server inside comes from a signed list of
+versions, so it can follow this household's fork now and upstream later without a new app. For someone who isn't technical and has a spare Mac to
 leave running. Not for Micah's own setup, which stays on linux.
 
 - **A small Mac app that runs Churn's Linux server, unchanged, in a hidden virtual machine.** Not
   a Mac port: the protection that keeps downloads inside the VPN depends on Linux networking.
   Upstream's own installer and updater do the work, so it stays easy to keep up to date.
-- **What someone does:** open the app, pick a drive for films, create an account, and scan a code
-  with their iPhone or Apple TV. Downloads and the VPN are a separate, later step.
+- **What someone does:** open the app, choose a name and password, drop a film on the window, and
+  scan a code with their iPhone or Apple TV. Films go in Movies/Churn unless they pick a drive.
+  Finding new films needs a paid VPN account, so it is a separate, later step.
 - Apple silicon only. Downloaded directly, not from the App Store.
 - **First step:** run the unmodified installer in a Linux virtual machine on a Mac, and check VPN
   isolation, an external drive, playback, a power cut and an update.
 - **Test in the VM lab's Macs:** a clean Mac each time for installing, permissions and first run.
-  Check first whether a Mac that is itself a virtual machine can run the hidden one; if not, the
-  server part needs a real Mac.
+  A Mac that is itself a virtual machine can't run the hidden one (Apple says so), so there the
+  server is a stand-in, and the real one is tested on the Mini.
 - **Hard parts:** starting again unattended after a power cut (FileVault, login, sleep), converting
   video without the Mac's video hardware, notifications without our private Apple key, and
   finding the server in a home without Tailscale.
 
 Later, if those prove useful: notes tied to scenes (subtitles could give the timing), synced
-commentary from podcasts (different cuts drift out of step), double features, and pages that
-teach one technique.
+commentary from podcasts (different cuts drift out of step), and pages that teach one technique.
+Double features were dropped on 2026-12-26: "Came from / led to", "Where to go next", guides and
+directors already say what to watch next to a film, and why.
 
 ### Ratings and reviews
 
@@ -271,11 +279,10 @@ teach one technique.
 - **Play (done):** a film whose file has a commentary says "Commentary" on its page and plays
   it from there, for that viewing only. The player's own audio menu switches at any moment.
   The media worker keeps the tracks' names where Jellyfin and Apple's players look for them.
-- **Identify (names done, sound later):** first the file's own labels (the "comment" flag, or a title such as "Director's
-  commentary"). Many files have none, so next compare the extra tracks' sound with the main
-  one: a commentary differs clearly, a stereo mix doesn't. Then a short transcript could tell
-  a commentary from audio description or another language, and perhaps say who is speaking.
-- Say "Probably commentary" until it is confirmed, and let the viewer correct it.
+- **Identify (done, by name only):** the file's own labels (the "comment" flag, or a title such as "Director's
+  commentary"). Finding one by its sound was considered and dropped on 2026-12-26.
+- **Tracks without a name (done):** "Other Audio" on the film's page lists them by what is known
+  ("Track 2: English, stereo") and plays the one chosen. Churn doesn't guess what they are.
 - AI notes are never presented as the director's or anyone else's words.
 
 ### Rules for anything written by AI
@@ -360,5 +367,3 @@ these, so they are only in its Release entitlements (`Mac/Churn.Release.entitlem
    on a device without the app.
 2. **A relay domain for universal links**, if wanted later: one domain the apps own that
    redirects to each household's Churn.
-3. **A push for "ready to watch"**, so the notice arrives with the app closed (the Live
-   Activity already gets pushes).

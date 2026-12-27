@@ -58,12 +58,36 @@ extension ChurnClient {
 public typealias PushRegistration = LiveActivityRegistration
 
 extension ChurnClient {
-    /// Asks Churn to alert this iPhone when a TV starts signing in.
+    private struct AlertsRequest: Encodable {
+        let token: String
+        let environment: LiveActivityRegistration.Environment
+        let bundleId: String
+        /// Also say when something is ready to watch, with the app closed.
+        let ready = true
+    }
+
+    private struct ReadyClaim: Codable { let keys: [String] }
+
+    /// Which of these arrivals this device should announce. Churn also pushes
+    /// "Ready to watch." itself, so it is asked first and nobody hears twice.
+    /// All of them when Churn can't say (an older server, or out of reach):
+    /// twice is better than never.
+    public func claimReady(_ keys: [String]) async -> Set<String> {
+        guard !keys.isEmpty,
+              let req = try? request(url("ready-alerts/claim"), method: "POST", body: ReadyClaim(keys: keys)),
+              let (data, response) = try? await transport.send(req), response.statusCode == 200,
+              let claim = try? JSONDecoder().decode(ReadyClaim.self, from: data) else { return Set(keys) }
+        return Set(claim.keys)
+    }
+
+    /// Asks Churn to alert this device when a TV starts signing in (iPhone
+    /// and iPad) and when something is ready to watch.
     /// - Returns: false when this Churn can't send them (an older server, or
     ///   no push key set up).
     @discardableResult
     public func registerSignInAlerts(_ registration: PushRegistration) async throws -> Bool {
-        let req = try request(url("sign-in-alerts"), method: "POST", body: registration)
+        let req = try request(url("sign-in-alerts"), method: "POST", body: AlertsRequest(
+            token: registration.token, environment: registration.environment, bundleId: registration.bundleId))
         let (data, response) = try await transport.send(req)
         if response.statusCode == 404 || response.statusCode == 501 { return false }
         try Self.check(response, data)

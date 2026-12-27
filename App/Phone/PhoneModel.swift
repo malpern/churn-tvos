@@ -354,7 +354,7 @@ final class PhoneModel {
             _ = try? await client.registerLiveActivity(
                 LiveActivityRegistration(token: token, environment: .thisBuild, bundleId: bundleId))
         }
-        // Register for VPN alerts. Only phones also get TV sign-in prompts.
+        // Register for VPN alerts and "Ready to watch." Only phones also get TV sign-in prompts.
         needsPushRegistration = true
         let generation = signOuts
         push.tokenChanged = { [weak self] token in
@@ -487,7 +487,11 @@ final class PhoneModel {
             : []
         arrivals.prune(at: .now)
         saveArrivals()
-        await notices.post(new) { image($0) }
+        if !new.isEmpty {
+            // Churn may have pushed some of these already.
+            let mine = demo ? Set(new.map(\.key)) : await client.claimReady(new.map(\.key))
+            await notices.post(new.filter { mine.contains($0.key) }) { image($0) }
+        }
         await updateActivity()
     }
 

@@ -345,6 +345,24 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
     }
 
+    /// An extra track nobody named can still be chosen.
+    func testAMovieIsPlayedWithAnUnnamedTrack() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let other = app.buttons["Other Audio"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 10), app.debugDescription)
+        reveal(other, in: app)
+        attach(app, "other audio")
+        other.tap()
+        let track = app.buttons["Track 4: English, stereo"].firstMatch
+        XCTAssertTrue(track.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "other audio menu")
+        track.tap()
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+    }
+
     /// The trailer plays in the app, and Close returns to the movie's page.
     func testATrailerPlaysAndClosesBackToThePage() throws {
         let movie = try TestMovie()

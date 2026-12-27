@@ -29,4 +29,10 @@ public struct ReadyNotice: Sendable, Equatable {
     public static func key(fromId id: String) -> String? {
         id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : nil
     }
+
+    /// The arrival key a notice is about: Churn's own push names it, and one
+    /// this app posted carries it in its id. Nil for any other notification.
+    public static func key(id: String, userInfo: [AnyHashable: Any]) -> String? {
+        (userInfo["churnReady"] as? [String: Any])?["key"] as? String ?? key(fromId: id)
+    }
 }

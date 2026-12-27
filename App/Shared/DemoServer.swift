@@ -153,13 +153,14 @@ final class DemoServer: HTTPTransport {
             return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/jpeg"])!)
         case (_, "library/resume"):
             json = ["state": "ok", "items": continueWatching()]
-        // Paddington 2 has two commentaries.
+        // Paddington 2 has two commentaries, and a track nobody named.
         case let (_, p) where p.hasPrefix("library/movies/jellyfin/"):
             let id = String(p.dropFirst("library/movies/jellyfin/".count))
             var detail: [String: Any] = ["state": "ok", "jellyfinId": id,
                                          "movie": ["title": Self.library.first { $0["id"] as? String == id }?["name"] ?? "Demo"]]
             if id == "j2" {
                 detail["commentary"] = [["index": 2, "name": "Director's Commentary"], ["index": 3, "name": "Cast Commentary"]]
+                detail["unnamedAudio"] = [["index": 4, "name": "Track 4: English, stereo"]]
             }
             json = detail
         case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):

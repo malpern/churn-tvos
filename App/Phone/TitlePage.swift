@@ -18,7 +18,7 @@ struct TitlePage: View {
     @State private var height = 0.0
     /// Its safe area at the top and bottom, which a full page stays inside.
     @State private var insets = 0.0
-    @State private var commentary: [CommentaryTrack] = []
+    @State private var extraAudio = ExtraAudio()
     @State private var trailer: Trailer?
     /// Its safe area at the top alone: the status bar and the back button.
     @State private var topInset = 0.0
@@ -61,7 +61,7 @@ struct TitlePage: View {
             activity.isEligibleForHandoff = true
         }
         .task(id: item.id) { await load() }
-        .findsCommentary(for: item, client: model.client, into: $commentary)
+        .findsExtraAudio(for: item, client: model.client, into: $extraAudio)
         .findsTrailer(of: TrailerOf(item), client: model.client, revision: model.extras.revision, into: $trailer)
     }
 
@@ -375,10 +375,10 @@ struct TitlePage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 6)
-                if trailer != nil || !commentary.isEmpty || model.watchLater.offers(SearchResult(item)) {
+                if trailer != nil || !extraAudio.isEmpty || model.watchLater.offers(SearchResult(item)) {
                     HStack(spacing: 10) {
                         trailerButton
-                        CommentaryButton(tracks: commentary) { track in
+                        ExtraAudioButtons(audio: extraAudio) { track in
                             var request = choice.request
                             request.audio = track.index
                             model.play(request)

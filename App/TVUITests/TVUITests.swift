@@ -493,6 +493,27 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
     }
 
+    /// An extra track nobody named can still be chosen.
+    func testAMovieIsPlayedWithAnUnnamedTrack() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = launched(["CHURN_DEMO_MOVIE": movie.address])
+        openPaddington(in: app)
+        XCTAssertTrue(app.buttons["Play"].firstMatch.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        let other = app.buttons["Other Audio"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 10), app.debugDescription)
+        remote.press(.right)
+        remote.press(.right)
+        let focused = other.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        XCTAssertTrue(focused.waitForExistence(timeout: 5), app.debugDescription)
+        captureScreen(named: "other audio")
+        remote.press(.select)
+        XCTAssertTrue(app.descendants(matching: .any)["Track 4: English, stereo"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        captureScreen(named: "other audio menu")
+        remote.press(.select)
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+    }
+
     /// The trailer plays in the app, and Back returns to the movie's page.
     func testATrailerPlaysAndBackReturnsToThePage() throws {
         let movie = try TestMovie()
