@@ -2,18 +2,27 @@ import Foundation
 
 /// A long read someone in the household added: text with pictures, links and movies.
 public struct StorySummary: Decodable, Sendable, Hashable, Identifiable {
+    public struct Film: Decodable, Sendable, Hashable {
+        public let title: String
+        public let imageUrl: String
+    }
+
     public let id: String
     public let title: String
     public let kicker: String?
     public let subtitle: String?
     public let imageUrl: String?
+    /// A director's best known, three at most. Nil from an older server.
+    public let films: [Film]?
 
-    public init(id: String, title: String, kicker: String? = nil, subtitle: String? = nil, imageUrl: String? = nil) {
+    public init(id: String, title: String, kicker: String? = nil, subtitle: String? = nil, imageUrl: String? = nil,
+                films: [Film]? = nil) {
         self.id = id
         self.title = title
         self.kicker = kicker
         self.subtitle = subtitle
         self.imageUrl = imageUrl
+        self.films = films
     }
 }
 

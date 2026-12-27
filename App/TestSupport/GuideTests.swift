@@ -63,6 +63,18 @@ import Testing
         #expect(request.guide?.story != nil)
     }
 
+    /// What is written moves from the ideas to the finished ones.
+    @Test func browsingShowsWhatIsWrittenAndWhatIsNot() async throws {
+        let before = try await client.guides()
+        #expect(before.groups.map(\.title) == ["Genres", "Movements", "Countries", "Filmmaking"])
+        #expect(before.ideas.contains { $0.id == "film-noir" && $0.state == .ready })
+        let request = GuideRequest(pressed: true, pause: {})
+        await request.follow("film-noir", client: client)
+        let after = try await client.guides()
+        #expect(!after.ideas.contains { $0.id == "film-noir" })
+        #expect(after.groups.first?.subjects.first { $0.id == "film-noir" }?.state == .ok)
+    }
+
     @Test func aSubjectNothingElseFitsIsStillAnAnswer() async throws {
         let answer = try await client.search("film noir")
         let matches = SearchMatches(query: "film noir", library: LibraryTitles(), response: answer)

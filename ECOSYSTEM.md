@@ -105,8 +105,8 @@ order; unlike the ranked plan, most of these need the server too.
 | 4 | **What to notice** (was "Did you know"): the title notes' things to notice, in the Apple TV player's info panel, and when paused elsewhere. Nothing pops up. Done | Watching | Reuses 2 |
 | 4b | **Trailers**: a button on every movie and show, here or not. Done, off by default (below) | Deciding | No |
 | 4c | **Watch Later**: save any movie or show, here or not, with a row on Home. A movie leaves once watched, a show once started. Done | Deciding | No |
-| 4d | **Directors**: twenty of the best known on Discover, each with a story about their style, influences and films. Done | Browsing | Written once, no running cost |
-| 5 | **Full film guides** on a director, genre, movement or technique. Done | From search | On request, then saved |
+| 4d | **Directors**: twenty of the best known on Discover, each shown by three famous films, as the names mean less, with a story about their style, influences and films. Done | Browsing | Written once, no running cost |
+| 5 | **Full film guides** on a director, genre, movement or technique. Done | Browsing, search | On request, then saved |
 
 ### Search
 
@@ -130,6 +130,10 @@ Done 2026-12-26, on every app and the web.
   offers to write a guide. Only pressing that writes one. It appears section by section, then
   stays on Discover beside the directors for the whole household. The twenty directors who
   already have a story open that instead.
+- **Browsing**: Discover always has a Guides row while Claude is on, the finished ones first, then six
+  subjects to try, others each day. See All lists every subject: genres, movements, countries and
+  filmmaking. One that isn't written says so, and opening it costs nothing; the button on its page
+  writes it. Directors without a story are only in search, as there are thousands.
 - Claude searches the web first (interviews, critics, archives), then writes from what it found
   and the Wikipedia article. A paragraph whose words can't be found in a source is dropped, a
   second pass drops any that its source doesn't bear out, and the pages used are linked at the

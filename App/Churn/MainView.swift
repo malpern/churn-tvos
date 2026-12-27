@@ -51,7 +51,8 @@ struct MainView: View {
                 case .browse(let route): DiscoveryBrowsePage(route: route)
                 case .thisDayInFiction: ThisDayInFictionPage()
                 case .story(let story): StoryPage(summary: story)
-                case .guide(let offer): GuidePage(offer: offer)
+                case .guide(let offer, let asks): GuidePage(offer: offer, asks: asks)
+                case .guides: GuidesPage()
                 case .directors: DirectorsPage()
                 case .movie(let result): MoviePreviewView(result: result)
                 }

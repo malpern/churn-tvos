@@ -201,7 +201,7 @@ final class PhoneUITests: XCTestCase {
     func testADirectorsStoryOpensFromTheRowAndThePage() {
         let app = signedIn()
         openTab("Discover", in: app)
-        let face = app.buttons["Ada Example"].firstMatch
+        let face = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Ada Example'")).firstMatch
         XCTAssertTrue(face.waitForExistence(timeout: 10))
         reveal(face, in: app)
         attach(app, "directors-row")
@@ -212,7 +212,7 @@ final class PhoneUITests: XCTestCase {
         let all = app.buttons["See All Directors"].firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 10))
         all.tap()
-        let last = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Hana Mockup'")).firstMatch
+        let last = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Hana Mockup'")).firstMatch
         XCTAssertTrue(app.navigationBars["Directors"].waitForExistence(timeout: 10))
         attach(app, "directors-page")
         reveal(last, in: app)
@@ -656,6 +656,27 @@ final class PhoneUITests: XCTestCase {
         attach(app, "guide-writing")
         XCTAssertTrue(app.staticTexts["Read More"].waitForExistence(timeout: 20))
         attach(app, "guide-finished")
+    }
+
+    /// Every subject can be browsed from Discover, and only the button on its page has one written.
+    func testGuidesAreBrowsedWithoutWritingAny() {
+        let app = signedIn()
+        openTab("Discover", in: app)
+        XCTAssertTrue(app.buttons["Film noir, Not written yet"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["See All Guides"].tap()
+        XCTAssertTrue(app.staticTexts["Every Subject"].waitForExistence(timeout: 10))
+        attach(app, "guides-page")
+        app.buttons["Movements"].tap()
+        let wave = app.buttons["French New Wave, Not written yet"].firstMatch
+        XCTAssertTrue(wave.waitForExistence(timeout: 5), app.debugDescription)
+        for _ in 0..<3 where !wave.isHittable { app.swipeUp() }
+        attach(app, "guides-movements")
+        wave.tap()
+        let write = app.buttons["Write the Guide"]
+        XCTAssertTrue(write.waitForExistence(timeout: 10))
+        attach(app, "guide-unwritten")
+        write.tap()
+        XCTAssertTrue(app.staticTexts["Trouble After Dark"].waitForExistence(timeout: 15))
     }
 
     /// Slips are forgiven: the library's own title is shown, another is offered.

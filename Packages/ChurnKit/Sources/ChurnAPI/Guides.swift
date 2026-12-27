@@ -51,12 +51,37 @@ public struct Guide: Decodable, Sendable {
     }
 }
 
-public extension ChurnClient {
-    /// The finished ones, newest first.
-    func guides() async throws -> [StorySummary] {
-        struct Response: Decodable, Sendable { let guides: [StorySummary] }
-        return try await send(request(url("guides")), as: Response.self).guides
+/// The guides there are, and the subjects there could be one to.
+public struct GuideCatalogue: Decodable, Sendable {
+    public struct Group: Decodable, Sendable, Identifiable {
+        public let title: String
+        public let subjects: [GuideOffer]
+        public var id: String { title }
     }
+
+    /// The finished ones, newest first.
+    public let guides: [StorySummary]
+    /// A few that nobody has had written yet, others each day.
+    public let ideas: [GuideOffer]
+    /// Every subject but directors, to browse.
+    public let groups: [Group]
+
+    public var isEmpty: Bool { guides.isEmpty && ideas.isEmpty && groups.isEmpty }
+
+    private enum Key: String, CodingKey { case guides, ideas, groups }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Key.self)
+        guides = try values.decode([StorySummary].self, forKey: .guides)
+        // An older server lists only the finished ones.
+        ideas = try values.decodeIfPresent([GuideOffer].self, forKey: .ideas) ?? []
+        groups = try values.decodeIfPresent([Group].self, forKey: .groups) ?? []
+    }
+}
+
+public extension ChurnClient {
+    /// Costs nothing.
+    func guides() async throws -> GuideCatalogue { try await send(request(url("guides"))) }
 
     /// A guide, or how far writing it has got. Costs nothing.
     func guide(_ id: String) async throws -> Guide { try await send(request(url("guides/\(id)"))) }
