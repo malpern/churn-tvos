@@ -12,9 +12,9 @@ public struct Invitation: Equatable, Sendable {
     public init?(url: URL) {
         guard url.scheme == DeepLink.scheme, url.host() == "connect",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-              let text = items.first(where: { $0.name == "server" })?.value,
-              let named = URL(string: text), ["http", "https"].contains(named.scheme), named.user() == nil,
-              let server = ServerDiscovery.base(of: named),
+              // Any web page or message can open such a link, and nobody is
+              // asked first, so it can't lead away from home.
+              let server = HomeChurn.address(items.first(where: { $0.name == "server" })?.value),
               let pass = items.first(where: { $0.name == "pass" })?.value, !pass.isEmpty else { return nil }
         self.server = server
         self.pass = pass

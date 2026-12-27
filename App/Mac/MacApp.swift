@@ -113,7 +113,7 @@ struct MacApp: App {
         SharingMenuBar(cinema: cinema)
 
         Window("Connect a Phone or TV", id: "connect") {
-            ConnectView().environment(cinema)
+            ConnectView().environment(cinema).preferredColorScheme(.dark)
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)

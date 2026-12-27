@@ -18,6 +18,12 @@ import Testing
         #expect(Invitation(url: try #require(URL(string: link))) == nil)
     }
 
+    /// Any web page can open the link, so it mustn't sign anyone in elsewhere.
+    @Test(arguments: ["https://evil.example", "http://a.local.evil.example", "http://203.0.113.9:4000"])
+    func anInvitationNeverLeadsAwayFromHome(_ server: String) throws {
+        #expect(Invitation(url: try #require(URL(string: "churn://connect?server=\(server)&pass=x"))) == nil)
+    }
+
     @Test func onlyAnAddressAtHomeCountsAsAMacAtHome() {
         #expect(HomeChurn.address("http://Alexs-Mac-mini.local:4000/")?.absoluteString == "http://Alexs-Mac-mini.local:4000")
         for bad in [nil, "", "http://evil.example", "http://a.local@evil.example", "ftp://mini.local"] {
