@@ -168,7 +168,6 @@ struct DirectorsPage: View {
 }
 
 private struct DirectorCard: View {
-    @Environment(DirectorsModel.self) private var model
     let director: StorySummary
     var showsLine = false
 
@@ -186,7 +185,8 @@ private struct DirectorCard: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
-            pictures
+            // Three posters, or the portrait an older server has.
+            PictureStrip(paths: films.isEmpty ? [director.imageUrl] : films.map(\.imageUrl), ratio: 2)
             VStack(alignment: .leading, spacing: 4) {
                 if films.isEmpty {
                     Text(verbatim: director.title).font(.headline)
@@ -210,34 +210,6 @@ private struct DirectorCard: View {
         .clipShape(.rect(cornerRadius: 14))
         .contentShape(.rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)
-    }
-
-    /// Three posters side by side, or the portrait an older server has.
-    private var pictures: some View {
-        Color.clear
-            .aspectRatio(2, contentMode: .fit)
-            .overlay(alignment: .top) {
-                HStack(spacing: 2) {
-                    if films.isEmpty { picture(director.imageUrl) }
-                    ForEach(films.indices, id: \.self) { picture(films[$0].imageUrl) }
-                }
-            }
-            .clipped()
-            .accessibilityHidden(true)
-    }
-
-    private func picture(_ path: String?) -> some View {
-        Color.clear.overlay(alignment: .top) {
-            AsyncImage(url: path.flatMap { model.client?.resolve($0) }) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    Rectangle().fill(.quaternary)
-                        .overlay { Image(systemName: "film").foregroundStyle(.tertiary) }
-                }
-            }
-        }
-        .clipped()
     }
 
     #if os(tvOS)

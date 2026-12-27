@@ -80,7 +80,11 @@ struct StoryCard: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
-            StoryImage(path: story.imageUrl)
+            if let films = story.films, !films.isEmpty {
+                PictureStrip(paths: films.map(\.imageUrl), ratio: 16 / 9)
+            } else {
+                StoryImage(path: story.imageUrl)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 if showsKicker, let kicker = story.kicker {
                     Text(verbatim: kicker).font(.caption.weight(.semibold)).textCase(.uppercase).foregroundStyle(.tint)
@@ -93,11 +97,46 @@ struct StoryCard: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
+            Spacer(minLength: 0)
         }
+        .frame(maxHeight: .infinity)
         .background(.primary.opacity(0.08))
         .clipShape(.rect(cornerRadius: 14))
         .contentShape(.rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Posters side by side, for something better known by its films.
+struct PictureStrip: View {
+    @Environment(StoryModel.self) private var model
+    let paths: [String?]
+    let ratio: CGFloat
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(ratio, contentMode: .fit)
+            .overlay(alignment: .top) {
+                HStack(spacing: 2) {
+                    ForEach(paths.indices, id: \.self) { picture(paths[$0]) }
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
+    }
+
+    private func picture(_ path: String?) -> some View {
+        Color.clear.overlay(alignment: .top) {
+            AsyncImage(url: path.flatMap { model.client?.resolve($0) }) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    Rectangle().fill(.quaternary)
+                        .overlay { Image(systemName: "film").foregroundStyle(.tertiary) }
+                }
+            }
+        }
+        .clipped()
     }
 }
 
@@ -194,8 +233,12 @@ struct StoryScreen<Content: View>: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         #if !os(tvOS)
-        // Movie links in the text open their page here; the rest go to the browser.
+        // Links to movies and stories open their page here; the rest go to the browser.
         .environment(\.openURL, OpenURLAction { link in
+            if let summary = story?.summary(at: link) {
+                opened = .story(summary)
+                return .handled
+            }
             guard let result = story?.title(at: link) else { return .systemAction }
             opened = StoryTitleRow.page(for: result, in: model.library)
             return .handled
@@ -221,13 +264,27 @@ struct StoryContents: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.spacing) {
-            StoryHeader(story: story, awaitsImage: isBeingWritten)
+            StoryHeader(story: story, isBeingWritten: isBeingWritten)
             ForEach(story.parts) { view(for: $0.block).transition(.opacity) }
             let mentioned = story.titles(for: story.mentioned)
             if !mentioned.isEmpty {
                 heading(Text("Also Mentioned"))
                 titles(mentioned)
             }
+            #if os(tvOS)
+            // Its text's links can't be followed here.
+            if let others = story.stories, !others.isEmpty {
+                heading(Text("Directors Mentioned"))
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 40) {
+                        ForEach(others) { StoryCard(story: $0, showsKicker: false, route: .story($0)).frame(width: 560) }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                .focusSection()
+            }
+            #endif
         }
     }
 
@@ -259,7 +316,7 @@ struct StoryContents: View {
 
     private func titles(_ results: [SearchResult]) -> some View {
         VStack(spacing: 12) {
-            ForEach(results) { StoryTitleRow(result: $0) }
+            ForEach(results) { StoryTitleRow(result: $0, isWatched: story.watched?.contains($0.key) == true) }
         }
         #if os(tvOS)
         .focusSection()
@@ -277,7 +334,7 @@ struct StoryContents: View {
 
 private struct StoryHeader: View {
     let story: Story
-    let awaitsImage: Bool
+    let isBeingWritten: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -294,6 +351,10 @@ private struct StoryHeader: View {
             Text(verbatim: story.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
             if let subtitle = story.subtitle {
                 Text(verbatim: subtitle).font(.title3).foregroundStyle(.secondary)
+            }
+            if !isBeingWritten, let (here, all) = story.onHand {
+                (here == all ? Text("You have all \(all) films") : Text("You have \(here) of these \(all) films"))
+                    .font(.subheadline.weight(.medium))
             }
             credit
             Divider()
@@ -330,7 +391,7 @@ private struct StoryHeader: View {
         #if os(tvOS)
         false
         #else
-        awaitsImage
+        isBeingWritten
         #endif
     }
 
@@ -401,6 +462,8 @@ private struct StoryParagraph: View {
 struct StoryTitleRow: View {
     @Environment(StoryModel.self) private var model
     let result: SearchResult
+    /// By whoever is signed in.
+    let isWatched: Bool
 
     var body: some View {
         #if os(tvOS)
@@ -465,7 +528,9 @@ struct StoryTitleRow: View {
         #else
         let status = model.status(of: result)
         #endif
-        if item != nil {
+        if isWatched {
+            Label("Watched", systemImage: "checkmark").foregroundStyle(.secondary)
+        } else if item != nil {
             Label("In your library", systemImage: "checkmark.circle.fill").foregroundStyle(.tint)
         } else if let status {
             #if os(tvOS)

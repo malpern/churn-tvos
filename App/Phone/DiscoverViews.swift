@@ -592,6 +592,9 @@ struct PersonPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.spacing) {
                 header.padding(.horizontal, metrics.margin)
+                if let story = page?.story {
+                    StoryCard(story: story, route: .story(story)).frame(maxWidth: 340).padding(.horizontal, metrics.margin)
+                }
                 if let page, !page.library.isEmpty {
                     LibraryRow(title: Text("In Your Library"), items: page.library)
                 }
@@ -660,6 +663,7 @@ struct TitleExtras: View {
         VStack(alignment: .leading, spacing: metrics.spacing) {
             if let tmdbId = item.tmdbId { CriticsRow(kind: kind, tmdbId: tmdbId) }
             if kind == .movie, let tmdbId = item.tmdbId { TitleNotesRow(tmdbId: tmdbId) }
+            if kind == .movie, let tmdbId = item.tmdbId { MovieGuides(tmdbId: tmdbId) }
             CreditsRow(itemId: item.id)
             if let collection {
                 TitleRow(title: Text(verbatim: collection.name), results: collection.results)

@@ -59,7 +59,7 @@ public struct GuideCatalogue: Decodable, Sendable {
         public var id: String { title }
     }
 
-    /// The finished ones, newest first.
+    /// The finished ones: Churn's own, then the household's, newest first.
     public let guides: [StorySummary]
     /// A few that nobody has had written yet, others each day.
     public let ideas: [GuideOffer]
@@ -79,9 +79,21 @@ public struct GuideCatalogue: Decodable, Sendable {
     }
 }
 
+/// What there is to read that recommends a movie.
+public struct MovieReading: Decodable, Sendable {
+    public let guides: [StorySummary]
+    /// Directors' first.
+    public let stories: [StorySummary]
+}
+
 public extension ChurnClient {
     /// Costs nothing.
     func guides() async throws -> GuideCatalogue { try await send(request(url("guides"))) }
+
+    /// The finished guides, and the stories, that recommend a movie. Costs nothing.
+    func reading(recommending tmdbId: Int) async throws -> MovieReading {
+        try await send(request(url("guides/movie/\(tmdbId)")))
+    }
 
     /// A guide, or how far writing it has got. Costs nothing.
     func guide(_ id: String) async throws -> Guide { try await send(request(url("guides/\(id)"))) }

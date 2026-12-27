@@ -196,6 +196,62 @@ final class TVUITests: XCTestCase {
         captureScreen(named: "guide-unwritten")
     }
 
+    /// From a movie here to its guide, on to one that isn't, and to the guide again.
+    func testAMoviePageLeadsToItsGuides() {
+        let app = launched()
+        openPaddington(in: app)
+        let guide = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouse noir'")).firstMatch
+        XCTAssertTrue(guide.waitForExistence(timeout: 10), app.debugDescription)
+        step(.down, atMost: 8, toReach: guide)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ada Example'")).firstMatch.exists)
+        captureScreen(named: "film-guides")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Trouble After Dark"].waitForExistence(timeout: 10), app.debugDescription)
+        let dune = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Dune: Part Two'")).firstMatch
+        XCTAssertTrue(dune.waitForExistence(timeout: 10), app.debugDescription)
+        // Its row is reached from the text above, on whichever card is nearest.
+        let film = app.buttons.matching(NSPredicate(format: "label MATCHES %@ AND hasFocus == true", "(Oppenheimer|Dune: Part Two).*")).firstMatch
+        for _ in 0..<12 where !film.waitForExistence(timeout: 1) { remote.press(.down) }
+        if !dune.hasFocus { remote.press(.left) }
+        if !dune.wait(for: \.hasFocus, toEqual: true, timeout: 2) { remote.press(.right) }
+        XCTAssertTrue(dune.wait(for: \.hasFocus, toEqual: true, timeout: 3), app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Download"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        step(.down, atMost: 8, toReach: guide)
+        captureScreen(named: "film-guides-preview")
+    }
+
+    /// Links in text can't be followed here, so the directors it names have a row.
+    func testAGuideAndADirectorsPageLeadToTheirStory() {
+        let app = launched()
+        openPaddington(in: app)
+        let guide = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouse noir'")).firstMatch
+        XCTAssertTrue(guide.waitForExistence(timeout: 10), app.debugDescription)
+        step(.down, atMost: 8, toReach: guide)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Directors Mentioned"].waitForExistence(timeout: 10), app.debugDescription)
+        captureScreen(named: "guide-count")
+        let named = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ada Example'")).firstMatch
+        step(.down, atMost: 20, toReach: named)
+        captureScreen(named: "guide-directors")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10), app.debugDescription)
+        goBack(to: named, in: app)
+        goBack(to: guide, in: app)
+
+        let cast = app.buttons.matching(NSPredicate(format: "label MATCHES %@ AND hasFocus == true",
+                                                    ".*(Whishaw|Hawkins|Bonneville|Harris|Paul King).*")).firstMatch
+        for _ in 0..<4 where !cast.waitForExistence(timeout: 1) { remote.press(.down) }
+        step(.right, atMost: 6, toReach: app.buttons.matching(NSPredicate(format: "label CONTAINS 'Paul King'")).firstMatch)
+        remote.press(.select)
+        let story = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouses, and the people'")).firstMatch
+        XCTAssertTrue(story.waitForExistence(timeout: 10), app.debugDescription)
+        step(.down, atMost: 3, toReach: story)
+        captureScreen(named: "person-story")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     /// What is being read keeps the focus when the films arrive.
     func testAGuideIsWrittenWhileTheRemoteReadsIt() {
         let app = launched()
@@ -523,6 +579,12 @@ final class TVUITests: XCTestCase {
     /// not to pass it. The caller says what should have focus at the end.
     private func press(_ button: XCUIRemote.Button, atMost presses: Int, toReach element: XCUIElement) {
         for _ in 0..<presses where !(element.exists && element.hasFocus) { remote.press(button) }
+    }
+
+    /// One press at a time, waiting for each: pressed too fast, a TV loses some.
+    private func step(_ button: XCUIRemote.Button, atMost presses: Int, toReach element: XCUIElement) {
+        for _ in 0..<presses where !element.wait(for: \.hasFocus, toEqual: true, timeout: 1) { remote.press(button) }
+        XCTAssertTrue(element.wait(for: \.hasFocus, toEqual: true, timeout: 2), XCUIApplication().debugDescription)
     }
 
     /// Back, and wait for the page underneath to have focus again: a press

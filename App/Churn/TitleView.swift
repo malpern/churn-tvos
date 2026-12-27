@@ -78,6 +78,7 @@ struct MoviePage: View {
             }
             if let tmdbId = item.tmdbId { CriticsShelf(kind: .movie, tmdbId: tmdbId) }
             if let tmdbId = item.tmdbId { TitleNotesSection(tmdbId: tmdbId) }
+            if let tmdbId = item.tmdbId { MovieGuides(tmdbId: tmdbId) }
             CreditsShelf(itemId: item.id)
             if let tmdbId = item.tmdbId {
                 MovieExtras(tmdbId: tmdbId)

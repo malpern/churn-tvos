@@ -1,9 +1,9 @@
 import ChurnAPI
 import SwiftUI
 
-// Guides to a director, a kind of film, a movement or a technique. Claude
-// writes one when someone asks, and the household keeps it. Browsing them, even
-// the ones not written yet, costs nothing.
+// Guides to a director, a kind of film, a movement or a technique. Ten come with
+// Churn. Claude writes any other when someone asks, and the household keeps it.
+// Browsing them, even the ones not written yet, costs nothing.
 
 #if os(tvOS)
 private typealias GuideModel = AppModel
@@ -75,8 +75,8 @@ final class GuideRequest {
     }
 }
 
-/// Discover's row of guides: the finished ones, then a few subjects to try.
-/// Nothing with Claude off.
+/// Discover's row of guides: the finished ones, then, with Claude on, a few
+/// subjects to try.
 struct GuidesShelf: View {
     @Environment(GuideModel.self) private var model
     #if !os(tvOS)
@@ -150,7 +150,66 @@ struct GuidesShelf: View {
     private static let subjectWidth: CGFloat = 170
     private static let spacing: CGFloat = 14
     #endif
-    private static let most = 10
+    private static let most = 20
+}
+
+/// On a movie's page: the guides, directors and stories that recommend it.
+/// Nothing when none does, or with an older Churn.
+struct MovieGuides: View {
+    @Environment(GuideModel.self) private var model
+    #if !os(tvOS)
+    @Environment(\.discoverMetrics) private var metrics
+    #endif
+    let tmdbId: Int
+    /// With the movie it is for: another's must not show while this one's loads.
+    @State private var loaded: (tmdbId: Int, reading: MovieReading)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Self.headingSpacing) {
+            if let loaded, loaded.tmdbId == tmdbId, case let reading = loaded.reading, !(reading.guides.isEmpty && reading.stories.isEmpty) {
+                Text("Guides and Stories").font(.title3).fontWeight(Self.weight).accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, margin)
+                ScrollView(.horizontal) {
+                    // Not lazy, so every card can be as tall as the tallest.
+                    HStack(alignment: .top, spacing: Self.spacing) {
+                        ForEach(reading.guides) { FinishedGuide(guide: $0).frame(width: Self.cardWidth) }
+                        ForEach(reading.stories) { StoryCard(story: $0, route: .story($0)).frame(width: Self.cardWidth) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, margin)
+                    .padding(.vertical, 4)
+                }
+                .scrollIndicators(.hidden)
+                #if os(tvOS)
+                .scrollClipDisabled()
+                #endif
+            }
+        }
+        #if os(tvOS)
+        .focusSection()
+        #endif
+        .task(id: tmdbId) {
+            // This also runs on coming back to the page, where clearing what is
+            // there would cost a TV its place.
+            guard let client = model.client, let found = try? await client.reading(recommending: tmdbId),
+                  !Task.isCancelled else { return }
+            loaded = (tmdbId, found)
+        }
+    }
+
+    #if os(tvOS)
+    private var margin: CGFloat { 0 }
+    private static let cardWidth: CGFloat = 480
+    private static let spacing: CGFloat = 40
+    private static let headingSpacing: CGFloat = 20
+    private static let weight = Font.Weight.semibold
+    #else
+    private var margin: CGFloat { metrics.margin }
+    private static let cardWidth: CGFloat = 260
+    private static let spacing: CGFloat = 14
+    private static let headingSpacing: CGFloat = 10
+    private static let weight = Font.Weight.bold
+    #endif
 }
 
 /// The guides the household has, then every subject there could be one to.

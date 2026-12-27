@@ -36,6 +36,7 @@ struct MoviePreviewView: View {
                 }
                 if let tmdbId = result.tmdbId { CriticsShelf(kind: .movie, tmdbId: tmdbId) }
                 if let tmdbId = result.tmdbId { TitleNotesSection(tmdbId: tmdbId) }
+                if let tmdbId = result.tmdbId { MovieGuides(tmdbId: tmdbId) }
                 if let collection {
                     TitleShelf(title: Text(verbatim: collection.name), results: collection.results)
                 }
