@@ -7,6 +7,14 @@ public struct StorySummary: Decodable, Sendable, Hashable, Identifiable {
     public let kicker: String?
     public let subtitle: String?
     public let imageUrl: String?
+
+    public init(id: String, title: String, kicker: String? = nil, subtitle: String? = nil, imageUrl: String? = nil) {
+        self.id = id
+        self.title = title
+        self.kicker = kicker
+        self.subtitle = subtitle
+        self.imageUrl = imageUrl
+    }
 }
 
 public struct Story: Decodable, Sendable {
@@ -62,6 +70,31 @@ public struct Story: Decodable, Sendable {
     public let titles: [SearchResult]
     /// Keys of movies the text links to that no block shows.
     public let mentioned: [String]
+
+    public struct Part: Sendable, Identifiable {
+        public let id: String
+        public let block: Block
+    }
+
+    /// The blocks, each named by its section, so that a name stays with its
+    /// text when films arrive between blocks already on screen.
+    public var parts: [Part] {
+        var section = ""
+        var seen: [String: Int] = [:]
+        return blocks.map { block in
+            let kind = switch block {
+            case .heading(let text): "heading \(text)"
+            case .text: "text"
+            case .image: "image"
+            case .titles: "titles"
+            case .unknown: "unknown"
+            }
+            if case .heading(let text) = block { section = text }
+            let name = "\(section)/\(kind)"
+            seen[name, default: 0] += 1
+            return Part(id: "\(name)/\(seen[name] ?? 0)", block: block)
+        }
+    }
 
     /// The titles for some keys, in their order.
     public func titles(for keys: [String]) -> [SearchResult] {

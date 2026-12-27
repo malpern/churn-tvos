@@ -43,6 +43,9 @@ struct SearchView: View {
                 if !matches.elsewhere.isEmpty {
                     Shelf("Not in your library") { cards(matches.elsewhere) }
                 }
+                if let guide = matches.guide {
+                    GuideOfferCard(offer: guide).focused($focused, equals: guide.title)
+                }
                 if let problem = search.problem {
                     Text(problem).foregroundStyle(.secondary)
                 }

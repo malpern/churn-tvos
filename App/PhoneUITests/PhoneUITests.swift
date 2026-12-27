@@ -636,6 +636,28 @@ final class PhoneUITests: XCTestCase {
                       "Selecting a movie should offer Download on its preview.")
     }
 
+    /// A subject offers a guide, and pressing it has it written on the page it opens.
+    func testASubjectOffersAGuideThatAppearsAsItIsWritten() {
+        let app = signedIn()
+        openTab("Discover", in: app)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouse noir'")).firstMatch.waitForExistence(timeout: 10))
+        attach(app, "guides-row")
+        openTab("Search", in: app)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("film noir\n")
+        let offer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Write a guide to Film noir'")).firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["No Results for “film noir”"].exists)
+        attach(app, "guide-offer")
+        offer.tap()
+        XCTAssertTrue(app.staticTexts["Trouble After Dark"].waitForExistence(timeout: 15))
+        attach(app, "guide-writing")
+        XCTAssertTrue(app.staticTexts["Read More"].waitForExistence(timeout: 20))
+        attach(app, "guide-finished")
+    }
+
     /// Slips are forgiven: the library's own title is shown, another is offered.
     func testAMisspeltSearchStillFindsIt() {
         let app = signedIn()

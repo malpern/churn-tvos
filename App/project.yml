@@ -45,6 +45,7 @@ targets:
       - Shared/ThisDayInFiction.swift
       - Shared/Stories.swift
       - Shared/Directors.swift
+      - Shared/Guides.swift
       - Shared/ShowGetting.swift
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
@@ -202,6 +203,7 @@ targets:
       - Shared/ThisDayInFiction.swift
       - Shared/Stories.swift
       - Shared/Directors.swift
+      - Shared/Guides.swift
       - Shared/ShowGetting.swift
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
@@ -528,6 +530,7 @@ targets:
       - Shared/ThisDayInFiction.swift
       - Shared/Stories.swift
       - Shared/Directors.swift
+      - Shared/Guides.swift
       - Shared/ShowGetting.swift
       # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
       - Shared/Critics.swift
