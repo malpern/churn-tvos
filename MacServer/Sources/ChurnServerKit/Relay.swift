@@ -24,6 +24,7 @@ public final class Relay: @unchecked Sendable {
 
     /// Listens on `port` (0 picks a free one). `local` answers this Mac only.
     public func start(port wanted: UInt16, local: Bool = false) throws {
+        guard wanted == 0 || !Self.isTaken(wanted) else { throw POSIXError(.EADDRINUSE) }
         let fd = socket(AF_INET6, SOCK_STREAM, 0)
         guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
         var yes: Int32 = 1, no: Int32 = 0
@@ -55,6 +56,31 @@ public final class Relay: @unchecked Sendable {
         source.setCancelHandler { Darwin.close(fd) }
         source.resume()
         self.source = source
+    }
+
+    /// Whether another program has `port` on an IPv4 address. macOS lets it
+    /// keep that while Churn listens on the rest, and phones and TVs, which
+    /// mostly use IPv4, would then reach the other program.
+    private static func isTaken(_ port: UInt16) -> Bool {
+        [INADDR_ANY, INADDR_LOOPBACK].contains { place in
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { return false }
+            defer { Darwin.close(fd) }
+            var yes: Int32 = 1
+            // Connections that ended a moment ago don't count.
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = port.bigEndian
+            address.sin_addr.s_addr = in_addr_t(place).bigEndian
+            let bound = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            return bound != 0 && errno == EADDRINUSE
+        }
     }
 
     public func stop() {

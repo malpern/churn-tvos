@@ -260,6 +260,26 @@ final class PairLine: Line, @unchecked Sendable {
 }
 
 @Suite struct RelayTests {
+    /// macOS would share the port out between them, and phones would reach the
+    /// other program while Churn says it's on.
+    @Test func aPortAnotherProgramHasIsTaken() throws {
+        let other = socket(AF_INET, SOCK_STREAM, 0)
+        defer { Darwin.close(other) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let listens = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(other, $0, length) == 0 && listen(other, 1) == 0 && getsockname(other, $0, &length) == 0
+            }
+        }
+        try #require(listens)
+        let relay = Self.answering(0)
+        defer { relay.stop() }
+        #expect(throws: POSIXError(.EADDRINUSE)) { try relay.start(port: UInt16(bigEndian: address.sin_port)) }
+    }
+
     /// A server that reads until the other side says it's done, then answers
     /// with how much it got and `reply` bytes.
     static func answering(_ reply: Int) -> Relay {
