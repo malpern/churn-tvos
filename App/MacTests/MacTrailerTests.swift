@@ -18,7 +18,7 @@ import Testing
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentViewController = NSHostingController(
-            rootView: TrailerButton(trailer: try await client.trailer(of: title), title: title, client: client)
+            rootView: TrailerButton(trailer: try await client.trailer(of: title), title: title, art: nil, client: client)
                 .frame(width: 1100, height: 700))
         window.orderBack(nil)
         defer { window.close() }

@@ -55,6 +55,7 @@ struct PhoneApp: App {
                 Button("Search") { model.searchRequested += 1 }
                     .keyboardShortcut("f")
                     .disabled(model.phase != .ready)
+                PlayTrailerCommand()
             }
         }
         .onChange(of: scenePhase) { _, phase in

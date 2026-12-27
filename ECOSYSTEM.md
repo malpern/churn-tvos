@@ -59,7 +59,7 @@ the same and are tested by the same tests. The windows are written for the Mac:
 
 - A sidebar window (Home, On Its Way, Find Something New, Movies, Shows), with search in the
   toolbar, and each section keeping its own pages.
-- A Go menu with ⌘1 to ⌘5, ⌘F for Find, ⇧⌘↑ back to the top. The library reloads by itself
+- A Go menu with ⌘1 to ⌘5, ⌘F for Find, ⌘T for the trailer, ⇧⌘↑ back to the top. The library reloads by itself
   when the window comes back to the front, and every five minutes while it is open.
 - Title pages with the picture across the window, and the overview beside the poster. Titles
   open in their own window (right-click ▸ Open in New Window). The player is a window of its

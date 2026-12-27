@@ -54,6 +54,7 @@ targets:
       - Shared/WatchLater.swift
       - Shared/Commentary.swift
       - Shared/Trailers.swift
+      - Shared/TrailerWait.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
@@ -212,6 +213,7 @@ targets:
       - Shared/WatchLater.swift
       - Shared/Commentary.swift
       - Shared/Trailers.swift
+      - Shared/TrailerWait.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit
@@ -539,6 +541,7 @@ targets:
       - Shared/WatchLater.swift
       - Shared/Commentary.swift
       - Shared/Trailers.swift
+      - Shared/TrailerWait.swift
       - Shared/Ratings.xcassets
     dependencies:
       - package: ChurnKit

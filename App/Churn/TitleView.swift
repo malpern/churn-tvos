@@ -68,11 +68,12 @@ struct MoviePage: View {
                     }
                     .focused($playFocused)
                 }
+                TrailerButton(trailer: trailer, title: TrailerOf(item), art: model.imageURL(item.id, .backdrop, width: 1920),
+                              client: model.client)
                 ExtraAudioButton(audio: extraAudio) { track in
                     model.play(PlayRequest(itemId: item.id, title: item.name,
                                            startSeconds: resume == nil ? 0 : nil, audio: track.index))
                 }
-                TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
                 WatchLaterButton(title: SearchResult(item))
                 RatingThumbs(item: item)
             }
@@ -135,7 +136,8 @@ struct ShowPage: View {
                         .accessibilityLabel(Text(next.spoken))
                         .focused($playFocused)
                     }
-                    TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
+                    TrailerButton(trailer: trailer, title: TrailerOf(item), art: model.imageURL(item.id, .backdrop, width: 1920),
+                                  client: model.client)
                     WatchLaterButton(title: SearchResult(item))
                     RatingThumbs(item: item)
                 }
@@ -183,7 +185,8 @@ struct RequestedShowPage: View {
                         Text(overview).font(.body).lineLimit(4).frame(maxWidth: 1100, alignment: .leading)
                     }
                     HStack(spacing: 24) {
-                        TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
+                        TrailerButton(trailer: trailer, title: TrailerOf(result), art: result.imageUrl.flatMap { model.client?.resolve($0) },
+                                      client: model.client)
                         WatchLaterButton(title: result, named: true)
                     }
                     .padding(.top, 12)

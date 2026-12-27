@@ -41,8 +41,8 @@ final class DemoServer: HTTPTransport {
         var episodes: [String: Date] = [:]
         /// Extras connected, and ones not to suggest again.
         var keys: Set<String> = ["trailers"]
-        /// Trailers asked for, which take a moment the first time.
-        var trailers: Set<String> = []
+        /// Trailers asked for, and when: they take a moment the first time.
+        var trailers: [String: Date] = [:]
         var quiet: Set<String> = []
         var aiOn = false
         var aiLimit = 500
@@ -469,9 +469,11 @@ final class DemoServer: HTTPTransport {
     private func trailer(_ path: String, asking: Bool) -> [String: Any] {
         let file: String = state.withLock {
             guard $0.keys.contains("trailers") else { return "off" }
-            if $0.trailers.contains(path) { return "ready" }
+            // CHURN_DEMO_TRAILER_WAIT is how many seconds the first time takes.
+            let wait = ProcessInfo.processInfo.environment["CHURN_DEMO_TRAILER_WAIT"].flatMap(Double.init) ?? 0
+            if let asked = $0.trailers[path] { return Date.now.timeIntervalSince(asked) >= wait ? "ready" : "fetching" }
             guard asking else { return "available" }
-            $0.trailers.insert(path)
+            $0.trailers[path] = .now
             return "fetching"
         }
         var answer: [String: Any] = ["state": "ok", "youtubeId": "demodemodem", "file": file]

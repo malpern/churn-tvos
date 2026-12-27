@@ -128,7 +128,8 @@ struct MacTitlePage: View {
                         WrappingRow(spacing: 10) {
                             RatingThumbs(item: item)
                             Group {
-                                TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client)
+                                TrailerButton(trailer: trailer, title: TrailerOf(item), art: model.image(item.id, .backdrop, width: 1920),
+                                              client: model.client)
                                 if let choice {
                                     ExtraAudioButton(audio: extraAudio) { track in
                                         var request = choice.request

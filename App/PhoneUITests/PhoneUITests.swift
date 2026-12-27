@@ -379,6 +379,22 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(trailer.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
     }
 
+    /// While Churn gets a trailer the movie's name is there, and Close gives up on it.
+    func testATrailerOnItsWayCanBeLeft() {
+        let app = signedIn(.portrait, ["CHURN_DEMO_TRAILER_WAIT": "600"])
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let trailer = app.buttons["Trailer"].firstMatch
+        XCTAssertTrue(trailer.waitForExistence(timeout: 10), app.debugDescription)
+        // ⌘T is the button's shortcut, for an iPad with a keyboard.
+        if isPad { app.typeKey("t", modifierFlags: .command) } else { trailer.tap() }
+        let slow = app.staticTexts["The first time takes a few seconds."].firstMatch
+        XCTAssertTrue(slow.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["Skip Forward"].exists, app.debugDescription)
+        attach(app, "trailer wait")
+        closePlayer(in: app)
+        XCTAssertTrue(trailer.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+    }
+
     /// Saved from its page, a movie waits on Home beside one nobody has yet,
     /// and goes when the bookmark is pressed again.
     func testAMovieIsSavedForLaterAndTakenOffAgain() {

@@ -409,7 +409,8 @@ struct TitlePage: View {
 
     private var trailerButton: some View {
         // A movie still in its small window makes way for the trailer.
-        TrailerButton(trailer: trailer, title: TrailerOf(item), client: model.client) { model.stopPlayer() }
+        TrailerButton(trailer: trailer, title: TrailerOf(item), art: backdropURL,
+                      client: model.client) { model.stopPlayer() }
     }
 
     // MARK: Seasons and episodes

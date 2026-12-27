@@ -258,13 +258,13 @@ household's Churn.
 - [ ] Landscape: the sidebar; Edit reorders and hides items, and the order is kept after relaunch.
 - [ ] Split View and Slide Over at every width: the layout follows the window.
 - [ ] Trackpad: every card highlights under the pointer.
-- [ ] Keyboard: ⌘R refreshes, ⌘F opens Search; holding ⌘ lists both.
+- [ ] Keyboard: ⌘R refreshes, ⌘F opens Search, ⌘T plays the trailer; holding ⌘ lists them.
 - [ ] The player full screen, in both orientations.
 - [ ] Wording says "iPad", for example "Download to iPad".
 
 ### Mac
 - [ ] Sign in from the web approval page. The account at the foot of the sidebar shows who is signed in and opens Settings and Sign Out.
-- [ ] Sidebar, ⌘1 to ⌘5, ⌘F, ⌘R and ⇧⌘↑; View ▸ Hide Sidebar.
+- [ ] Sidebar, ⌘1 to ⌘5, ⌘F, ⌘R, ⌘T and ⇧⌘↑; View ▸ Hide Sidebar.
 - [ ] Right-click a poster: Open in New Window. Two windows browse separately.
 - [ ] Play in its own window. With the pointer idle over the video, check that the title bar,
       window buttons and playback controls disappear. Move the pointer to reveal the buttons.

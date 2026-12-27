@@ -10,14 +10,20 @@ import SwiftUI
 final class TrailerSession: Identifiable {
     enum Stage { case getting, playing(AVPlayer), failed, finished }
     private(set) var stage = Stage.getting
+    /// Whether the trailer's picture is moving, or has been.
+    private(set) var isMoving = false
     let title: TrailerOf
+    /// The title's own picture, for the wait.
+    let art: URL?
     @ObservationIgnored private let client: ChurnClient
     @ObservationIgnored private let pause: Duration
     @ObservationIgnored private var status: NSKeyValueObservation?
+    @ObservationIgnored private var movement: NSKeyValueObservation?
     @ObservationIgnored private var ending: (any NSObjectProtocol)?
 
-    init(_ title: TrailerOf, client: ChurnClient, askingEvery pause: Duration = .milliseconds(700)) {
+    init(_ title: TrailerOf, art: URL? = nil, client: ChurnClient, askingEvery pause: Duration = .milliseconds(700)) {
         self.title = title
+        self.art = art
         self.client = client
         self.pause = pause
     }
@@ -44,6 +50,7 @@ final class TrailerSession: Identifiable {
     func stop() {
         player?.replaceCurrentItem(with: nil)
         status = nil
+        movement = nil
         if let ending { NotificationCenter.default.removeObserver(ending) }
         ending = nil
         if case .failed = stage { return }
@@ -75,6 +82,10 @@ final class TrailerSession: Identifiable {
         }
         let player = AVPlayer.forApp()
         player.replaceCurrentItem(with: item)
+        movement = player.observe(\.timeControlStatus) { [weak self] player, _ in
+            guard player.timeControlStatus == .playing else { return }
+            Task { @MainActor in self?.isMoving = true }
+        }
         stage = .playing(player)
         player.play()
     }
@@ -85,20 +96,25 @@ struct TrailerButton: View {
     @Environment(\.openURL) private var openURL
     let trailer: Trailer?
     let title: TrailerOf
+    /// The title's own picture, to wait with.
+    let art: URL?
     let client: ChurnClient?
     /// Quiets whatever else is playing.
     var willPlay: () -> Void = {}
     @State private var session: TrailerSession?
     @State private var wontPlay = false
     @State private var noYouTube = false
+    /// Not under another page, whose trailer ⌘T would be.
+    @State private var isShowing = false
 
     var body: some View {
         if let id = trailer?.youtubeId {
-            Button("Trailer", systemImage: "movieclapper") {
-                guard trailer?.file != .off, let client else { return openYouTube(id) }
-                willPlay()
-                session = TrailerSession(title, client: client)
-            }
+            Button("Trailer", systemImage: "movieclapper") { play(id) }
+            #if !os(tvOS)
+            .onAppear { isShowing = true }
+            .onDisappear { isShowing = false }
+            .focusedSceneValue(\.playTrailer, isShowing ? PlayTrailer(title: title) { play(id) } : nil)
+            #endif
             .playsTrailer($session) { wontPlay = true }
             .alert(Text("This Trailer Won’t Play Here Right Now"), isPresented: $wontPlay) {
                 Button("Watch on YouTube") { openYouTube(id) }
@@ -110,6 +126,13 @@ struct TrailerButton: View {
                 Text("Check that the YouTube app is installed.")
             }
         }
+    }
+
+    private func play(_ id: String) {
+        guard session == nil else { return }
+        guard trailer?.file != .off, let client else { return openYouTube(id) }
+        willPlay()
+        session = TrailerSession(title, art: art, client: client)
     }
 
     private func openYouTube(_ id: String) {
@@ -126,6 +149,31 @@ struct TrailerButton: View {
         #endif
     }
 }
+
+#if !os(tvOS)
+/// The trailer of the title on the screen, for the menu and ⌘T.
+struct PlayTrailer: Equatable {
+    let title: TrailerOf
+    let play: @MainActor () -> Void
+
+    static func == (one: Self, other: Self) -> Bool { one.title == other.title }
+}
+
+extension FocusedValues {
+    @Entry var playTrailer: PlayTrailer?
+}
+
+/// Play Trailer in the Mac's menu bar and the iPad's.
+struct PlayTrailerCommand: View {
+    @FocusedValue(\.playTrailer) private var trailer
+
+    var body: some View {
+        Button("Play Trailer") { trailer?.play() }
+            .keyboardShortcut("t")
+            .disabled(trailer == nil)
+    }
+}
+#endif
 
 extension View {
     /// Asks Churn whether a title has a trailer. The button appears with a
@@ -212,9 +260,8 @@ private struct TrailerPresentation: ViewModifier {
             Color.black
             if let player = session.player {
                 TrailerSurface(player: player)
-            } else {
-                ProgressView().accessibilityLabel(Text("Getting the trailer"))
             }
+            TrailerWait(session: session)
         }
         .task { await session.start() }
         .onChange(of: session.isOver) {
@@ -267,7 +314,6 @@ private struct TrailerSurface: NSViewRepresentable {
 final class TrailerPresenter: NSObject, @MainActor AVPlayerViewControllerDelegate {
     private var session: TrailerSession?
     private var getting: Task<Void, Never>?
-    private let spinner = UIActivityIndicatorView(style: .large)
     private var closed: (Bool) -> Void = { _ in }
 
     func present(_ session: TrailerSession, closed: @escaping (_ failed: Bool) -> Void) {
@@ -280,29 +326,36 @@ final class TrailerPresenter: NSObject, @MainActor AVPlayerViewControllerDelegat
         controller.modalPresentationStyle = .fullScreen
         // A trailer is over in two minutes; it doesn't need a window of its own.
         controller.allowsPictureInPicturePlayback = false
-        spinner.color = .white
-        spinner.accessibilityLabel = String(localized: "Getting the trailer")
-        spinner.startAnimating()
-        spinner.translatesAutoresizingMaskIntoConstraints = false
+        // Play and skip have nothing to do until there is a trailer.
+        controller.showsPlaybackControls = false
         over.present(controller, animated: true)
         if let area = controller.contentOverlayView {
-            area.addSubview(spinner)
-            NSLayoutConstraint.activate([spinner.centerXAnchor.constraint(equalTo: area.centerXAnchor),
-                                         spinner.centerYAnchor.constraint(equalTo: area.centerYAnchor)])
+            let wait = UIHostingController(rootView: TrailerWait(session: session) { [weak self, weak controller] in
+                controller?.dismiss(animated: true) { self?.finish() }
+            })
+            wait.view.backgroundColor = .clear
+            wait.view.frame = area.bounds
+            wait.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            controller.addChild(wait)
+            area.addSubview(wait.view)
+            wait.didMove(toParent: controller)
         }
         follow(session, in: controller)
         getting = Task { await session.start() }
     }
 
     private func follow(_ session: TrailerSession, in controller: AVPlayerViewController) {
-        withObservationTracking { _ = session.stage } onChange: { [weak self, weak controller] in
+        withObservationTracking { _ = (session.stage, session.isMoving) } onChange: { [weak self, weak controller] in
             Task { @MainActor in
                 guard let self, let controller, self.session === session else { return }
                 switch session.stage {
                 case .getting: break
                 case let .playing(player):
-                    self.spinner.removeFromSuperview()
-                    controller.player = player
+                    if controller.player !== player { controller.player = player }
+                    if session.isMoving, !controller.showsPlaybackControls {
+                        controller.contentOverlayView?.isUserInteractionEnabled = false
+                        controller.showsPlaybackControls = true
+                    }
                 case .failed, .finished:
                     return controller.dismiss(animated: true) { self.finish() }
                 }

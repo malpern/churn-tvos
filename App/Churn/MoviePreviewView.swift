@@ -18,7 +18,8 @@ struct MoviePreviewView: View {
                         Artwork(url: result.imageUrl.flatMap { model.client?.resolve($0) }, symbol: "film",
                                 width: CardSize.posterWidth * 1.4, height: CardSize.posterHeight * 1.4)
                         GetMovieButton(result: result)
-                        TrailerButton(trailer: trailer, title: TrailerOf(result), client: model.client)
+                        TrailerButton(trailer: trailer, title: TrailerOf(result), art: result.imageUrl.flatMap { model.client?.resolve($0) },
+                                      client: model.client)
                         WatchLaterButton(title: result, named: true)
                     }
                     .frame(width: CardSize.posterWidth * 1.4)
