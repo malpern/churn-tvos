@@ -67,6 +67,12 @@ import Testing
         await rig.model.allow(try #require(rig.model.waitingDevice), for: .someoneNew("Robin")).value
         #expect(!rig.churn.requested("POST tv/pair/ABC123/approve"))
         #expect(rig.model.deviceProblem != nil)
+        // Asked again once that has been read, and not on top of it.
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice == nil)
+        rig.model.deviceProblem = nil
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice != nil)
     }
 
     @Test func anOlderChurnOffersNobodyElse() async {

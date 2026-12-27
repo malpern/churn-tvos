@@ -35,6 +35,8 @@ public final class FrontDoor {
         public let path: String
         /// The device that used it.
         public internal(set) var usedBy: String?
+        /// It ran out, or a newer one took its place.
+        public internal(set) var isOver = false
         let id: String
     }
 
@@ -63,6 +65,8 @@ public final class FrontDoor {
     @ObservationIgnored private var answered: Set<String> = []
     /// Someone is looking at the code, so keep a working pass in it.
     @ObservationIgnored public var showsPass = false
+    /// An answer is on its way to Churn: its question stays put meanwhile.
+    @ObservationIgnored private var answering = false
     /// This Mac is signing itself in, which nobody needs to be asked about.
     @ObservationIgnored private var lettingSelfIn = false
 
@@ -159,7 +163,7 @@ public final class FrontDoor {
            let waiting = try? JSONDecoder().decode(Waiting.self, from: data).pairings {
             answered.formIntersection(waiting.map(\.code))
             let next = lettingSelfIn ? nil : waiting.first { !answered.contains($0.code) }
-            if next != guest { guest = next }
+            if !answering, next != guest { guest = next }
         }
         if showsPass { await keepPassFresh(key) }
         await followInvite(key)
@@ -168,11 +172,14 @@ public final class FrontDoor {
     private struct InviteStatus: Decodable { let status: String, deviceName: String? }
 
     private func followInvite(_ key: String) async {
-        guard let asked = invite, asked.usedBy == nil,
-              let (data, _) = try? await ask("GET", "tv/invites/\(asked.id)", key: key),
-              let now = try? JSONDecoder().decode(InviteStatus.self, from: data), now.status == "used",
-              invite == asked else { return }
-        invite?.usedBy = now.deviceName ?? "Their device"
+        guard let asked = invite, asked.usedBy == nil, !asked.isOver else { return }
+        do {
+            let (data, _) = try await ask("GET", "tv/invites/\(asked.id)", key: key)
+            let now = try JSONDecoder().decode(InviteStatus.self, from: data)
+            if now.status == "used", invite == asked { invite?.usedBy = now.deviceName ?? "Their device" }
+        } catch let error as Refused where error.status == 404 {
+            if invite == asked { invite?.isOver = true }
+        } catch {}
     }
 
     // MARK: The rest of the household
@@ -252,7 +259,9 @@ public final class FrontDoor {
     /// happened and the person can try again.
     @discardableResult
     public func answer(_ guest: Guest, letIn: Bool, for owner: Owner = .me) async -> Bool {
-        guard let key else { return false }
+        guard let key, !answering else { return false }
+        answering = true
+        defer { answering = false }
         var person: Person?
         if letIn {
             do { person = try await resolve(owner, key: key) } catch { return false }
@@ -262,7 +271,7 @@ public final class FrontDoor {
             _ = try await ask("POST", "tv/pair/\(guest.code)/\(letIn ? "approve" : "deny")", key: key,
                               body: person.map { ForPerson(personId: $0.id) })
             if letIn { welcomed = guest.deviceName }
-        } catch let error as Refused where [404, 409].contains(error.status) {
+        } catch let error as Refused where ["pairing_not_found", "pairing_already_decided"].contains(error.code) {
             // Expired, or answered on somebody's phone first.
         } catch {
             // Churn didn't hear, or wouldn't.
@@ -273,7 +282,14 @@ public final class FrontDoor {
         return true
     }
 
-    struct Refused: Error { let status: Int }
+    struct Refused: Error {
+        let status: Int
+        var code: String?
+    }
+    private struct Why: Decodable {
+        struct Reason: Decodable { let code: String }
+        let error: Reason
+    }
 
     private func ask(_ method: String, _ path: String, key: String? = nil, headers: [String: String] = [:],
                      body: (any Encodable)? = nil) async throws -> (Data, HTTPURLResponse) {
@@ -288,7 +304,9 @@ public final class FrontDoor {
         }
         let (data, response) = try await send(request)
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        guard (200..<300).contains(response.statusCode) else { throw Refused(status: response.statusCode) }
+        guard (200..<300).contains(response.statusCode) else {
+            throw Refused(status: response.statusCode, code: try? JSONDecoder().decode(Why.self, from: data).error.code)
+        }
         return (data, response)
     }
 }

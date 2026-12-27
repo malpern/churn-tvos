@@ -51,6 +51,10 @@ struct SharingSettings: View {
             .disabled(cinema.server.state == .stopping)
             if case .problem(let problem) = cinema.server.state {
                 LabeledContent(problem.help) { Button("Try Again") { Task { await cinema.retry() } } }
+            } else if cinema.server.state == .on, cinema.cantSignIn {
+                LabeledContent("This Mac couldn’t sign in to Churn, so it can’t let phones and TVs in.") {
+                    Button("Try Again") { Task { await cinema.start() } }
+                }
             }
         }
         Section {
@@ -107,7 +111,8 @@ struct SharingSettings: View {
         Section {
             Button("Stop Sharing and Delete…", role: .destructive) { removing = true }
         } footer: {
-            Text("Your films stay where they are.").foregroundStyle(.secondary)
+            Text(cinema.couldNotRemove ? "Churn couldn’t delete everything. Try again." : "Your films stay where they are.")
+                .foregroundStyle(cinema.couldNotRemove ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
         }
         .confirmationDialog("Stop sharing and delete its data?", isPresented: $removing) {
             Button("Delete", role: .destructive) { Task { await cinema.remove() } }

@@ -271,7 +271,7 @@ final class PhoneModel {
             } catch {
                 phase = .signIn(found)
                 if case ChurnError.http(status: 404, _, _) = error {
-                    message = String(localized: "That code was used already, or is too old. Scan the one on your Mac again.")
+                    message = String(localized: "That link or code was used already, or is too old. Ask for a new link, or scan the code on the Mac again.")
                 } else {
                     message = error.localizedDescription
                 }
@@ -735,7 +735,7 @@ final class PhoneModel {
         guard next != waitingDevice else { return }
         // First, because a question already on screen can't gain a button.
         if next != nil { household = user?.isAdmin == true ? try? await client.devicePeople() : nil }
-        guard phase == .ready, !signingInDevice, next.map({ !answeredDevices.contains($0.code) }) ?? true else { return }
+        guard phase == .ready, !signingInDevice, deviceProblem == nil, next.map({ !answeredDevices.contains($0.code) }) ?? true else { return }
         waitingDevice = next
     }
 
@@ -763,15 +763,17 @@ final class PhoneModel {
         return Task {
             defer { signingInDevice = false }
             guard await confirmOwner(reason) else { return }
-            answeredDevices.insert(device.code)
             do {
+                // Until its person is settled the device hasn't been answered, and is offered again.
                 let person: DevicePerson? = switch owner {
                 case .me: nil
                 case .person(let person): person
                 case .someoneNew(let name): try await client.addPerson(named: name)
                 }
+                answeredDevices.insert(device.code)
                 try await client.approveDevice(device, for: person)
             } catch {
+                if case .http(_, "person_not_found", _) = error as? ChurnError { answeredDevices.remove(device.code) }
                 deviceProblem = Self.describe(error, signingIn: device.deviceName)
             }
         }
@@ -817,7 +819,9 @@ final class PhoneModel {
 
     private static func describe(_ error: any Error, signingIn name: String) -> String {
         if case let .http(status, code, _) = error as? ChurnError {
-            if code == "profile_exists" { return String(localized: "Someone here already has that name. Start again on \(name) and choose them.") }
+            if code == "profile_exists" { return String(localized: "Someone here already has that name. Choose another.") }
+            if code == "invalid_name" { return String(localized: "Churn can't use that name. Use letters, numbers and spaces.") }
+            if code == "person_not_found" { return String(localized: "They aren't in Churn any more. Choose someone else.") }
             if status == 409 { return String(localized: "\(name) was already answered, here or on another device.") }
             if status == 404 { return String(localized: "\(name) stopped waiting. Start again on it.") }
         }

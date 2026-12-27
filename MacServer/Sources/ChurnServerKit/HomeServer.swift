@@ -128,8 +128,25 @@ public final class HomeServer {
         0.9 * (1 - exp(-(waited / .seconds(140))))
     }
 
+    /// The start under way, which anyone else asking joins: two at once would
+    /// run two Linuxes on the same disks.
+    @ObservationIgnored private var underWay: Task<Void, Never>?
+
+    /// A name the server takes, from what this Mac calls the person: letters,
+    /// digits, spaces and a few marks. Nil if nothing is left of it.
+    public nonisolated static func usableName(_ name: String) -> String? {
+        let marks = CharacterSet(charactersIn: "-'._@+ ")
+        let kept = name.replacingOccurrences(of: "\u{2019}", with: "'").unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) || marks.contains($0) }
+        let usable = String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespaces)
+        return usable.isEmpty ? nil : String(usable.prefix(32))
+    }
+
     /// The first start. The sign-in goes to Linux once and is then deleted.
     public func setUp(name: String, password: String) async {
+        // Linux may not have read the first one's answers yet.
+        if let underWay { return await underWay.value }
+        guard machine == nil, relay == nil else { return }
         // The installer reads each answer as the rest of its line.
         func clean(_ text: String) -> Bool {
             !text.isEmpty && !text.contains(where: \.isNewline)
@@ -151,7 +168,15 @@ public final class HomeServer {
     }
 
     public func start() async {
-        guard machine == nil else { return }
+        if let underWay { return await underWay.value }
+        guard machine == nil, relay == nil else { return }
+        let start = Task { await startNow() }
+        underWay = start
+        await start.value
+        underWay = nil
+    }
+
+    private func startNow() async {
         #if DEBUG
         if let standIn { return await start(standIn: standIn) }
         #endif
@@ -205,6 +230,8 @@ public final class HomeServer {
     /// Deletes the server and everything it kept. Never the films.
     public func remove() async throws {
         fetching?.cancel()
+        // Still downloading: the start ends by itself, and mustn't write here afterwards.
+        if machine == nil { await underWay?.value }
         await stop()
         try FileManager.default.removeItem(at: folder.root)
         state = .off

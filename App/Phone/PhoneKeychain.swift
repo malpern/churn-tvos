@@ -58,6 +58,18 @@ struct PhoneKeychain {
 
     func loadData() -> Data? { read(query) }
 
+    /// Nil only when nothing is kept. Throws when the Keychain wouldn't say,
+    /// which isn't the same: saving then would replace what is there.
+    func find() throws -> Data? {
+        var lookup = query
+        lookup[kSecReturnData as String] = true
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        let (status, data) = system.copy(lookup)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+        return data
+    }
+
     func load() -> Household? { loadData().flatMap(decode) }
 
     func save(_ household: Household) throws { try save(data: JSONEncoder().encode(household)) }

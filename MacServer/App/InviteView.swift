@@ -55,7 +55,9 @@ struct WhosePicker: View {
 struct InviteView: View {
     @Environment(Cinema.self) private var cinema
     @Environment(\.dismissWindow) private var dismiss
-    @State private var people: [FrontDoor.Person] = []
+    /// Nil until Churn has said, and for good if it's too old to.
+    @State private var people: [FrontDoor.Person]?
+    @State private var asked = false
     @State private var whose = Whose(choice: .someoneNew)
     @State private var making = false
     @State private var failed = false
@@ -69,8 +71,13 @@ struct InviteView: View {
         .animation(.smooth(duration: 0.3), value: cinema.door.invite)
         .task {
             cinema.door.forgetInvite()
-            people = await cinema.door.people() ?? []
+            await load()
         }
+    }
+
+    private func load() async {
+        people = await cinema.door.people()
+        asked = true
     }
 
     private func heading(_ title: String, _ text: String) -> some View {
@@ -82,8 +89,18 @@ struct InviteView: View {
     }
 
     @ViewBuilder private var ask: some View {
+        if asked, people == nil {
+            heading("Churn can’t do that just now", "It didn’t say who’s at home. Try again in a minute, or choose Churn ▸ Check for Updates.")
+            HStack {
+                Button("Cancel") { dismiss(id: "invite") }.buttonStyle(LampButton(quiet: true)).keyboardShortcut(.cancelAction)
+                Button("Try Again") { Task { await load() } }.buttonStyle(LampButton()).keyboardShortcut(.defaultAction)
+            }
+        } else { form }
+    }
+
+    @ViewBuilder private var form: some View {
         heading("Invite Someone", "They get their own suggestions and their own place in what they watch. There’s no password to think of.")
-        WhosePicker(title: "Who is it for?", people: people, allowsMe: false, whose: $whose)
+        WhosePicker(title: "Who is it for?", people: people ?? [], allowsMe: false, whose: $whose)
         if failed {
             Text(whose.isNew ? "That didn’t work. Try another name." : "That didn’t work. Try again.")
                 .font(.callout).foregroundStyle(.orange)
@@ -91,7 +108,7 @@ struct InviteView: View {
         HStack {
             Button("Cancel") { dismiss(id: "invite") }.buttonStyle(LampButton(quiet: true)).keyboardShortcut(.cancelAction)
             Button("Make a Link") { make() }.buttonStyle(LampButton()).keyboardShortcut(.defaultAction)
-                .disabled(whose.owner == nil || making)
+                .disabled(whose.owner == nil || making || people == nil)
         }
     }
 
@@ -112,6 +129,8 @@ struct InviteView: View {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.green)
                 .accessibilityHidden(true)
             heading("\(name) is in", "On \(device.replacing("Churn on ", with: "")).")
+        } else if invite.isOver {
+            heading("That link no longer works", "It ran out, or a newer one took its place. Make another for \(name).")
         } else {
             heading("A link for \(name)", "It works once, in the next three days, on an iPhone or iPad that’s on your Wi-Fi at home.")
             ShareLink(item: link, subject: Text("Churn"),
@@ -127,7 +146,7 @@ struct InviteView: View {
             Button("Invite Another") {
                 whose = Whose(choice: .someoneNew)
                 cinema.door.forgetInvite()
-                Task { people = await cinema.door.people() ?? [] }
+                Task { await load() }
             }
             .buttonStyle(LampButton(quiet: true))
             Button("Done") { dismiss(id: "invite") }.buttonStyle(LampButton(quiet: true)).keyboardShortcut(.cancelAction)

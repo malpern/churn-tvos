@@ -130,6 +130,11 @@ struct SetupView: View {
             (lit, step) = (true, .films)
             return sound()
         }
+        if cinema.settingUp {
+            // The window was closed while Churn carried on.
+            (lit, step) = (true, .focus)
+            return sound()
+        }
         if case .signIn(let url) = model.phase {
             // Signed out from elsewhere: straight to signing in again.
             foundOne = url
@@ -484,7 +489,15 @@ struct SetupView: View {
         return Group {
             if case .problem(let problem) = server.state {
                 SetupPage(title: problem.title, text: problem.help) {} bar: {
+                    if problem == .setupFailed {
+                        Button("Start Over") { Task { await cinema.startOver() } }.buttonStyle(LampButton(quiet: true))
+                    }
                     next("Try Again") { Task { await cinema.retry() } }
+                }
+            } else if cinema.keychainTrouble {
+                SetupPage(title: "Churn can’t use your Keychain",
+                          text: "It keeps your sign-in there, so it can’t go on without it. Unlock your Mac’s Keychain, then try again.") {} bar: {
+                    next("Try Again") { Task { await cinema.setUp() } }
                 }
             } else if cinema.cantSignIn {
                 SetupPage(title: "Almost there", text: "Churn is running, but this Mac couldn’t sign in to it.") {} bar: {

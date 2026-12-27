@@ -23,7 +23,12 @@ final class Cinema {
     /// Churn is on, but this Mac's own app didn't get in.
     private(set) var cantSignIn = false
     /// Setup has begun and this Mac isn't watching yet.
-    @ObservationIgnored private var settingUp = false
+    private(set) var settingUp = false
+    /// The Keychain wouldn't keep the sign-in, or say whether it has one.
+    private(set) var keychainTrouble = false
+    /// Deleting everything didn't work.
+    private(set) var couldNotRemove = false
+    @ObservationIgnored private var gettingKey: Task<Void, Never>?
     /// The sign-in Churn made for whoever set it up. They only ever need it in a browser.
     private(set) var owner: Owner?
     @ObservationIgnored private let ownerKeychain: PhoneKeychain
@@ -156,29 +161,41 @@ final class Cinema {
     /// the password is kept in the Keychain.
     func setUp() async {
         settingUp = true
+        keychainTrouble = false
         readOwner()
         if owner == nil {
-            let made = Owner(name: Self.myName, password: Owner.newPassword())
-            owner = made
-            // Without it a setup cut short couldn't pick up again, but this one can go on.
-            try? ownerKeychain.save(data: JSONEncoder().encode(made))
+            // Kept before it's used: without it, a setup cut short could never pick up again.
+            do {
+                guard try ownerKeychain.find() == nil else { throw CocoaError(.coderReadCorrupt) }
+                let made = Owner(name: Self.myName, password: Owner.newPassword())
+                try ownerKeychain.save(data: JSONEncoder().encode(made))
+                owner = made
+            } catch { return keychainTrouble = true }
         }
         await retry()
     }
 
     /// Only when it's needed: the Keychain belongs to the person.
     func readOwner() {
+        #if DEBUG
+        // The Churn a trial build stands in for has a sign-in already.
+        if let password = UserDefaults.standard.string(forKey: "standInPassword"), server.standIn != nil {
+            return owner = Owner(name: "tester", password: password)
+        }
+        #endif
         if owner == nil { owner = ownerKeychain.loadData().flatMap { try? JSONDecoder().decode(Owner.self, from: $0) } }
     }
 
     static var myName: String {
-        NSFullUserName().split(separator: " ").first.map(String.init) ?? NSUserName()
+        let first = NSFullUserName().split(separator: " ").first.flatMap { HomeServer.usableName(String($0)) }
+        return first ?? HomeServer.usableName(NSUserName()) ?? "Me"
     }
 
     /// Again, from wherever it stopped.
     func retry() async {
         cantSignIn = false
-        if settingUp, let owner {
+        if settingUp {
+            guard let owner else { return await setUp() }
             if !server.isSetUp { await server.setUp(name: owner.name, password: owner.password) }
             else if server.state != .on { await server.start() }
             guard server.state == .on else { return }
@@ -199,6 +216,9 @@ final class Cinema {
         await server.start()
         stayAwake(server.state == .on)
         guard server.state == .on else { return }
+        // A setup cut short after Churn was up, on a Mac that watches elsewhere.
+        await getKey()
+        cantSignIn = !door.hasKey
         door.open()
         openAtLoginFromNowOn()
         announce()
@@ -223,10 +243,26 @@ final class Cinema {
 
     /// This Mac's key, if it hasn't one: after a setup that was cut short.
     private func getKey() async {
+        if let gettingKey { return await gettingKey.value }
         guard !door.hasKey else { return }
         readOwner()
         guard let owner else { return }
-        try? await door.getKey(name: owner.name, password: owner.password, macName: macName)
+        let getting = Task { [door, macName] in
+            _ = try? await door.getKey(name: owner.name, password: owner.password, macName: macName)
+        }
+        gettingKey = getting
+        await getting.value
+        gettingKey = nil
+    }
+
+    /// A setup that can't finish goes back to the start. Only before Churn has
+    /// ever run here, when there is nothing in it to lose.
+    func startOver() async {
+        guard !server.isSetUp else { return }
+        do { try await server.remove() } catch { return couldNotRemove = true }
+        ownerKeychain.delete()
+        owner = nil
+        await setUp()
     }
 
     var isWatchingHere: Bool { model.client?.baseURL == here }
@@ -308,11 +344,13 @@ final class Cinema {
 
     /// Deletes everything sharing made, and never the films. The app stays.
     func remove() async {
-        try? await SMAppService.mainApp.unregister()
+        couldNotRemove = false
         sign.takeDown()
         door.close()
         let wasHere = isWatchingHere
-        try? await server.remove()
+        // What's left still needs its sign-in, so keep that until all of it is gone.
+        do { try await server.remove() } catch { return couldNotRemove = true }
+        try? await SMAppService.mainApp.unregister()
         stayAwake(false)
         ownerKeychain.delete()
         owner = nil

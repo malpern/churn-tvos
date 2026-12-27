@@ -95,7 +95,13 @@ private struct Knock: View {
     private func reply(_ letIn: Bool) {
         (answering, failed) = (true, false)
         Task {
-            failed = await !answer(letIn, whose.owner ?? .me)
+            guard let owner = letIn ? whose.owner : .me else { return answering = false }
+            failed = await !answer(letIn, owner)
+            if failed {
+                household = await people() ?? household
+                // Gone meanwhile. Never "Me" by itself: that would sign it in as whoever runs Churn.
+                if case .person(let person) = whose.choice, household?.contains(person) != true { whose.choice = .someoneNew }
+            }
             answering = false
         }
     }

@@ -27,6 +27,16 @@ struct KeychainTests {
         #expect(PhoneKeychain(system: mac.calls).loadData() == Data("signed in".utf8))
         #expect(mac.protected.count == 1 && mac.login.count == 1)
     }
+
+    /// "Won't say" isn't "nothing there": saving then would replace a sign-in that works.
+    @Test func aLockedKeychainIsntAnEmptyOne() throws {
+        var calls = KeychainCalls(copy: { _ in (errSecItemNotFound, nil) }, add: { _ in errSecSuccess }, delete: { _ in errSecItemNotFound })
+        #expect(try PhoneKeychain(system: calls).find() == nil)
+        calls.copy = { _ in (errSecInteractionNotAllowed, nil) }
+        #expect(throws: NSError.self) { try PhoneKeychain(system: calls).find() }
+        calls.copy = { _ in (errSecSuccess, Data("signed in".utf8)) }
+        #expect(try PhoneKeychain(system: calls).find() == Data("signed in".utf8))
+    }
 }
 
 private final class FakeKeychain {

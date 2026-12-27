@@ -268,6 +268,39 @@ final class Scratch {
     }
 }
 
+@Suite struct StartingOnceTests {
+    /// Closing the window and going through setup again: the first one's
+    /// answers stay until Linux has had them, and there is only one download.
+    @Test(.timeLimit(.minutes(1))) @MainActor func settingUpTwiceIsOneSetup() async throws {
+        let scratch = try Scratch(), silent = Relay {
+            try await Task.sleep(for: .seconds(600))
+            throw Machine.Failure.notRunning
+        }
+        try silent.start(port: 0, local: true)
+        defer { silent.stop() }
+        let release = #"{"version":"a","dashboardImage":"b","churnSHA256":"c","linux":{"from":["http://127.0.0.1:\#(silent.port)/x"],"sha512":"d"}}"#
+        try Data(release.utf8).write(to: scratch.url.appending(path: "release.json"))
+        let folder = ServerFolder(root: scratch.url.appending(path: "server"))
+        let server = HomeServer(folder: folder, films: FilmsFolder(chosen: scratch.url, spare: scratch.url),
+                                pieces: .init(guest: scratch.url))
+        let first = Task { await server.setUp(name: "Sam", password: "first") }
+        while server.state != .settingUp { await Task.yield() }
+        let second = Task { await server.setUp(name: "Sam", password: "second") }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(try String(contentsOf: folder.answers, encoding: .utf8).contains("PASSWORD=first\n"))
+        try await server.remove()
+        await first.value
+        await second.value
+        #expect(server.state == .off)
+        #expect(!FileManager.default.fileExists(atPath: folder.root.path))
+    }
+
+    @Test(arguments: [("O\u{2019}Brien", "O'Brien"), ("Zoë", "Zoë"), ("Sam/🎬", "Sam"), ("李", "李"), ("🎬", nil), ("", nil)])
+    func aMacsNameIsMadeUsable(name: String, usable: String?) {
+        #expect(HomeServer.usableName(name) == usable)
+    }
+}
+
 /// One end of a pair of connected sockets, standing in for Linux.
 final class PairLine: Line, @unchecked Sendable {
     let descriptor: Int32
@@ -528,6 +561,59 @@ private actor PretendChurn {
         #expect(await !door.answer(guest, letIn: true, for: .someoneNew("Robin")))
         #expect(door.guest == guest)
         #expect(await churn.count("POST tv/pair/ABC234/approve") == 0)
+    }
+
+    /// Only a code that is over counts as answered: a person removed meanwhile doesn't.
+    @Test(arguments: [("person_not_found", 404, false), ("pairing_not_found", 404, true), ("pairing_already_decided", 409, true)])
+    func aRefusalIsOnlyFinalWhenTheCodeIsOver(code: String, status: Int, over: Bool) async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/pairings/waiting", 200, #"{"pairings":[{"code":"ABC234","deviceName":"iPhone","expiresAt":"x"}]}"#)
+        await churn.answer("GET tv/people", 200, Self.household)
+        await churn.answer("POST tv/pair/ABC234/approve", status, #"{"error":{"code":"\#(code)","message":"No"}}"#)
+        let door = try door(churn, in: scratch)
+        await door.look()
+        let guest = try #require(door.guest), sam = try #require(await door.people()?.first)
+        #expect(await door.answer(guest, letIn: true, for: .person(sam)) == over)
+        #expect((door.guest == nil) == over)
+        await door.look()
+        #expect((door.guest == nil) == over)
+    }
+
+    /// Otherwise a slow answer that fails would come back as a new question, about "Me".
+    @Test(.timeLimit(.minutes(1))) func theQuestionStaysWhileItsAnswerIsOnItsWay() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/pairings/waiting", 200, #"{"pairings":[{"code":"ABC234","deviceName":"iPhone","expiresAt":"x"}]}"#)
+        try Data("mac-key".utf8).write(to: scratch.url.appending(path: "door-key"))
+        let (reached, arrive) = AsyncStream.makeStream(of: Void.self), (release, go) = AsyncStream.makeStream(of: Void.self)
+        let door = FrontDoor(folder: ServerFolder(root: scratch.url), port: 1) { request in
+            if request.url!.path.hasSuffix("approve") {
+                arrive.yield()
+                for await _ in release { break }
+            }
+            return await churn.hear(request)
+        }
+        await door.look()
+        let guest = try #require(door.guest)
+        let answer = Task { await door.answer(guest, letIn: true) }
+        for await _ in reached { break }
+        await door.look()
+        #expect(door.guest == guest)
+        go.yield()
+        _ = await answer.value
+    }
+
+    @Test func aLinkThatRanOutSaysSo() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/people", 200, Self.household)
+        await churn.answer("POST tv/invites", 200, ##"{"id":"one","pass":"p","path":"/#/get?pass=p&for=Sam","expiresAt":"x"}"##)
+        await churn.answer("GET tv/invites/one", 502)
+        let door = try door(churn, in: scratch)
+        #expect(await door.makeInvite(for: .someoneNew("Sam")))
+        await door.look()
+        #expect(door.invite?.isOver == false)
+        await churn.answer("GET tv/invites/one", 404)
+        await door.look()
+        #expect(door.invite?.isOver == true)
     }
 
     @Test func aUsedLinkSaysWhoCameIn() async throws {
