@@ -7,27 +7,46 @@ import SwiftUI
 
 #if os(tvOS)
 private typealias StoryModel = AppModel
+typealias StoryRoute = Route
 #else
 private typealias StoryModel = PhoneModel
+typealias StoryRoute = Page
 #endif
 
 /// Discover's stories, side by side. Nothing until the household has one.
 struct StoriesShelf: View {
+    var body: some View {
+        StoryShelf("Stories") { try await $0.stories() } opens: { .story($0) }
+    }
+}
+
+/// A row of cards that each open something to read. Nothing when there are none.
+struct StoryShelf: View {
     @Environment(StoryModel.self) private var model
     #if !os(tvOS)
     @Environment(\.discoverMetrics) private var metrics
     #endif
+    let title: LocalizedStringKey
+    let load: @Sendable (ChurnClient) async throws -> [StorySummary]
+    let opens: (StorySummary) -> StoryRoute
     @State private var stories: [StorySummary] = []
+
+    init(_ title: LocalizedStringKey, load: @escaping @Sendable (ChurnClient) async throws -> [StorySummary],
+         opens: @escaping (StorySummary) -> StoryRoute) {
+        self.title = title
+        self.load = load
+        self.opens = opens
+    }
 
     var body: some View {
         // A VStack, not a Group: an empty Group's task would never run.
         VStack(alignment: .leading, spacing: 10) {
             if !stories.isEmpty {
-                Text("Stories").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, margin)
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: Self.spacing) {
-                        ForEach(stories) { StoryCard(story: $0).frame(width: Self.cardWidth) }
+                        ForEach(stories) { StoryCard(story: $0, route: opens($0)).frame(width: Self.cardWidth) }
                     }
                     .padding(.horizontal, margin)
                     .padding(.vertical, 4)
@@ -42,7 +61,7 @@ struct StoriesShelf: View {
         .task(id: model.client) {
             guard let client = model.client else { stories = []; return }
             // A server without stories, or one that can't be reached, has none to show.
-            let found = (try? await client.stories()) ?? []
+            let found = (try? await load(client)) ?? []
             guard !Task.isCancelled, model.client == client else { return }
             stories = found
         }
@@ -60,15 +79,15 @@ struct StoriesShelf: View {
 }
 
 private struct StoryCard: View {
-    @Environment(StoryModel.self) private var model
     let story: StorySummary
+    let route: StoryRoute
 
     var body: some View {
         #if os(tvOS)
-        NavigationLink(value: Route.story(story)) { card }
+        NavigationLink(value: route) { card }
             .buttonStyle(.card)
         #else
-        NavigationLink(value: Page.story(story)) { card }
+        NavigationLink(value: route) { card }
             .buttonStyle(.plain)
             .pointerHover()
         #endif
@@ -123,10 +142,6 @@ private struct StoryImage: View {
 /// A story, top to bottom.
 struct StoryPage: View {
     @Environment(StoryModel.self) private var model
-    #if !os(tvOS)
-    @Environment(\.discoverMetrics) private var metrics
-    @State private var opened: Page?
-    #endif
     let summary: StorySummary
     @State private var story: Story?
     @State private var failed = false
@@ -138,29 +153,57 @@ struct StoryPage: View {
     }
 
     var body: some View {
-        ScrollView {
-            Group {
-                if let story {
-                    StoryContents(story: story)
-                } else if failed {
-                    ContentUnavailableView {
-                        Label("Couldn’t Load This Story", systemImage: "book")
-                    } actions: {
-                        Button("Try Again") { attempt += 1 }
-                    }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 80)
+        StoryScreen(title: summary.title, story: story) {
+            if let story {
+                StoryContents(story: story)
+            } else if failed {
+                ContentUnavailableView {
+                    Label("Couldn’t Load This Story", systemImage: "book")
+                } actions: {
+                    Button("Try Again") { attempt += 1 }
                 }
+            } else {
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 80)
             }
-            .frame(maxWidth: Self.width, alignment: .leading)
-            #if !os(tvOS)
-            .padding(.horizontal, metrics.margin)
-            #endif
-            .padding(.vertical, 20)
-            .frame(maxWidth: .infinity)
+        }
+        .task(id: LoadKey(client: model.client, attempt: attempt)) {
+            guard let client = model.client else { return }
+            failed = false
+            do {
+                let loaded = try await client.story(summary.id)
+                guard !Task.isCancelled, model.client == client else { return }
+                story = loaded
+            } catch {
+                guard !Task.isCancelled, model.client == client else { return }
+                failed = story == nil
+            }
+        }
+    }
+}
+
+/// The page something is read on: its width, and where the links in it lead.
+struct StoryScreen<Content: View>: View {
+    @Environment(StoryModel.self) private var model
+    #if !os(tvOS)
+    @Environment(\.discoverMetrics) private var metrics
+    @State private var opened: Page?
+    #endif
+    let title: String
+    let story: Story?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            Group { content }
+                .frame(maxWidth: width, alignment: .leading)
+                #if !os(tvOS)
+                .padding(.horizontal, metrics.margin)
+                #endif
+                .padding(.vertical, 20)
+                .frame(maxWidth: .infinity)
         }
         #if !os(tvOS)
-        .navigationTitle(Text(verbatim: summary.title))
+        .navigationTitle(Text(verbatim: title))
         #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -174,22 +217,10 @@ struct StoryPage: View {
         })
         .navigationDestination(item: $opened) { PageView(page: $0).discoverMetrics() }
         #endif
-        .task(id: LoadKey(client: model.client, attempt: attempt)) {
-            guard let client = model.client else { return }
-            failed = false
-            do {
-                let loaded = try await client.story(summary.id)
-                guard !Task.isCancelled, model.client == client else { return }
-                story = loaded
-            } catch {
-                guard !Task.isCancelled, model.client == client else { return }
-                failed = story == nil
-            }
-        }
         .watchesDownloads()
     }
 
-    private static var width: CGFloat {
+    private var width: CGFloat {
         #if os(tvOS)
         1200
         #else
@@ -198,15 +229,15 @@ struct StoryPage: View {
     }
 }
 
-private struct StoryContents: View {
+struct StoryContents: View {
     let story: Story
+    /// More is coming, its picture last, so the picture's place is kept.
+    var isBeingWritten = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.spacing) {
-            StoryHeader(story: story)
-            ForEach(Array(story.blocks.enumerated()), id: \.offset) { _, block in
-                view(for: block)
-            }
+            StoryHeader(story: story, awaitsImage: isBeingWritten)
+            ForEach(story.parts) { view(for: $0.block).transition(.opacity) }
             let mentioned = story.titles(for: story.mentioned)
             if !mentioned.isEmpty {
                 heading(Text("Also Mentioned"))
@@ -261,11 +292,12 @@ private struct StoryContents: View {
 
 private struct StoryHeader: View {
     let story: Story
+    let awaitsImage: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let image = story.imageUrl {
-                StoryImage(path: image).clipShape(.rect(cornerRadius: 14))
+            if story.imageUrl != nil || keepsPlace {
+                StoryImage(path: story.imageUrl).clipShape(.rect(cornerRadius: 14))
                 if let caption = story.imageCaption {
                     Text(verbatim: caption).font(.caption).foregroundStyle(.secondary)
                 }
@@ -308,6 +340,15 @@ private struct StoryHeader: View {
         .foregroundStyle(.secondary)
     }
 
+    /// On a TV it would hide the text, and focus keeps the reader's place.
+    private var keepsPlace: Bool {
+        #if os(tvOS)
+        false
+        #else
+        awaitsImage
+        #endif
+    }
+
     private static func date(_ value: String) -> String {
         guard let day = try? Date(value, strategy: .iso8601.year().month().day()) else { return value }
         var style = Date.FormatStyle(date: .long, time: .omitted)
@@ -326,12 +367,15 @@ private struct StoryText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(Array(Story.paragraphs(text).enumerated()), id: \.offset) { _, paragraph in
-                #if os(tvOS)
-                StoryParagraph(text: Text(plain(paragraph)))
-                #else
-                Text(story.styled(paragraph)).lineSpacing(5).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                #endif
+                Group {
+                    #if os(tvOS)
+                    StoryParagraph(text: Text(plain(paragraph)))
+                    #else
+                    Text(story.styled(paragraph)).lineSpacing(5).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    #endif
+                }
+                .transition(.opacity)
             }
         }
         #if os(macOS)

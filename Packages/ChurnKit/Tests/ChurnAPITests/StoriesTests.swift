@@ -53,4 +53,26 @@ import Testing
     @Test func splitsParagraphsOnBlankLines() {
         #expect(Story.paragraphs("One\nstill one\n\n \nTwo\n") == ["One\nstill one", "Two"])
     }
+
+    /// Films arriving between blocks must not rename the ones already read:
+    /// on a TV the one in focus would lose it.
+    @Test func partsKeepTheirNamesWhenFilmsArrive() throws {
+        func names(_ blocks: String) throws -> [String] {
+            let story = #"{"id":"g","title":"G","titles":[],"mentioned":[],"blocks":[\#(blocks)]}"#
+            return try JSONDecoder().decode(Story.self, from: Data(story.utf8)).parts.map(\.id)
+        }
+        let a = #"{"type":"heading","text":"A"},{"type":"text","text":"One"}"#
+        let b = #"{"type":"heading","text":"B"},{"type":"text","text":"Two"}"#
+        let films = #"{"type":"titles","titles":["movie:1"]}"#
+        let before = try names("\(a),\(b)")
+        let after = try names("\(a),\(films),\(b),\(films)")
+        #expect(after.filter(before.contains) == before)
+        #expect(Set(after).count == after.count)
+    }
+
+    @Test func aGuideInAStateFromANewerChurnAsksForNothing() throws {
+        let offer = Data(#"{"state":"dreaming","id":"film-noir","title":"Film noir"}"#.utf8)
+        #expect(try JSONDecoder().decode(GuideOffer.self, from: offer).state == .ok)
+        #expect(try JSONDecoder().decode(Guide.self, from: offer).state == .off)
+    }
 }

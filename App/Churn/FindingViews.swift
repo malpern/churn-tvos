@@ -176,6 +176,7 @@ struct DiscoverView: View {
             VStack(alignment: .leading, spacing: 56) {
                 DiscoveryBrowseLinks()
                 DirectorsShelf()
+                GuidesShelf()
                 StoriesShelf()
                 let rows = rowsAroundLearn(shelves.discover?.rows ?? [])
                 if let problem = shelves.problem { Text(problem).foregroundStyle(.secondary) }

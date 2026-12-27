@@ -49,6 +49,8 @@ final class DemoServer: HTTPTransport {
         var askedClaude = false
         /// How often the notes on a movie were looked at since someone asked for them.
         var notesSeen: [Int: Int] = [:]
+        /// The same for guides.
+        var guidesSeen: [String: Int] = [:]
         /// This person's ratings by "kind/tmdbId"; an empty one was only asked about.
         var yourRatings: [String: String] = [:]
         /// Titles saved for later as "kind-id", newest first.
@@ -250,6 +252,11 @@ final class DemoServer: HTTPTransport {
             let id = p.dropFirst("stories/".count)
             let director = Self.directors.first { $0["id"] == String(id) } ?? [:]
             json = story().merging(director) { $1 }.merging(["kicker": "Directors", "director": true]) { $1 }
+        case (_, "guides"):
+            json = ["guides": [["id": "lighthouse-noir", "title": "Lighthouse noir", "kicker": "Guide",
+                                "subtitle": "Trouble, fog and one bad lamp"]]]
+        case let (method, p) where p.hasPrefix("guides/"):
+            json = guide(String(p.dropFirst("guides/".count)), asking: method == "POST")
         case (_, "discover/this-day"):
             json = Self.fictionCalendar
         case let (_, p) where p.hasPrefix("recommendations/similar/"):
@@ -475,8 +482,8 @@ final class DemoServer: HTTPTransport {
         return ["connections": [
             extra("mdblist", "MDBList", "Ratings and reviews", "See what audiences thought too, with more reviews and scores for shows.",
                   "Free. MDBList is told which titles are opened, never by whom.", suggest: true),
-            extra("claude", "Claude", "Film notes from Claude", "A short introduction to a movie, and what to watch after it.",
-                  "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is sent the title, year and Wikipedia article, never who asked.", suggest: true),
+            extra("claude", "Claude", "Film notes and guides from Claude", "Short introductions to movies, what to watch after them, and guides to a director or genre.",
+                  "The only extra that costs money: a few cents of Claude API credit for each new movie, and about 50 cents for a guide, which includes searching the web. Claude Max plans include some each month. Claude is sent the title or subject and its Wikipedia article, never who asked.", suggest: true),
             extra("tmdb", "TMDB", "Full filmographies", "See everything an actor or director has made, not only what you have.",
                   "Free. TMDB is told which people are looked up, never by whom."),
             extra("trailers", "YouTube", "Trailers", "Play trailers inside Churn on every device. Without it, they open in YouTube.",
@@ -528,6 +535,45 @@ final class DemoServer: HTTPTransport {
             "titles": movies.filter { [paddington, oppenheimer, arrival].contains($0["key"] as? String ?? "") },
             "mentioned": [arrival], "libraryState": "ok",
         ]
+    }
+
+    private static let guides = ["film-noir": "Film noir", "long-takes": "Long takes", "lighthouse-noir": "Lighthouse noir"]
+
+    /// A made-up guide, there at once or a section at a time after someone asks.
+    private func guide(_ id: String, asking: Bool) -> [String: Any] {
+        let title = Self.guides[id] ?? id
+        let seen: Int? = id == "lighthouse-noir" ? 6 : state.withLock { s in
+            if asking { s.guidesSeen[id] = s.guidesSeen[id] ?? 0 } else if let seen = s.guidesSeen[id] { s.guidesSeen[id] = seen + 1 }
+            return s.guidesSeen[id]
+        }
+        guard let seen else { return ["state": "ready", "id": id, "title": title] }
+        let isDone = seen >= 6
+        var answer: [String: Any] = ["state": isDone ? "ok" : "writing", "id": id, "title": title]
+        guard seen > 1 else { return answer }
+        let films = Array(results(movies: true).prefix(3))
+        let sections: [[[String: Any]]] = [
+            [["type": "heading", "text": "Trouble After Dark"],
+             ["type": "text", "text": "This guide is **made up**. People in these films want one quiet night, and never get it.\n\nMost were made quickly, on a single stretch of coast, with whatever weather turned up."]],
+            [["type": "heading", "text": "What to Look For"],
+             ["type": "text", "text": "Watch where the lamp is. When it swings, the room seems to swing with it.\n\nThen listen for the fog. One critic calls it the best actor in all of them."]],
+            [["type": "heading", "text": "Where to Start"],
+             ["type": "text", "text": "Begin with the plainest, which is also the best. Save the longest for a wet Sunday."]],
+        ]
+        var blocks = Array(sections.prefix(seen - 1).joined())
+        if isDone {
+            blocks.insert(["type": "titles", "titles": films.prefix(1).compactMap { $0["key"] }], at: 2)
+            blocks.append(["type": "titles", "titles": films.dropFirst().compactMap { $0["key"] }])
+            blocks += [["type": "heading", "text": "Read More"],
+                       ["type": "text", "text": "[Why the fog matters](https://example.com/fog), example.com\n\n[A lamp of one’s own](https://example.org/lamp), example.org"]]
+        }
+        answer["story"] = [
+            "id": id, "title": title, "kicker": "Guide", "subtitle": "Trouble, fog and one bad lamp",
+            "byline": "Written by Claude. It can be wrong.",
+            "source": ["name": "From Wikipedia and the web", "url": "https://example.com/wikipedia"],
+            "imageUrl": isDone ? films.first?["imageUrl"] ?? NSNull() : NSNull(),
+            "blocks": blocks, "titles": isDone ? films : [], "mentioned": [] as [Any], "libraryState": "ok",
+        ] as [String: Any]
+        return answer
     }
 
     /// The two Dune films, a series in the demo.
@@ -639,7 +685,11 @@ final class DemoServer: HTTPTransport {
             "completions": Array(names.filter { TitleMatch.rank(typed, in: TitleMatch.words($0)) == 1 }.prefix(5)),
             "services": [["id": "radarr", "state": "ok"], ["id": "sonarr", "state": "ok"]],
         ]
-        if results.isEmpty, people.isEmpty {
+        if let (id, title) = Self.guides.first(where: { TitleMatch.words($0.value).key == typed.key }) {
+            let seen = state.withLock { $0.guidesSeen[id] }
+            answer["guide"] = ["id": id, "title": title,
+                               "state": id == "lighthouse-noir" ? "ok" : seen.map { $0 < 6 ? "writing" : "ok" } ?? "ready"]
+        } else if results.isEmpty, people.isEmpty {
             answer["didYouMean"] = names
                 .compactMap { name in TitleMatch.slips(typed, from: TitleMatch.words(name)).map { (name, $0) } }
                 .min { $0.1 < $1.1 }?.0

@@ -382,9 +382,12 @@ public struct SearchResponse: Decodable, Sendable {
     public let didYouMean: String?
     /// Well-known titles and names that finish what was typed.
     public let completions: [String]?
+    /// A guide to what was searched for, there already or to be written.
+    public let guide: GuideOffer?
 
     public init(query: String, results: [SearchResult], services: [Service], people: [PersonCredit]? = nil,
-                peopleFirst: Bool? = nil, didYouMean: String? = nil, completions: [String]? = nil) {
+                peopleFirst: Bool? = nil, didYouMean: String? = nil, completions: [String]? = nil,
+                guide: GuideOffer? = nil) {
         self.query = query
         self.results = results
         self.services = services
@@ -392,6 +395,7 @@ public struct SearchResponse: Decodable, Sendable {
         self.peopleFirst = peopleFirst
         self.didYouMean = didYouMean
         self.completions = completions
+        self.guide = guide
     }
 }
 
@@ -429,9 +433,11 @@ public struct SearchMatches: Sendable, Equatable {
     /// How the search could be finished, for a keyboard that is slow to use:
     /// the library's titles, then well-known ones.
     public let suggestions: [String]
+    /// Comes after every title and person.
+    public let guide: GuideOffer?
 
     public var isEmpty: Bool {
-        inLibrary.isEmpty && closest.isEmpty && elsewhere.isEmpty && people.isEmpty && didYouMean == nil
+        inLibrary.isEmpty && closest.isEmpty && elsewhere.isEmpty && people.isEmpty && didYouMean == nil && guide == nil
     }
 
     /// - Parameter response: Churn's answer to this query, once there is one.
@@ -443,6 +449,7 @@ public struct SearchMatches: Sendable, Equatable {
         let results = response?.results ?? []
         elsewhere = results.filter { !library.owned.contains(LibraryTitles.identity($0.title, $0.year)) }
         people = response?.people ?? []
+        guide = response?.guide
         peopleFirst = response?.peopleFirst == true && !people.isEmpty
 
         let meant = response?.didYouMean

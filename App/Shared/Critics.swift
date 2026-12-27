@@ -101,6 +101,18 @@ final class FilmIdeasRequest {
     }
 }
 
+extension TitleNotes.State {
+    /// Why Claude wrote nothing, whatever it was asked for.
+    var problem: Text? {
+        switch self {
+        case .limit: Text("This month's spending limit for Claude is used up.")
+        case .refused: Text("Claude no longer accepts Churn's key. An admin can fix it in Settings.")
+        case .unavailable: Text("Claude couldn't write this just now. Try again in a while.")
+        default: nil
+        }
+    }
+}
+
 /// The introduction to the movie on the page: written only when someone asks,
 /// and shown piece by piece while it is.
 @MainActor @Observable
@@ -128,13 +140,7 @@ final class TitleNotesRequest {
     var canAsk: Bool { !writing && notes?.why == nil && notes?.state != .unsourced }
 
     var problem: Text? {
-        switch notes?.state {
-        case .limit: Text("This month's spending limit for Claude is used up.")
-        case .refused: Text("Claude no longer accepts Churn's key. An admin can fix it in Settings.")
-        case .unavailable: Text("Claude couldn't write this just now. Try again in a while.")
-        case .unsourced: Text("Too little has been written about this film to introduce it.")
-        default: nil
-        }
+        notes?.state == .unsourced ? Text("Too little has been written about this film to introduce it.") : notes?.state.problem
     }
 
     /// Follows the notes until they are finished, for as long as the page is open.

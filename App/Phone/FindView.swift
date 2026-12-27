@@ -69,6 +69,7 @@ struct FindView: View {
                     PeopleFound(people: matches.people, films: nil)
                 }
                 grid("Get Something New", matches.elsewhere) { ResultCard(result: $0) }
+                if let guide = matches.guide { GuideOfferCard(offer: guide).padding(.horizontal, layout.margin) }
                 if let problem = search.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(.secondary)

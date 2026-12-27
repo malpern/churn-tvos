@@ -106,7 +106,7 @@ order; unlike the ranked plan, most of these need the server too.
 | 4b | **Trailers**: a button on every movie and show, here or not. Done, off by default (below) | Deciding | No |
 | 4c | **Watch Later**: save any movie or show, here or not, with a row on Home. A movie leaves once watched, a show once started. Done | Deciding | No |
 | 4d | **Directors**: twenty of the best known on Discover, each with a story about their style, influences and films. Done | Browsing | Written once, no running cost |
-| 5 | **Full film guides** on a director, genre, movement or technique | Afterwards, or from search | On request, then saved |
+| 5 | **Full film guides** on a director, genre, movement or technique. Done | From search | On request, then saved |
 
 ### Search
 
@@ -121,6 +121,21 @@ Done 2026-12-26, on every app and the web.
   finish what is typed. The other apps don't list recent searches.
 - The well-known titles and names come from Wikidata and are part of the server, so what is typed
   goes nowhere new.
+
+### Film guides
+
+Done 2026-12-26, on every app and the web.
+
+- Search for a director, a kind of film, a movement or a technique and, below the results, Churn
+  offers to write a guide. Only pressing that writes one. It appears section by section, then
+  stays on Discover beside the directors for the whole household. The twenty directors who
+  already have a story open that instead.
+- Claude searches the web first (interviews, critics, archives), then writes from what it found
+  and the Wikipedia article. A paragraph whose words can't be found in a source is dropped, a
+  second pass drops any that its source doesn't bear out, and the pages used are linked at the
+  end. With nothing usable from the web, no guide is saved.
+- About two minutes and, by estimate, 50 cents each. Most of that is the searching.
+- Not built: removing a guide or having it written again.
 
 ### Trailers
 

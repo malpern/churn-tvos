@@ -160,6 +160,30 @@ final class TVUITests: XCTestCase {
         captureScreen(named: "search-recent")
     }
 
+    /// What is being read keeps the focus when the films arrive.
+    func testAGuideIsWrittenWhileTheRemoteReadsIt() {
+        let app = launched()
+        moveToTab("Search", in: app)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        remote.press(.down)
+        field.typeText("film noir")
+        let offer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Write a guide to Film noir'")).firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout: 10), app.debugDescription)
+        press(.down, atMost: 8, toReach: offer)
+        XCTAssertTrue(offer.hasFocus, app.debugDescription)
+        captureScreen(named: "guide-offer")
+        remote.press(.select)
+        let lamp = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Watch where the lamp is'")).firstMatch
+        XCTAssertTrue(lamp.waitForExistence(timeout: 15))
+        captureScreen(named: "guide-writing")
+        press(.down, atMost: 6, toReach: lamp)
+        XCTAssertTrue(lamp.hasFocus, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Read More"].waitForExistence(timeout: 20))
+        XCTAssertTrue(lamp.hasFocus, app.debugDescription)
+        captureScreen(named: "guide-finished")
+    }
+
     func testAStoryScrollsWithTheRemoteToItsMovies() {
         let app = launched()
         moveToTab("Discover", in: app)
