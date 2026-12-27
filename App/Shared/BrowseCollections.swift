@@ -143,7 +143,7 @@ extension BrowseSection {
         case .series:
             // Shown one shelf at a time, so the first has the page's picture.
             [CuratedShelf(title: "Dramas", kind: .series, picks: [
-                .init("Severance", 2022), .init("Breaking Bad", 2008), .init("Succession", 2018),
+                .init("Breaking Bad", 2008), .init("Severance", 2022), .init("Succession", 2018),
                 .init("Slow Horses", 2022), .init("Mad Men", 2007), .init("The Wire", 2002),
             ]), CuratedShelf(title: "Comedies", kind: .series, picks: [
                 .init("The Bear", 2022), .init("Parks and Recreation", 2009), .init("Fleabag", 2016),

@@ -18,7 +18,7 @@ struct DiscoveryBrowseLinks: View {
                 ForEach(BrowseSection.allCases) { section in
                     let subject = section.subject.flatMap { catalogue?.subjects([$0]).first }
                     BrowseLink(destination: destination(of: section, subject: subject), title: Text(section.title),
-                               symbol: section.symbol, picture: section == .series ? Self.seriesPicture : subject?.imageUrl)
+                               symbol: section.symbol, picture: section == .series ? seriesPicture : subject?.imageUrl)
                 }
                 if !isCompact { today() }
             }
@@ -56,8 +56,17 @@ struct DiscoveryBrowseLinks: View {
         #endif
     }
 
-    /// Severance, first on that page. No subject is about television.
-    private static let seriesPicture = "/api/search/images/sonarr?url=https%3A%2F%2Fartworks.thetvdb.com%2Fbanners%2Fv4%2Fseries%2F371980%2Fbackgrounds%2F61bdee7c62d99.jpg"
+    /// Breaking Bad, first on that page. No subject is about television.
+    private var seriesPicture: String? {
+        let still = "https://artworks.thetvdb.com/banners/fanart/original/81189-21.jpg"
+        #if DEBUG
+        if model.client?.baseURL == Demo.baseURL {
+            // The offline UI tests turn demo artwork off entirely.
+            return catalogue?.subjects(["cult-films"]).first?.imageUrl == nil ? nil : still
+        }
+        #endif
+        return "/api/search/images/sonarr?url=\(still)"
+    }
 
     #if os(tvOS)
     private static let gap: CGFloat = 40
