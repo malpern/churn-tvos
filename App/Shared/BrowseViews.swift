@@ -1,31 +1,71 @@
 import ChurnAPI
 import SwiftUI
 
+/// Ways into the catalogue, each by a picture.
 struct DiscoveryBrowseLinks: View {
-    private let columns = [GridItem(.adaptive(minimum: Self.tileWidth), spacing: 12)]
+    #if os(tvOS)
+    @Environment(AppModel.self) private var model
+    #else
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
+    #endif
+    @State private var catalogue: GuideCatalogue?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Self.headingGap) {
             Text("Browse").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: columns, spacing: 12) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.gap), count: isCompact ? 2 : 5), spacing: Self.gap) {
                 ForEach(BrowseSection.allCases) { section in
-                    BrowseLink(route: .section(section), title: Text(section.title), symbol: section.symbol)
+                    let subject = section.subject.flatMap { catalogue?.subjects([$0]).first }
+                    BrowseLink(destination: destination(of: section, subject: subject), title: Text(section.title),
+                               symbol: section.symbol, picture: section == .series ? Self.seriesPicture : subject?.imageUrl)
                 }
-                BrowseLink(destination: .thisDayInFiction, title: Text("Today in Fiction"), symbol: "calendar")
+                if !isCompact { today() }
             }
+            // Fifth of five, so across both columns.
+            if isCompact { today(ratio: 3).padding(.top, Self.gap - Self.headingGap) }
         }
         #if os(tvOS)
         .focusSection()
         #endif
+        .task(id: model.client) {
+            guard let client = model.client else { catalogue = nil; return }
+            let found = try? await client.guides()
+            guard !Task.isCancelled, model.client == client else { return }
+            if let found { catalogue = found }
+        }
     }
 
-    private static var tileWidth: CGFloat {
+    private func today(ratio: CGFloat = 3 / 2) -> some View {
+        BrowseLink(destination: .thisDayInFiction, title: Text("Today in Fiction"), symbol: "calendar",
+                   picture: catalogue?.subjects(["time-travel-in-films"]).first?.imageUrl, ratio: ratio)
+    }
+
+    /// Cult Classics is a subject of its own, with more films than the short list
+    /// kept here for a Churn without subjects.
+    private func destination(of section: BrowseSection, subject: GuideOffer?) -> BrowseLink.Destination {
+        if section == .cultClassics, let subject { return .guide(subject) }
+        return .browse(.section(section))
+    }
+
+    private var isCompact: Bool {
         #if os(tvOS)
-        360
+        false
         #else
-        150
+        width == .compact
         #endif
     }
+
+    /// Severance, first on that page. No subject is about television.
+    private static let seriesPicture = "/api/search/images/sonarr?url=https%3A%2F%2Fartworks.thetvdb.com%2Fbanners%2Fv4%2Fseries%2F371980%2Fbackgrounds%2F61bdee7c62d99.jpg"
+
+    #if os(tvOS)
+    private static let gap: CGFloat = 40
+    private static let headingGap: CGFloat = 24
+    #else
+    private static let gap: CGFloat = 12
+    private static let headingGap: CGFloat = 10
+    #endif
 }
 
 private struct BrowseLink: View {
@@ -38,40 +78,43 @@ private struct BrowseLink: View {
     let destination: Destination
     let title: Text
     let symbol: String
-
-    init(destination: Destination, title: Text, symbol: String) {
-        self.destination = destination
-        self.title = title
-        self.symbol = symbol
-    }
-
-    init(route: BrowseRoute, title: Text, symbol: String) {
-        self.init(destination: .browse(route), title: title, symbol: symbol)
-    }
+    var picture: String?
+    var ratio: CGFloat = 3 / 2
 
     var body: some View {
+        NavigationLink(value: destination) {
+            PictureCard(title: title, picture: picture, symbol: symbol, ratio: ratio)
+        }
         #if os(tvOS)
-        NavigationLink(value: destination) { label }
-            .buttonStyle(.borderless)
+        .buttonStyle(.card)
         #else
-        NavigationLink(value: destination) { label }
-            .buttonStyle(.plain)
-            .pointerHover()
+        .buttonStyle(.plain)
+        .pointerHover()
         #endif
     }
+}
 
-    private var label: some View {
-        Label { title.font(.headline) } icon: {
-            Image(systemName: symbol).foregroundStyle(.tint)
-                .accessibilityHidden(true)
+/// A span of years, which has no picture of its own.
+private struct BrowseYearsLink: View {
+    let period: BestPicturePeriod
+
+    var body: some View {
+        NavigationLink(value: BrowseLink.Destination.browse(.bestPicturePeriod(period))) {
+            Label { Text(verbatim: period.label).font(.headline) } icon: {
+                Image(systemName: "trophy.fill").foregroundStyle(.tint).accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.primary.opacity(0.08), in: .rect(cornerRadius: 12))
+            .contentShape(.rect(cornerRadius: 12))
         }
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.primary.opacity(0.08), in: .rect(cornerRadius: 12))
-        .contentShape(.rect(cornerRadius: 12))
+        #if os(tvOS)
+        .buttonStyle(.borderless)
+        #else
+        .buttonStyle(.plain)
+        .pointerHover()
+        #endif
     }
 }
 
@@ -85,6 +128,7 @@ struct DiscoveryBrowsePage: View {
 
     let route: BrowseRoute
     @State private var contents: Contents?
+    @State private var catalogue: GuideCatalogue?
     @State private var reload = 0
     @State private var reloading = true
 
@@ -135,9 +179,16 @@ struct DiscoveryBrowsePage: View {
                     #if !os(tvOS)
                     .padding(.horizontal, metrics.margin)
                     #endif
+                KeepExploring(subjects: catalogue?.subjects(route.related) ?? [])
+                    .padding(.bottom, spacing)
             }
         }
         .navigationTitle(title)
+        .task(id: model.client) {
+            guard let client = model.client, let found = try? await client.guides(),
+                  !Task.isCancelled, model.client == client else { return }
+            catalogue = found
+        }
         .onChange(of: model.client) { _, _ in contents = nil }
         .task(id: LoadKey(client: model.client, reload: reload)) { await load() }
         .watchesDownloads()
@@ -179,7 +230,7 @@ struct DiscoveryBrowsePage: View {
                 switch contents {
                 case .genres(let genres, let incomplete):
                     if !genres.isEmpty || !incomplete {
-                        BrowseGenreGrid(genres: genres)
+                        BrowseGenreGrid(genres: genres, catalogue: catalogue)
                     }
                 case .curated(let browse):
                     ForEach(browse.shelves) { shelf in
@@ -232,7 +283,16 @@ struct DiscoveryBrowsePage: View {
                 let titles = (feeds.discover?.rows.flatMap(\.results) ?? []) + (feeds.recommended?.results ?? [])
                 updated = .genres(BrowseGenre.from(titles), incomplete: feeds.problem != nil)
             case .section(let section):
-                updated = .curated(try await CuratedBrowse.load(section.curatedShelves, search: client.search))
+                // Each shelf as it is found, but nothing taken away while trying again.
+                let isFirst = contents == nil
+                var found = CuratedBrowse(shelves: [], incomplete: false)
+                for shelf in section.curatedShelves {
+                    let next = try await CuratedBrowse.load([shelf], search: client.search)
+                    guard !Task.isCancelled, model.client == client else { return }
+                    found = CuratedBrowse(shelves: found.shelves + next.shelves, incomplete: found.incomplete || next.incomplete)
+                    if isFirst, !found.shelves.isEmpty { contents = .curated(found) }
+                }
+                updated = .curated(found)
             case .bestPicturePeriod(let period):
                 updated = .curated(try await CuratedBrowse.load([period.shelf], search: client.search))
             case .genre:
@@ -255,8 +315,7 @@ private struct EarlierBestPictureLinks: View {
             Text("Earlier Oscar Ceremonies").font(.title3.bold()).accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileWidth), spacing: 12)], spacing: 12) {
                 ForEach(BestPicturePeriod.earlier) { period in
-                    BrowseLink(route: .bestPicturePeriod(period), title: Text(verbatim: period.label),
-                               symbol: "trophy.fill")
+                    BrowseYearsLink(period: period)
                 }
             }
         }
@@ -276,15 +335,17 @@ private struct EarlierBestPictureLinks: View {
 
 private struct BrowseGenreGrid: View {
     let genres: [BrowseGenre]
+    let catalogue: GuideCatalogue?
 
     var body: some View {
         if genres.isEmpty {
             ContentUnavailableView("No Genres Yet", systemImage: "square.grid.2x2",
                                    description: Text("Genres appear when the Discover feeds have movies."))
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileWidth), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileWidth), spacing: Self.gap)], spacing: Self.gap) {
                 ForEach(genres) { genre in
-                    BrowseLink(route: .genre(genre), title: Text(verbatim: genre.name), symbol: "film")
+                    BrowseLink(destination: .browse(.genre(genre)), title: Text(verbatim: genre.name), symbol: "film",
+                               picture: BrowseGenre.subjects[genre.id].flatMap { catalogue?.subjects($0).first?.imageUrl })
                 }
             }
         }
@@ -297,6 +358,12 @@ private struct BrowseGenreGrid: View {
         150
         #endif
     }
+
+    #if os(tvOS)
+    private static let gap: CGFloat = 40
+    #else
+    private static let gap: CGFloat = 12
+    #endif
 }
 
 struct BrowsePosterGrid: View {

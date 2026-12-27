@@ -25,6 +25,55 @@ enum BrowseSection: String, CaseIterable, Identifiable {
     }
 }
 
+extension BrowseSection {
+    /// The subject whose picture stands for this.
+    var subject: String? {
+        switch self {
+        case .genres: "science-fiction-films"
+        case .bestPicture: "epic-films"
+        case .cultClassics: "cult-films"
+        case .series: nil
+        }
+    }
+}
+
+extension BrowseRoute {
+    /// Subjects to go on to at the end of the page.
+    var related: [String] {
+        switch self {
+        case .section(.genres): ["cult-films", "film-noir", "studio-ghibli", "new-hollywood"]
+        case .section(.bestPicture), .bestPicturePeriod: ["epic-films", "biographical-films", "classical-hollywood", "courtroom-dramas"]
+        case .section(.cultClassics): ["midnight-movies", "b-movies", "folk-horror", "black-comedy"]
+        case .section(.series): ["heist-films", "plot-twists", "mockumentaries", "spy-films"]
+        case .genre(let genre): BrowseGenre.subjects[genre.id] ?? ["cult-films", "film-noir", "road-movies", "new-hollywood"]
+        }
+    }
+}
+
+extension BrowseGenre {
+    /// Radarr's genres and the subjects closest to them. The first has the genre's picture.
+    static let subjects: [String: [String]] = [
+        "action": ["action-films", "car-chases", "martial-arts-films", "heroic-bloodshed"],
+        "adventure": ["adventure-films", "swashbucklers", "survival-films", "mountain-films"],
+        "animation": ["animation", "pixar", "studio-ghibli", "stop-motion"],
+        "comedy": ["comedies", "screwball-comedy", "black-comedy", "mockumentaries"],
+        "crime": ["crime-films", "gangster-films", "heist-films", "film-noir"],
+        "documentary": ["documentaries", "nature-documentaries", "cinema-verite", "concert-films"],
+        "drama": ["drama-films", "coming-of-age-stories", "courtroom-dramas", "melodrama"],
+        "family": ["hand-drawn-animation", "pixar", "aardman", "studio-ghibli"],
+        "fantasy": ["fantasy-films", "gothic-films", "swashbucklers", "stop-motion"],
+        "history": ["historical-dramas", "epic-films", "biographical-films", "sword-and-sandal"],
+        "horror": ["horror-films", "folk-horror", "slasher-films", "universal-monsters"],
+        "music": ["concert-films", "musicals", "dance-films", "film-scores"],
+        "mystery": ["mystery-films", "film-noir", "plot-twists", "giallo"],
+        "romance": ["romance-films", "romantic-comedies", "melodrama", "screwball-comedy"],
+        "science fiction": ["science-fiction-films", "cyberpunk", "time-travel-in-films", "kaiju"],
+        "thriller": ["thrillers", "psychological-thrillers", "spy-films", "plot-twists"],
+        "war": ["war-films", "anti-war-films", "epic-films", "spy-films"],
+        "western": ["westerns", "spaghetti-westerns", "revisionist-westerns", "road-movies"],
+    ]
+}
+
 enum BrowseRoute: Hashable {
     case section(BrowseSection)
     case genre(BrowseGenre)
@@ -92,12 +141,22 @@ extension BrowseSection {
                 .init("Napoleon Dynamite", 2004), .init("Scott Pilgrim vs. the World", 2010),
             ])]
         case .series:
-            [CuratedShelf(title: "Limited Series", kind: .series, picks: [
-                .init("Chernobyl", 2019), .init("The Queen's Gambit", 2020),
-                .init("Station Eleven", 2021), .init("Mare of Easttown", 2021),
-            ]), CuratedShelf(title: "More Than One Season", kind: .series, picks: [
-                .init("The Bear", 2022), .init("Severance", 2022),
-                .init("Slow Horses", 2022), .init("Parks and Recreation", 2009),
+            // Shown one shelf at a time, so the first has the page's picture.
+            [CuratedShelf(title: "Dramas", kind: .series, picks: [
+                .init("Severance", 2022), .init("Breaking Bad", 2008), .init("Succession", 2018),
+                .init("Slow Horses", 2022), .init("Mad Men", 2007), .init("The Wire", 2002),
+            ]), CuratedShelf(title: "Comedies", kind: .series, picks: [
+                .init("The Bear", 2022), .init("Parks and Recreation", 2009), .init("Fleabag", 2016),
+                .init("Ted Lasso", 2020), .init("Arrested Development", 2003), .init("What We Do in the Shadows", 2019),
+            ]), CuratedShelf(title: "Limited Series", kind: .series, picks: [
+                .init("Chernobyl", 2019), .init("The Queen's Gambit", 2020), .init("Station Eleven", 2021),
+                .init("Mare of Easttown", 2021), .init("Band of Brothers", 2001), .init("Watchmen", 2019),
+            ]), CuratedShelf(title: "Fantasy & Science Fiction", kind: .series, picks: [
+                .init("Stranger Things", 2016), .init("The Expanse", 2015), .init("Game of Thrones", 2011),
+                .init("Black Mirror", 2011), .init("Firefly", 2002), .init("The Last of Us", 2023),
+            ]), CuratedShelf(title: "Mysteries", kind: .series, picks: [
+                .init("Twin Peaks", 1990), .init("Only Murders in the Building", 2021), .init("Sherlock", 2010),
+                .init("Broadchurch", 2013), .init("Dark", 2017), .init("True Detective", 2014),
             ])]
         }
     }

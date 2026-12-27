@@ -106,7 +106,7 @@ order; unlike the ranked plan, most of these need the server too.
 | 4b | **Trailers**: a button on every movie and show, here or not. Done, off by default (below) | Deciding | No |
 | 4c | **Watch Later**: save any movie or show, here or not, with a row on Home. A movie leaves once watched, a show once started. Done | Deciding | No |
 | 4d | **Directors**: thirty-three of the best known on Discover, modern ones first, each shown by three famous films, as the names mean less, with a story about their style, influences and films. Done | Browsing | Written once, no running cost |
-| 5 | **Full film guides** on a director, genre, movement or technique. Ten are ready-made, and a movie's page leads to the guides it is in. Done | Browsing, search, a movie's page | Ten written once; others on request, then saved |
+| 5 | **Full film guides** on a director, genre, movement or technique. Every subject opens to films chosen by hand, ten guides are ready-made, and a movie's page leads to the guides it is in. Done | Browsing, search, a movie's page | Ten written once; others on request, then saved |
 
 ### Search
 
@@ -126,13 +126,18 @@ Done 2026-12-26, on every app and the web.
 
 Done 2026-12-26, on every app and the web.
 
-- Search for a director, a kind of film, a movement or a technique and, below the results, Churn
-  offers to write a guide. Only pressing that writes one. It appears section by section, then
-  stays on Discover beside the directors for the whole household. The thirty-three directors who
-  already have a story open that instead.
+- **Every subject opens to films**: 197 genres, movements, countries and techniques each have a picture, a
+  line and about fifteen films in themed rows, chosen by hand, with how many are here. That needs no
+  Claude and costs nothing. A guide is an extra, offered under the films; only pressing
+  Write the Guide writes one. It appears there section by section, then belongs to the whole
+  household. The list is `subjects.json` on the server, so changing it needs no new app.
+- **Never a dead end**: every subject and guide ends with Keep Exploring, four related subjects. A finished
+  guide also has More to Watch, the subject's films it didn't show.
+- Search for a subject and it is below the results. A director without a story has no films chosen, so
+  there Churn offers to write a guide. The thirty-three directors with a story open that.
 - **Ready-made**: ten come with the server (heists, time travel, superheroes, gangsters, plot twists,
   car chases, Pixar, Studio Ghibli, film noir, spaghetti westerns), so they cost nothing and are there
-  with Claude off. Each goes by three films people know, like the directors.
+  with Claude off.
 - **From a movie**: its page has Guides and Stories, with every finished guide, director and story that
   recommends it, whether or not the movie is here. One only mentioned in passing doesn't count. This
   Day in Fiction opens those pages, so it leads there too.
@@ -140,10 +145,14 @@ Done 2026-12-26, on every app and the web.
   can't be followed, the page ends with a Directors Mentioned row. A director's own page has a card for
   their story, matched by who they are on TMDB, not by name. A guide or story says how many of its
   films are here ("You have 7 of these 11 films"), and marks the ones this person has watched.
-- **Browsing**: Discover has a Guides row, the finished ones first, then, while Claude is on, six
-  subjects to try, others each day. See All lists every subject: genres, movements, countries and
-  filmmaking. One that isn't written says so, and opening it costs nothing; the button on its page
-  writes it. Directors without a story are only in search, as there are thousands.
+- **Browse**, at the top of Discover, is five pictures: Genres, Best Picture Winners, Cult Classics, TV Series
+  and Today in Fiction. Cult Classics opens the Cult films subject. TV Series has thirty shows in five
+  rows, kept in the app. Every one of these pages but Today in Fiction ends with Keep Exploring. A Churn without
+  subjects shows symbols for pictures and a short list of cult films.
+- **Browsing**: Discover has a Guides row, the finished ones first, then six subjects to try, others
+  each day. See All has one finished guide large at the top, another each day, then every subject by
+  its picture: genres, movements, countries and filmmaking. Directors without a story are only in
+  search, as there are thousands.
 - Claude searches the web first (interviews, critics, archives), then writes from what it found
   and the Wikipedia article. A paragraph whose words can't be found in a source is dropped, a
   second pass drops any that its source doesn't bear out, and the pages used are linked at the

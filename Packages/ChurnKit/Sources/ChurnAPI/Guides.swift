@@ -9,18 +9,22 @@ public struct GuideOffer: Decodable, Sendable, Hashable, Identifiable {
     public let id: String
     public let title: String
     public let subtitle: String?
+    /// Only a subject with films to see has one, and opening it asks Claude for
+    /// nothing. Nil from an older server.
+    public let imageUrl: String?
     /// One of Churn's own stories, about a director, rather than Claude's.
     public let isStory: Bool
 
-    public init(state: State, id: String, title: String, subtitle: String? = nil, isStory: Bool = false) {
+    public init(state: State, id: String, title: String, subtitle: String? = nil, imageUrl: String? = nil, isStory: Bool = false) {
         self.state = state
         self.id = id
         self.title = title
         self.subtitle = subtitle
+        self.imageUrl = imageUrl
         self.isStory = isStory
     }
 
-    private enum Key: String, CodingKey { case state, id, title, subtitle, written }
+    private enum Key: String, CodingKey { case state, id, title, subtitle, imageUrl, written }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
@@ -29,6 +33,7 @@ public struct GuideOffer: Decodable, Sendable, Hashable, Identifiable {
         id = try values.decode(String.self, forKey: .id)
         title = try values.decode(String.self, forKey: .title)
         subtitle = try values.decodeIfPresent(String.self, forKey: .subtitle)
+        imageUrl = try values.decodeIfPresent(String.self, forKey: .imageUrl)
         isStory = try values.decodeIfPresent(Bool.self, forKey: .written) ?? false
     }
 }
@@ -49,6 +54,14 @@ public struct Guide: Decodable, Sendable {
         title = try values.decode(String.self, forKey: .title)
         story = try values.decodeIfPresent(Story.self, forKey: .story)
     }
+}
+
+/// A subject's films, chosen by hand, and where to go next. Costs nothing.
+public struct GuideFilms: Decodable, Sendable {
+    /// With a picture and a line about the subject, or, after a finished guide,
+    /// only the films it doesn't show. Nil when there are none.
+    public let films: Story?
+    public let related: [GuideOffer]
 }
 
 /// The guides there are, and the subjects there could be one to.
@@ -97,6 +110,9 @@ public extension ChurnClient {
 
     /// A guide, or how far writing it has got. Costs nothing.
     func guide(_ id: String) async throws -> Guide { try await send(request(url("guides/\(id)"))) }
+
+    /// A subject's films. Fails on an older server, which has none.
+    func guideFilms(_ id: String) async throws -> GuideFilms { try await send(request(url("guides/\(id)/films"))) }
 
     /// Has Claude start writing, which costs the household a little, once per
     /// guide. Answers at once; `guide` then shows each section as it is done.

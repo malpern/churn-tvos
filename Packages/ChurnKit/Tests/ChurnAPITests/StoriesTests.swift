@@ -102,6 +102,24 @@ import Testing
         #expect(!catalogue.isEmpty)
     }
 
+    @Test func aSubjectHasRowsOfFilmsAndSomewhereToGoNext() throws {
+        func title(_ id: Int) -> String { #"{"key":"movie:\#(id)","kind":"movie","title":"T\#(id)","tmdbId":\#(id)}"# }
+        let some = Data(#"""
+            {"films":{"id":"cult-films","title":"Cult films","subtitle":"Midnight regulars.","imageUrl":"/a","mentioned":[],
+              "titles":[\#(title(1)),\#(title(2)),\#(title(3))],
+              "blocks":[{"type":"heading","text":"Start Here"},{"type":"titles","titles":["movie:2","movie:1"]},
+                        {"type":"heading","text":"Stranger Still"},{"type":"titles","titles":["movie:3"]}]},
+             "related":[{"state":"ready","id":"giallo","title":"Giallo","imageUrl":"/b"}]}
+            """#.utf8)
+        let page = try JSONDecoder().decode(GuideFilms.self, from: some)
+        let rows = try #require(page.films?.rows)
+        #expect(rows.map(\.title) == ["Start Here", "Stranger Still"])
+        #expect(rows.map { $0.films.map(\.title) } == [["T2", "T1"], ["T3"]])
+        #expect(Set(rows.map(\.id)).count == 2)
+        #expect(page.related.first?.imageUrl == "/b")
+        #expect(try JSONDecoder().decode(GuideFilms.self, from: Data(#"{"related":[]}"#.utf8)).films == nil)
+    }
+
     @Test func aMovieLeadsToGuidesAndStories() throws {
         let some = Data(#"{"guides":[{"id":"heist-films","title":"Heist films"}],"stories":[{"id":"ada","title":"Ada"}]}"#.utf8)
         let reading = try JSONDecoder().decode(MovieReading.self, from: some)
