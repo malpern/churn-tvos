@@ -140,26 +140,38 @@ struct PictureStrip: View {
     }
 }
 
-/// A wide picture, cropped to 16 by 9.
-private struct StoryImage: View {
+/// A wide picture, cropped to fit.
+struct StoryImage: View {
     @Environment(StoryModel.self) private var model
     let path: String?
+    var ratio: CGFloat = 16 / 9
+    /// Instead of `ratio`, for a page as wide as a window.
+    var height: CGFloat?
+    /// Until there is a picture.
+    var symbol = "book"
 
     var body: some View {
-        Color.clear
-            .aspectRatio(16 / 9, contentMode: .fit)
+        shape
             .overlay {
                 AsyncImage(url: path.flatMap { model.client?.resolve($0) }) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                     } else {
                         Rectangle().fill(.quaternary)
-                            .overlay { Image(systemName: "book").font(.largeTitle).foregroundStyle(.tertiary) }
+                            .overlay { Image(systemName: symbol).font(.largeTitle).foregroundStyle(.tertiary) }
                     }
                 }
             }
             .clipped()
             .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var shape: some View {
+        if let height {
+            Color.clear.frame(height: height).frame(maxWidth: .infinity)
+        } else {
+            Color.clear.aspectRatio(ratio, contentMode: .fit)
+        }
     }
 }
 
@@ -214,14 +226,16 @@ struct StoryScreen<Content: View>: View {
     #endif
     let title: String
     let story: Story?
+    /// Its content has rows that run off the sides, and sees to its own margins.
+    var isWide = false
     @ViewBuilder let content: Content
 
     var body: some View {
         ScrollView {
             Group { content }
-                .frame(maxWidth: width, alignment: .leading)
+                .frame(maxWidth: isWide ? .infinity : storyWidth, alignment: .leading)
                 #if !os(tvOS)
-                .padding(.horizontal, metrics.margin)
+                .padding(.horizontal, isWide ? 0 : metrics.margin)
                 #endif
                 .padding(.vertical, 20)
                 .frame(maxWidth: .infinity)
@@ -247,24 +261,25 @@ struct StoryScreen<Content: View>: View {
         #endif
         .watchesDownloads()
     }
-
-    private var width: CGFloat {
-        #if os(tvOS)
-        1200
-        #else
-        680
-        #endif
-    }
 }
+
+/// As wide as text is easy to read.
+#if os(tvOS)
+let storyWidth: CGFloat = 1200
+#else
+let storyWidth: CGFloat = 680
+#endif
 
 struct StoryContents: View {
     let story: Story
     /// More is coming, its picture last, so the picture's place is kept.
     var isBeingWritten = false
+    /// Not below something that has introduced it.
+    var hasHeader = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.spacing) {
-            StoryHeader(story: story, isBeingWritten: isBeingWritten)
+            if hasHeader { StoryHeader(story: story, isBeingWritten: isBeingWritten) }
             ForEach(story.parts) { view(for: $0.block).transition(.opacity) }
             let mentioned = story.titles(for: story.mentioned)
             if !mentioned.isEmpty {
@@ -284,6 +299,9 @@ struct StoryContents: View {
                 .scrollClipDisabled()
                 .focusSection()
             }
+            #else
+            // At the end, where it moves nothing somebody is reading.
+            if !hasHeader { StoryCredit(story: story).padding(.top, Self.spacing) }
             #endif
         }
     }
@@ -352,11 +370,8 @@ private struct StoryHeader: View {
             if let subtitle = story.subtitle {
                 Text(verbatim: subtitle).font(.title3).foregroundStyle(.secondary)
             }
-            if !isBeingWritten, let (here, all) = story.onHand {
-                (here == all ? Text("You have all \(all) films") : Text("You have \(here) of these \(all) films"))
-                    .font(.subheadline.weight(.medium))
-            }
-            credit
+            if !isBeingWritten { StoryCount(story: story) }
+            StoryCredit(story: story)
             Divider()
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -366,7 +381,33 @@ private struct StoryHeader: View {
         #endif
     }
 
-    @ViewBuilder private var credit: some View {
+    /// On a TV it would hide the text, and focus keeps the reader's place.
+    private var keepsPlace: Bool {
+        #if os(tvOS)
+        false
+        #else
+        isBeingWritten
+        #endif
+    }
+}
+
+/// How many of its films are here.
+struct StoryCount: View {
+    let story: Story
+
+    var body: some View {
+        if let (here, all) = story.onHand {
+            (here == all ? Text("You have all \(all) films") : Text("You have \(here) of these \(all) films"))
+                .font(.subheadline.weight(.medium))
+        }
+    }
+}
+
+/// Who wrote it, and from what.
+struct StoryCredit: View {
+    let story: Story
+
+    var body: some View {
         let line = [story.byline, story.source?.date.map(Self.date)].compactMap(\.self).joined(separator: " · ")
         VStack(alignment: .leading, spacing: 4) {
             if !line.isEmpty { Text(verbatim: line) }
@@ -384,15 +425,6 @@ private struct StoryHeader: View {
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
-    }
-
-    /// On a TV it would hide the text, and focus keeps the reader's place.
-    private var keepsPlace: Bool {
-        #if os(tvOS)
-        false
-        #else
-        isBeingWritten
-        #endif
     }
 
     private static func date(_ value: String) -> String {

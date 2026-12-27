@@ -259,6 +259,8 @@ final class DemoServer: HTTPTransport {
             let isIn = guideFilms().contains { $0["tmdbId"] as? Int == id }
             json = ["guides": isIn ? [readyGuide()] : [],
                     "stories": isIn ? [firstDirector()] : []]
+        case let (_, p) where p.hasPrefix("guides/") && p.hasSuffix("/films"):
+            json = subjectFilms(String(p.split(separator: "/")[1]))
         case let (method, p) where p.hasPrefix("guides/"):
             json = guide(String(p.dropFirst("guides/".count)), asking: method == "POST")
         case (_, "discover/this-day"):
@@ -558,7 +560,8 @@ final class DemoServer: HTTPTransport {
     }
 
     private static let guideGroups: KeyValuePairs = [
-        "Genres": ["Film noir", "Giallo", "Heist films", "Lighthouse noir", "Road movies", "Sword-and-sandal", "Westerns"],
+        "Genres": ["Cult films", "Epic films", "Film noir", "Giallo", "Heist films", "Lighthouse noir", "Road movies",
+                   "Science fiction films", "Sword-and-sandal", "Time travel in films", "Westerns"],
         "Movements": ["Dogme 95", "French New Wave", "Italian neorealism"],
         "Countries": ["Japanese cinema", "Korean cinema", "Senegalese cinema"],
         "Filmmaking": ["Long takes", "Match cuts", "Unreliable narrator"],
@@ -573,8 +576,37 @@ final class DemoServer: HTTPTransport {
     private func guideOffer(_ title: String) -> [String: Any] {
         let id = Self.guideID(title)
         let seen = state.withLock { $0.guidesSeen[id] }
-        return ["id": id, "title": title,
+        return ["id": id, "title": title, "subtitle": Self.guideLine, "imageUrl": still(for: title),
                 "state": id == "lighthouse-noir" ? "ok" : seen.map { $0 < 6 ? "writing" : "ok" } ?? "ready"]
+    }
+
+    private static let guideLine = "Everybody has a plan, and it is always raining."
+
+    /// A picture for a subject, always the same one.
+    private func still(for title: String) -> String {
+        let films = Self.catalogue
+        return artwork ? films[title.unicodeScalars.reduce(0) { $0 + Int($1.value) } % films.count].backdrop : "/none"
+    }
+
+    /// Films in rows, or, once there is a guide, the ones it doesn't show.
+    private func subjectFilms(_ id: String) -> [String: Any] {
+        let title = Self.guides[id] ?? id
+        let inGuide = Set(guideFilms().compactMap { $0["key"] as? String })
+        let all = results(movies: true)
+        let others = all.filter { !inGuide.contains($0["key"] as? String ?? "") }
+        func keys(_ films: some Sequence<[String: Any]>) -> [String] { films.compactMap { $0["key"] as? String } }
+        var films: [String: Any] = ["id": id, "title": title, "titles": all, "mentioned": [] as [Any], "libraryState": "ok",
+                                    "watched": keys(all.filter { $0["available"] as? Bool == true })]
+        if guideOffer(title)["state"] as? String == "ok" {
+            films["blocks"] = [["type": "heading", "text": "More to Watch"], ["type": "titles", "titles": keys(others.prefix(6))]]
+        } else {
+            films["subtitle"] = Self.guideLine
+            films["imageUrl"] = still(for: title)
+            films["blocks"] = [["type": "heading", "text": "Start Here"], ["type": "titles", "titles": keys(guideFilms())],
+                               ["type": "heading", "text": "Darker Still"], ["type": "titles", "titles": keys(others.prefix(6))]]
+        }
+        let next = ["Giallo", "French New Wave", "Long takes", "Heist films", "Film noir"].filter { $0 != title }.prefix(4)
+        return ["films": films, "related": next.map(guideOffer)]
     }
 
     /// Recommended by every guide here: one in the library, and two that aren't.
@@ -582,10 +614,10 @@ final class DemoServer: HTTPTransport {
         results(movies: true).filter { ["Paddington 2", "Oppenheimer", "Dune: Part Two"].contains($0["title"] as? String) }
     }
 
-    /// One that comes with Churn, so it goes by its films.
+    /// One that comes with Churn.
     private func readyGuide() -> [String: Any] {
         ["id": "lighthouse-noir", "title": "Lighthouse noir", "kicker": "Guide", "subtitle": "Trouble, fog and one bad lamp",
-         "films": guideFilms().map { ["title": $0["title"] ?? "", "imageUrl": $0["imageUrl"] as? String ?? "/none"] }]
+         "imageUrl": still(for: "Lighthouse noir")]
     }
 
     private func guideCatalogue() -> [String: Any] {

@@ -121,6 +121,14 @@ final class TVUITests: XCTestCase {
         remote.press(.down)
         XCTAssertFalse(featured.hasFocus)
         XCTAssertTrue(app.buttons["Science Fiction"].waitForExistence(timeout: 10))
+        captureScreen(named: "genres")
+        remote.press(.menu)
+        XCTAssertTrue(genres.waitForExistence(timeout: 10))
+        captureScreen(named: "browse-cards")
+        press(.right, atMost: 3, toReach: app.buttons["Cult Classics"])
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Start Here"].waitForExistence(timeout: 10), app.debugDescription)
+        captureScreen(named: "cult-films")
     }
 
     /// Little is typed: a slip is forgiven, a name finds the person, and what
@@ -167,33 +175,44 @@ final class TVUITests: XCTestCase {
         let finished = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouse noir'")).firstMatch
         XCTAssertTrue(finished.waitForExistence(timeout: 10))
         // Down lands on whichever card is nearest.
-        let unwritten = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Not written yet' AND hasFocus == true")).firstMatch
-        for _ in 0..<8 where !unwritten.exists {
+        let subject = app.buttons.matching(NSPredicate(format: "label IN %@ AND hasFocus == true",
+                                                    ["Lighthouse noir", "Film noir", "Long takes", "French New Wave", "Japanese cinema",
+                                                     "Dogme 95", "Italian neorealism"])).firstMatch
+        for _ in 0..<8 where !subject.exists {
             remote.press(.down)
-            _ = unwritten.waitForExistence(timeout: 1)
+            _ = subject.waitForExistence(timeout: 1)
         }
-        XCTAssertTrue(unwritten.exists, app.debugDescription)
+        XCTAssertTrue(subject.exists, app.debugDescription)
         captureScreen(named: "guides-row")
         let all = app.buttons["See All Guides"]
         press(.right, atMost: 10, toReach: all)
         XCTAssertTrue(all.hasFocus, app.debugDescription)
         captureScreen(named: "guides-row-end")
         remote.press(.select)
-        XCTAssertTrue(app.staticTexts["Every Subject"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Genres"].waitForExistence(timeout: 10))
+        captureScreen(named: "guides-page")
         press(.down, atMost: 3, toReach: app.buttons["Genres"])
         // One press, then wait: the group changes once the remote rests on it,
         // and only then is it said to have focus.
         remote.press(.right)
-        let dogme = app.buttons["Dogme 95, Not written yet"]
+        let dogme = app.buttons["Dogme 95"]
         XCTAssertTrue(dogme.waitForExistence(timeout: 5), app.debugDescription)
         // Down lands under the group's name, not always on the first.
-        for _ in 0..<3 where !unwritten.waitForExistence(timeout: 1) { remote.press(.down) }
+        for _ in 0..<3 where !subject.waitForExistence(timeout: 1) { remote.press(.down) }
         press(.left, atMost: 3, toReach: dogme)
         captureScreen(named: "guides-movements")
         XCTAssertTrue(dogme.hasFocus, app.debugDescription)
         remote.press(.select)
-        XCTAssertTrue(app.buttons["Write the Guide"].waitForExistence(timeout: 10), app.debugDescription)
-        captureScreen(named: "guide-unwritten")
+        let write = app.buttons["Write the Guide"]
+        XCTAssertTrue(write.waitForExistence(timeout: 10), app.debugDescription)
+        captureScreen(named: "subject")
+        step(.down, atMost: 6, toReach: write)
+        captureScreen(named: "subject-write")
+        // Never a dead end.
+        remote.press(.down)
+        let next = app.buttons.matching(NSPredicate(format: "label IN %@ AND hasFocus == true", ["Giallo", "French New Wave", "Long takes", "Heist films"])).firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 5), app.debugDescription)
+        captureScreen(named: "subject-end")
     }
 
     /// From a movie here to its guide, on to one that isn't, and to the guide again.
@@ -260,11 +279,15 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         remote.press(.down)
         field.typeText("film noir")
-        let offer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Write a guide to Film noir'")).firstMatch
+        let offer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Film noir, Everybody'")).firstMatch
         XCTAssertTrue(offer.waitForExistence(timeout: 10), app.debugDescription)
         press(.down, atMost: 8, toReach: offer)
         XCTAssertTrue(offer.hasFocus, app.debugDescription)
         captureScreen(named: "guide-offer")
+        remote.press(.select)
+        let write = app.buttons["Write the Guide"]
+        XCTAssertTrue(write.waitForExistence(timeout: 10), app.debugDescription)
+        step(.down, atMost: 6, toReach: write)
         remote.press(.select)
         let lamp = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Watch where the lamp is'")).firstMatch
         XCTAssertTrue(lamp.waitForExistence(timeout: 15))

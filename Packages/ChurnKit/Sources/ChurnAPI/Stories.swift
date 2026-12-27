@@ -12,8 +12,8 @@ public struct StorySummary: Decodable, Sendable, Hashable, Identifiable {
     public let kicker: String?
     public let subtitle: String?
     public let imageUrl: String?
-    /// The best known of a director or a guide's subject, three at most. Nil
-    /// from an older server, and for a story about anything else.
+    /// The best known of a director, three at most. Nil for anything else.
+    /// (An older server sends them for a guide's subject too.)
     public let films: [Film]?
 
     public init(id: String, title: String, kicker: String? = nil, subtitle: String? = nil, imageUrl: String? = nil,
@@ -121,6 +121,26 @@ public struct Story: Decodable, Sendable {
             let name = "\(section)/\(kind)"
             seen[name, default: 0] += 1
             return Part(id: "\(name)/\(seen[name] ?? 0)", block: block)
+        }
+    }
+
+    /// Films under one heading.
+    public struct Row: Sendable, Identifiable {
+        public let id: String
+        public let title: String
+        public let films: [SearchResult]
+    }
+
+    /// Its films, each lot under the heading before it, for pages of posters.
+    public var rows: [Row] {
+        var heading = title
+        return parts.compactMap { part in
+            switch part.block {
+            case .heading(let text): heading = text
+            case .titles(let keys): return Row(id: part.id, title: heading, films: titles(for: keys))
+            default: break
+            }
+            return nil
         }
     }
 

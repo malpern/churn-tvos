@@ -123,14 +123,13 @@ final class PhoneUITests: XCTestCase {
 
         for (page, title) in [
             ("Best Picture Winners", "Oppenheimer"),
-            ("Cult Classics", "The Princess Bride"),
             ("TV Series", "Severance"),
         ] {
             app.buttons[page].tap()
             XCTAssertTrue(app.navigationBars[page].waitForExistence(timeout: 5))
             XCTAssertTrue(featured.waitForExistence(timeout: 10), "\(page) should feature a title")
             XCTAssertEqual(featured.label, "View \(title)")
-            if page == "Cult Classics" {
+            if title == "Oppenheimer" {
                 featured.tap()
                 XCTAssertTrue(app.buttons["Download"].firstMatch.waitForExistence(timeout: 10))
                 app.navigationBars.buttons.firstMatch.tap()
@@ -147,6 +146,29 @@ final class PhoneUITests: XCTestCase {
             }
             app.navigationBars.buttons["Discover"].tap()
         }
+    }
+
+    /// Its card on Discover leads to a full page of films, and that page to others.
+    func testCultClassicsIsAFullPageThatLeadsOn() {
+        let app = signedIn()
+        openTab("Discover", in: app)
+        XCTAssertTrue(app.buttons["Cult Classics"].waitForExistence(timeout: 10))
+        attach(app, "browse-cards")
+        app.buttons["Cult Classics"].tap()
+        XCTAssertTrue(app.staticTexts["Start Here"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Darker Still"].exists)
+        attach(app, "cult-films")
+        scrollTo(app.buttons["Giallo"].firstMatch, in: app)
+        XCTAssertTrue(app.staticTexts["Keep Exploring"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Genres"].tap()
+        let next = app.buttons["Film noir"].firstMatch
+        XCTAssertTrue(app.buttons["Science Fiction"].waitForExistence(timeout: 10))
+        attach(app, "genres")
+        scrollTo(next, in: app)
+        attach(app, "genres-end")
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Start Here"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     /// A day with one event skips the calendar page, and Back is Discover.
@@ -636,7 +658,7 @@ final class PhoneUITests: XCTestCase {
                       "Selecting a movie should offer Download on its preview.")
     }
 
-    /// A subject offers a guide, and pressing it has it written on the page it opens.
+    /// A search for a subject opens its films, and the button there has a guide written under them.
     func testASubjectOffersAGuideThatAppearsAsItIsWritten() {
         let app = signedIn()
         openTab("Discover", in: app)
@@ -647,11 +669,18 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("film noir\n")
-        let offer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Write a guide to Film noir'")).firstMatch
+        let offer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Film noir, Everybody'")).firstMatch
         XCTAssertTrue(offer.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.staticTexts["No Results for “film noir”"].exists)
         attach(app, "guide-offer")
         offer.tap()
+        XCTAssertTrue(app.staticTexts["Start Here"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["You have 2 of these 9 films"].exists, app.debugDescription)
+        attach(app, "subject")
+        let write = app.buttons["Write the Guide"]
+        scrollTo(write, in: app)
+        attach(app, "subject-write")
+        write.tap()
         XCTAssertTrue(app.staticTexts["Trouble After Dark"].waitForExistence(timeout: 15))
         attach(app, "guide-writing")
         XCTAssertTrue(app.staticTexts["Read More"].waitForExistence(timeout: 20))
@@ -662,21 +691,25 @@ final class PhoneUITests: XCTestCase {
     func testGuidesAreBrowsedWithoutWritingAny() {
         let app = signedIn()
         openTab("Discover", in: app)
-        XCTAssertTrue(app.buttons["Film noir, Not written yet"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Film noir"].waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["See All Guides"].tap()
-        XCTAssertTrue(app.staticTexts["Every Subject"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Movements"].waitForExistence(timeout: 10))
         attach(app, "guides-page")
         app.buttons["Movements"].tap()
-        let wave = app.buttons["French New Wave, Not written yet"].firstMatch
+        let wave = app.buttons["French New Wave"].firstMatch
         XCTAssertTrue(wave.waitForExistence(timeout: 5), app.debugDescription)
         for _ in 0..<3 where !wave.isHittable { app.swipeUp() }
         attach(app, "guides-movements")
         wave.tap()
         let write = app.buttons["Write the Guide"]
         XCTAssertTrue(write.waitForExistence(timeout: 10))
-        attach(app, "guide-unwritten")
-        write.tap()
-        XCTAssertTrue(app.staticTexts["Trouble After Dark"].waitForExistence(timeout: 15))
+        // Never a dead end.
+        let next = app.buttons["Long takes"].firstMatch
+        scrollTo(next, in: app)
+        attach(app, "subject-end")
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Long takes"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Darker Still"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     /// From a movie here to its guide, on to one that isn't, and to the guide again.

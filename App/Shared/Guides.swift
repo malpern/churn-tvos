@@ -3,7 +3,7 @@ import SwiftUI
 
 // Guides to a director, a kind of film, a movement or a technique. Ten come with
 // Churn. Claude writes any other when someone asks, and the household keeps it.
-// Browsing them, even the ones not written yet, costs nothing.
+// Every subject has films to see either way, and browsing them costs nothing.
 
 #if os(tvOS)
 private typealias GuideModel = AppModel
@@ -75,8 +75,7 @@ final class GuideRequest {
     }
 }
 
-/// Discover's row of guides: the finished ones, then, with Claude on, a few
-/// subjects to try.
+/// Discover's row of guides: the finished ones, then a few subjects to try.
 struct GuidesShelf: View {
     @Environment(GuideModel.self) private var model
     #if !os(tvOS)
@@ -92,11 +91,11 @@ struct GuidesShelf: View {
                 ScrollView(.horizontal) {
                     // Not lazy, so every card can be as tall as the tallest.
                     HStack(alignment: .top, spacing: Self.spacing) {
-                        ForEach(catalogue.guides.prefix(Self.most)) { FinishedGuide(guide: $0).frame(width: Self.cardWidth) }
-                        ForEach(catalogue.ideas) { SubjectCard(subject: $0).frame(width: Self.subjectWidth) }
+                        ForEach(catalogue.guides.prefix(Self.most)) { SubjectCard(subject: $0.offer).frame(width: Self.cardWidth) }
+                        ForEach(catalogue.ideas) { SubjectCard(subject: $0).frame(width: Self.cardWidth) }
                         #if os(tvOS)
                         // A heading can't take focus, so the way to the page ends the row.
-                        if !catalogue.groups.isEmpty { seeAll.frame(width: Self.subjectWidth) }
+                        if !catalogue.groups.isEmpty { seeAll.frame(width: Self.cardWidth) }
                         #endif
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -141,13 +140,11 @@ struct GuidesShelf: View {
     }
 
     private var margin: CGFloat { 0 }
-    private static let cardWidth: CGFloat = 560
-    private static let subjectWidth: CGFloat = 340
+    private static let cardWidth: CGFloat = 400
     private static let spacing: CGFloat = 40
     #else
     private var margin: CGFloat { metrics.margin }
-    private static let cardWidth: CGFloat = 290
-    private static let subjectWidth: CGFloat = 170
+    private static let cardWidth: CGFloat = 230
     private static let spacing: CGFloat = 14
     #endif
     private static let most = 20
@@ -172,7 +169,7 @@ struct MovieGuides: View {
                 ScrollView(.horizontal) {
                     // Not lazy, so every card can be as tall as the tallest.
                     HStack(alignment: .top, spacing: Self.spacing) {
-                        ForEach(reading.guides) { FinishedGuide(guide: $0).frame(width: Self.cardWidth) }
+                        ForEach(reading.guides) { StoryCard(story: $0, showsKicker: false, route: .guide($0.offer)).frame(width: Self.cardWidth) }
                         ForEach(reading.stories) { StoryCard(story: $0, route: .story($0)).frame(width: Self.cardWidth) }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -212,7 +209,7 @@ struct MovieGuides: View {
     #endif
 }
 
-/// The guides the household has, then every subject there could be one to.
+/// One finished guide, then every subject to explore.
 struct GuidesPage: View {
     @Environment(GuideModel.self) private var model
     #if !os(tvOS)
@@ -272,72 +269,89 @@ struct GuidesPage: View {
     @ViewBuilder
     private func contents(_ catalogue: GuideCatalogue) -> some View {
         if catalogue.isEmpty {
-            Text("Guides need Claude, which an admin can turn on in Settings.").foregroundStyle(.secondary)
+            Text("There are no guides here yet.").foregroundStyle(.secondary)
         }
         if !catalogue.guides.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Ready to Read").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                LazyVGrid(columns: Self.columns(Self.cardWidth), alignment: .leading, spacing: Self.gap) {
-                    ForEach(catalogue.guides) { FinishedGuide(guide: $0) }
-                }
+            // Another finished one each day.
+            let day = Int(Date.now.timeIntervalSince1970 / 86_400)
+            SubjectCard(subject: catalogue.guides[day % catalogue.guides.count].offer, isLarge: true)
                 #if os(tvOS)
                 .focusSection()
                 #endif
-            }
         }
         if let group = catalogue.groups.first(where: { $0.id == chosen }) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Every Subject").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                Text("Claude can write a guide to any of these, and then it’s here for everyone in the house.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: SubjectGrid.gap) {
                 Picker("Kind of subject", selection: $chosen) {
                     ForEach(catalogue.groups) { Text(verbatim: $0.title).tag(Optional($0.id)) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(maxWidth: Self.pickerWidth)
-                .padding(.vertical, 6)
-                LazyVGrid(columns: Self.columns(Self.subjectWidth), alignment: .leading, spacing: Self.gap) {
-                    ForEach(group.subjects) { SubjectCard(subject: $0) }
-                }
-                #if os(tvOS)
-                .focusSection()
-                #endif
+                SubjectGrid(subjects: group.subjects)
             }
         }
     }
 
-    private static func columns(_ width: CGFloat) -> [GridItem] {
-        [GridItem(.adaptive(minimum: width), spacing: gap, alignment: .top)]
-    }
-
     #if os(tvOS)
-    private static let cardWidth: CGFloat = 500
-    private static let subjectWidth: CGFloat = 340
     private static let pickerWidth: CGFloat = 1100
-    private static let gap: CGFloat = 40
     private static let spacing: CGFloat = 50
     #else
-    private static let cardWidth: CGFloat = 260
-    private static let subjectWidth: CGFloat = 150
     private static let pickerWidth: CGFloat = 480
-    private static let gap: CGFloat = 12
-    private static let spacing: CGFloat = 28
+    private static let spacing: CGFloat = 24
     #endif
 }
 
-private struct FinishedGuide: View {
-    let guide: StorySummary
-
-    var body: some View {
-        StoryCard(story: guide, showsKicker: false, route: .guide(GuideOffer(state: .ok, id: guide.id, title: guide.title, subtitle: guide.subtitle)))
+extension GuideCatalogue {
+    /// The subjects among these that this Churn has, in the same order.
+    func subjects(_ ids: [String]) -> [GuideOffer] {
+        let all = groups.flatMap(\.subjects)
+        return ids.compactMap { id in all.first { $0.id == id } }
     }
 }
 
-/// A subject there could be a guide to. Opening it has nothing written; the
-/// button on its page does.
+private extension StorySummary {
+    /// A finished guide, as something to open.
+    var offer: GuideOffer { GuideOffer(state: .ok, id: id, title: title, subtitle: subtitle, imageUrl: imageUrl) }
+}
+
+/// Subjects by their pictures: two across on an iPhone, more where there is room.
+private struct SubjectGrid: View {
+    #if !os(tvOS)
+    @Environment(\.horizontalSizeClass) private var width
+    #endif
+    let subjects: [GuideOffer]
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: Self.gap) {
+            ForEach(subjects) { SubjectCard(subject: $0) }
+        }
+        #if os(tvOS)
+        .focusSection()
+        #endif
+    }
+
+    private var columns: [GridItem] {
+        #if os(tvOS)
+        Array(repeating: GridItem(.flexible(), spacing: Self.gap), count: 4)
+        #else
+        width == .compact
+            ? Array(repeating: GridItem(.flexible(), spacing: Self.gap), count: 2)
+            : [GridItem(.adaptive(minimum: 200), spacing: Self.gap)]
+        #endif
+    }
+
+    #if os(tvOS)
+    static let gap: CGFloat = 40
+    #else
+    static let gap: CGFloat = 12
+    #endif
+}
+
+/// A subject, by a still from one of its films. Opening it asks Claude for nothing.
 private struct SubjectCard: View {
     let subject: GuideOffer
+    /// Alone at the top of a page, with its line.
+    var isLarge = false
 
     var body: some View {
         NavigationLink(value: GuidesRoute.guide(subject)) { card }
@@ -350,38 +364,67 @@ private struct SubjectCard: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: subject.title).font(.headline).lineLimit(2)
-            Spacer(minLength: 0)
-            Group {
-                switch subject.state {
-                case .ok: Label("Ready to read", systemImage: "book").foregroundStyle(.tint)
-                case .writing: Text("Being written now").foregroundStyle(.secondary)
-                case .ready: Text("Not written yet").foregroundStyle(.secondary)
+        PictureCard(title: Text(verbatim: subject.title), subtitle: isLarge ? subject.subtitle : nil,
+                    picture: subject.imageUrl, isLarge: isLarge)
+    }
+}
+
+/// A picture with its name over it: a way into a subject or a collection.
+struct PictureCard: View {
+    #if !os(tvOS)
+    @Environment(\.horizontalSizeClass) private var width
+    #endif
+    let title: Text
+    var subtitle: String?
+    let picture: String?
+    var symbol = "book"
+    var ratio: CGFloat = 3 / 2
+    /// Alone at the top of a page.
+    var isLarge = false
+
+    var body: some View {
+        StoryImage(path: picture, ratio: isLarge ? 4 / 3 : ratio, height: isLarge ? Self.height(isCompact) : nil, symbol: symbol)
+            .overlay(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 4) {
+                    title
+                        .font(isLarge ? .largeTitle.bold() : .headline)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                    if let subtitle {
+                        Text(verbatim: subtitle).font(.title3).opacity(0.85)
+                    }
                 }
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(isLarge ? Self.padding * 1.6 : Self.padding)
+                .padding(.top, Self.padding * 2)
+                .background(LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom))
             }
-            .font(.caption)
-        }
-        .multilineTextAlignment(.leading)
-        .padding(Self.padding)
-        .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.08))
-        .clipShape(.rect(cornerRadius: 14))
-        .contentShape(.rect(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
+            .clipShape(.rect(cornerRadius: 14))
+            .contentShape(.rect(cornerRadius: 14))
+            .accessibilityElement(children: .combine)
+    }
+
+    private var isCompact: Bool {
+        #if os(tvOS)
+        false
+        #else
+        width == .compact
+        #endif
     }
 
     #if os(tvOS)
-    static let height: CGFloat = 170
+    private static func height(_ isCompact: Bool) -> CGFloat? { 520 }
     private static let padding: CGFloat = 24
     #else
-    static let height: CGFloat = 92
-    private static let padding: CGFloat = 14
+    private static func height(_ isCompact: Bool) -> CGFloat? { isCompact ? nil : 400 }
+    private static let padding: CGFloat = 12
     #endif
 }
 
-/// Under the results of a search for a subject: its guide, or the way to have
-/// one written.
+/// Under the results of a search for a subject: its films and guide or, about a
+/// director, the way to have one written.
 struct GuideOfferCard: View {
     let offer: GuideOffer
 
@@ -395,15 +438,24 @@ struct GuideOfferCard: View {
             #endif
     }
 
+    /// With films to see, opening it asks for nothing.
+    private var asks: Bool { offer.state == .ready && offer.imageUrl == nil }
+
     private var route: StoryRoute {
-        offer.isStory ? .story(StorySummary(id: offer.id, title: offer.title, subtitle: offer.subtitle)) : .guide(offer, asks: offer.state == .ready)
+        offer.isStory ? .story(StorySummary(id: offer.id, title: offer.title, subtitle: offer.subtitle)) : .guide(offer, asks: asks)
     }
 
     private var card: some View {
         HStack(spacing: Self.gap) {
-            Image(systemName: "book").font(.title2).foregroundStyle(.tint).accessibilityHidden(true)
+            if let picture = offer.imageUrl {
+                StoryImage(path: picture, ratio: 3 / 2).frame(width: Self.picture).clipShape(.rect(cornerRadius: 8))
+            } else {
+                Image(systemName: "book").font(.title2).foregroundStyle(.tint).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
-                if offer.state == .ready {
+                if offer.imageUrl != nil {
+                    Text(verbatim: offer.title).font(.headline)
+                } else if offer.state == .ready {
                     Text("Write a guide to \(offer.title)").font(.headline)
                 } else {
                     Text("A guide to \(offer.title)").font(.headline)
@@ -425,26 +477,39 @@ struct GuideOfferCard: View {
     }
 
     private var detail: Text {
-        if offer.state == .writing { return Text("Being written now") }
         if let subtitle = offer.subtitle { return Text(verbatim: subtitle) }
+        if offer.state == .writing { return Text("Being written now") }
         return Text("By Claude, from around the web. Takes about two minutes.")
     }
 
     #if os(tvOS)
     private static let gap: CGFloat = 28
     private static let width: CGFloat = 1000
+    private static let picture: CGFloat = 180
     #else
     private static let gap: CGFloat = 16
     private static let width: CGFloat = 560
+    private static let picture: CGFloat = 96
     #endif
 }
 
-/// A guide, section by section while it is written.
+/// A subject: its films at once or, when there is one, its guide first. Either
+/// way it leads on to others. A guide written while someone is here appears
+/// under the films, section by section, and moves nothing above it.
 struct GuidePage: View {
     @Environment(GuideModel.self) private var model
+    #if os(tvOS)
+    @FocusState private var restsOnProgress: Bool
+    #else
+    @Environment(\.discoverMetrics) private var metrics
+    #endif
     let offer: GuideOffer
     @State private var request: GuideRequest
     @State private var attempt = 0
+    /// Asked for once: when a guide is finished they are arranged differently,
+    /// which must not happen under someone reading.
+    @State private var films: GuideFilms?
+    @State private var filmsAnswered = false
 
     private struct LoadKey: Equatable {
         let client: ChurnClient?
@@ -461,14 +526,21 @@ struct GuidePage: View {
     private var guide: Guide? { request.guide }
 
     var body: some View {
-        StoryScreen(title: offer.title, story: guide?.story) {
-            VStack(alignment: .leading, spacing: 28) {
-                if let story = guide?.story {
-                    StoryContents(story: story, isBeingWritten: request.writing)
-                    if request.writing { progress(Text("Writing…")) }
-                    if request.failed { lostTouch }
+        StoryScreen(title: offer.title, story: guide?.story, isWide: true) {
+            VStack(alignment: .leading, spacing: Self.spacing) {
+                if let page = films?.films, page.imageUrl != nil {
+                    SubjectHeader(films: page)
+                    rows(page)
+                    underTheFilms
+                    KeepExploring(subjects: films?.related ?? [])
+                } else if filmsAnswered || offer.imageUrl == nil || guide?.state == .ok {
+                    reading.frame(maxWidth: storyWidth, alignment: .leading)
+                        .padding(.horizontal, margin)
+                        .frame(maxWidth: .infinity)
+                    if guide?.state == .ok, let page = films?.films { rows(page) }
+                    if !request.writing { KeepExploring(subjects: films?.related ?? []) }
                 } else {
-                    beginning
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 80)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -478,7 +550,89 @@ struct GuidePage: View {
         .task(id: LoadKey(client: model.client, attempt: attempt)) {
             if let client = model.client { await request.follow(offer.id, client: client) }
         }
+        .task(id: model.client) {
+            // This also runs on coming back to the page.
+            guard let client = model.client, films == nil else { return }
+            let found = try? await client.guideFilms(offer.id)
+            guard !Task.isCancelled else { return }
+            films = found
+            filmsAnswered = true
+        }
     }
+
+    /// The guide by itself, or the way to have one written.
+    private var reading: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            if let story = guide?.story {
+                StoryContents(story: story, isBeingWritten: request.writing)
+                if request.writing { progress(Text("Writing…")) }
+                if request.failed { lostTouch }
+            } else {
+                beginning
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func rows(_ page: Story) -> some View {
+        ForEach(page.rows) { row in
+            #if os(tvOS)
+            // The shelf is as tall as its first card, and a longer title runs below it.
+            TitleShelf(title: Text(verbatim: row.title), results: row.films).focusSection().padding(.bottom, 40)
+            #else
+            TitleRow(title: Text(verbatim: row.title), results: row.films)
+            #endif
+        }
+    }
+
+    /// Under a subject's films: the offer of a guide, then the guide.
+    @ViewBuilder private var underTheFilms: some View {
+        let state = guide?.state
+        VStack(alignment: .leading, spacing: 20) {
+            #if os(tvOS)
+            // Above the text, so that the remote has somewhere to rest and
+            // reading starts at the beginning.
+            if request.writing || guide?.story != nil {
+                Group {
+                    if request.writing { progress(progressText) } else if let story = guide?.story { StoryCredit(story: story) }
+                }
+                .focusable()
+                .focused($restsOnProgress)
+            }
+            #endif
+            if let story = guide?.story {
+                StoryContents(story: story, isBeingWritten: request.writing, hasHeader: false)
+            }
+            #if !os(tvOS)
+            if request.writing { progress(progressText) }
+            #endif
+            if request.failed, request.watched {
+                lostTouch
+            } else if !request.writing, state == .ready || state == .unavailable {
+                WriteCard(problem: request.watched ? state?.problem ?? Text(Self.failure) : nil) {
+                    request.press()
+                    attempt += 1
+                    #if os(tvOS)
+                    restsOnProgress = true
+                    #endif
+                }
+            }
+        }
+        .frame(maxWidth: storyWidth, alignment: .leading)
+        .padding(.horizontal, margin)
+    }
+
+    private var progressText: Text { guide?.story == nil ? Text("Reading about it…") : Text("Writing…") }
+
+    private static let failure: LocalizedStringKey = "Claude couldn't write this just now. Try again in a while."
+
+    #if os(tvOS)
+    private var margin: CGFloat { 0 }
+    private static let spacing: CGFloat = 50
+    #else
+    private var margin: CGFloat { metrics.margin }
+    private static let spacing: CGFloat = 28
+    #endif
 
     /// Before there is anything to read.
     private var beginning: some View {
@@ -521,7 +675,7 @@ struct GuidePage: View {
         case .ready: Text("Nobody has asked for this guide yet. Claude writes it from around the web, which takes about two minutes.")
         case .off: Text("Guides need Claude, which an admin can turn on in Settings.")
         case .unsourced: Text("Too little has been written about this to make a guide.")
-        default: state.problem ?? Text("Claude couldn't write this just now. Try again in a while.")
+        default: state.problem ?? Text(Self.failure)
         }
     }
 
@@ -542,5 +696,114 @@ struct GuidePage: View {
         }
         .font(.callout).foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// What a subject opens to: its picture, a line about it, and how many of its
+/// films are here.
+private struct SubjectHeader: View {
+    #if !os(tvOS)
+    @Environment(\.discoverMetrics) private var metrics
+    @Environment(\.horizontalSizeClass) private var width
+    #endif
+    let films: Story
+
+    var body: some View {
+        #if os(tvOS)
+        // Over the picture, so that the first films are on screen too.
+        StoryImage(path: films.imageUrl, height: 520)
+            .overlay(alignment: .bottom) {
+                words.foregroundStyle(.white)
+                    .padding(40).padding(.top, 80)
+                    .background(LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
+            }
+            .clipShape(.rect(cornerRadius: 20))
+        #else
+        VStack(alignment: .leading, spacing: 16) {
+            StoryImage(path: films.imageUrl, height: width == .compact ? nil : 400).clipShape(.rect(cornerRadius: 14))
+            words
+        }
+        .padding(.horizontal, metrics.margin)
+        #endif
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: films.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            if let line = films.subtitle { Text(verbatim: line).font(.title3).opacity(0.75) }
+            StoryCount(story: films)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The one thing here that costs money, so it says who does it and waits to be pressed.
+private struct WriteCard: View {
+    /// What went wrong for whoever just tried.
+    let problem: Text?
+    let write: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 24) {
+                words
+                Spacer(minLength: 0)
+                button
+            }
+            VStack(alignment: .leading, spacing: 16) {
+                words
+                button
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(Self.padding)
+        .background(.primary.opacity(0.08), in: .rect(cornerRadius: 14))
+        #if os(tvOS)
+        .focusSection()
+        #endif
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Want the story behind them?").font(.headline)
+            (problem ?? Text("Claude can write a guide in about two minutes."))
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private var button: some View {
+        Button(problem == nil ? "Write the Guide" : "Try Again", action: write)
+            .buttonStyle(.borderedProminent)
+            #if !os(tvOS)
+            // White can't be read on the pale accent.
+            .foregroundStyle(Brand.onAccent)
+            #endif
+    }
+
+    #if os(tvOS)
+    private static let padding: CGFloat = 32
+    #else
+    private static let padding: CGFloat = 18
+    #endif
+}
+
+/// At the end of every guide, so that there is always somewhere to go next.
+struct KeepExploring: View {
+    #if !os(tvOS)
+    @Environment(\.discoverMetrics) private var metrics
+    #endif
+    let subjects: [GuideOffer]
+
+    var body: some View {
+        if !subjects.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Keep Exploring").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                SubjectGrid(subjects: subjects)
+            }
+            #if !os(tvOS)
+            .padding(.horizontal, metrics.margin)
+            #endif
+        }
     }
 }
