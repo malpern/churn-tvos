@@ -108,6 +108,10 @@ public final class Relay: @unchecked Sendable {
         let thread = Thread {
             var buffer = [UInt8](repeating: 0, count: 128 * 1024)
             copying: while true {
+                // Looks again now and then: macOS 27.3 can forget to wake a
+                // waiting read when the other end finishes.
+                var ready = pollfd(fd: from, events: Int16(POLLIN), revents: 0)
+                guard poll(&ready, 1, 2000) != 0 else { continue }
                 let count = read(from, &buffer, buffer.count)
                 if count < 0 && errno == EINTR { continue }
                 guard count > 0 else { break }

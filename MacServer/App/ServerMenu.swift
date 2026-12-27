@@ -1,21 +1,28 @@
 import ChurnServerKit
 import SwiftUI
 
-struct MenuBarIcon: View {
-    let server: HomeServer
-    var body: some View {
-        switch server.state {
-        case .on: Image(systemName: "popcorn.fill").accessibilityLabel(server.says)
-        case .problem: Image(systemName: "exclamationmark.triangle").accessibilityLabel(server.says)
-        default: Image(systemName: "popcorn").accessibilityLabel(server.says)
+/// In the menu bar only while this Mac shares its films, so it's clear that
+/// something is running with no window open.
+struct SharingMenuBar: Scene {
+    let cinema: Cinema
+
+    var body: some Scene {
+        MenuBarExtra(isInserted: .constant(cinema.server.isSetUp && cinema.sharing)) {
+            SharingMenu(cinema: cinema)
+        } label: {
+            switch cinema.server.state {
+            case .on: Image(systemName: "popcorn.fill").accessibilityLabel(cinema.server.says)
+            case .problem: Image(systemName: "exclamationmark.triangle").accessibilityLabel(cinema.server.says)
+            default: Image(systemName: "popcorn").accessibilityLabel(cinema.server.says)
+            }
         }
     }
 }
 
-struct ServerMenu: View {
+private struct SharingMenu: View {
     let cinema: Cinema
-    let updates: Updates
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Text(cinema.server.says)
@@ -24,36 +31,67 @@ struct ServerMenu: View {
             Button("Try Again") { Task { await cinema.retry() } }
         }
         Divider()
-        if cinema.server.isSetUp {
-            Button("Open Churn") { cinema.open() }.disabled(cinema.server.state != .on)
-            Button("Connect a Phone or TV…") { show() }
-            Button("Show Films in Finder") { NSWorkspace.shared.open(cinema.filmsFolder) }
-            Divider()
-            Toggle("Open at Login", isOn: Binding { cinema.opensAtLogin } set: { cinema.opensAtLogin = $0 })
-            UpdateButton(updates: updates)
-            Button("Remove Churn…") { confirmRemoval() }
-        } else {
-            Button("Continue Setup…") { show() }
-            UpdateButton(updates: updates)
-        }
+        Button("Open Churn") { MainWindows.show(openWindow) }
+        Button("Connect a Phone or TV…") { front(); openWindow(id: "connect") }
+            .disabled(cinema.server.state != .on)
+        Button("Show Films in Finder") { NSWorkspace.shared.open(cinema.filmsFolder) }
         Divider()
-        Button("Quit Churn Server") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button("Sharing Settings…") {
+            UserDefaults.standard.set("sharing", forKey: "settingsTab")
+            front()
+            openSettings()
+        }
+        Button("Quit Churn") { NSApp.terminate(nil) }
     }
 
-    private func show() {
-        openWindow(id: "main")
+    private func front() {
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate()
     }
+}
 
-    private func confirmRemoval() {
+@MainActor enum MainWindows {
+    /// The main window if there is one, rather than another.
+    static func show(_ openWindow: OpenWindowAction) {
+        NSApp.setActivationPolicy(.regular)
+        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true && $0.canBecomeMain }) {
+            window.deminiaturize(nil)
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: "main")
+        }
         NSApp.activate()
-        let alert = NSAlert()
-        alert.messageText = "Remove Churn from this Mac?"
-        alert.informativeText = "Your films stay where they are. Churn’s sign-ins, settings and everyone’s place in what they’re watching are deleted for good."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Remove").hasDestructiveAction = true
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
-        Task { await cinema.remove() }
+    }
+}
+
+/// The app's own menus: updates, and the films.
+struct SharingCommands: Commands {
+    let cinema: Cinema
+    let updates: Updates
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(after: .appInfo) { UpdateButton(updates: updates) }
+        CommandGroup(after: .newItem) {
+            Button("Add Films…") { addFilms() }
+                .keyboardShortcut("o")
+                .disabled(!cinema.server.isSetUp)
+            Button("Show Films in Finder") { NSWorkspace.shared.open(cinema.filmsFolder) }
+                .disabled(!cinema.server.isSetUp)
+            Divider()
+            Button("Connect a Phone or TV…") { openWindow(id: "connect") }
+                .disabled(cinema.server.state != .on)
+        }
+    }
+
+    private func addFilms() {
+        let open = NSOpenPanel()
+        open.allowsMultipleSelection = true
+        open.canChooseDirectories = true
+        open.prompt = "Add"
+        open.message = "Choose films to copy into your films folder."
+        guard open.runModal() == .OK else { return }
+        let urls = open.urls
+        Task { await cinema.take(urls) }
     }
 }

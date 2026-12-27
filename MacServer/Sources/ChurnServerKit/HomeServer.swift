@@ -91,12 +91,19 @@ public final class HomeServer {
 
     private func reached(_ part: Double) { progress = max(progress, min(1, part)) }
 
-    /// A finished setup fills the Linux disk with about 3 GB.
-    private func measureSetup(from start: Int) {
+    /// A finished setup fills the Linux disk with about 3 GB, in bursts. In
+    /// between, the usual pace keeps the picture moving, ever more slowly.
+    private func measureSetup(from start: Int, after waited: Duration) {
         let now = (try? folder.system.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?
             .totalFileAllocatedSize ?? start
-        let filled = Double(now - start) / 3.0e9
-        reached(Self.linuxShare + min(0.97, filled) * (1 - Self.linuxShare))
+        let filled = min(0.97, Double(now - start) / 3.0e9)
+        reached(Self.linuxShare + max(filled, Self.usual(after: waited)) * (1 - Self.linuxShare))
+    }
+
+    /// How far a setup usually is by now: two thirds after three minutes, and
+    /// never quite done.
+    static func usual(after waited: Duration) -> Double {
+        0.9 * (1 - exp(-(waited / .seconds(140))))
     }
 
     /// The first start. The sign-in goes to Linux once and is then deleted.
@@ -241,11 +248,11 @@ public final class HomeServer {
         // A first setup downloads about a gigabyte, so it gets as long as it
         // keeps going; anything else that takes this long is stuck.
         let limit: Duration = installedVersion == nil ? .seconds(3600) : .seconds(900)
-        let clock = ContinuousClock(), end = clock.now + limit
+        let clock = ContinuousClock(), began = clock.now, end = began + limit
         let empty = (try? folder.system.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?
             .totalFileAllocatedSize ?? 0
         while clock.now < end, !died {
-            if state == .settingUp { measureSetup(from: empty) }
+            if state == .settingUp { measureSetup(from: empty, after: clock.now - began) }
             switch GuestStatus.read(folder.status, boot: boot)?.stage {
             case .ready: return true
             case .failed: return false

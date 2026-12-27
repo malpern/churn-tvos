@@ -1,20 +1,49 @@
 import AppKit
 import ChurnServerKit
+import IOKit.ps
+import IOKit.pwr_mgt
 import Observation
 import ServiceManagement
 import SystemConfiguration
 
-/// Everything the windows and the menu need: the server, the films and the
-/// person's choices.
+/// Sharing this Mac's films: the server, the films folder and the person's
+/// choices. Until someone sets sharing up, none of it does anything.
 @MainActor @Observable
 final class Cinema {
     let server: HomeServer
     let door: FrontDoor
     @ObservationIgnored private let sign = HomeSign()
     private let folder: ServerFolder
-    @ObservationIgnored private var awake: NSObjectProtocol?
+    @ObservationIgnored private var awake: IOPMAssertionID?
+    @ObservationIgnored private let model: PhoneModel
+    /// The first run is on screen, or being gone through again from Settings.
+    var inSetup = false
+    /// Settings asked for sharing: the setup starts at the films.
+    var startsAtFilms = false
+    /// Churn is on, but this Mac's own app didn't get in.
+    private(set) var cantSignIn = false
     /// Kept only until the first start has used it.
     @ObservationIgnored private var signIn: (name: String, password: String)?
+
+    /// The switch in Settings. Off keeps everything, and stops the server.
+    private(set) var sharing = !UserDefaults.standard.bool(forKey: "sharingOff")
+    /// Other screens can watch at any time: this Mac stays awake while it's
+    /// plugged in. Otherwise only while it's awake anyway.
+    var anyTime = UserDefaults.standard.object(forKey: "anyTime") as? Bool ?? !Cinema.isPortable {
+        didSet {
+            UserDefaults.standard.set(anyTime, forKey: "anyTime")
+            stayAwake(server.state == .on)
+        }
+    }
+
+    static let isPortable: Bool = {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return false }
+        return sources.contains {
+            let source = IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any]
+            return source?[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
+        }
+    }()
 
     private static let filmsKey = "filmsFolder"
 
@@ -22,12 +51,13 @@ final class Cinema {
         FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0].appending(path: "Churn")
     }
 
-    init(environment: [String: String] = ProcessInfo.processInfo.environment) {
+    init(model: PhoneModel, environment: [String: String] = ProcessInfo.processInfo.environment) {
+        self.model = model
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         // CHURN_SERVER_HOME, CHURN_FILMS and CHURN_PORT are for trying a build
         // beside a real one.
         let home = environment["CHURN_SERVER_HOME"].map { URL(filePath: $0) }
-        folder = ServerFolder(root: home ?? support.appending(path: "Churn Server"))
+        folder = ServerFolder(root: home ?? support.appending(path: "Churn/Sharing"))
         let chosen = environment["CHURN_FILMS"] ?? UserDefaults.standard.string(forKey: Self.filmsKey)
         let films = chosen.map { URL(filePath: $0) } ?? Self.suggestedFolder
         server = HomeServer(
@@ -35,6 +65,10 @@ final class Cinema {
             pieces: .init(guest: Bundle.main.resourceURL!.appending(path: "Guest")),
             port: environment["CHURN_PORT"].flatMap(UInt16.init) ?? 4000)
         door = FrontDoor(folder: folder, port: server.port)
+        #if DEBUG
+        // CHURN_STAND_IN, or `defaults write com.malpern.churn.mac standIn host:port`.
+        server.standIn = environment["CHURN_STAND_IN"] ?? UserDefaults.standard.string(forKey: "standIn")
+        #endif
     }
 
     // MARK: Films
@@ -52,6 +86,26 @@ final class Cinema {
         use(filmsFolder)
     }
 
+    /// Another folder, for a server that's already set up.
+    func move(to url: URL) async {
+        let running = server.needsStopping
+        if running { await stop() }
+        use(url)
+        if running { await start() }
+    }
+
+    /// Asks for a folder with the Mac's own window.
+    func chooseFolder() -> URL? {
+        let open = NSOpenPanel()
+        open.canChooseDirectories = true
+        open.canChooseFiles = false
+        open.canCreateDirectories = true
+        open.directoryURL = filmsFolder.deletingLastPathComponent()
+        open.prompt = "Use This Folder"
+        open.message = "Choose the folder with your films. It can be on another drive."
+        return open.runModal() == .OK ? open.url : nil
+    }
+
     /// Films dropped on the window. True if there was one among them.
     func add(_ urls: [URL]) async -> Bool {
         let films = server.films
@@ -64,6 +118,32 @@ final class Cinema {
         }.value
     }
 
+    /// What happened to the films just added, for a few seconds.
+    private(set) var filmNews: String?
+    @ObservationIgnored private var newsEnds: Task<Void, Never>?
+
+    /// Adds films and says how it went.
+    func take(_ urls: [URL]) async {
+        say(urls.count == 1 ? "Adding…" : "Adding \(urls.count) films…", stays: true)
+        guard await add(urls) else { return say("Churn can’t play that, or couldn’t copy it.") }
+        say("Added. It’ll be here in a few seconds.")
+        // Churn hears about a new film within seconds and looks it up.
+        for _ in 0..<4 {
+            try? await Task.sleep(for: .seconds(6))
+            await model.refresh()
+        }
+    }
+
+    private func say(_ news: String, stays: Bool = false) {
+        newsEnds?.cancel()
+        filmNews = news
+        guard !stays else { return }
+        newsEnds = Task {
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { filmNews = nil }
+        }
+    }
+
     // MARK: Running
 
     func setUp(name: String, password: String) async {
@@ -73,18 +153,23 @@ final class Cinema {
 
     /// Again, from wherever it stopped.
     func retry() async {
-        if let signIn, !server.isSetUp {
-            await server.setUp(name: signIn.name, password: signIn.password)
+        cantSignIn = false
+        if let signIn {
+            if !server.isSetUp { await server.setUp(name: signIn.name, password: signIn.password) }
+            else if server.state != .on { await server.start() }
             guard server.state == .on else { return }
-            // Without a key Churn still works; devices then sign in by name.
-            for _ in 0..<3 where !door.hasKey {
+            if !door.hasKey {
                 try? await door.getKey(name: signIn.name, password: signIn.password, macName: macName)
             }
-            self.signIn = nil
+            guard door.hasKey else { return cantSignIn = true }
+            setSharing(on: true)
             door.open()
-            // Said on the last page, and in the menu to turn off.
+            // Said during setup, and in Settings to turn off.
             try? SMAppService.mainApp.register()
             stayAwake(true)
+            await signInHere()
+            if cantSignIn { return }
+            self.signIn = nil
         } else {
             await start()
         }
@@ -96,6 +181,26 @@ final class Cinema {
         guard server.state == .on else { return }
         door.open()
         announce()
+        // Opened before its own server was up.
+        if isWatchingHere { await model.refresh() }
+    }
+
+    /// This Mac's own app watches from its own server, with nothing to type.
+    func signInHere() async {
+        guard door.hasKey else { return cantSignIn = true }
+        cantSignIn = await !door.lettingSelfIn { [model, here] letIn in await model.signInHere(here, letIn: letIn) }
+    }
+
+    var isWatchingHere: Bool { model.client?.baseURL == here }
+
+    func share(_ on: Bool) async {
+        setSharing(on: on)
+        if on { await start() } else { await stop() }
+    }
+
+    private func setSharing(on: Bool) {
+        sharing = on
+        UserDefaults.standard.set(!on, forKey: "sharingOff")
     }
 
     /// Says on the home network that Churn is here. After setup this waits for
@@ -114,14 +219,18 @@ final class Cinema {
         stayAwake(false)
     }
 
-    /// The screen may sleep; the Mac may not, or films would stop.
+    /// The screen may sleep; the Mac may not. macOS itself keeps this to when
+    /// the Mac is plugged in.
     private func stayAwake(_ on: Bool) {
+        let on = on && anyTime
         if on, awake == nil {
-            awake = ProcessInfo.processInfo.beginActivity(
-                options: [.idleSystemSleepDisabled, .suddenTerminationDisabled],
-                reason: "Churn is serving films to your other screens")
+            var id = IOPMAssertionID(0)
+            let made = IOPMAssertionCreateWithName(
+                kIOPMAssertionTypePreventSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                "Churn is sharing films with your other screens" as CFString, &id)
+            if made == kIOReturnSuccess { awake = id }
         } else if !on, let awake {
-            ProcessInfo.processInfo.endActivity(awake)
+            IOPMAssertionRelease(awake)
             self.awake = nil
         }
     }
@@ -152,20 +261,19 @@ final class Cinema {
         URL(string: elsewhere.absoluteString + (door.passPath ?? "/#/get")) ?? elsewhere
     }
 
-    func open() { NSWorkspace.shared.open(here) }
-
     // MARK: Leaving
 
-    /// Deletes everything but the films, puts the app in the Trash and quits.
+    /// Deletes everything sharing made, and never the films. The app stays.
     func remove() async {
         try? await SMAppService.mainApp.unregister()
         sign.takeDown()
         door.close()
+        let wasHere = isWatchingHere
         try? await server.remove()
         stayAwake(false)
-        if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
-        _ = try? await NSWorkspace.shared.recycle([Bundle.main.bundleURL])
-        NSApp.terminate(nil)
+        for key in [Self.filmsKey, "sharingOff", "anyTime"] { UserDefaults.standard.removeObject(forKey: key) }
+        sharing = true
+        if wasHere { model.signOut() }
     }
 }
 
@@ -180,11 +288,11 @@ extension HomeServer {
     /// The one status line.
     var says: String {
         switch state {
-        case .off: "Churn is off"
+        case .off: "Not sharing"
         case .settingUp: "Setting up…"
         case .starting: "Starting…"
         case .updating: "Updating…"
-        case .on: "Churn is on"
+        case .on: "Sharing your films"
         case .stopping: "Turning off…"
         case .problem(let problem): problem.title
         }
@@ -197,7 +305,7 @@ extension HomeServer.Problem {
         case .offline: "Can’t reach the internet"
         case .notGenuine: "The download wasn’t right"
         case .portTaken: "Another app is in the way"
-        case .notSupported: "This Mac can’t run Churn"
+        case .notSupported: "This Mac can’t share films"
         case .couldNotStart, .stoppedByItself: "Churn stopped"
         case .setupFailed: "Setup didn’t finish"
         }
@@ -209,7 +317,7 @@ extension HomeServer.Problem {
         case .offline: "Check your connection. Churn picks up where it left off."
         case .notGenuine: "Churn threw away a file that wasn’t the one it expected. Trying again usually fixes it."
         case .portTaken: "Another program is using Churn’s place on your network. Quit it, then try again."
-        case .notSupported: "Churn needs a Mac with Apple silicon."
+        case .notSupported: "Sharing needs a Mac with Apple silicon. You can still watch from another Churn at home."
         case .couldNotStart, .stoppedByItself: "Your films and your place in them are safe. Try starting it again."
         case .setupFailed: "Nothing is lost. Check your connection, then try again."
         }

@@ -3,6 +3,7 @@
 *.xcodeproj
 build
 App/Info.plist
-App/ChurnServer.entitlements
+App/Churn.entitlements
+App/Film
 App/Resources/Guest
 dist

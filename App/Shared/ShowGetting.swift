@@ -67,8 +67,10 @@ final class ShowGetting {
     /// A season's single download, for this screen, and when it was looked up.
     private var wholeSeasonSizes: [Int: (bytes: Double, at: Date)] = [:]
     private let screen4K: Bool
+    /// This Churn downloads. Otherwise a show's page only plays.
+    private let canDownload: Bool
 
-    init(source: Source, client: ChurnClient, screen4K: Bool = true,
+    init(source: Source, client: ChurnClient, screen4K: Bool = true, canDownload: Bool = true,
          fetcher: ShowFetcher? = nil,
          now: @escaping () -> Date = { Date() },
          started: @escaping @MainActor () async -> Void = {},
@@ -76,6 +78,7 @@ final class ShowGetting {
         self.source = source
         self.client = client
         self.screen4K = screen4K
+        self.canDownload = canDownload
         self.fetcher = fetcher ?? ShowFetcher(client: client, screen4K: screen4K)
         self.now = now
         self.started = started
@@ -89,7 +92,7 @@ final class ShowGetting {
     }
 
     /// Whether episodes can be got here (Churn knows the show in Sonarr).
-    var canGet: Bool { sonarrId != nil }
+    var canGet: Bool { canDownload && sonarrId != nil }
 
     /// Seasons in order, specials last.
     var seasons: [ShowSeason] { ShowFetcher.seasonOrder(detail?.seasons ?? []) }

@@ -15,7 +15,7 @@ struct PhoneSettings: View {
             Form {
                 Section {
                     LabeledContent("Churn") {
-                        Text(verbatim: model.client?.baseURL.host() ?? String(localized: "Not signed in"))
+                        Text(verbatim: model.churnName ?? String(localized: "Not signed in"))
                     }
                     LabeledContent("Signed in as") {
                         Text(verbatim: model.user?.name ?? "—")

@@ -37,6 +37,10 @@ final class PhoneModel {
 
     private(set) var client: ChurnClient?
     private(set) var user: AuthUser?
+    /// What Churn said about getting new titles; nil until it has.
+    private var downloadsOn: Bool?
+    /// This Churn can get new titles, or hasn't said that it can't.
+    var canDownload: Bool { downloadsOn != false }
     private(set) var library: [ChurnAPI.LibraryItem] = [] {
         didSet {
             movies = library.filter { $0.type == .movie }
@@ -461,6 +465,7 @@ final class PhoneModel {
                 let session = try await client.session()
                 guard session.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
                 user = session.user
+                downloadsOn = session.downloads ?? true
             } catch let error as ChurnError where error.isUnauthorized {
                 store.delete()
                 message = String(localized: "This \(ThisDevice.name) was signed out of Churn. Sign in again.")
@@ -542,6 +547,7 @@ final class PhoneModel {
         if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil
         user = nil
+        downloadsOn = nil
         waitingDevice = nil
         answeredDevices = []
         library = []
@@ -592,9 +598,11 @@ final class PhoneModel {
             continueWatching = items
             continueWatchingKnown = true
         }
-        // Opened offline or in the background: learn who is signed in once Churn answers.
-        if user == nil, items != nil, let session = try? await client.session(), session.authenticated {
+        // Just signed in, or opened offline or in the background: learn who is
+        // signed in, and whether this Churn downloads, once it answers.
+        if user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
             user = session.user
+            downloadsOn = session.downloads ?? true
         }
         await findHouseTVs(client)
         await ratings.load(client)
@@ -843,6 +851,7 @@ final class PhoneModel {
     /// Nobody has asked for it, or a movie was asked for and never
     /// downloaded, or the last try didn't work.
     func canGet(_ result: SearchResult) -> Bool {
+        guard canDownload else { return false }
         if let status = status(of: result) { return status.canRetry }
         if result.canRequest { return true }
         return result.kind == .movie && result.inLibrary == true && result.available != true && result.tmdbId != nil
@@ -925,10 +934,17 @@ final class PhoneModel {
         let fetcher = demo
             ? ShowFetcher(client: client, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
             : ShowFetcher(client: client)
-        return ShowGetting(source: source, client: client, fetcher: fetcher, started: { [weak self] in
+        return ShowGetting(source: source, client: client, canDownload: canDownload, fetcher: fetcher, started: { [weak self] in
             await self?.refreshDownloads()
             await self?.updateActivity()
         }, finished: { [weak self] in self?.finished($0) })
+    }
+
+    /// Which Churn this is, in words: the Mac's name, or its address.
+    var churnName: String? {
+        guard let url = client?.baseURL else { return nil }
+        if url.host() == "localhost" { return String(localized: "On this \(ThisDevice.name)") }
+        return HomeChurn.macName(url) ?? url.host()
     }
 
     func image(_ path: String?) -> URL? { path.flatMap { client?.resolve($0) } }

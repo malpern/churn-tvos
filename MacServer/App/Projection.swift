@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 extension Color {
@@ -8,25 +9,33 @@ extension Color {
     static let panel = Color(red: 0.11, green: 0.098, blue: 0.09)
 }
 
-/// The picture on the wall. Its sharpness is the setup's real progress.
+/// The picture on the wall during the first run. It sharpens with each answer,
+/// and is perfectly sharp only once everything really works.
 struct Projection: View {
     let lit: Bool
     let striking: Bool
-    /// 0 is a glow of colour, 1 is sharp.
+    /// 0 is a glow of light, 1 is sharp.
     let focus: Double
+    @State private var film = Film()
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.appearsActive) private var active
 
     var body: some View {
+        let off = 1 - focus
         ZStack {
             Color.black
-            Image("city")
-                .resizable()
-                .scaledToFill()
-                // Large first, small at the end: focus snaps in at the last turn.
-                .blur(radius: 34 * pow(1 - focus, 1.3), opaque: true)
-                .opacity(lit ? 1 : 0)
-                .animation(.linear(duration: 0.8), value: focus)
-                .accessibilityLabel("A towering city from the 1927 film Metropolis")
+            Color.clear.overlay {
+                picture
+                    .resizable()
+                    .scaledToFill()
+                    .scaleEffect(1 + 0.12 * off)
+                    // Large first, small at the end: focus snaps in at the last turn.
+                    .blur(radius: 26 * off * off, opaque: true)
+            }
+            .opacity(lit ? 1 : 0)
+            .animation(.easeOut(duration: 0.8), value: focus)
+            .accessibilityElement()
+            .accessibilityLabel("A towering city from the 1927 film Metropolis")
             if !still {
                 Beam(open: striking ? 1 : 0)
                     .fill(LinearGradient(colors: [.lamp.opacity(0.85), .lamp.opacity(0.1), .clear],
@@ -40,6 +49,56 @@ struct Projection: View {
                 .opacity(lit ? 1 : 0)
         }
         .clipped()
+        .task(id: !still && active) {
+            // Runs only while someone is looking at it.
+            if !still, active { await film.roll() }
+        }
+    }
+
+    private var picture: Image {
+        if let frame = film.frame, !still { Image(decorative: frame, scale: 1) } else { Image("city") }
+    }
+}
+
+/// The moving picture, a frame at a time, so SwiftUI can blur it like any image.
+@MainActor @Observable
+final class Film {
+    private(set) var frame: CGImage?
+    @ObservationIgnored private var player: AVQueuePlayer?
+    @ObservationIgnored private var looper: AVPlayerLooper?
+    @ObservationIgnored private let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// Plays until the task is cancelled. Nothing without the clip.
+    func roll() async {
+        guard let clip = Bundle.main.url(forResource: "city", withExtension: "mp4", subdirectory: "Film") else { return }
+        if player == nil {
+            let player = AVQueuePlayer()
+            player.isMuted = true
+            // A picture, not something to keep the Mac awake for.
+            player.preventsDisplaySleepDuringVideoPlayback = false
+            looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: clip))
+            self.player = player
+        }
+        player?.play()
+        defer { player?.pause() }
+        while !Task.isCancelled {
+            show()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private func show() {
+        guard let item = player?.currentItem else { return }
+        let output: AVPlayerItemVideoOutput
+        if let first = item.outputs.first as? AVPlayerItemVideoOutput { output = first } else {
+            output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+            item.add(output)
+        }
+        let time = item.currentTime()
+        guard output.hasNewPixelBuffer(forItemTime: time),
+              let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) else { return }
+        let image = CIImage(cvPixelBuffer: buffer)
+        if let next = context.createCGImage(image, from: image.extent) { frame = next }
     }
 }
 

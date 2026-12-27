@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes everything a release of Churn Server needs, in dist/, and publishes
+# Makes everything a release of the self-updating Churn for Mac needs, in dist/, and publishes
 # nothing: the app signed with Developer ID and notarized by Apple, a disk image
 # to install from, and the signed list of updates the app reads.
 #   CHURN_PIECES=<folder> Scripts/release.sh <version> <build number>
@@ -25,7 +25,7 @@ if [[ -f appcast.xml ]]; then
 fi
 
 Scripts/build.sh Release MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build"
-app="$PWD/build/Build/Products/Release/Churn Server.app"
+app="$PWD/build/Build/Products/Release/Churn.app"
 plist="$app/Contents/Info.plist"
 
 # An app with the wrong key could never be updated again.
@@ -40,7 +40,7 @@ sign "$sparkle/Versions/B/XPCServices/Installer.xpc"
 sign --preserve-metadata=entitlements "$sparkle/Versions/B/XPCServices/Downloader.xpc"
 sign "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app"
 sign "$sparkle"
-sign --entitlements App/ChurnServer.entitlements "$app"
+sign --entitlements App/Churn.entitlements "$app"
 codesign --verify --deep --strict "$app"
 
 mkdir -p "$out/updates"
@@ -48,7 +48,7 @@ notarize() {
   [[ -z ${SKIP_NOTARY:-} ]] || return 0
   xcrun notarytool submit "$1" --wait --key "${NOTARY_KEY:?}" --key-id "${NOTARY_KEY_ID:?}" --issuer "${NOTARY_ISSUER:?}"
 }
-zip="$out/updates/Churn-Server-$version.zip"
+zip="$out/updates/Churn-$version.zip"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
 notarize "$zip"
 if [[ -z ${SKIP_NOTARY:-} ]]; then
@@ -58,9 +58,9 @@ fi
 
 # The image people download: the app, and Applications to drop it on.
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
-ditto "$app" "$stage/Churn Server.app"; ln -s /Applications "$stage/Applications"
-dmg="$out/Churn Server.dmg"
-hdiutil create -quiet -volname "Churn Server" -srcfolder "$stage" -format ULFO "$dmg"
+ditto "$app" "$stage/Churn.app"; ln -s /Applications "$stage/Applications"
+dmg="$out/Churn.dmg"
+hdiutil create -quiet -volname "Churn" -srcfolder "$stage" -format ULFO "$dmg"
 codesign --timestamp --sign "$identity" "$dmg"
 notarize "$dmg"
 [[ -n ${SKIP_NOTARY:-} ]] || { xcrun stapler staple "$dmg"; spctl --assess --type execute "$app"; }

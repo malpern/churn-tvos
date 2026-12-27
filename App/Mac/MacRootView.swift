@@ -5,6 +5,27 @@ import SwiftUI
 struct MacRootView: View {
     @Environment(PhoneModel.self) private var model
 
+    #if SHARES_FILMS
+    @Environment(Cinema.self) private var cinema
+
+    /// The first run until someone is watching, then the library.
+    var body: some View {
+        Group {
+            if model.phase == .launching {
+                Color.black.ignoresSafeArea()
+            } else if model.phase == .ready, !cinema.inSetup {
+                MacMainView()
+                    .signsInWaitingDevices()
+                    .takesFilms()
+            } else {
+                // Leaves room for the Dock on the smallest screens.
+                SetupView()
+            }
+        }
+        .onOpenURL { if let invitation = Invitation(url: $0) { model.accept(invitation) } }
+        .animation(.smooth, value: cinema.inSetup)
+    }
+    #else
     var body: some View {
         Group {
             if model.phase == .ready {
@@ -18,6 +39,7 @@ struct MacRootView: View {
         }
         .animation(.smooth, value: model.phase)
     }
+    #endif
 }
 
 /// Finding Churn and signing in by pairing, as on iPhone: the intro once,
@@ -182,8 +204,10 @@ struct MacMainView: View {
                 Section {
                     row(.home)
                     row(.discover)
-                    row(.onItsWay).badge(model.activeCount)
-                    row(.find)
+                    if model.canDownload {
+                        row(.onItsWay).badge(model.activeCount)
+                        row(.find)
+                    }
                 }
                 Section("Library") {
                     row(.movies)
@@ -310,7 +334,7 @@ struct MacAccountFooter: View {
     @Environment(\.openSettings) private var openSettings
 
     private var name: String { model.user?.name ?? String(localized: "Signed In") }
-    private var host: String? { model.client?.baseURL.host() }
+    private var host: String? { model.churnName }
 
     var body: some View {
         Menu {

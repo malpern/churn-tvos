@@ -33,6 +33,8 @@ final class AppModel {
     private(set) var discovering = false
     private(set) var client: ChurnClient?
     private(set) var user: AuthUser?
+    /// This Churn can get new titles. One that can't says so.
+    private(set) var canDownload = true
 
     // The filtered lists are stored, not computed, so views that show them
     // don't refilter the library each time they redraw.
@@ -306,7 +308,8 @@ final class AppModel {
             library = snapshot.library
             continueWatching = snapshot.continueWatching
             await open(client, user: nil, refreshing: false)
-            guard let user = try? await client.session().user, self.client == client else { return }
+            guard let session = try? await client.session(), let user = session.user, self.client == client else { return }
+            canDownload = session.downloads != false
             self.user = user
             remember(user, for: person)
             return
@@ -317,6 +320,7 @@ final class AppModel {
                 throw ChurnError.http(status: 401, code: nil, message: nil)
             }
             remember(user, for: person)
+            canDownload = session.downloads != false
             await open(client, user: user)
         } catch let error as ChurnError where error.isUnauthorized {
             unpair(person.id, saying: Self.unpairedMessage(person.name))
@@ -721,7 +725,7 @@ final class AppModel {
         let fetcher = demo
             ? ShowFetcher(client: client, screen4K: screen4K(), sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
             : ShowFetcher(client: client, screen4K: screen4K())
-        return ShowGetting(source: source, client: client, screen4K: screen4K(), fetcher: fetcher,
+        return ShowGetting(source: source, client: client, screen4K: screen4K(), canDownload: canDownload, fetcher: fetcher,
                            started: { [weak self] in await self?.refreshDownloads() })
     }
 
@@ -875,6 +879,7 @@ extension AppModel {
     /// Nobody has asked for it, or a movie was asked for (perhaps on the web)
     /// and never downloaded, or the last try here didn't work.
     func canRequest(_ result: SearchResult) -> Bool {
+        guard canDownload else { return false }
         if let status = requestStatus(for: result) { return status.canRetry }
         if result.canRequest { return true }
         return result.kind == .movie && result.inLibrary == true && result.available != true && result.tmdbId != nil

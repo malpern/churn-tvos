@@ -6,6 +6,8 @@ public struct FilmsFolder: Equatable, Sendable {
     public let chosen: URL
     public let movies: URL
     public let shows: URL
+    /// The chosen folder has a place for shows.
+    private let hasShows: Bool
 
     /// Works with folders as people already have them: `Movies` and `TV Shows`
     /// inside the chosen folder when they're there, otherwise the chosen
@@ -22,7 +24,9 @@ public struct FilmsFolder: Equatable, Sendable {
                     && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             }
         }
-        shows = named(["tv shows", "tv", "shows", "series", "tv series"]) ?? spare
+        let shows = named(["tv shows", "tv", "shows", "series", "tv series"])
+        hasShows = shows != nil
+        self.shows = shows ?? spare
         movies = named(["movies", "films", "film"]) ?? chosen
     }
 
@@ -48,13 +52,28 @@ public struct FilmsFolder: Equatable, Sendable {
         if inPlace { return file }
         var isFolder: ObjCBool = false
         files.fileExists(atPath: file.path, isDirectory: &isFolder)
-        let folder = isFolder.boolValue
-            ? movies : movies.appending(path: file.deletingPathExtension().lastPathComponent)
+        let folder: URL
+        if isFolder.boolValue {
+            let inside = files.enumerator(at: file, includingPropertiesForKeys: nil)?.compactMap { ($0 as? URL)?.lastPathComponent }
+            folder = hasShows && (inside ?? []).contains { Self.episode($0) != nil } ? shows : movies
+        } else if hasShows, let episode = Self.episode(file.lastPathComponent) {
+            folder = shows.appending(path: episode.show).appending(path: "Season \(episode.season)")
+        } else {
+            folder = movies.appending(path: file.deletingPathExtension().lastPathComponent)
+        }
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         let target = folder.appending(path: file.lastPathComponent)
         guard !files.fileExists(atPath: target.path) else { return target }
         try files.copyItem(at: file, to: target)
         return target
+    }
+
+    /// The show and season in a name like "Some.Show.S01E02.mkv", or nil for a film.
+    static func episode(_ name: String) -> (show: String, season: Int)? {
+        guard let match = name.firstMatch(of: /^(.+?)[ ._-]+[Ss](\d{1,2})[ ._-]?[Ee]\d{1,3}/),
+              let season = Int(match.2) else { return nil }
+        let show = match.1.replacing(/[._ ]+/, with: " ").trimmingCharacters(in: .whitespaces)
+        return show.isEmpty ? nil : (show, season)
     }
 
     public static let filmTypes: Set<String> = [

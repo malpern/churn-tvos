@@ -11,11 +11,20 @@ import UserNotifications
 struct MacApp: App {
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
     @State private var model: PhoneModel
-    @AppStorage("showOnItsWayInMenuBar") private var showInMenuBar = true
+    @AppStorage(MenuBarOnItsWay.key) private var showInMenuBar = true
+    #if SHARES_FILMS
+    @State private var cinema: Cinema
+    #endif
 
     init() {
         let model = PhoneModel()
         _model = State(initialValue: model)
+        #if SHARES_FILMS
+        model.asksBeforeKnocking = true
+        let cinema = Cinema(model: model)
+        _cinema = State(initialValue: cinema)
+        MacAppDelegate.cinema = cinema
+        #endif
         // Siri, Shortcuts and Spotlight reach the app through the same model.
         AppDependencyManager.shared.add(dependency: model)
         guard !UnitTests.running else { return }
@@ -34,11 +43,19 @@ struct MacApp: App {
         WindowGroup("Churn", id: "main") {
             MacRootView()
                 .environment(model)
+                #if SHARES_FILMS
+                .environment(cinema)
+                #endif
                 .tint(Brand.accent)
                 .preferredColorScheme(.dark)
         }
         .defaultSize(width: 1180, height: 760)
-        .commands { MacCommands(model: model) }
+        .commands {
+            MacCommands(model: model)
+            #if SHARES_FILMS
+            SharingCommands(cinema: cinema, updates: appDelegate.updates)
+            #endif
+        }
 
         // A title in a window of its own: Open in New Window, or a ⌘-click.
         WindowGroup("Title", id: "title", for: String.self) { $itemId in
@@ -69,13 +86,18 @@ struct MacApp: App {
         Settings {
             MacSettings()
                 .environment(model)
+                #if SHARES_FILMS
+                .environment(cinema)
+                #endif
                 .tint(Brand.accent)
         }
 
         // Like a Live Activity: there while something is on its way.
         MenuBarExtra(isInserted: Binding(
             get: { showInMenuBar && model.phase == .ready && model.activeCount > 0 },
-            set: { if !$0 { showInMenuBar = false } })) {
+            // Also called when it goes because nothing is on its way any more:
+            // only someone dragging it out of the menu bar turns it off.
+            set: { if !$0, model.phase == .ready, model.activeCount > 0 { showInMenuBar = false } })) {
             MenuBarOnItsWay()
                 .environment(model)
                 .tint(Brand.accent)
@@ -83,6 +105,20 @@ struct MacApp: App {
             Label("On Its Way", systemImage: "shippingbox")
         }
         .menuBarExtraStyle(.window)
+
+        #if SHARES_FILMS
+        // Only on Macs that share their films.
+        SharingMenuBar(cinema: cinema)
+
+        Window("Connect a Phone or TV", id: "connect") {
+            ConnectView().environment(cinema)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .handlesExternalEvents(matching: [])
+        .commandsRemoved()
+        #endif
     }
 }
 
@@ -95,6 +131,8 @@ struct MacCommands: Commands {
     var body: some Commands {
         SidebarCommands()
         ToolbarCommands()
+        // There's no help book to open; the menu still searches the menus.
+        CommandGroup(replacing: .help) {}
         CommandGroup(after: .appSettings) {
             Button("Sign Out of Churn") { model.signOut() }
                 .disabled(model.phase != .ready)
@@ -106,12 +144,12 @@ struct MacCommands: Commands {
             PlayTrailerCommand()
         }
         CommandGroup(after: .textEditing) {
-            Button("Find Something New…") { navigator?.show(.find) }
+            Button(model.canDownload ? "Find Something New…" : "Find…") { navigator?.show(.find) }
                 .keyboardShortcut("f")
                 .disabled(navigator == nil || model.phase != .ready)
         }
         CommandMenu("Go") {
-            ForEach(MacNavigator.Section.allCases) { section in
+            ForEach(MacNavigator.Section.allCases.filter { model.canDownload || !$0.isForGetting }) { section in
                 Button(String(localized: section.title)) { navigator?.show(section) }
                     .keyboardShortcut(section.key)
             }
@@ -126,7 +164,43 @@ struct MacCommands: Commands {
 
 /// Sets the notification delegate before launch finishes, so a click on a
 /// "ready to watch" notice that launches the app is heard.
+@MainActor
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
+    #if SHARES_FILMS
+    static var cinema: Cinema?
+    let updates = Updates()
+    private var knocks: KnockPanel?
+
+    func applicationDidFinishLaunching(_: Notification) {
+        guard let cinema = Self.cinema else { return }
+        knocks = KnockPanel(door: cinema.door)
+        guard cinema.server.isSetUp, cinema.sharing else { return }
+        Task { await cinema.start() }
+        // Opened by logging in: share quietly, with no window in the way.
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        if event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem {
+            NSApp.setActivationPolicy(.accessory)
+            for window in NSApp.windows where window.identifier?.rawValue.hasPrefix("main") == true { window.close() }
+        }
+    }
+
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        NSApp.setActivationPolicy(.regular)
+        return true
+    }
+
+    /// Quitting, logging out, shutting down and updating all come through
+    /// here, so the databases are always closed properly first.
+    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        guard let cinema = Self.cinema, cinema.server.needsStopping else { return .terminateNow }
+        Task {
+            await cinema.stop()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+    #endif
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         guard !UnitTests.running else { return }
         UNUserNotificationCenter.current().delegate = ReadyNotifications.shared

@@ -1,0 +1,188 @@
+import ChurnServerKit
+import CoreImage.CIFilterBuiltins
+import SwiftUI
+
+/// Settings ▸ Sharing: one switch, and any answer from the setup to change.
+struct SharingSettings: View {
+    @Environment(Cinema.self) private var cinema
+    @Environment(\.openWindow) private var openWindow
+    @State private var removing = false
+    @State private var opensAtLogin = false
+
+    var body: some View {
+        Form {
+            if cinema.server.isSetUp { shared } else { offer }
+        }
+        .formStyle(.grouped)
+        .frame(height: cinema.server.isSetUp ? 580 : nil)
+        .onAppear { opensAtLogin = cinema.opensAtLogin }
+    }
+
+    private var offer: some View {
+        Section {
+            LabeledContent {
+                Button("Set Up…") {
+                    cinema.startsAtFilms = true
+                    cinema.inSetup = true
+                    MainWindows.show(openWindow)
+                }
+            } label: {
+                Text("Share films from this Mac")
+                Text("Your iPhone, iPad and Apple TV can watch what’s on it, at home.")
+            }
+        } footer: {
+            Text("You don’t need this to watch from another Churn.").foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var shared: some View {
+        @Bindable var cinema = cinema
+        Section {
+            Toggle(isOn: Binding { cinema.sharing } set: { on in Task { await cinema.share(on) } }) {
+                Text("Share films from this Mac")
+                Text(cinema.server.says)
+            }
+            .disabled(cinema.server.state == .stopping)
+            if case .problem(let problem) = cinema.server.state {
+                LabeledContent(problem.help) { Button("Try Again") { Task { await cinema.retry() } } }
+            }
+        }
+        Section {
+            LabeledContent {
+                Button("Change…") { if let url = cinema.chooseFolder() { Task { await cinema.move(to: url) } } }
+            } label: {
+                Text("Films")
+                Text(verbatim: (cinema.filmsFolder.path as NSString).abbreviatingWithTildeInPath)
+            }
+            Picker(selection: $cinema.anyTime) {
+                Text("Any time").tag(true)
+                Text("Only while this Mac is awake").tag(false)
+            } label: {
+                Text("Available")
+                Text(cinema.anyTime ? "This Mac stays awake while it’s plugged in. The screen still sleeps."
+                     : "When this Mac sleeps, films on other screens stop.")
+            }
+            Toggle("Open Churn when you log in", isOn: $opensAtLogin)
+                .onChange(of: opensAtLogin) { _, on in if on != cinema.opensAtLogin { cinema.opensAtLogin = on } }
+        }
+        Section {
+            LabeledContent("Phones and TVs") {
+                Button("Connect…") { openWindow(id: "connect") }.disabled(cinema.server.state != .on)
+            }
+            LabeledContent("People and signed-in devices") {
+                Link("Manage…", destination: cinema.here).disabled(cinema.server.state != .on)
+            }
+        }
+        Section {
+            Button("Stop Sharing and Delete…", role: .destructive) { removing = true }
+        } footer: {
+            Text("Your films stay where they are.").foregroundStyle(.secondary)
+        }
+        .confirmationDialog("Stop sharing and delete its data?", isPresented: $removing) {
+            Button("Delete", role: .destructive) { Task { await cinema.remove() } }
+        } message: {
+            Text("Your films stay where they are. Everyone’s sign-ins, settings and places in what they’re watching are deleted for good.")
+        }
+    }
+}
+
+/// The code that gets another screen in, during setup and any time after.
+struct ConnectCode: View {
+    @Environment(Cinema.self) private var cinema
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if cinema.door.passPath != nil, let code = QRCode.image(for: cinema.invitation.absoluteString) {
+                Image(nsImage: code).interpolation(.none).resizable().frame(width: 168, height: 168)
+                    .padding(12).background(.white, in: .rect(cornerRadius: 12))
+                    .accessibilityLabel("Code that gets Churn for an iPhone or iPad and signs it in")
+            } else {
+                ProgressView().controlSize(.small).frame(width: 192, height: 192)
+            }
+            if let welcomed = cinema.door.welcomed {
+                Label("\(welcomed.replacing("Churn on ", with: "")) is in. Scan again for another.", systemImage: "checkmark.circle.fill")
+                    .symbolRenderingMode(.multicolor).transition(.opacity)
+            } else {
+                Text("On Apple TV, open Churn. It finds this Mac by itself.").foregroundStyle(.secondary)
+            }
+        }
+        .animation(.easeOut(duration: 0.3), value: cinema.door.welcomed)
+        .onAppear { cinema.door.showsPass = true; cinema.announce() }
+        .onDisappear { cinema.door.showsPass = false }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+struct ConnectView: View {
+    @Environment(\.dismissWindow) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 18) {
+            VStack(spacing: 6) {
+                Text("Connect a Phone or TV").font(.title2.bold())
+                Text("Point your iPhone’s camera here. It gets the app and signs you in.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            ConnectCode()
+            Button("Done") { dismiss(id: "connect") }.keyboardShortcut(.defaultAction)
+        }
+        .padding(28).frame(width: 380)
+    }
+}
+
+enum QRCode {
+    static func image(for text: String) -> NSImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        guard let output = filter.outputImage else { return nil }
+        let picture = NSImage(size: output.extent.size)
+        picture.addRepresentation(NSCIImageRep(ciImage: output))
+        return picture
+    }
+}
+
+extension View {
+    /// Films dropped on the library go into the films folder.
+    func takesFilms() -> some View { modifier(TakesFilms()) }
+}
+
+private struct TakesFilms: ViewModifier {
+    @Environment(Cinema.self) private var cinema
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var over = false
+
+    func body(content: Content) -> some View {
+        content
+            .dropDestination(for: URL.self) { urls, _ in
+                guard cinema.server.isSetUp, cinema.isWatchingHere else { return false }
+                Task { await cinema.take(urls) }
+                return true
+            } isTargeted: { over = $0 && cinema.server.isSetUp && cinema.isWatchingHere }
+            .overlay {
+                if over {
+                    RoundedRectangle(cornerRadius: 14).strokeBorder(Color.lamp, lineWidth: 3).padding(6)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let line {
+                    Text(line).padding(.horizontal, 16).padding(.vertical, 9)
+                        .glassEffect(in: .capsule).padding(20)
+                        .transition(still ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.smooth(duration: 0.3), value: line)
+    }
+
+    /// What the server or a drop has to say, if anything.
+    private var line: String? {
+        if let news = cinema.filmNews { return news }
+        guard cinema.isWatchingHere else { return nil }
+        switch cinema.server.state {
+        case .starting: return "Starting your cinema…"
+        case .updating: return "Updating your cinema…"
+        case .problem(let problem): return "\(problem.title). \(problem.help)"
+        default: return nil
+        }
+    }
+}

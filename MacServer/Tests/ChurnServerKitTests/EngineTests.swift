@@ -235,6 +235,10 @@ final class PairLine: Line, @unchecked Sendable {
             Thread.detachNewThread {
                 var buffer = [UInt8](repeating: 0, count: 65536), got = 0
                 while true {
+                    // macOS now and then forgets to wake a reader of a socket
+                    // pair when the other end finishes, so look again.
+                    var ready = pollfd(fd: far, events: Int16(POLLIN), revents: 0)
+                    guard poll(&ready, 1, 200) != 0 else { continue }
                     let n = read(far, &buffer, buffer.count)
                     guard n > 0 else { break }
                     got += n
@@ -378,6 +382,21 @@ private actor PretendChurn {
         #expect(mode == 0o600)
     }
 
+    /// Asking again helps when Churn wasn't quite up, and only then: a no uses
+    /// up how often a home may ask.
+    @Test(arguments: [(502, 3), (429, 1), (401, 1)])
+    func askingAgainOnlyWhenItCanHelp(status: Int, times: Int) async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("POST auth/login")
+        await churn.answer("POST tv/pair/start", status)
+        let door = try door(churn, in: scratch, key: false)
+        await #expect(throws: FrontDoor.Refused.self) {
+            try await door.getKey(name: "Alex", password: "correct horse", macName: "Mac", tries: 3, pause: .zero)
+        }
+        #expect(await churn.count("POST tv/pair/start") == times)
+        #expect(!door.hasKey)
+    }
+
     @Test func aWaitingPhoneIsShownOnceAndLetIn() async throws {
         let scratch = try Scratch(), churn = PretendChurn()
         await churn.answer("GET tv/pairings/waiting", 200, #"{"pairings":[{"code":"ABC234","deviceName":"iPhone","expiresAt":"x"}]}"#)
@@ -429,5 +448,51 @@ private actor PretendChurn {
         let record = HomeSign.record(URL(string: "http://mini.local:4000")!)
         #expect(record.first == 26)
         #expect(String(decoding: record.dropFirst(), as: UTF8.self) == "url=http://mini.local:4000")
+    }
+}
+
+@Suite struct SetupPaceTests {
+    @Test @MainActor func theBarAlwaysMovesAndNeverFinishesByItself() {
+        let pace = [0, 10, 60, 180, 600, 3600].map { HomeServer.usual(after: .seconds($0)) }
+        #expect(pace == pace.sorted())
+        #expect(pace[0] == 0 && pace[1] > 0.05)
+        #expect(pace[3] > 0.6 && pace[3] < 0.7)
+        #expect(pace[5] <= 0.9)
+    }
+}
+
+@Suite struct AddingTests {
+    @Test(arguments: [
+        ("Some.Show.S01E02.1080p.mkv", "TV Shows/Some Show/Season 1/Some.Show.S01E02.1080p.mkv"),
+        ("Some Show - s12e03.mp4", "TV Shows/Some Show/Season 12/Some Show - s12e03.mp4"),
+        ("Sesame (1999).mkv", "Movies/Sesame (1999)/Sesame (1999).mkv"),
+    ])
+    func filmsAndEpisodesGoWhereTheyBelong(name: String, ends: String) throws {
+        let scratch = try Scratch()
+        try FilmsFolder.prepare(scratch.url.appending(path: "Churn"))
+        let films = FilmsFolder(chosen: scratch.url.appending(path: "Churn"), spare: scratch.url.appending(path: "spare"))
+        let file = scratch.url.appending(path: name)
+        try Data("film".utf8).write(to: file)
+        #expect(try films.add(file).path.hasSuffix(ends))
+    }
+
+    /// Never into the hidden stand-in, where nobody would find it.
+    @Test func withoutAFolderForShowsAnEpisodeStaysInSight() throws {
+        let scratch = try Scratch()
+        let films = FilmsFolder(chosen: scratch.url, spare: scratch.url.appending(path: "spare"))
+        let file = scratch.url.deletingLastPathComponent().appending(path: "\(UUID().uuidString) S01E01.mkv")
+        try Data("film".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(try !films.add(file).path.contains("spare"))
+    }
+
+    @Test func aFolderOfEpisodesIsAShow() throws {
+        let scratch = try Scratch()
+        try FilmsFolder.prepare(scratch.url.appending(path: "Churn"))
+        let films = FilmsFolder(chosen: scratch.url.appending(path: "Churn"), spare: scratch.url.appending(path: "spare"))
+        let season = scratch.url.appending(path: "Some Show/Season 1")
+        try FileManager.default.createDirectory(at: season, withIntermediateDirectories: true)
+        try Data("film".utf8).write(to: season.appending(path: "Some Show S01E01.mkv"))
+        #expect(try films.add(scratch.url.appending(path: "Some Show")).path.hasSuffix("TV Shows/Some Show"))
     }
 }

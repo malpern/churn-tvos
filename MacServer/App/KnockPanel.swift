@@ -34,7 +34,7 @@ final class KnockPanel {
         let panel = NSPanel(contentViewController: content)
         panel.styleMask = [.titled, .nonactivatingPanel, .fullSizeContentView]
         panel.titlebarAppearsTransparent = true
-        panel.title = "Churn Server"
+        panel.title = "Churn"
         panel.titleVisibility = .hidden
         panel.level = .floating
         panel.isFloatingPanel = true

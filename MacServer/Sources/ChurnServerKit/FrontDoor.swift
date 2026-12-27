@@ -58,7 +58,19 @@ public final class FrontDoor {
 
     /// Once, right after setup, while the password is still at hand: this Mac
     /// gets a key of its own, so the password needn't be kept.
-    public func getKey(name: String, password: String, macName: String) async throws {
+    /// Asks again when Churn didn't hear or wasn't quite up. Not when it said
+    /// no: more tries would only use up how often it can be asked.
+    public func getKey(name: String, password: String, macName: String,
+                       tries: Int = 5, pause: Duration = .seconds(3)) async throws {
+        for left in (0..<tries).reversed() {
+            do { return try await getKeyOnce(name: name, password: password, macName: macName) }
+            catch let error as Refused where error.status < 500 { throw error }
+            catch { if left == 0 { throw error } }
+            try await Task.sleep(for: pause)
+        }
+    }
+
+    private func getKeyOnce(name: String, password: String, macName: String) async throws {
         struct Started: Decodable { let code: String, pollToken: String }
         struct Status: Decodable { let token: String? }
         struct SignIn: Encodable { let username: String, password: String }
