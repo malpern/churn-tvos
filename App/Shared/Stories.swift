@@ -233,8 +233,12 @@ struct StoryScreen<Content: View>: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         #if !os(tvOS)
-        // Movie links in the text open their page here; the rest go to the browser.
+        // Links to movies and stories open their page here; the rest go to the browser.
         .environment(\.openURL, OpenURLAction { link in
+            if let summary = story?.summary(at: link) {
+                opened = .story(summary)
+                return .handled
+            }
             guard let result = story?.title(at: link) else { return .systemAction }
             opened = StoryTitleRow.page(for: result, in: model.library)
             return .handled
@@ -260,13 +264,27 @@ struct StoryContents: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.spacing) {
-            StoryHeader(story: story, awaitsImage: isBeingWritten)
+            StoryHeader(story: story, isBeingWritten: isBeingWritten)
             ForEach(story.parts) { view(for: $0.block).transition(.opacity) }
             let mentioned = story.titles(for: story.mentioned)
             if !mentioned.isEmpty {
                 heading(Text("Also Mentioned"))
                 titles(mentioned)
             }
+            #if os(tvOS)
+            // Its text's links can't be followed here.
+            if let others = story.stories, !others.isEmpty {
+                heading(Text("Directors Mentioned"))
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 40) {
+                        ForEach(others) { StoryCard(story: $0, showsKicker: false, route: .story($0)).frame(width: 560) }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                .focusSection()
+            }
+            #endif
         }
     }
 
@@ -298,7 +316,7 @@ struct StoryContents: View {
 
     private func titles(_ results: [SearchResult]) -> some View {
         VStack(spacing: 12) {
-            ForEach(results) { StoryTitleRow(result: $0) }
+            ForEach(results) { StoryTitleRow(result: $0, isWatched: story.watched?.contains($0.key) == true) }
         }
         #if os(tvOS)
         .focusSection()
@@ -316,7 +334,7 @@ struct StoryContents: View {
 
 private struct StoryHeader: View {
     let story: Story
-    let awaitsImage: Bool
+    let isBeingWritten: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -333,6 +351,10 @@ private struct StoryHeader: View {
             Text(verbatim: story.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
             if let subtitle = story.subtitle {
                 Text(verbatim: subtitle).font(.title3).foregroundStyle(.secondary)
+            }
+            if !isBeingWritten, let (here, all) = story.onHand {
+                (here == all ? Text("You have all \(all) films") : Text("You have \(here) of these \(all) films"))
+                    .font(.subheadline.weight(.medium))
             }
             credit
             Divider()
@@ -369,7 +391,7 @@ private struct StoryHeader: View {
         #if os(tvOS)
         false
         #else
-        awaitsImage
+        isBeingWritten
         #endif
     }
 
@@ -440,6 +462,8 @@ private struct StoryParagraph: View {
 struct StoryTitleRow: View {
     @Environment(StoryModel.self) private var model
     let result: SearchResult
+    /// By whoever is signed in.
+    let isWatched: Bool
 
     var body: some View {
         #if os(tvOS)
@@ -504,7 +528,9 @@ struct StoryTitleRow: View {
         #else
         let status = model.status(of: result)
         #endif
-        if item != nil {
+        if isWatched {
+            Label("Watched", systemImage: "checkmark").foregroundStyle(.secondary)
+        } else if item != nil {
             Label("In your library", systemImage: "checkmark.circle.fill").foregroundStyle(.tint)
         } else if let status {
             #if os(tvOS)

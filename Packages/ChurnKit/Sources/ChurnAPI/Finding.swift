@@ -113,6 +113,8 @@ public struct PersonResponse: Decodable, Sendable {
         public let results: [SearchResult]
     }
     public let person: Person
+    /// The story about them, for a director who has one.
+    public let story: StorySummary?
     /// Their movies and shows the household has, newest first.
     public let library: [LibraryItem]
     /// Their other films, from TMDB, when Churn has a TMDB key.

@@ -50,6 +50,31 @@ import Testing
         #expect(story.title(at: try #require(URL(string: "https://example.com/"))) == nil)
     }
 
+    /// An older app drops a link it doesn't know, and an older server sends none.
+    @Test func aNameLinksToAStoryTheServerSent() throws {
+        let story = try JSONDecoder().decode(Story.self, from: Data(#"""
+            {"id":"s","title":"Lamps","titles":[],"mentioned":[],"blocks":[],"stories":[{"id":"ada","title":"Ada"}]}
+            """#.utf8))
+        let text = story.styled("[Ada](story:ada) and [Bo](story:bo)")
+        #expect(text.runs.compactMap(\.link?.absoluteString) == ["story:ada"])
+        #expect(story.summary(at: try #require(URL(string: "story:ada")))?.title == "Ada")
+        #expect(story.summary(at: try #require(URL(string: "movie:33"))) == nil)
+    }
+
+    /// Only films it recommends count, and a server that can't say says nothing.
+    @Test(arguments: [("ok", true, 2), ("ok", false, nil), ("unavailable", true, nil)] as [(String, Bool, Int?)])
+    func countsTheFilmsThatAreHere(_ state: String, _ available: Bool, _ here: Int?) throws {
+        let titles = (1...4).map {
+            #"{"key":"movie:\#($0)","kind":"movie","title":"T","tmdbId":\#($0),"inLibrary":true,"available":\#(available && $0 != 3)}"#
+        }.joined(separator: ",")
+        let story = try JSONDecoder().decode(Story.self, from: Data(#"""
+            {"id":"s","title":"Lamps","titles":[\#(titles)],"mentioned":["movie:4"],"libraryState":"\#(state)",
+             "blocks":[{"type":"titles","titles":["movie:1","movie:2"]},{"type":"titles","titles":["movie:2","movie:3"]}]}
+            """#.utf8))
+        #expect(story.onHand?.here == here)
+        #expect(story.onHand?.of == here.map { _ in 3 })
+    }
+
     @Test func splitsParagraphsOnBlankLines() {
         #expect(Story.paragraphs("One\nstill one\n\n \nTwo\n") == ["One\nstill one", "Two"])
     }

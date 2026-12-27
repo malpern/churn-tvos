@@ -699,6 +699,41 @@ final class PhoneUITests: XCTestCase {
         attach(app, "film-guides-preview")
     }
 
+    /// From a guide to a director it names, and from a director's page to their story.
+    func testNamesLeadToTheirStory() {
+        let app = signedIn()
+        openTab("Discover", in: app)
+        let guide = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouse noir'")).firstMatch
+        XCTAssertTrue(guide.waitForExistence(timeout: 10), app.debugDescription)
+        reveal(guide, in: app)
+        guide.tap()
+        XCTAssertTrue(app.staticTexts["You have 1 of these 3 films"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Watched'")).firstMatch.exists)
+        attach(app, "guide-count")
+        let name = app.links["Ada Example"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5), app.debugDescription)
+        scrollTo(name, in: app)
+        name.tap()
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    func testADirectorsPageLeadsToTheirStory() {
+        let app = signedIn()
+        app.buttons["Paddington 2"].firstMatch.tap()
+        let director = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Paul King'")).firstMatch
+        XCTAssertTrue(director.waitForExistence(timeout: 10), app.debugDescription)
+        // The cast's row runs off the side of a phone.
+        let actor = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Hawkins'")).firstMatch
+        scrollTo(actor, in: app)
+        if director.frame.maxX > app.frame.maxX { actor.swipeLeft() }
+        director.tap()
+        let story = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouses, and the people'")).firstMatch
+        XCTAssertTrue(story.waitForExistence(timeout: 10), app.debugDescription)
+        attach(app, "person-story")
+        story.tap()
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     /// Slips are forgiven: the library's own title is shown, another is offered.
     func testAMisspeltSearchStillFindsIt() {
         let app = signedIn()

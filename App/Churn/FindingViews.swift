@@ -300,6 +300,9 @@ struct PersonView: View {
                 }
                 .focusable()
                 if let problem { Text(problem).foregroundStyle(.secondary) }
+                if let story = page?.story {
+                    StoryCard(story: story, route: .story(story)).frame(width: 560).focusSection()
+                }
                 if let page, !page.library.isEmpty {
                     Shelf("In your library") { ForEach(page.library) { PosterCard(item: $0) } }
                 }

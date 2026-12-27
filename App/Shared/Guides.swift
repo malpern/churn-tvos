@@ -161,11 +161,12 @@ struct MovieGuides: View {
     @Environment(\.discoverMetrics) private var metrics
     #endif
     let tmdbId: Int
-    @State private var reading: MovieReading?
+    /// With the movie it is for: another's must not show while this one's loads.
+    @State private var loaded: (tmdbId: Int, reading: MovieReading)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.headingSpacing) {
-            if let reading, !(reading.guides.isEmpty && reading.stories.isEmpty) {
+            if let loaded, loaded.tmdbId == tmdbId, case let reading = loaded.reading, !(reading.guides.isEmpty && reading.stories.isEmpty) {
                 Text("Guides and Stories").font(.title3).fontWeight(Self.weight).accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, margin)
                 ScrollView(.horizontal) {
@@ -188,10 +189,11 @@ struct MovieGuides: View {
         .focusSection()
         #endif
         .task(id: tmdbId) {
-            guard let client = model.client else { return }
-            let found = try? await client.reading(recommending: tmdbId)
-            guard !Task.isCancelled else { return }
-            reading = found
+            // This also runs on coming back to the page, where clearing what is
+            // there would cost a TV its place.
+            guard let client = model.client, let found = try? await client.reading(recommending: tmdbId),
+                  !Task.isCancelled else { return }
+            loaded = (tmdbId, found)
         }
     }
 

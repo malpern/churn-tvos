@@ -37,7 +37,8 @@ public struct Story: Decodable, Sendable {
 
     public enum Block: Decodable, Sendable, Equatable {
         case heading(String)
-        /// Markdown: bold, italic and links, where `movie:<TMDB id>` is a title's key.
+        /// Markdown: bold, italic and links, where `movie:<TMDB id>` is a title's key
+        /// and `story:<id>` one of `stories`.
         case text(String)
         case image(path: String, caption: String?, credit: String?)
         /// Keys of the story's `titles`.
@@ -80,6 +81,23 @@ public struct Story: Decodable, Sendable {
     public let titles: [SearchResult]
     /// Keys of movies the text links to that no block shows.
     public let mentioned: [String]
+    /// The stories its text links to. Nil from an older server.
+    public let stories: [StorySummary]?
+    /// Keys of the movies this person has watched. Nil from an older server.
+    public let watched: [String]?
+    public let libraryState: String?
+
+    /// How many of the movies it recommends are here to watch. Nil when none
+    /// are, there is only the one, or the server can't say.
+    public var onHand: (here: Int, of: Int)? {
+        guard libraryState == "ok" else { return nil }
+        let shown = Set(blocks.flatMap { block -> [String] in
+            if case .titles(let keys) = block { keys } else { [] }
+        })
+        let films = titles.filter { shown.contains($0.key) }
+        let here = films.count { $0.available == true }
+        return here > 0 && films.count > 1 ? (here, films.count) : nil
+    }
 
     public struct Part: Sendable, Identifiable {
         public let id: String
@@ -112,14 +130,14 @@ public struct Story: Decodable, Sendable {
     }
 
     /// One paragraph of a text block, styled, with only the links that lead
-    /// somewhere: the web, or a movie this story knows.
+    /// somewhere: the web, or a movie or another story this one knows.
     public func styled(_ paragraph: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard var text = try? AttributedString(markdown: paragraph, options: options) else {
             return AttributedString(paragraph)
         }
         for run in text.runs {
-            guard let link = run.link, link.scheme != "https", title(at: link) == nil else { continue }
+            guard let link = run.link, link.scheme != "https", title(at: link) == nil, summary(at: link) == nil else { continue }
             text[run.range].link = nil
         }
         return text
@@ -129,6 +147,12 @@ public struct Story: Decodable, Sendable {
     public func title(at link: URL) -> SearchResult? {
         guard link.scheme == "movie" else { return nil }
         return titles.first { $0.key == link.absoluteString }
+    }
+
+    /// The story a `story:` link in the text opens.
+    public func summary(at link: URL) -> StorySummary? {
+        guard link.scheme == "story" else { return nil }
+        return stories?.first { "story:\($0.id)" == link.absoluteString }
     }
 
     public static func paragraphs(_ text: String) -> [String] {

@@ -136,6 +136,10 @@ Done 2026-12-26, on every app and the web.
 - **From a movie**: its page has Guides and Stories, with every finished guide, director and story that
   recommends it, whether or not the movie is here. One only mentioned in passing doesn't count. This
   Day in Fiction opens those pages, so it leads there too.
+- **Onwards**: the first mention of a director who has a story links to it; on Apple TV, where text
+  can't be followed, the page ends with a Directors Mentioned row. A director's own page has a card for
+  their story, matched by who they are on TMDB, not by name. A guide or story says how many of its
+  films are here ("You have 7 of these 11 films"), and marks the ones this person has watched.
 - **Browsing**: Discover has a Guides row, the finished ones first, then, while Claude is on, six
   subjects to try, others each day. See All lists every subject: genres, movements, countries and
   filmmaking. One that isn't written says so, and opening it costs nothing; the button on its page

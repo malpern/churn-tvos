@@ -592,6 +592,9 @@ struct PersonPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.spacing) {
                 header.padding(.horizontal, metrics.margin)
+                if let story = page?.story {
+                    StoryCard(story: story, route: .story(story)).frame(maxWidth: 340).padding(.horizontal, metrics.margin)
+                }
                 if let page, !page.library.isEmpty {
                     LibraryRow(title: Text("In Your Library"), items: page.library)
                 }

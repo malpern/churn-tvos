@@ -199,15 +199,7 @@ final class TVUITests: XCTestCase {
     /// From a movie here to its guide, on to one that isn't, and to the guide again.
     func testAMoviePageLeadsToItsGuides() {
         let app = launched()
-        moveToTab("Movies", in: app)
-        let paddington = app.buttons["Paddington 2"]
-        XCTAssertTrue(paddington.waitForExistence(timeout: 10))
-        for _ in 0..<2 where !app.buttons.matching(NSPredicate(format: "label IN {'Arrival', 'Paddington 2'} AND hasFocus == true")).firstMatch.waitForExistence(timeout: 1) {
-            remote.press(.down)
-        }
-        if !paddington.hasFocus { remote.press(.right) }
-        XCTAssertTrue(paddington.wait(for: \.hasFocus, toEqual: true, timeout: 3), app.debugDescription)
-        remote.press(.select)
+        openPaddington(in: app)
         let guide = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouse noir'")).firstMatch
         XCTAssertTrue(guide.waitForExistence(timeout: 10), app.debugDescription)
         step(.down, atMost: 8, toReach: guide)
@@ -227,6 +219,37 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Download"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         step(.down, atMost: 8, toReach: guide)
         captureScreen(named: "film-guides-preview")
+    }
+
+    /// Links in text can't be followed here, so the directors it names have a row.
+    func testAGuideAndADirectorsPageLeadToTheirStory() {
+        let app = launched()
+        openPaddington(in: app)
+        let guide = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouse noir'")).firstMatch
+        XCTAssertTrue(guide.waitForExistence(timeout: 10), app.debugDescription)
+        step(.down, atMost: 8, toReach: guide)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Directors Mentioned"].waitForExistence(timeout: 10), app.debugDescription)
+        captureScreen(named: "guide-count")
+        let named = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ada Example'")).firstMatch
+        step(.down, atMost: 20, toReach: named)
+        captureScreen(named: "guide-directors")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10), app.debugDescription)
+        goBack(to: named, in: app)
+        goBack(to: guide, in: app)
+
+        let cast = app.buttons.matching(NSPredicate(format: "label MATCHES %@ AND hasFocus == true",
+                                                    ".*(Whishaw|Hawkins|Bonneville|Harris|Paul King).*")).firstMatch
+        for _ in 0..<4 where !cast.waitForExistence(timeout: 1) { remote.press(.down) }
+        step(.right, atMost: 6, toReach: app.buttons.matching(NSPredicate(format: "label CONTAINS 'Paul King'")).firstMatch)
+        remote.press(.select)
+        let story = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouses, and the people'")).firstMatch
+        XCTAssertTrue(story.waitForExistence(timeout: 10), app.debugDescription)
+        step(.down, atMost: 3, toReach: story)
+        captureScreen(named: "person-story")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["A Bear in London"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     /// What is being read keeps the focus when the films arrive.

@@ -258,7 +258,7 @@ final class DemoServer: HTTPTransport {
             let id = Int(p.split(separator: "/").last ?? "")
             let isIn = guideFilms().contains { $0["tmdbId"] as? Int == id }
             json = ["guides": isIn ? [readyGuide()] : [],
-                    "stories": isIn ? directors().prefix(1).map { $0.merging(["kicker": "Directors"]) { $1 } } : []]
+                    "stories": isIn ? [firstDirector()] : []]
         case let (method, p) where p.hasPrefix("guides/"):
             json = guide(String(p.dropFirst("guides/".count)), asking: method == "POST")
         case (_, "discover/this-day"):
@@ -530,6 +530,11 @@ final class DemoServer: HTTPTransport {
         }
     }
 
+    /// As a card outside the directors' own row.
+    private func firstDirector() -> [String: Any] {
+        directors()[0].merging(["kicker": "Directors"]) { $1 }
+    }
+
     private func story() -> [String: Any] {
         let movies = results(movies: true)
         let key = { (title: String) in movies.first { $0["title"] as? String == title }?["key"] as? String ?? "" }
@@ -605,7 +610,7 @@ final class DemoServer: HTTPTransport {
             [["type": "heading", "text": "Trouble After Dark"],
              ["type": "text", "text": "This guide is **made up**. People in these films want one quiet night, and never get it.\n\nMost were made quickly, on a single stretch of coast, with whatever weather turned up."]],
             [["type": "heading", "text": "What to Look For"],
-             ["type": "text", "text": "Watch where the lamp is. When it swings, the room seems to swing with it.\n\nThen listen for the fog. One critic calls it the best actor in all of them."]],
+             ["type": "text", "text": "Watch where the lamp is. When it swings, the room seems to swing with it, a trick from [Ada Example](story:director-1).\n\nThen listen for the fog. One critic calls it the best actor in all of them."]],
             [["type": "heading", "text": "Where to Start"],
              ["type": "text", "text": "Begin with the plainest, which is also the best. Save the longest for a wet Sunday."]],
         ]
@@ -622,6 +627,7 @@ final class DemoServer: HTTPTransport {
             "source": ["name": "From Wikipedia and the web", "url": "https://example.com/wikipedia"],
             "imageUrl": isDone ? films.first?["imageUrl"] ?? NSNull() : NSNull(),
             "blocks": blocks, "titles": isDone ? films : [], "mentioned": [] as [Any], "libraryState": "ok",
+            "stories": [firstDirector()], "watched": films.filter { $0["available"] as? Bool == true }.compactMap { $0["key"] },
         ] as [String: Any]
         return answer
     }
@@ -710,7 +716,11 @@ final class DemoServer: HTTPTransport {
         var details: [String: Any] = ["id": id, "name": someone.name,
                                       "overview": "Known for " + titles.map(\.title).formatted(.list(type: .and)) + "."]
         if artwork { details["imageUrl"] = someone.photo }
-        return ["person": details, "library": library, "more": ["state": "ok", "results": more]]
+        var answer: [String: Any] = ["person": details, "library": library, "more": ["state": "ok", "results": more]]
+        if someone.role.contains("Director") {
+            answer["story"] = firstDirector().merging(["title": someone.name]) { $1 }
+        }
+        return answer
     }
 
     /// Forgiving, and with people, as Churn's is.
