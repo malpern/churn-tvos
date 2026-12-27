@@ -160,6 +160,42 @@ final class TVUITests: XCTestCase {
         captureScreen(named: "search-recent")
     }
 
+    /// The row's end opens every subject, and the remote gets from the groups to one of them.
+    func testGuidesAreBrowsedWithTheRemote() {
+        let app = launched()
+        moveToTab("Discover", in: app)
+        let finished = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouse noir'")).firstMatch
+        XCTAssertTrue(finished.waitForExistence(timeout: 10))
+        // Down lands on whichever card is nearest.
+        let unwritten = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Not written yet' AND hasFocus == true")).firstMatch
+        for _ in 0..<8 where !unwritten.exists {
+            remote.press(.down)
+            _ = unwritten.waitForExistence(timeout: 1)
+        }
+        XCTAssertTrue(unwritten.exists, app.debugDescription)
+        captureScreen(named: "guides-row")
+        let all = app.buttons["See All Guides"]
+        press(.right, atMost: 10, toReach: all)
+        XCTAssertTrue(all.hasFocus, app.debugDescription)
+        captureScreen(named: "guides-row-end")
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Every Subject"].waitForExistence(timeout: 10))
+        press(.down, atMost: 3, toReach: app.buttons["Genres"])
+        // One press, then wait: the group changes once the remote rests on it,
+        // and only then is it said to have focus.
+        remote.press(.right)
+        let dogme = app.buttons["Dogme 95, Not written yet"]
+        XCTAssertTrue(dogme.waitForExistence(timeout: 5), app.debugDescription)
+        // Down lands under the group's name, not always on the first.
+        for _ in 0..<3 where !unwritten.waitForExistence(timeout: 1) { remote.press(.down) }
+        press(.left, atMost: 3, toReach: dogme)
+        captureScreen(named: "guides-movements")
+        XCTAssertTrue(dogme.hasFocus, app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Write the Guide"].waitForExistence(timeout: 10), app.debugDescription)
+        captureScreen(named: "guide-unwritten")
+    }
+
     /// What is being read keeps the focus when the films arrive.
     func testAGuideIsWrittenWhileTheRemoteReadsIt() {
         let app = launched()
@@ -206,11 +242,11 @@ final class TVUITests: XCTestCase {
     func testADirectorsStoryOpensFromDiscoverAndThePage() {
         let app = launched()
         moveToTab("Discover", in: app)
-        let face = app.buttons["Ada Example"].firstMatch
+        let face = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Ada Example'")).firstMatch
         XCTAssertTrue(face.waitForExistence(timeout: 10))
-        // Down lands on the nearest face, not always the first.
-        let faces = ["Ada Example", "Bo Sample", "Cleo Placeholder", "Dev Specimen", "Esme Instance", "Finn Prototype", "Gus Template"]
-        let focused = app.buttons.matching(NSPredicate(format: "label IN %@ AND hasFocus == true", faces)).firstMatch
+        // Down lands on the nearest card, not always the first.
+        let focused = app.buttons.matching(NSPredicate(
+            format: "label MATCHES %@ AND hasFocus == true", ".*(Ada Example|Bo Sample|Cleo Placeholder|Dev Specimen)")).firstMatch
         for _ in 0..<5 where !focused.waitForExistence(timeout: 1) { remote.press(.down) }
         press(.left, atMost: 7, toReach: face)
         XCTAssertTrue(face.hasFocus, app.debugDescription)

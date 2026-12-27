@@ -15,38 +15,21 @@ typealias StoryRoute = Page
 
 /// Discover's stories, side by side. Nothing until the household has one.
 struct StoriesShelf: View {
-    var body: some View {
-        StoryShelf("Stories") { try await $0.stories() } opens: { .story($0) }
-    }
-}
-
-/// A row of cards that each open something to read. Nothing when there are none.
-struct StoryShelf: View {
     @Environment(StoryModel.self) private var model
     #if !os(tvOS)
     @Environment(\.discoverMetrics) private var metrics
     #endif
-    let title: LocalizedStringKey
-    let load: @Sendable (ChurnClient) async throws -> [StorySummary]
-    let opens: (StorySummary) -> StoryRoute
     @State private var stories: [StorySummary] = []
-
-    init(_ title: LocalizedStringKey, load: @escaping @Sendable (ChurnClient) async throws -> [StorySummary],
-         opens: @escaping (StorySummary) -> StoryRoute) {
-        self.title = title
-        self.load = load
-        self.opens = opens
-    }
 
     var body: some View {
         // A VStack, not a Group: an empty Group's task would never run.
         VStack(alignment: .leading, spacing: 10) {
             if !stories.isEmpty {
-                Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text("Stories").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, margin)
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: Self.spacing) {
-                        ForEach(stories) { StoryCard(story: $0, route: opens($0)).frame(width: Self.cardWidth) }
+                        ForEach(stories) { StoryCard(story: $0, route: .story($0)).frame(width: Self.cardWidth) }
                     }
                     .padding(.horizontal, margin)
                     .padding(.vertical, 4)
@@ -61,7 +44,7 @@ struct StoryShelf: View {
         .task(id: model.client) {
             guard let client = model.client else { stories = []; return }
             // A server without stories, or one that can't be reached, has none to show.
-            let found = (try? await load(client)) ?? []
+            let found = (try? await client.stories()) ?? []
             guard !Task.isCancelled, model.client == client else { return }
             stories = found
         }
@@ -78,8 +61,10 @@ struct StoryShelf: View {
     #endif
 }
 
-private struct StoryCard: View {
+struct StoryCard: View {
     let story: StorySummary
+    /// Not under a heading that says the same.
+    var showsKicker = true
     let route: StoryRoute
 
     var body: some View {
@@ -97,7 +82,7 @@ private struct StoryCard: View {
         VStack(alignment: .leading, spacing: 0) {
             StoryImage(path: story.imageUrl)
             VStack(alignment: .leading, spacing: 4) {
-                if let kicker = story.kicker {
+                if showsKicker, let kicker = story.kicker {
                     Text(verbatim: kicker).font(.caption.weight(.semibold)).textCase(.uppercase).foregroundStyle(.tint)
                 }
                 Text(verbatim: story.title).font(.headline).lineLimit(2)

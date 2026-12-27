@@ -70,6 +70,14 @@ import Testing
         #expect(Set(after).count == after.count)
     }
 
+    @Test func anOlderChurnListsOnlyItsFinishedGuides() throws {
+        let old = Data(#"{"guides":[{"id":"film-noir","title":"Film noir"}]}"#.utf8)
+        let catalogue = try JSONDecoder().decode(GuideCatalogue.self, from: old)
+        #expect(catalogue.guides.map(\.id) == ["film-noir"])
+        #expect(catalogue.ideas.isEmpty && catalogue.groups.isEmpty && !catalogue.isEmpty)
+        #expect(try JSONDecoder().decode(GuideCatalogue.self, from: Data(#"{"guides":[]}"#.utf8)).isEmpty)
+    }
+
     @Test func aGuideInAStateFromANewerChurnAsksForNothing() throws {
         let offer = Data(#"{"state":"dreaming","id":"film-noir","title":"Film noir"}"#.utf8)
         #expect(try JSONDecoder().decode(GuideOffer.self, from: offer).state == .ok)

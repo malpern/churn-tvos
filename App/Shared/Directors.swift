@@ -1,8 +1,9 @@
 import ChurnAPI
 import SwiftUI
 
-// Directors worth knowing, each a face that opens a short read: how to spot
-// one of their films, where to start, and who shaped them. The stories are
+// Directors worth knowing, each shown by three films people know better than
+// the name, and opening a short read: how to spot one of their films, where to
+// start, and who shaped them. The stories are
 // Churn's, so a new one needs no new version of the app.
 
 #if os(tvOS)
@@ -13,7 +14,7 @@ private typealias DirectorsModel = PhoneModel
 private typealias DirectorsRoute = Page
 #endif
 
-/// Discover's row of faces. Nothing with a Churn that has none.
+/// Discover's row of directors. Nothing with a Churn that has none.
 struct DirectorsShelf: View {
     @Environment(DirectorsModel.self) private var model
     #if !os(tvOS)
@@ -27,14 +28,15 @@ struct DirectorsShelf: View {
             if !directors.isEmpty {
                 header
                 ScrollView(.horizontal) {
-                    // Not lazy: a lazy row is as tall as its first name, and cuts longer ones.
+                    // Not lazy, so every card can be as tall as the tallest.
                     HStack(alignment: .top, spacing: Self.spacing) {
-                        ForEach(directors) { DirectorCard(director: $0, size: size) }
+                        ForEach(directors) { DirectorCard(director: $0).frame(width: Self.cardWidth) }
                         #if os(tvOS)
                         // A heading can't take focus, so the way to the page ends the row.
-                        seeAll
+                        seeAll.frame(width: 340)
                         #endif
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, margin)
                     .padding(.vertical, 4)
                 }
@@ -68,29 +70,34 @@ struct DirectorsShelf: View {
 
     #if os(tvOS)
     private var seeAll: some View {
-        NavigationLink(value: DirectorsRoute.directors) {
-            VStack(spacing: 10) {
-                Image(systemName: "chevron.forward").font(.title2)
-                    .frame(width: size, height: size)
-                    .background(.quaternary, in: .circle)
-                    .modifier(FaceFocus())
-                Text("See All").font(.caption)
-            }
-            .frame(width: size + 40)
-        }
-        .buttonStyle(FaceButtonStyle())
-        .accessibilityLabel("See All Directors")
+        NavigationLink(value: DirectorsRoute.directors) { SeeAllCard() }
+            .buttonStyle(.card)
+            .accessibilityLabel("See All Directors")
     }
 
     private var margin: CGFloat { 0 }
-    private var size: CGFloat { 180 }
+    private static let cardWidth: CGFloat = 480
     private static let spacing: CGFloat = 40
     #else
     private var margin: CGFloat { metrics.margin }
-    private var size: CGFloat { metrics.personSize }
-    private static let spacing: CGFloat = 12
+    private static let cardWidth: CGFloat = 250
+    private static let spacing: CGFloat = 14
     #endif
 }
+
+#if os(tvOS)
+/// Ends a row of cards, as tall as they are.
+struct SeeAllCard: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "chevron.forward").font(.title2)
+            Text("See All").font(.headline)
+        }
+        .frame(maxWidth: .infinity, minHeight: 170, maxHeight: .infinity)
+        .background(.primary.opacity(0.08))
+    }
+}
+#endif
 
 /// Every director, with a line on each.
 struct DirectorsPage: View {
@@ -114,8 +121,8 @@ struct DirectorsPage: View {
                 Text("Directors").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 #endif
                 if let directors {
-                    LazyVGrid(columns: columns, spacing: Self.spacing) {
-                        ForEach(directors) { DirectorCard(director: $0, size: size, showsLine: true) }
+                    LazyVGrid(columns: Self.columns, spacing: Self.gap) {
+                        ForEach(directors) { DirectorCard(director: $0, showsLine: true) }
                     }
                 } else if failed {
                     ContentUnavailableView {
@@ -149,17 +156,13 @@ struct DirectorsPage: View {
         }
     }
 
-    private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: size + Self.columnGap), spacing: Self.columnGap, alignment: .top)]
-    }
-
     #if os(tvOS)
-    private var size: CGFloat { 220 }
-    private static let columnGap: CGFloat = 60
+    private static let columns = [GridItem(.adaptive(minimum: 480), spacing: gap, alignment: .top)]
+    private static let gap: CGFloat = 40
     private static let spacing: CGFloat = 50
     #else
-    private var size: CGFloat { metrics.personSize * 1.4 }
-    private static let columnGap: CGFloat = 16
+    private static let columns = [GridItem(.adaptive(minimum: 260), spacing: gap, alignment: .top)]
+    private static let gap: CGFloat = 14
     private static let spacing: CGFloat = 26
     #endif
 }
@@ -167,86 +170,83 @@ struct DirectorsPage: View {
 private struct DirectorCard: View {
     @Environment(DirectorsModel.self) private var model
     let director: StorySummary
-    let size: CGFloat
     var showsLine = false
 
     var body: some View {
-        NavigationLink(value: DirectorsRoute.story(director)) {
-            VStack(spacing: Self.gap) {
-                portrait
-                Text(verbatim: director.title).font(nameFont).lineLimit(2)
+        NavigationLink(value: DirectorsRoute.story(director)) { card }
+            #if os(tvOS)
+            .buttonStyle(.card)
+            #else
+            .buttonStyle(.plain)
+            .pointerHover()
+            #endif
+    }
+
+    private var films: [StorySummary.Film] { director.films ?? [] }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            pictures
+            VStack(alignment: .leading, spacing: 4) {
+                if films.isEmpty {
+                    Text(verbatim: director.title).font(.headline)
+                } else {
+                    Text(verbatim: films.map(\.title).formatted(.list(type: .and, width: .narrow)))
+                        .font(Self.filmsFont).lineLimit(3)
+                    Text(verbatim: director.title).font(Self.nameFont).foregroundStyle(.secondary)
+                }
                 if showsLine, let line = director.subtitle {
                     Text(verbatim: line).font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .multilineTextAlignment(.center)
-            .frame(width: showsLine ? nil : size + Self.overhang)
-            .frame(maxWidth: showsLine ? .infinity : nil)
-            #if !os(tvOS)
-            .contentShape(.rect)
-            #endif
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Self.padding)
+            Spacer(minLength: 0)
         }
-        #if os(tvOS)
-        .buttonStyle(FaceButtonStyle())
-        #else
-        .buttonStyle(.plain)
-        .pointerHover()
-        #endif
+        .frame(maxHeight: .infinity)
+        .background(.primary.opacity(0.08))
+        .clipShape(.rect(cornerRadius: 14))
+        .contentShape(.rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)
     }
 
-    private var portrait: some View {
-        AsyncImage(url: director.imageUrl.flatMap { model.client?.resolve($0) }) { phase in
-            if let image = phase.image {
-                // Portraits are tall, with the face in the upper half.
-                image.resizable().scaledToFill()
-                    .frame(width: size, height: size, alignment: .top)
-                    .offset(y: -size * 0.1)
-            } else {
-                Text(verbatim: String(director.title.prefix(1))).font(.system(size: size * 0.4, weight: .semibold))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.quaternary)
+    /// Three posters side by side, or the portrait an older server has.
+    private var pictures: some View {
+        Color.clear
+            .aspectRatio(2, contentMode: .fit)
+            .overlay(alignment: .top) {
+                HStack(spacing: 2) {
+                    if films.isEmpty { picture(director.imageUrl) }
+                    ForEach(films.indices, id: \.self) { picture(films[$0].imageUrl) }
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
+    }
+
+    private func picture(_ path: String?) -> some View {
+        Color.clear.overlay(alignment: .top) {
+            AsyncImage(url: path.flatMap { model.client?.resolve($0) }) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    Rectangle().fill(.quaternary)
+                        .overlay { Image(systemName: "film").foregroundStyle(.tertiary) }
+                }
             }
         }
-        .frame(width: size, height: size)
-        .clipShape(.circle)
-        #if os(tvOS)
-        .modifier(FaceFocus())
-        #endif
-        .accessibilityHidden(true)
+        .clipped()
     }
 
     #if os(tvOS)
-    private var nameFont: Font { .caption }
-    private static let gap: CGFloat = 10
-    private static let overhang: CGFloat = 40
+    private static let filmsFont = Font.callout.weight(.semibold)
+    private static let nameFont = Font.caption
+    private static let padding: CGFloat = 20
     #else
-    private var nameFont: Font { showsLine ? .headline : .footnote.weight(.semibold) }
-    private static let gap: CGFloat = 6
-    private static let overhang: CGFloat = 24
+    private static let filmsFont = Font.subheadline.weight(.semibold)
+    private static let nameFont = Font.subheadline
+    private static let padding: CGFloat = 14
     #endif
 }
-
-#if os(tvOS)
-/// The system's styles lift a poster, but show nothing on a round face, so
-/// this rings and lifts the one in focus.
-private struct FaceFocus: ViewModifier {
-    @Environment(\.isFocused) private var focused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        content
-            .overlay { Circle().strokeBorder(.white, lineWidth: 6).opacity(focused ? 1 : 0) }
-            .scaleEffect(focused && !reduceMotion ? 1.1 : 1)
-            .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 18, y: 10)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: focused)
-    }
-}
-
-private struct FaceButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
-    }
-}
-#endif

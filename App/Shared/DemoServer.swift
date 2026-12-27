@@ -247,14 +247,13 @@ final class DemoServer: HTTPTransport {
         case (_, "stories/demo"):
             json = story()
         case (_, "directors"):
-            json = ["directors": Self.directors]
+            json = ["directors": directors()]
         case let (_, p) where p.hasPrefix("stories/director-"):
             let id = p.dropFirst("stories/".count)
             let director = Self.directors.first { $0["id"] == String(id) } ?? [:]
             json = story().merging(director) { $1 }.merging(["kicker": "Directors", "director": true]) { $1 }
         case (_, "guides"):
-            json = ["guides": [["id": "lighthouse-noir", "title": "Lighthouse noir", "kicker": "Guide",
-                                "subtitle": "Trouble, fog and one bad lamp"]]]
+            json = guideCatalogue()
         case let (method, p) where p.hasPrefix("guides/"):
             json = guide(String(p.dropFirst("guides/".count)), asking: method == "POST")
         case (_, "discover/this-day"):
@@ -515,6 +514,17 @@ final class DemoServer: HTTPTransport {
          "subtitle": ["Lighthouses, and the people who mind them", "Long takes and short tempers", "Every color but green"][index % 3]]
     }
 
+    /// Each with three of the catalogue's films, whoever made them.
+    private func directors() -> [[String: Any]] {
+        let films = results(movies: true)
+        return Self.directors.enumerated().map { index, director in
+            let known = (0..<3).map { films[(index * 3 + $0) % films.count] }
+            return (director as [String: Any]).merging(["films": known.map {
+                ["title": $0["title"] ?? "", "imageUrl": $0["imageUrl"] as? String ?? "/none"]
+            }]) { $1 }
+        }
+    }
+
     private func story() -> [String: Any] {
         let movies = results(movies: true)
         let key = { (title: String) in movies.first { $0["title"] as? String == title }?["key"] as? String ?? "" }
@@ -537,7 +547,32 @@ final class DemoServer: HTTPTransport {
         ]
     }
 
-    private static let guides = ["film-noir": "Film noir", "long-takes": "Long takes", "lighthouse-noir": "Lighthouse noir"]
+    private static let guideGroups: KeyValuePairs = [
+        "Genres": ["Film noir", "Giallo", "Heist films", "Lighthouse noir", "Road movies", "Sword-and-sandal", "Westerns"],
+        "Movements": ["Dogme 95", "French New Wave", "Italian neorealism"],
+        "Countries": ["Japanese cinema", "Korean cinema", "Senegalese cinema"],
+        "Filmmaking": ["Long takes", "Match cuts", "Unreliable narrator"],
+    ]
+    private static let guideIdeas = ["Film noir", "Long takes", "French New Wave", "Japanese cinema", "Heist films", "Unreliable narrator"]
+    private static let guides = Dictionary(uniqueKeysWithValues: guideGroups.flatMap(\.value).map { (guideID($0), $0) })
+
+    private static func guideID(_ title: String) -> String {
+        title.lowercased().replacingOccurrences(of: " ", with: "-")
+    }
+
+    private func guideOffer(_ title: String) -> [String: Any] {
+        let id = Self.guideID(title)
+        let seen = state.withLock { $0.guidesSeen[id] }
+        return ["id": id, "title": title,
+                "state": id == "lighthouse-noir" ? "ok" : seen.map { $0 < 6 ? "writing" : "ok" } ?? "ready"]
+    }
+
+    private func guideCatalogue() -> [String: Any] {
+        ["guides": [["id": "lighthouse-noir", "title": "Lighthouse noir", "kicker": "Guide",
+                                "subtitle": "Trouble, fog and one bad lamp"]],
+         "ideas": Self.guideIdeas.map(guideOffer).filter { $0["state"] as? String != "ok" },
+         "groups": Self.guideGroups.map { ["title": $0.key, "subjects": $0.value.map(guideOffer)] as [String: Any] }]
+    }
 
     /// A made-up guide, there at once or a section at a time after someone asks.
     private func guide(_ id: String, asking: Bool) -> [String: Any] {
@@ -685,10 +720,8 @@ final class DemoServer: HTTPTransport {
             "completions": Array(names.filter { TitleMatch.rank(typed, in: TitleMatch.words($0)) == 1 }.prefix(5)),
             "services": [["id": "radarr", "state": "ok"], ["id": "sonarr", "state": "ok"]],
         ]
-        if let (id, title) = Self.guides.first(where: { TitleMatch.words($0.value).key == typed.key }) {
-            let seen = state.withLock { $0.guidesSeen[id] }
-            answer["guide"] = ["id": id, "title": title,
-                               "state": id == "lighthouse-noir" ? "ok" : seen.map { $0 < 6 ? "writing" : "ok" } ?? "ready"]
+        if let title = Self.guides.values.first(where: { TitleMatch.words($0).key == typed.key }) {
+            answer["guide"] = guideOffer(title)
         } else if results.isEmpty, people.isEmpty {
             answer["didYouMean"] = names
                 .compactMap { name in TitleMatch.slips(typed, from: TitleMatch.words(name)).map { (name, $0) } }

@@ -15,7 +15,8 @@ enum Page: Hashable {
     case browse(BrowseRoute)
     case thisDayInFiction
     case story(StorySummary)
-    case guide(GuideOffer)
+    case guide(GuideOffer, asks: Bool = false)
+    case guides
     case directors
     /// A show from search or Discover: its seasons and episodes, to get.
     case show(ShowRoute)
@@ -41,7 +42,8 @@ struct PageView: View {
         case let .browse(route): DiscoveryBrowsePage(route: route)
         case .thisDayInFiction: ThisDayInFictionPage()
         case let .story(story): StoryPage(summary: story)
-        case let .guide(offer): GuidePage(offer: offer)
+        case let .guide(offer, asks): GuidePage(offer: offer, asks: asks)
+        case .guides: GuidesPage()
         case .directors: DirectorsPage()
         case let .movie(result): MoviePreviewPage(result: result)
         case let .show(route):
