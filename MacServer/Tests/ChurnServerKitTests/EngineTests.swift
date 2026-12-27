@@ -80,6 +80,19 @@ final class Scratch {
         #expect(try Data(contentsOf: folder.data) == Data("new".utf8))
     }
 
+    @Test func onlyLinuxItselfIsLeftOutOfBackups() throws {
+        let scratch = try Scratch()
+        let folder = ServerFolder(root: scratch.url)
+        try Data("linux".utf8).write(to: folder.system)
+        try Data("sign-ins".utf8).write(to: folder.data)
+        folder.keepSystemOutOfBackups()
+        func leftOut(_ file: URL) throws -> Bool? {
+            try URL(filePath: file.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+        }
+        #expect(try leftOut(folder.system) == true)
+        #expect(try leftOut(folder.data) == false)
+    }
+
     @Test func aMissingCopyDoesntStopChurnFromStarting() throws {
         let scratch = try Scratch()
         let folder = ServerFolder(root: scratch.url)

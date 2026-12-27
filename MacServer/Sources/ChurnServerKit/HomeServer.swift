@@ -193,6 +193,7 @@ public final class HomeServer {
             }
             defer { fetching = nil }
             try await fetching?.value
+            folder.keepSystemOutOfBackups()
             try backup.recover()
             if isUpdate { try backup.begin() }
             if try await run(release, hold: false) {

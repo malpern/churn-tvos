@@ -38,6 +38,14 @@ public struct ServerFolder: Sendable {
         }
     }
 
+    /// Time Machine skips Linux itself, which Churn makes again when it's
+    /// missing. The data is still backed up.
+    public func keepSystemOutOfBackups() {
+        var (system, values) = (system, URLResourceValues())
+        values.isExcludedFromBackup = true
+        try? system.setResourceValues(values)
+    }
+
     /// An empty disk that takes no space until something is written.
     public static func makeDisk(at url: URL, gigabytes: Int) throws {
         guard !FileManager.default.fileExists(atPath: url.path) else { return }
