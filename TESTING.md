@@ -248,7 +248,7 @@ household's Churn.
 - [ ] Download for offline; play it in Airplane Mode; remove it.
 - [ ] Get something; the Live Activity appears, updates while the app is closed, and ends
       with "Ready". The Dynamic Island and Lock Screen both show it.
-- [ ] The ready notification opens On Its Way.
+- [ ] Tapping the ready notification opens the title, with Churn open, in the background and closed.
 - [ ] iPhone Duo: folded, half open (tabletop and book) and open.
 - [ ] Spotlight finds a library title; "Play The Muppet Christmas Carol in Churn" with Siri; a `churn://title/…`
       link opens the page.
@@ -287,7 +287,7 @@ household's Churn.
 - [ ] The keyboard's play key and Control Center's Now Playing control the player.
 - [ ] Drag a poster to Notes (a `churn://` link); drop it back on Churn to open it.
 - [ ] Get something; On Its Way appears in the menu bar and leaves when nothing is coming. The
-      ready notification opens On Its Way, also with every window closed.
+      ready notification opens the title, also with every window closed.
 - [ ] Handoff: a title open on the iPhone shows in the Dock and opens on the Mac, and back.
       Needs both apps signed by the team (not the ad hoc Debug build).
 - [ ] Spotlight finds a library title by name and opens it.
