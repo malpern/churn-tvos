@@ -204,9 +204,12 @@ struct SetupView: View {
         cinema.inSetup = false
     }
 
+    /// The page says what's wrong; the bar mustn't say it's getting there.
+    private var stuck: Bool { if case .problem = cinema.server.state { true } else { false } }
+
     @ViewBuilder private var status: some View {
         let progress = cinema.server.progress
-        if paneled, !focused, !own, progress > 0 {
+        if paneled, !focused, !own, progress > 0, !stuck {
             HStack(spacing: 10) {
                 Text(ready ? "Ready" : "Getting ready").font(.callout)
                 ProgressView(value: progress).progressViewStyle(.linear).tint(.lamp)
