@@ -8,6 +8,7 @@ struct SharingSettings: View {
     @Environment(Cinema.self) private var cinema
     @Environment(\.openWindow) private var openWindow
     @State private var removing = false
+    @State private var showsPassword = false
     @State private var opensAtLogin = false
 
     var body: some View {
@@ -16,7 +17,11 @@ struct SharingSettings: View {
         }
         .formStyle(.grouped)
         .frame(height: cinema.server.isSetUp ? 580 : nil)
-        .onAppear { opensAtLogin = cinema.opensAtLogin }
+        .onAppear {
+            opensAtLogin = cinema.opensAtLogin
+            if cinema.server.isSetUp { cinema.readOwner() }
+        }
+        .onDisappear { showsPassword = false }
     }
 
     private var offer: some View {
@@ -70,8 +75,33 @@ struct SharingSettings: View {
             LabeledContent("Phones and TVs") {
                 Button("Connect…") { openWindow(id: "connect") }.disabled(cinema.server.state != .on)
             }
+            LabeledContent {
+                Button("Invite…") { openWindow(id: "invite") }.disabled(cinema.server.state != .on)
+            } label: {
+                Text("Someone else at home")
+                Text("They keep their own place in what they watch.")
+            }
             LabeledContent("People and signed-in devices") {
                 Button("Manage…") { NSWorkspace.shared.open(cinema.here) }.disabled(cinema.server.state != .on)
+            }
+        }
+        if let owner = cinema.owner {
+            Section {
+                LabeledContent {
+                    Button(showsPassword ? "Hide" : "Show") { showsPassword.toggle() }
+                } label: {
+                    Text("Watching in a browser")
+                    Text("Sign in as \(owner.name), with a password Churn made for you.")
+                }
+                if showsPassword {
+                    LabeledContent("Password") {
+                        Text(verbatim: owner.password).font(.body.monospaced()).textSelection(.enabled)
+                    }
+                }
+            } footer: {
+                if showsPassword {
+                    Text("If you’ve changed it in the browser, use the new one.").foregroundStyle(.secondary)
+                }
             }
         }
         Section {

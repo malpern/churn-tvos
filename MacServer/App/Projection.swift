@@ -16,6 +16,8 @@ struct Projection: View {
     let striking: Bool
     /// 0 is a glow of light, 1 is sharp.
     let focus: Double
+    /// Dimmed and held still, for reading.
+    var resting = false
     @State private var film = Film()
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.appearsActive) private var active
@@ -34,6 +36,7 @@ struct Projection: View {
             }
             .opacity(lit ? 1 : 0)
             .animation(.easeOut(duration: 0.8), value: focus)
+            .overlay { Color.black.opacity(resting ? 0.55 : 0).animation(.easeInOut(duration: 1), value: resting) }
             .accessibilityElement()
             .accessibilityLabel("A towering city from the 1927 film Metropolis")
             if !still {
@@ -49,9 +52,9 @@ struct Projection: View {
                 .opacity(lit ? 1 : 0)
         }
         .clipped()
-        .task(id: !still && active) {
+        .task(id: !still && active && !resting) {
             // Runs only while someone is looking at it.
-            if !still, active { await film.roll() }
+            if !still, active, !resting { await film.roll() }
         }
     }
 

@@ -22,8 +22,11 @@ final class Cinema {
     var startsAtFilms = false
     /// Churn is on, but this Mac's own app didn't get in.
     private(set) var cantSignIn = false
-    /// Kept only until the first start has used it.
-    @ObservationIgnored private var signIn: (name: String, password: String)?
+    /// Setup has begun and this Mac isn't watching yet.
+    @ObservationIgnored private var settingUp = false
+    /// The sign-in Churn made for whoever set it up. They only ever need it in a browser.
+    private(set) var owner: Owner?
+    @ObservationIgnored private let ownerKeychain: PhoneKeychain
 
     /// The switch in Settings. Off keeps everything, and stops the server.
     private(set) var sharing = !UserDefaults.standard.bool(forKey: "sharingOff")
@@ -66,6 +69,8 @@ final class Cinema {
             pieces: .init(guest: Bundle.main.resourceURL!.appending(path: "Guest")),
             port: environment["CHURN_PORT"].flatMap(UInt16.init) ?? 4000)
         door = FrontDoor(folder: folder, port: server.port)
+        // By folder, so a build being tried beside a real one keeps its own.
+        ownerKeychain = PhoneKeychain(service: PhoneKeychain.appService + ".owner", account: folder.root.path)
         #if DEBUG
         // CHURN_STAND_IN, or `defaults write com.malpern.churn.mac standIn host:port`.
         server.standIn = environment["CHURN_STAND_IN"] ?? UserDefaults.standard.string(forKey: "standIn")
@@ -147,28 +152,44 @@ final class Cinema {
 
     // MARK: Running
 
-    func setUp(name: String, password: String) async {
-        signIn = (name, password)
+    /// Churn makes the sign-in itself: the name is the one on this Mac, and
+    /// the password is kept in the Keychain.
+    func setUp() async {
+        settingUp = true
+        readOwner()
+        if owner == nil {
+            let made = Owner(name: Self.myName, password: Owner.newPassword())
+            owner = made
+            // Without it a setup cut short couldn't pick up again, but this one can go on.
+            try? ownerKeychain.save(data: JSONEncoder().encode(made))
+        }
         await retry()
+    }
+
+    /// Only when it's needed: the Keychain belongs to the person.
+    func readOwner() {
+        if owner == nil { owner = ownerKeychain.loadData().flatMap { try? JSONDecoder().decode(Owner.self, from: $0) } }
+    }
+
+    static var myName: String {
+        NSFullUserName().split(separator: " ").first.map(String.init) ?? NSUserName()
     }
 
     /// Again, from wherever it stopped.
     func retry() async {
         cantSignIn = false
-        if let signIn {
-            if !server.isSetUp { await server.setUp(name: signIn.name, password: signIn.password) }
+        if settingUp, let owner {
+            if !server.isSetUp { await server.setUp(name: owner.name, password: owner.password) }
             else if server.state != .on { await server.start() }
             guard server.state == .on else { return }
-            if !door.hasKey {
-                try? await door.getKey(name: signIn.name, password: signIn.password, macName: macName)
-            }
+            await getKey()
             guard door.hasKey else { return cantSignIn = true }
             setSharing(on: true)
             door.open()
             stayAwake(true)
             await signInHere()
             if cantSignIn { return }
-            self.signIn = nil
+            settingUp = false
         } else {
             await start()
         }
@@ -195,8 +216,17 @@ final class Cinema {
 
     /// This Mac's own app watches from its own server, with nothing to type.
     func signInHere() async {
+        await getKey()
         guard door.hasKey else { return cantSignIn = true }
         cantSignIn = await !door.lettingSelfIn { [model, here] letIn in await model.signInHere(here, letIn: letIn) }
+    }
+
+    /// This Mac's key, if it hasn't one: after a setup that was cut short.
+    private func getKey() async {
+        guard !door.hasKey else { return }
+        readOwner()
+        guard let owner else { return }
+        try? await door.getKey(name: owner.name, password: owner.password, macName: macName)
     }
 
     var isWatchingHere: Bool { model.client?.baseURL == here }
@@ -269,6 +299,11 @@ final class Cinema {
         URL(string: elsewhere.absoluteString + (door.passPath ?? "/#/get")) ?? elsewhere
     }
 
+    /// The link for someone else's phone. Nil until it's made.
+    var inviteLink: URL? {
+        door.invite.flatMap { URL(string: elsewhere.absoluteString + $0.path) }
+    }
+
     // MARK: Leaving
 
     /// Deletes everything sharing made, and never the films. The app stays.
@@ -279,9 +314,23 @@ final class Cinema {
         let wasHere = isWatchingHere
         try? await server.remove()
         stayAwake(false)
+        ownerKeychain.delete()
+        owner = nil
         for key in [Self.filmsKey, Self.loginKey, "sharingOff", "anyTime"] { UserDefaults.standard.removeObject(forKey: key) }
         sharing = true
         if wasHere { model.signOut() }
+    }
+}
+
+struct Owner: Codable, Equatable {
+    let name: String
+    let password: String
+
+    /// In three groups, like the ones macOS suggests: easy to read across to
+    /// another screen, and far too many to guess.
+    static func newPassword() -> String {
+        let letters = Array("abcdefghjkmnpqrstuvwxyz23456789")
+        return (0..<3).map { _ in String((0..<6).map { _ in letters.randomElement()! }) }.joined(separator: "-")
     }
 }
 

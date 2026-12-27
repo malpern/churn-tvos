@@ -35,6 +35,48 @@ import Testing
         #expect(rig.model.deviceProblem == nil)
     }
 
+    /// Signed in as whoever runs this Churn.
+    private func administrator() async -> PhoneRig {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.answer("GET auth/session", ["authenticated": true, "user": ["id": "sam", "name": "Sam", "isAdmin": true]])
+        await rig.model.start()
+        return rig
+    }
+
+    @Test func whoeverRunsChurnCanSignItInForSomeoneNew() async throws {
+        let rig = await administrator()
+        waiting(rig)
+        rig.churn.answer("GET tv/people", ["people": [["id": "p1", "name": "Sam"]]])
+        rig.churn.answer("POST tv/people", ["id": "p2", "name": "Robin"])
+        rig.churn.answer("POST tv/pair/ABC123/approve", ["status": "approved", "device": [:] as [String: Any]])
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.household?.map(\.name) == ["Sam"])
+        await rig.model.allow(try #require(rig.model.waitingDevice), for: .someoneNew("Robin")).value
+        #expect(rig.owner.reasons == ["Sign in Living Room TV to Churn"])
+        #expect(rig.churn.body(of: "POST tv/pair/ABC123/approve")?["personId"] as? String == "p2")
+        #expect(rig.model.deviceProblem == nil)
+    }
+
+    /// Never signed in as this person instead.
+    @Test func aPersonWhoCouldNotBeAddedLeavesTheTVWaiting() async throws {
+        let rig = await administrator()
+        waiting(rig)
+        rig.churn.answer("GET tv/people", ["people": [] as [Any]])
+        rig.churn.answer("POST tv/people", status: 502, [:] as [String: Any])
+        await rig.model.checkWaitingDevices()
+        await rig.model.allow(try #require(rig.model.waitingDevice), for: .someoneNew("Robin")).value
+        #expect(!rig.churn.requested("POST tv/pair/ABC123/approve"))
+        #expect(rig.model.deviceProblem != nil)
+    }
+
+    @Test func anOlderChurnOffersNobodyElse() async {
+        let rig = await administrator()
+        waiting(rig)
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice != nil)
+        #expect(rig.model.household == nil)
+    }
+
     @Test func withoutFaceIDNothingIsSignedInAndItIsOfferedAgain() async throws {
         let rig = await PhoneRig.ready()
         rig.owner.passes = false

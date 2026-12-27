@@ -71,6 +71,9 @@ final class PhoneModel {
     /// A TV (or another device) showing a code, waiting for someone to sign
     /// it in: this app offers to, as its person.
     private(set) var waitingDevice: WaitingDevice?
+    /// Who else that device could be for. Nil unless this person runs this
+    /// Churn, and it can sign in devices for others.
+    private(set) var household: [DevicePerson]?
     /// Signing the waiting device in.
     private(set) var signingInDevice = false
     /// Why the last device couldn't be signed in.
@@ -729,7 +732,11 @@ final class PhoneModel {
         // the room comes before one elsewhere.
         if let current = waitingDevice, unanswered.contains(current) { return }
         let next = unanswered.first { nearbyCodes.contains($0.code) } ?? unanswered.first
-        if next != waitingDevice { waitingDevice = next }
+        guard next != waitingDevice else { return }
+        // First, because a question already on screen can't gain a button.
+        if next != nil { household = user?.isAdmin == true ? try? await client.devicePeople() : nil }
+        guard phase == .ready, !signingInDevice, next.map({ !answeredDevices.contains($0.code) }) ?? true else { return }
+        waitingDevice = next
     }
 
     /// The TV showing this device's code is on this Wi-Fi.
@@ -748,7 +755,7 @@ final class PhoneModel {
     /// the passcode and signs the device in. A cancelled or failed check
     /// leaves it waiting, so it is offered again on the next look.
     @discardableResult
-    func allow(_ device: WaitingDevice) -> Task<Void, Never> {
+    func allow(_ device: WaitingDevice, for owner: DeviceOwner = .me) -> Task<Void, Never> {
         guard let client, !signingInDevice else { return Task {} }
         signingInDevice = true
         if waitingDevice == device { waitingDevice = nil }
@@ -758,7 +765,12 @@ final class PhoneModel {
             guard await confirmOwner(reason) else { return }
             answeredDevices.insert(device.code)
             do {
-                try await client.approveDevice(device)
+                let person: DevicePerson? = switch owner {
+                case .me: nil
+                case .person(let person): person
+                case .someoneNew(let name): try await client.addPerson(named: name)
+                }
+                try await client.approveDevice(device, for: person)
             } catch {
                 deviceProblem = Self.describe(error, signingIn: device.deviceName)
             }
@@ -804,7 +816,8 @@ final class PhoneModel {
     }
 
     private static func describe(_ error: any Error, signingIn name: String) -> String {
-        if case let .http(status, _, _) = error as? ChurnError {
+        if case let .http(status, code, _) = error as? ChurnError {
+            if code == "profile_exists" { return String(localized: "Someone here already has that name. Start again on \(name) and choose them.") }
             if status == 409 { return String(localized: "\(name) was already answered, here or on another device.") }
             if status == 404 { return String(localized: "\(name) stopped waiting. Start again on it.") }
         }

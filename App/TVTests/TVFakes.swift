@@ -57,6 +57,8 @@ struct TVRig {
     let homeCache = HomeCache(folder: freshFolder())
     let shelf = TopShelfStore(folder: freshFolder().appending(path: "TopShelf", directoryHint: .isDirectory))
     let reloads = Counter()
+    /// How long the app would have waited, each time.
+    let waits = Waits()
     /// What the TV says on the Wi-Fi.
     let nearby = SilentAnnouncer()
     /// A Mac at home, found when the test says so.
@@ -76,13 +78,13 @@ struct TVRig {
         if let savedAddress { defaults.set(savedAddress, forKey: "serverAddress") }
         if let cloudAddress { cloud.set(cloudAddress, forKey: "serverAddress") }
         prepare(Setup(churn: churn, defaults: defaults, homeCache: homeCache))
-        let reloads = reloads
+        let reloads = reloads, waits = waits
         model = AppModel(services: AppServices(
             transport: transport, store: store, defaults: defaults, cloud: cloud, cookies: cookies,
             homeCache: homeCache,
             topShelf: withTopShelf ? shelf : nil, reloadTopShelf: { reloads.bump() },
             builtInServer: builtInServer, screen4K: { screen4K }, demo: demo, demoArrivals: demoArrivals,
-            wait: { _ in try await Task.sleep(for: .milliseconds(5)) }, nearby: nearby, home: home, phones: phones))
+            wait: { waits.note($0); try await Task.sleep(for: .milliseconds(5)) }, nearby: nearby, home: home, phones: phones))
     }
 
     /// What a test may set up before the model is made.
@@ -98,6 +100,12 @@ struct TVRig {
         await rig.model.start()
         return rig
     }
+}
+
+final class Waits: Sendable {
+    private let all = Mutex<[Duration]>([])
+    func note(_ duration: Duration) { all.withLock { $0.append(duration) } }
+    func contains(_ duration: Duration) -> Bool { all.withLock { $0.contains(duration) } }
 }
 
 // MARK: JSON Churn would send

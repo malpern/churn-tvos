@@ -468,6 +468,82 @@ private actor PretendChurn {
         #expect(!door.hasKey)
     }
 
+    /// One Mac, however many tries it takes, and no password session left behind.
+    @Test func tryingAgainStaysOneDeviceAndAlwaysSignsOut() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("POST auth/login")
+        await churn.answer("POST tv/pair/start", 200, #"{"code":"ABC234","pollToken":"poll"}"#)
+        await churn.answer("POST tv/pair/ABC234/approve", 409)
+        await churn.answer("GET tv/pair/ABC234", 502)
+        await churn.answer("POST auth/logout", 204)
+        let door = try door(churn, in: scratch, key: false)
+        await #expect(throws: FrontDoor.Refused.self) {
+            try await door.getKey(name: "Alex", password: "correct horse", macName: "Mac", tries: 3, pause: .zero)
+        }
+        #expect(await churn.count("POST tv/pair/start") == 1)
+        #expect(await churn.count("POST auth/logout") == 3)
+        await churn.answer("GET tv/pair/ABC234", 200, #"{"status":"approved","token":"mac-key"}"#)
+        try await door.getKey(name: "Alex", password: "correct horse", macName: "Mac")
+        #expect(door.hasKey)
+    }
+
+    private static let household = #"{"people":[{"id":"p1","name":"Sam"}]}"#
+
+    @Test func aPhoneIsLetInForSomeoneElse() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/pairings/waiting", 200, #"{"pairings":[{"code":"ABC234","deviceName":"iPhone","expiresAt":"x"}]}"#)
+        await churn.answer("POST tv/pair/ABC234/approve")
+        await churn.answer("GET tv/people", 200, Self.household)
+        let door = try door(churn, in: scratch)
+        await door.look()
+        let guest = try #require(door.guest), sam = try #require(await door.people()?.first)
+        #expect(await door.answer(guest, letIn: true, for: .person(sam)))
+        #expect(await churn.asked.last { $0.route.hasSuffix("approve") }?.body == #"{"personId":"p1"}"#)
+        #expect(door.guest == nil)
+    }
+
+    /// Someone who is here already isn't added twice.
+    @Test(arguments: [("sam ", "p1", 0), ("Robin", "p2", 1)])
+    func aNameIsWhoeverHasItOrSomeoneNew(name: String, id: String, added: Int) async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/people", 200, Self.household)
+        await churn.answer("POST tv/people", 200, #"{"id":"p2","name":"Robin"}"#)
+        await churn.answer("POST tv/invites", 200, ##"{"id":"one","pass":"p","path":"/#/get?pass=p&for=x","expiresAt":"x"}"##)
+        let door = try door(churn, in: scratch)
+        #expect(await door.makeInvite(for: .someoneNew(name)))
+        #expect(door.invite?.person.id == id)
+        #expect(await churn.count("POST tv/people") == added)
+        #expect(await churn.asked.last { $0.route == "POST tv/invites" }?.body == #"{"personId":"\#(id)"}"#)
+    }
+
+    /// Never quietly let in as whoever set Churn up instead.
+    @Test func aPhoneKeepsWaitingWhenItsPersonCouldNotBeAdded() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/pairings/waiting", 200, #"{"pairings":[{"code":"ABC234","deviceName":"iPhone","expiresAt":"x"}]}"#)
+        await churn.answer("GET tv/people", 200, Self.household)
+        await churn.answer("POST tv/people", 502)
+        let door = try door(churn, in: scratch)
+        await door.look()
+        let guest = try #require(door.guest)
+        #expect(await !door.answer(guest, letIn: true, for: .someoneNew("Robin")))
+        #expect(door.guest == guest)
+        #expect(await churn.count("POST tv/pair/ABC234/approve") == 0)
+    }
+
+    @Test func aUsedLinkSaysWhoCameIn() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/people", 200, Self.household)
+        await churn.answer("POST tv/invites", 200, ##"{"id":"one","pass":"p","path":"/#/get?pass=p&for=Sam","expiresAt":"x"}"##)
+        await churn.answer("GET tv/invites/one", 200, #"{"status":"waiting"}"#)
+        let door = try door(churn, in: scratch)
+        #expect(await door.makeInvite(for: .someoneNew("Sam")))
+        await door.look()
+        #expect(door.invite?.usedBy == nil)
+        await churn.answer("GET tv/invites/one", 200, #"{"status":"used","deviceName":"Sam's iPhone"}"#)
+        await door.look()
+        #expect(door.invite?.usedBy == "Sam's iPhone")
+    }
+
     @Test func aWaitingPhoneIsShownOnceAndLetIn() async throws {
         let scratch = try Scratch(), churn = PretendChurn()
         await churn.answer("GET tv/pairings/waiting", 200, #"{"pairings":[{"code":"ABC234","deviceName":"iPhone","expiresAt":"x"}]}"#)

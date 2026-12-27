@@ -303,9 +303,24 @@ public struct ChurnClient: Sendable, Equatable {
         return response.pairings
     }
 
-    /// Signs the waiting device in, as this app's person.
-    public func approveDevice(_ device: WaitingDevice) async throws {
-        try await perform(request(url("tv/pair/\(device.code)/approve"), method: "POST"))
+    /// Signs the waiting device in, as this app's person or as someone else.
+    public func approveDevice(_ device: WaitingDevice, for person: DevicePerson? = nil) async throws {
+        struct ForPerson: Encodable { let personId: String }
+        try await perform(request(url("tv/pair/\(device.code)/approve"), method: "POST",
+                                  body: person.map { ForPerson(personId: $0.id) }))
+    }
+
+    /// Everyone else a waiting device can be for. Only whoever runs this Churn
+    /// may ask; an older Churn answers 404.
+    public func devicePeople() async throws -> [DevicePerson] {
+        struct Response: Decodable { let people: [DevicePerson] }
+        let response: Response = try await send(request(url("tv/people")))
+        return response.people
+    }
+
+    /// Adds someone to the household, with only a name.
+    public func addPerson(named name: String) async throws -> DevicePerson {
+        try await send(request(url("tv/people"), method: "POST", body: ["name": name]))
     }
 
     /// Refuses the waiting device; it is told so.

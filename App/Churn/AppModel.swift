@@ -197,7 +197,7 @@ final class AppModel {
         search(candidates, quietly: false)
     }
 
-    private func search(_ candidates: [URL], quietly: Bool) {
+    private func search(_ candidates: [URL], quietly: Bool, fromHome: Bool = false) {
         discoveryTask?.cancel()
         discovering = true
         discoveryTask = Task {
@@ -205,6 +205,13 @@ final class AppModel {
             guard !Task.isCancelled else { return }
             guard let found else {
                 if quietly {
+                    if fromHome {
+                        // It says it's here but doesn't answer. Looking again
+                        // at once would find it again at once, for ever.
+                        discovering = false
+                        try? await wait(.seconds(15))
+                        guard !Task.isCancelled, phase == .connect else { return }
+                    }
                     // Perhaps a Mac at home runs Churn. It keeps looking while
                     // the address can be typed: tvOS may ask the person first.
                     home.start()
@@ -233,7 +240,7 @@ final class AppModel {
     private func foundAtHome(_ found: URL) {
         guard phase == .connect, address.isEmpty else { return }
         home.stop()
-        search([found], quietly: true)
+        search([found], quietly: true, fromHome: true)
     }
 
     /// Someone else pairs this Apple TV from their own phone, as themselves.

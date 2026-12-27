@@ -120,6 +120,15 @@ struct MacApp: App {
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
         .commandsRemoved()
+
+        Window("Invite Someone", id: "invite") {
+            InviteView().environment(cinema).tint(Brand.accent).preferredColorScheme(.dark)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .handlesExternalEvents(matching: [])
+        .commandsRemoved()
         #endif
     }
 }

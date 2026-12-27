@@ -243,6 +243,21 @@ let base = URL(string: "https://churn.example.net")!
         #expect(fake.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer phone" })
     }
 
+    @Test func aDeviceCanBeForSomeoneElse() async throws {
+        let fake = FakeTransport([
+            .init(status: 200, body: #"{"people":[{"id":"p1","name":"Sam"}]}"#), .init(status: 200, body: #"{"id":"p2","name":"Robin"}"#), .init(status: 200, body: "{}"),
+        ])
+        let client = ChurnClient(baseURL: base, token: "phone", transport: fake)
+        #expect(try await client.devicePeople() == [DevicePerson(id: "p1", name: "Sam")])
+        let robin = try await client.addPerson(named: "Robin")
+        try await client.approveDevice(WaitingDevice(code: "ABC123", deviceName: "TV", expiresAt: ""), for: robin)
+        #expect(fake.requests.map { "\($0.httpMethod ?? "") \($0.url?.path ?? "") \(String(decoding: $0.httpBody ?? Data(), as: UTF8.self))" } == [
+            "GET /api/v1/tv/people ",
+            #"POST /api/v1/tv/people {"name":"Robin"}"#,
+            #"POST /api/v1/tv/pair/ABC123/approve {"personId":"p2"}"#,
+        ])
+    }
+
     @Test func anAlreadyAnsweredDeviceIsAnError() async {
         let fake = FakeTransport([.init(status: 409, body: #"{"error":{"code":"pairing_already_decided","message":"done"}}"#)])
         let device = WaitingDevice(code: "ABC123", deviceName: "TV", expiresAt: "2099-01-01T00:00:00Z")

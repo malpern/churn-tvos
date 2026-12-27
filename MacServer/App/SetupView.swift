@@ -6,7 +6,7 @@ import SwiftUI
 /// people who have one never hear about sharing; everyone else says where
 /// their films are, and gets a cinema.
 struct SetupView: View {
-    enum Step { case opening, look, found, letIn, place, address, films, signIn, when, focus, notes, screens, done }
+    enum Step { case opening, look, found, letIn, place, address, films, when, focus, notes, screens, done }
 
     @Environment(PhoneModel.self) private var model
     @Environment(Cinema.self) private var cinema
@@ -22,12 +22,9 @@ struct SetupView: View {
     @State private var looking = false
     @State private var foundNone = false
     @State private var focused = false
-    @State private var name = ""
-    @State private var password = ""
-    @State private var showsPassword = false
     /// Signing in again to the Churn this Mac runs itself.
     @State private var own = false
-    private enum Field { case name, password, address }
+    private enum Field { case address }
     @FocusState private var typing: Field?
     @State private var folderProblem: String?
     @State private var addsClaude = false
@@ -39,7 +36,7 @@ struct SetupView: View {
     private var path: [Step] {
         if foundOne != nil { return [.opening, .look, .found, .letIn, .done] }
         if !hosting { return [.opening, .look, .place, .address, .letIn, .done] }
-        return [.opening, .look, .place, .films, .signIn, .when, .focus, .notes, .screens, .done]
+        return [.opening, .look, .place, .films, .when, .focus, .notes, .screens, .done]
     }
 
     /// Answers sharpen the picture first, then the real installation.
@@ -57,7 +54,7 @@ struct SetupView: View {
         GeometryReader { room in
             let side = min(460, room.size.width * 0.46)
             ZStack(alignment: .trailing) {
-                Projection(lit: lit, striking: striking, focus: sharpness)
+                Projection(lit: lit, striking: striking, focus: sharpness, resting: step == .notes)
                     .frame(width: paneled ? room.size.width - side : room.size.width)
                     .overlay(alignment: .bottom) { status }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -78,34 +75,35 @@ struct SetupView: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .task { await open() }
         .onChange(of: model.phase) { _, phase in follow(phase) }
-        .onChange(of: sharpness) { old, new in if new == 1, old < 1 { booth.ring() } }
-        .onChange(of: active) { sound() }
-        .onDisappear { booth.moment = .away }
+        .onChange(of: active) { booth.isAway = !active }
+        .onDisappear { booth.play(nil) }
         .sheet(isPresented: $addsClaude) { ExtraSheet(id: "claude") }
     }
 
     private func go(_ next: Step) {
-        if let from = path.firstIndex(of: step), let to = path.firstIndex(of: next), to > from, sharpness < 1 { booth.ring() }
         if step == .focus { focused = true }
         heroIn = false
         withAnimation(still ? .easeOut(duration: 0.3) : .spring(duration: 0.55, bounce: 0)) { step = next }
         sound()
         if next == .done {
             cinema.openAtLoginFromNowOn()
-            booth.lightsUp()
             withAnimation(.spring(duration: 0.9, bounce: 0).delay(still ? 0 : 0.5)) { heroIn = true }
         }
     }
 
-    /// Quiet while the person is in another app.
+    /// A phrase for each question. The pianist stops while someone reads about money.
     private func sound() {
-        guard active else { return booth.moment = .away }
-        booth.moment = switch step {
-        case .opening: .away
-        case .notes: .money
-        case .done: .lightsUp
-        default: .everyday
+        let cue: Booth.Cue? = switch step {
+        case .opening: .opening
+        case .look: .first
+        case .place, .found: .second
+        case .films, .address, .letIn: .third
+        case .when: .fourth
+        case .focus: .growing
+        case .notes, .screens: nil
+        case .done: .theme
         }
+        booth.play(cue)
     }
 
     /// The search and the sign-in move on by themselves.
@@ -136,13 +134,15 @@ struct SetupView: View {
             // Signed out from elsewhere: straight to signing in again.
             foundOne = url
             (lit, step) = (true, .found)
-            return
+            return sound()
         }
+        sound()
         guard !still else {
             withAnimation(.easeOut(duration: 0.4)) { lit = true; heroIn = true }
             return
         }
-        try? await Task.sleep(for: .milliseconds(500))
+        // The projector's switch, its motor, and then its light.
+        try? await Task.sleep(for: .milliseconds(1200))
         withAnimation(.timingCurve(0.2, 0.7, 0.1, 1, duration: 1.4)) { striking = true }
         try? await Task.sleep(for: .milliseconds(1000))
         withAnimation(.easeInOut(duration: 1.6)) { lit = true }
@@ -173,7 +173,7 @@ struct SetupView: View {
                 .buttonStyle(LampButton(large: true)).keyboardShortcut(.defaultAction).padding(.top, 14)
                 .disabled(cinema.server.isSetUp && cinema.server.state != .on)
             } else {
-                headline(name.isEmpty ? "Welcome to your cinema" : "Welcome to your cinema, \(name)")
+                headline(hosting && foundOne == nil ? "Welcome to your cinema, \(Cinema.myName)" : "Welcome to your cinema")
                 Text(welcome).font(.title3).opacity(0.9).multilineTextAlignment(.center).frame(maxWidth: 480)
                 Button("Open Your Library") { finish() }
                     .buttonStyle(LampButton(large: true)).keyboardShortcut(.defaultAction).padding(.top, 14)
@@ -199,8 +199,7 @@ struct SetupView: View {
     }
 
     private func finish() {
-        password = ""
-        booth.moment = .away
+        booth.play(nil)
         cinema.inSetup = false
     }
 
@@ -228,7 +227,6 @@ struct SetupView: View {
         .buttonStyle(.plain).foregroundStyle(Color.ink.opacity(0.75)).padding(18)
         .help(booth.isOn ? "Turn sound off" : "Turn sound on")
         .accessibilityLabel(booth.isOn ? "Turn sound off" : "Turn sound on")
-        .opacity(paneled ? 1 : 0)
     }
 
     // MARK: The pages
@@ -242,7 +240,6 @@ struct SetupView: View {
             case .place: place
             case .address: address
             case .films: films
-            case .signIn: signIn
             case .when: when
             case .focus: focus
             case .notes: notes
@@ -328,7 +325,7 @@ struct SetupView: View {
 
     /// Nobody at another screen could let this Mac in to itself.
     private var signInHere: some View {
-        SetupPage(title: "Sign in on this Mac", text: "With the name and password you chose for Churn.") {
+        SetupPage(title: "Sign in on this Mac", text: "With your name and password for Churn.") {
             problem
         } bar: {
             Spacer()
@@ -451,8 +448,10 @@ struct SetupView: View {
             } else { back(.place) }
             Spacer()
             next {
-                do { try cinema.settleFilms(); go(.signIn) }
-                catch { folderProblem = "Churn can’t use that folder. Choose another one." }
+                do { try cinema.settleFilms() }
+                catch { return folderProblem = "Churn can’t use that folder. Choose another one." }
+                go(.when)
+                Task { await cinema.setUp() }
             }
         }
     }
@@ -463,50 +462,6 @@ struct SetupView: View {
         let parent = cinema.filmsFolder.deletingLastPathComponent()
         let name = FileManager.default.componentsToDisplay(forPath: parent.path)?.last ?? parent.lastPathComponent
         return folderExists ? "In \(name)" : "A new folder in \(name)"
-    }
-
-    private var signInReady: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && password.count >= 8
-            && password == password.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var signIn: some View {
-        SetupPage(title: "Who’s watching?",
-             text: "This sign-in is for Churn in your home. There’s no account with us.") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Your name").font(.callout).foregroundStyle(Color.soft)
-                TextField("Your name", text: $name).textContentType(.username).accessibilityLabel("Your name")
-                    .focused($typing, equals: .name).onSubmit { typing = .password }
-                Text("Password").font(.callout).foregroundStyle(Color.soft).padding(.top, 8)
-                HStack {
-                    Group {
-                        if showsPassword { TextField("At least 8 characters", text: $password).autocorrectionDisabled() }
-                        else { SecureField("At least 8 characters", text: $password).textContentType(.newPassword) }
-                    }
-                    .accessibilityLabel("Password").focused($typing, equals: .password)
-                    Button(showsPassword ? "Hide" : "Show") { showsPassword.toggle() }
-                }
-            }
-            .labelsHidden().textFieldStyle(.roundedBorder).controlSize(.large)
-            Text("You’ll need it in a browser or on someone else’s device, so save it in Passwords. You can add the rest of the household later.")
-                .font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
-        } bar: {
-            back(.films)
-            Spacer()
-            next {
-                name = name.trimmingCharacters(in: .whitespaces)
-                go(.when)
-                Task { [name, password] in await cinema.setUp(name: name, password: password) }
-            }
-            .disabled(!signInReady)
-        }
-        .task {
-            if name.isEmpty { name = NSFullUserName().split(separator: " ").first.map(String.init) ?? "" }
-            // Once the page is in place: a field sliding in can't take the cursor.
-            try? await Task.sleep(for: .milliseconds(400))
-            typing = name.isEmpty ? .name : .password
-        }
-        .onChange(of: showsPassword) { typing = .password }
     }
 
     private var when: some View {
@@ -578,7 +533,7 @@ struct SetupView: View {
              text: "Point your iPhone’s camera here. It gets the app and signs you in, with nothing to type.") {
             ConnectCode()
         } bar: {
-            Text("Also in the File menu").font(.callout).foregroundStyle(Color.soft)
+            Text("For someone else’s, choose File ▸ Invite Someone.").font(.callout).foregroundStyle(Color.soft)
             Spacer()
             next("Finish") { go(.done) }
         }

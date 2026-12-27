@@ -34,6 +34,8 @@ private struct SharingMenu: View {
         Button("Open Churn") { MainWindows.show(openWindow) }
         Button("Connect a Phone or TV…") { front(); openWindow(id: "connect") }
             .disabled(cinema.server.state != .on)
+        Button("Invite Someone…") { front(); openWindow(id: "invite") }
+            .disabled(cinema.server.state != .on)
         Button("Show Films in Finder") { NSWorkspace.shared.open(cinema.filmsFolder) }
         Divider()
         Button("Sharing Settings…") {
@@ -80,6 +82,8 @@ struct SharingCommands: Commands {
                 .disabled(!cinema.server.isSetUp)
             Divider()
             Button("Connect a Phone or TV…") { openWindow(id: "connect") }
+                .disabled(cinema.server.state != .on)
+            Button("Invite Someone…") { openWindow(id: "invite") }
                 .disabled(cinema.server.state != .on)
         }
     }

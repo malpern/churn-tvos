@@ -59,6 +59,14 @@ public struct WaitingDevice: Decodable, Sendable, Hashable, Identifiable {
     }
 }
 
+/// Someone in the household whose device a waiting one can be.
+public struct DevicePerson: Decodable, Sendable, Hashable, Identifiable {
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) { (self.id, self.name) = (id, name) }
+}
+
 struct WaitingDevicesResponse: Decodable {
     let pairings: [WaitingDevice]
 }

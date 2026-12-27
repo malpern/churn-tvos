@@ -28,7 +28,9 @@ final class KnockPanel {
         panel?.close()
         panel = nil
         guard let guest = door.guest else { return }
-        let view = Knock(guest: guest) { [door] letIn in Task { await door.answer(guest, letIn: letIn) } }
+        let view = Knock(guest: guest) { [door] letIn, owner in
+            await door.answer(guest, letIn: letIn, for: owner)
+        } people: { [door] in await door.people() }
         let content = NSHostingController(rootView: view)
         content.safeAreaRegions = []  // no room for a title that isn't there
         let panel = NSPanel(contentViewController: content)
@@ -50,7 +52,13 @@ final class KnockPanel {
 
 private struct Knock: View {
     let guest: FrontDoor.Guest
-    let answer: (Bool) -> Void
+    let answer: (Bool, FrontDoor.Owner) async -> Bool
+    let people: () async -> [FrontDoor.Person]?
+
+    @State private var household: [FrontDoor.Person]?
+    @State private var whose = Whose()
+    @State private var answering = false
+    @State private var failed = false
 
     /// Phones call themselves "Churn on iPhone".
     private var device: String { guest.deviceName.replacing("Churn on ", with: "") }
@@ -60,20 +68,35 @@ private struct Knock: View {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56)
             VStack(spacing: 5) {
                 Text("Let “\(device)” in?").font(.headline).multilineTextAlignment(.center)
-                Text("Only if it’s yours and shows this code.").foregroundStyle(.secondary)
+                Text("Only if you know it and it shows this code.").foregroundStyle(.secondary)
             }
             Text(verbatim: guest.code)
                 .font(.system(size: 30, weight: .semibold, design: .monospaced)).tracking(4)
                 .accessibilityLabel(guest.code.map(String.init).joined(separator: " "))
+            if let household { WhosePicker(title: "Who is it for?", people: household, allowsMe: true, whose: $whose) }
+            if failed {
+                Text(whose.isNew ? "That didn’t work. Try another name." : "That didn’t work. Try again.")
+                    .font(.callout).foregroundStyle(.orange)
+            }
             // Neither is the default button: this can appear while someone types.
             HStack {
-                Button { answer(false) } label: { Text("Don’t Allow").frame(maxWidth: .infinity) }
+                Button { reply(false) } label: { Text("Don’t Allow").frame(maxWidth: .infinity) }
                     .buttonStyle(LampButton(quiet: true))
-                Button { answer(true) } label: { Text("Allow").frame(maxWidth: .infinity) }
-                    .buttonStyle(LampButton())
+                Button { reply(true) } label: { Text("Allow").frame(maxWidth: .infinity) }
+                    .buttonStyle(LampButton()).disabled(whose.owner == nil)
             }
+            .disabled(answering)
         }
         .padding(24).frame(width: 320)
-        .background(Color.panel).foregroundStyle(Color.ink).preferredColorScheme(.dark)
+        .background(Color.panel).foregroundStyle(Color.ink).tint(.lamp).preferredColorScheme(.dark)
+        .task { household = await people() }
+    }
+
+    private func reply(_ letIn: Bool) {
+        (answering, failed) = (true, false)
+        Task {
+            failed = await !answer(letIn, whose.owner ?? .me)
+            answering = false
+        }
     }
 }

@@ -71,6 +71,17 @@ import Testing
         rig.model.cancelPairing()
     }
 
+    /// A Mac that says it's here but doesn't answer isn't asked over and over.
+    @Test func aMacThatDoesNotAnswerIsLeftForAWhile() async {
+        let rig = TVRig()
+        rig.churn.unreachableHosts = ["churn", "mini.local"]
+        await rig.model.start()
+        #expect(await eventually { rig.home.running && !rig.model.discovering })
+        rig.home.found(URL(string: "http://mini.local:4000")!)
+        #expect(await eventually { rig.waits.contains(.seconds(15)) })
+        #expect(rig.model.phase == .connect)
+    }
+
     // MARK: Typing an address
 
     @Test func anAddressThatIsntOneSaysSo() async {
