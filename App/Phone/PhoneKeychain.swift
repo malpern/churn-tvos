@@ -15,7 +15,14 @@ import Security
 /// more instead. Ad hoc Debug builds can't use the data protection keychain
 /// (no team), so they use the login keychain.
 struct PhoneKeychain {
-    var service = "com.malpern.churn.phone"
+    #if SHARES_FILMS
+    /// The Mac app that updates itself keeps its sign-in apart from the App
+    /// Store's, which it can't read without macOS asking for a password.
+    static var appService: String { (Bundle.main.bundleIdentifier ?? "com.malpern.churn.mac") + ".sign-in" }
+    #else
+    static let appService = "com.malpern.churn.phone"
+    #endif
+    var service = PhoneKeychain.appService
     var account = "default"
 
     private var base: [String: Any] {

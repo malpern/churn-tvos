@@ -131,3 +131,25 @@ public final class Relay: @unchecked Sendable {
         thread.start()
     }
 }
+
+#if DEBUG
+/// A plain connection to another computer, for the stand-in server.
+final class SocketLine: Line {
+    let descriptor: Int32
+    private init(_ descriptor: Int32) { self.descriptor = descriptor }
+    func close() { Darwin.close(descriptor) }
+
+    static func dial(_ host: String, _ port: UInt16) async throws -> SocketLine {
+        var hints = addrinfo(), found: UnsafeMutablePointer<addrinfo>?
+        hints.ai_socktype = SOCK_STREAM
+        guard getaddrinfo(host, String(port), &hints, &found) == 0, let first = found else { throw POSIXError(.EHOSTUNREACH) }
+        defer { freeaddrinfo(found) }
+        let fd = socket(first.pointee.ai_family, SOCK_STREAM, 0)
+        guard connect(fd, first.pointee.ai_addr, first.pointee.ai_addrlen) == 0 else {
+            Darwin.close(fd)
+            throw POSIXError(.ECONNREFUSED)
+        }
+        return SocketLine(fd)
+    }
+}
+#endif

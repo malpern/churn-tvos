@@ -40,6 +40,8 @@ public final class FrontDoor {
     @ObservationIgnored private var answered: Set<String> = []
     /// Someone is looking at the code, so keep a working pass in it.
     @ObservationIgnored public var showsPass = false
+    /// This Mac is signing itself in, which nobody needs to be asked about.
+    @ObservationIgnored private var lettingSelfIn = false
 
     public init(folder: ServerFolder, port: UInt16, send: Send? = nil) {
         api = URL(string: "http://127.0.0.1:\(port)/api/v1/")!
@@ -106,7 +108,7 @@ public final class FrontDoor {
         if let (data, _) = try? await ask("GET", "tv/pairings/waiting", key: key),
            let waiting = try? JSONDecoder().decode(Waiting.self, from: data).pairings {
             answered.formIntersection(waiting.map(\.code))
-            let next = waiting.first { !answered.contains($0.code) }
+            let next = lettingSelfIn ? nil : waiting.first { !answered.contains($0.code) }
             if next != guest { guest = next }
         }
         if showsPass { await keepPassFresh(key) }
@@ -128,6 +130,18 @@ public final class FrontDoor {
               let fresh = try? JSONDecoder().decode(Pass.self, from: data) else { return }
         pass = fresh
         passPath = fresh.path
+    }
+
+    /// Runs `signIn`, which gets this Mac's own app a sign-in, handing it the
+    /// way to approve its code. No panel shows meanwhile.
+    public func lettingSelfIn(_ signIn: (@MainActor (String) async -> Void) async -> Bool) async -> Bool {
+        lettingSelfIn = true
+        defer { lettingSelfIn = false }
+        return await signIn { [self] code in
+            guard let key else { return }
+            answered.insert(code)
+            _ = try? await ask("POST", "tv/pair/\(code)/approve", key: key)
+        }
     }
 
     /// Lets the device in, or turns it away.

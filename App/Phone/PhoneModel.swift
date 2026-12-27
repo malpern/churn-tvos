@@ -134,6 +134,12 @@ final class PhoneModel {
     @ObservationIgnored private let confirmOwner: @MainActor (String) async -> Bool
     /// Waiting devices the person answered or put off, by code.
     @ObservationIgnored private var answeredDevices: Set<String> = []
+    /// Requests this app made itself. One that came to nothing can still be
+    /// waiting at Churn, and must never be offered back to the person.
+    @ObservationIgnored private var ownCodes: Set<String> = []
+    /// The Mac's first run shows which Churn it found and asks the person
+    /// before asking that Churn to let this Mac in.
+    @ObservationIgnored var asksBeforeKnocking = false
     @ObservationIgnored private let push: any RemotePushing
     @ObservationIgnored private var needsPushRegistration = false
     @ObservationIgnored private let nearby: any NearbyFinding
@@ -188,6 +194,14 @@ final class PhoneModel {
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true)
             return
         }
+        // The Mac's first run explains itself before anything is looked up.
+        if asksBeforeKnocking { return phase = .address }
+        await look()
+    }
+
+    /// Looks for Churn everywhere it might be, without anyone typing.
+    func look() async {
+        message = nil
         phase = .finding
         let candidates = ServerDiscovery.candidates(saved: address.isEmpty ? nil : address, builtIn: builtInServer)
         if let found = await ServerDiscovery(transport: transport).find(candidates) {
@@ -219,7 +233,7 @@ final class PhoneModel {
                   phase == .finding || phase == .address, self.address.isEmpty else { return }
             home.stop()
             phase = .signIn(found)
-            signInFromPhone()
+            if !asksBeforeKnocking { signInFromPhone() }
         }
     }
 
@@ -298,6 +312,7 @@ final class PhoneModel {
             do {
                 let start = try await client.startPairing(deviceName: String(localized: "Churn on \(ThisDevice.name)"),
                                                           kind: Self.deviceKind)
+                ownCodes.insert(start.code)
                 guard let signInURL = client.signInURL(start) else { throw ChurnError.invalidAddress }
                 phase = .approving(baseURL)
                 let approved = try await withThrowingTaskGroup(of: (token: String, user: AuthUser?)?.self) { group in
@@ -373,14 +388,35 @@ final class PhoneModel {
         }
     }
 
+    /// Signs in to the Churn this Mac runs itself. `letIn` approves the code
+    /// with the Mac's own key, so there is nothing to type or press.
+    func signInHere(_ server: URL, letIn: @MainActor (String) async -> Void) async -> Bool {
+        home.stop()
+        checkingHome?.cancel()
+        pairingTask?.cancel()
+        let client = ChurnClient(baseURL: server, transport: transport)
+        do {
+            let start = try await startPairing(client)
+            await letIn(start.code)
+            try await finishSigningIn(client, try await client.waitForApproval(start, sleep: wait))
+            return true
+        } catch {
+            message = error.localizedDescription
+            phase = .signIn(server)
+            return false
+        }
+    }
+
     /// Asks Churn for a code. A Mac at home that was just switched on answers
     /// before it can sign anyone in, so there it's worth asking again.
     private func startPairing(_ client: ChurnClient, askPhones: Bool = false) async throws -> PairingStart {
         var tries = HomeChurn.macName(client.baseURL) == nil ? 1 : 20
         while true {
             do {
-                return try await client.startPairing(deviceName: String(localized: "Churn on \(ThisDevice.name)"),
-                                                     kind: Self.deviceKind, askPhones: askPhones)
+                let start = try await client.startPairing(deviceName: String(localized: "Churn on \(ThisDevice.name)"),
+                                                          kind: Self.deviceKind, askPhones: askPhones)
+                ownCodes.insert(start.code)
+                return start
             } catch ChurnError.http(status: 502...504, _, _) where tries > 1 {
                 tries -= 1
                 try await wait(.seconds(3))
@@ -410,7 +446,9 @@ final class PhoneModel {
         household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
         personId = userId
         if !demo { try store.save(household) }
-        server.remember(baseURL.absoluteString)
+        // This Mac's own Churn is "localhost" only here, never to the person's
+        // other devices, which share the address through iCloud.
+        if baseURL.host() != "localhost" { server.remember(baseURL.absoluteString) }
         self.user = user
         finished(true)
         await open(signedIn, checking: false)
@@ -674,6 +712,10 @@ final class PhoneModel {
     func checkWaitingDevices() async {
         guard phase == .ready, !signingInDevice, let client, !demo else { return }
         guard let waiting = try? await client.waitingDevices() else { return }
+        for device in waiting where ownCodes.remove(device.code) != nil {
+            answeredDevices.insert(device.code)
+            try? await client.denyDevice(device)
+        }
         let unanswered = waiting.filter { !answeredDevices.contains($0.code) }
         // One already offered stays put while it waits; otherwise a TV in
         // the room comes before one elsewhere.

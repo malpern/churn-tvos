@@ -121,7 +121,7 @@ struct ExtrasSection: View {
 }
 
 /// An extra's page by itself, from a title page or the Mac's Settings.
-private struct ExtraSheet: View {
+struct ExtraSheet: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
 

@@ -29,7 +29,9 @@ final class KnockPanel {
         panel = nil
         guard let guest = door.guest else { return }
         let view = Knock(guest: guest) { [door] letIn in Task { await door.answer(guest, letIn: letIn) } }
-        let panel = NSPanel(contentViewController: NSHostingController(rootView: view))
+        let content = NSHostingController(rootView: view)
+        content.safeAreaRegions = []  // no room for a title that isn't there
+        let panel = NSPanel(contentViewController: content)
         panel.styleMask = [.titled, .nonactivatingPanel, .fullSizeContentView]
         panel.titlebarAppearsTransparent = true
         panel.title = "Churn Server"
@@ -72,7 +74,6 @@ private struct Knock: View {
             }
         }
         .padding(24).frame(width: 320)
-        .ignoresSafeArea()
         .background(Color.panel).foregroundStyle(Color.ink).preferredColorScheme(.dark)
     }
 }

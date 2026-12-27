@@ -457,6 +457,58 @@ import Testing
         #expect(rig.store.saved == nil)
     }
 
+    /// A first try that failed left its request waiting at Churn, so once
+    /// signed in the phone offered to sign itself in.
+    @Test func itsOwnOldRequestIsWithdrawnNotOffered() async {
+        let rig = PhoneRig()
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("POST tv/pair/ABC123/use-invite", status: 404, ["error": ["code": "invite_not_found", "message": "No."]])
+        rig.model.accept(invitation)
+        #expect(await eventually { rig.model.message != nil })
+
+        rig.churn.answer("GET tv/pairings/waiting", ["pairings": [
+            ["code": "ABC123", "deviceName": "Churn on iPhone", "expiresAt": "2099-01-01T00:00:00Z"],
+        ]])
+        rig.churn.answer("POST tv/pair/ABC123/deny", [:] as [String: Any])
+        rig.churn.answer("POST tv/pair/ABC123/use-invite", [:] as [String: Any])
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        rig.model.accept(invitation)
+        #expect(await eventually { rig.model.phase == .ready })
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice == nil)
+        #expect(await eventually { rig.churn.requested("POST tv/pair/ABC123/deny") })
+    }
+
+    /// The Mac's first run says who it found before asking to be let in.
+    @Test func theFirstRunAsksThePersonBeforeKnocking() async throws {
+        let rig = PhoneRig()
+        rig.churn.unreachableHosts = ["churn"]
+        rig.model.asksBeforeKnocking = true
+        await rig.model.start()
+        #expect(rig.model.phase == .address)
+        #expect(!rig.home.running, "macOS would ask about the network with no reason given")
+        await rig.model.look()
+        #expect(rig.home.running)
+        rig.home.found(mac)
+        #expect(await eventually { rig.model.phase == .signIn(mac) })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!rig.churn.requested("POST tv/pair/start"))
+    }
+
+    /// The Mac that runs Churn signs itself in, with its own way of saying yes.
+    @Test func theMacRunningChurnSignsItselfIn() async {
+        let rig = PhoneRig()
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        var letIn: [String] = []
+        let done = await rig.model.signInHere(URL(string: "http://localhost:4000")!) { letIn.append($0) }
+        #expect(done)
+        #expect(letIn == ["ABC123"])
+        #expect(rig.model.phase == .ready)
+        #expect(rig.store.saved?.baseURL.host() == "localhost")
+        #expect(rig.defaults.string(forKey: "serverAddress") == nil)
+    }
+
     @Test func aPassNeverMovesSomeoneSignedInElsewhere() async {
         let rig = await PhoneRig.ready()
         rig.model.accept(invitation)

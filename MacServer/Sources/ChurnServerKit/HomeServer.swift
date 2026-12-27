@@ -123,6 +123,9 @@ public final class HomeServer {
 
     public func start() async {
         guard machine == nil else { return }
+        #if DEBUG
+        if let standIn { return await start(standIn: standIn) }
+        #endif
         guard let release = try? pieces.release else { return state = .problem(.couldNotStart) }
         let backup = DataBackup(folder)
         let installed = installedVersion
@@ -181,7 +184,7 @@ public final class HomeServer {
     }
 
     public func stop() async {
-        guard machine != nil else { return }
+        guard machine != nil || relay != nil else { return }
         state = .stopping
         await halt()
         state = .off
@@ -305,6 +308,31 @@ public final class HomeServer {
     /// For looking at the windows without a server.
     public func pretend(_ state: State, progress: Double) {
         (self.state, self.progress) = (state, progress)
+    }
+
+    /// "host:port" of a Churn already running somewhere else, used in place of
+    /// Linux. For a Mac that can't run Linux: a test Mac that is itself one.
+    @ObservationIgnored public var standIn: String?
+
+    private func start(standIn: String) async {
+        let parts = standIn.split(separator: ":").map(String.init)
+        guard parts.count == 2, let far = UInt16(parts[1]) else { return state = .problem(.couldNotStart) }
+        let first = !isSetUp
+        state = first ? .settingUp : .starting
+        for step in 0..<(first ? 40 : 4) {
+            reached(Double(step) / 40)
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        do {
+            try folder.create()
+            let relay = Relay { try await SocketLine.dial(parts[0], far) }
+            try relay.start(port: port)
+            self.relay = relay
+            try "stand-in".write(to: folder.installed, atomically: true, encoding: .utf8)
+            finishStarting("stand-in")
+        } catch let error as POSIXError where error.code == .EADDRINUSE {
+            state = .problem(.portTaken)
+        } catch { state = .problem(.couldNotStart) }
     }
     #endif
 
