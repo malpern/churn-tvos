@@ -27,14 +27,14 @@ public final class Machine: NSObject, VZVirtualMachineDelegate {
     public enum Failure: Error, Equatable { case notSupported, notRunning, didNotStop }
 
     private let folder: ServerFolder
-    private let films: URL
+    private let films: FilmsFolder
     private let shape: Shape
     private var machine: VZVirtualMachine?
     private var stopWaiters: [CheckedContinuation<Void, Never>] = []
     /// Called when Linux goes off without being asked.
     public var onUnexpectedStop: ((Error?) -> Void)?
 
-    public init(folder: ServerFolder, films: URL, shape: Shape) {
+    public init(folder: ServerFolder, films: FilmsFolder, shape: Shape) {
         self.folder = folder
         self.films = films
         self.shape = shape
@@ -102,6 +102,17 @@ public final class Machine: NSObject, VZVirtualMachineDelegate {
         onUnexpectedStop?(error)
     }
 
+    /// The same address at every start. Linux sets up its network for the first
+    /// one it sees, so with a new one it would have no internet at all.
+    nonisolated static func networkAddress(keptAt file: URL) throws -> VZMACAddress {
+        if let kept = try? String(contentsOf: file, encoding: .utf8), let address = VZMACAddress(string: kept) {
+            return address
+        }
+        let address = VZMACAddress.randomLocallyAdministered()
+        try address.string.write(to: file, atomically: true, encoding: .utf8)
+        return address
+    }
+
     private func makeConfiguration() throws -> VZVirtualMachineConfiguration {
         let c = VZVirtualMachineConfiguration()
         c.platform = VZGenericPlatformConfiguration()
@@ -126,6 +137,7 @@ public final class Machine: NSObject, VZVirtualMachineDelegate {
 
         let network = VZVirtioNetworkDeviceConfiguration()
         network.attachment = VZNATNetworkDeviceAttachment()
+        network.macAddress = try Self.networkAddress(keptAt: folder.networkAddress)
         c.networkDevices = [network]
 
         func share(_ tag: String, _ url: URL, readOnly: Bool) -> VZDirectorySharingDeviceConfiguration {
@@ -134,8 +146,14 @@ public final class Machine: NSObject, VZVirtualMachineDelegate {
                 directory: VZSharedDirectory(url: url, readOnly: readOnly))
             return device
         }
+        // Linux sees them side by side wherever they are on the Mac.
+        let filmsShare = VZVirtioFileSystemDeviceConfiguration(tag: "films")
+        filmsShare.share = VZMultipleDirectoryShare(directories: [
+            "movies": VZSharedDirectory(url: films.movies, readOnly: false),
+            "tv": VZSharedDirectory(url: films.shows, readOnly: false),
+        ])
         c.directorySharingDevices = [
-            share("films", films, readOnly: false),
+            filmsShare,
             share("to-guest", folder.toGuest, readOnly: true),
             share("from-guest", folder.fromGuest, readOnly: false),
         ]

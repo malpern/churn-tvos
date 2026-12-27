@@ -3,12 +3,12 @@ import Foundation
 
 /// Notices films added to, changed in or taken out of the films folder.
 public final class FilmsWatcher: @unchecked Sendable {
-    private let folder: URL
+    private let folders: [URL]
     private let changed: @Sendable ([URL]) -> Void
     private var stream: FSEventStreamRef?
 
-    public init(folder: URL, changed: @escaping @Sendable ([URL]) -> Void) {
-        self.folder = folder
+    public init(folders: [URL], changed: @escaping @Sendable ([URL]) -> Void) {
+        self.folders = folders
         self.changed = changed
     }
 
@@ -27,7 +27,7 @@ public final class FilmsWatcher: @unchecked Sendable {
                 let list = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as? [String] ?? []
                 watcher.changed(list.map { URL(filePath: $0) })
             },
-            &context, [folder.path] as CFArray,
+            &context, folders.map(\.path) as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
             // Gathers a copy's many small changes into one message.
             2,
@@ -52,19 +52,23 @@ public struct FilmsMessage: Sendable, Equatable {
     /// Paths as Linux sees them.
     public let paths: [String]
 
-    /// Only what's inside `movies` and `tv` counts, and Finder's own files don't.
-    public init(films: URL, changed: [URL]) {
+    /// Finder's own files and anything outside the two folders don't count.
+    public init(films: FilmsFolder, changed: [URL]) {
         // /var and /private/var are the same place; the watcher uses the latter.
-        let root = films.resolvingSymlinksInPath().path(percentEncoded: false)
-        let base = root.hasSuffix("/") ? root : root + "/"
+        func base(_ url: URL) -> String {
+            let path = url.resolvingSymlinksInPath().path(percentEncoded: false)
+            return path.hasSuffix("/") ? path : path + "/"
+        }
+        // Shows first: their folder can be inside the movies one.
+        let roots = [(base(films.shows), "/data/media/tv/"), (base(films.movies), "/data/media/movies/")]
         var seen = Set<String>()
         paths = changed.compactMap { url in
             let path = url.resolvingSymlinksInPath().path(percentEncoded: false)
-            guard path.hasPrefix(base), !url.lastPathComponent.hasPrefix(".") else { return nil }
-            let inside = String(path.dropFirst(base.count))
-            guard inside.hasPrefix("movies/") || inside.hasPrefix("tv/"),
-                  seen.insert(inside).inserted else { return nil }
-            return "/data/media/" + inside
+            guard !url.lastPathComponent.hasPrefix("."),
+                  let (root, linux) = roots.first(where: { path.hasPrefix($0.0) }),
+                  path.count > root.count else { return nil }
+            let told = linux + path.dropFirst(root.count)
+            return seen.insert(told).inserted ? told : nil
         }
     }
 

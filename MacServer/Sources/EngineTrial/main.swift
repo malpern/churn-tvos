@@ -1,19 +1,19 @@
-// For now a plain command, to prove the engine before the windows exist:
-// ChurnServer <server folder> <films> <guest pieces> <system disk> [port]
+// The engine without its windows, for trying it from a terminal:
+// EngineTrial <server folder> <films> <guest pieces> [port]
 import ChurnServerKit
 import Foundation
 
 let a = CommandLine.arguments
-guard a.count >= 5 else { fatalError("folder, films, guest pieces, system disk") }
+guard a.count >= 4 else { fatalError("folder, films, guest pieces") }
 func url(_ i: Int) -> URL { URL(filePath: a[i]) }
 setvbuf(stdout, nil, _IONBF, 0)
 signal(SIGTERM, SIG_IGN)
 signal(SIGPIPE, SIG_IGN)
 
+let folder = ServerFolder(root: url(1))
 let server = HomeServer(
-    folder: ServerFolder(root: url(1)), films: url(2),
-    pieces: .init(guest: url(3), systemDisk: url(4)),
-    port: a.count > 5 ? UInt16(a[5])! : 4000)
+    folder: folder, films: FilmsFolder(chosen: url(2), spare: folder.noShows),
+    pieces: .init(guest: url(3)), port: a.count > 4 ? UInt16(a[4])! : 4000)
 let ended = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 ended.setEventHandler {
     Task { @MainActor in

@@ -1,2 +1,7 @@
 .build
 .build-test
+*.xcodeproj
+build
+App/Info.plist
+App/ChurnServer.entitlements
+App/Resources/Guest

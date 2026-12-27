@@ -14,18 +14,22 @@ public struct ServerFolder: Sendable {
     /// `data` as it was before the last update.
     public var dataBefore: URL { root.appending(path: "data-before-update.img") }
     public var firmware: URL { root.appending(path: "firmware") }
+    /// Linux's network identity, which has to stay the same.
+    public var networkAddress: URL { root.appending(path: "network-address") }
     public var seed: URL { root.appending(path: "seed.iso") }
     /// What the app tells Linux. Linux can only read it.
     public var toGuest: URL { root.appending(path: "to-guest") }
     /// What Linux tells the app.
     public var fromGuest: URL { root.appending(path: "from-guest") }
     public var status: URL { fromGuest.appending(path: "status.json") }
+    /// Stands in for shows when the person's folder has none.
+    public var noShows: URL { root.appending(path: "no-shows") }
     public var answers: URL { toGuest.appending(path: "answers") }
 
     /// Makes the folders, readable by this Mac user only: the answers hold a
     /// password until the first start has used them.
     public func create() throws {
-        for folder in [root, toGuest, fromGuest] {
+        for folder in [root, toGuest, fromGuest, noShows] {
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700])
@@ -51,10 +55,13 @@ public struct ServerRelease: Codable, Equatable, Sendable {
     public var version: String
     /// The dashboard image with its digest, so a changed image can't slip in.
     public var dashboardImage: String
+    /// Linux itself, for the first start.
+    public var linux: LinuxDisk
 
-    public init(version: String, dashboardImage: String) {
+    public init(version: String, dashboardImage: String, linux: LinuxDisk) {
         self.version = version
         self.dashboardImage = dashboardImage
+        self.linux = linux
     }
 }
 

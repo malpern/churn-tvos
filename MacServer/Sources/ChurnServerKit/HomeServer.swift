@@ -21,6 +21,7 @@ public final class HomeServer {
 
     public enum Problem: String, Equatable, Sendable {
         case notSupported, couldNotStart, setupFailed, portTaken, stoppedByItself
+        case offline, notGenuine
     }
 
     public private(set) var state: State = .off
@@ -28,10 +29,13 @@ public final class HomeServer {
     public private(set) var version: String?
     /// The last update failed, and the version before it was put back.
     public private(set) var wentBack = false
+    /// How far the first setup is, 0 to 1. Measured, not guessed: bytes
+    /// downloaded, then how much of the Linux disk has been filled.
+    public private(set) var progress = 0.0
 
     public let port: UInt16
     @ObservationIgnored private let folder: ServerFolder
-    @ObservationIgnored private let films: URL
+    @ObservationIgnored public private(set) var films: FilmsFolder
     @ObservationIgnored private let pieces: Pieces
     @ObservationIgnored private var machine: Machine?
     @ObservationIgnored private var relay: Relay?
@@ -41,12 +45,7 @@ public final class HomeServer {
     public struct Pieces: Sendable {
         /// Guest scripts, the installer and `release.json`.
         public var guest: URL
-        /// An unused Linux disk to copy from.
-        public var systemDisk: URL
-        public init(guest: URL, systemDisk: URL) {
-            self.guest = guest
-            self.systemDisk = systemDisk
-        }
+        public init(guest: URL) { self.guest = guest }
         public var release: ServerRelease {
             get throws {
                 try JSONDecoder().decode(
@@ -56,7 +55,7 @@ public final class HomeServer {
         }
     }
 
-    public init(folder: ServerFolder, films: URL, pieces: Pieces, port: UInt16 = 4000) {
+    public init(folder: ServerFolder, films: FilmsFolder, pieces: Pieces, port: UInt16 = 4000) {
         self.folder = folder
         self.films = films
         self.pieces = pieces
@@ -74,6 +73,36 @@ public final class HomeServer {
     }
 
     public var isSetUp: Bool { installedVersion != nil }
+
+    /// Before anything has started, the person can still choose another folder.
+    public func use(_ films: FilmsFolder) {
+        guard machine == nil else { return }
+        self.films = films
+    }
+
+    /// Starts fetching Linux while the person is still answering questions.
+    public func getReady() {
+        guard fetching == nil, let release = try? pieces.release else { return }
+        fetching = Task { [weak self, folder] in
+            try folder.create()
+            try await release.linux.fetch(to: folder.system) { part in
+                Task { @MainActor in self?.reached(part * Self.linuxShare) }
+            }
+        }
+    }
+    @ObservationIgnored private var fetching: Task<Void, Error>?
+    /// Linux's part of the wait; the rest is what Linux downloads itself.
+    private static let linuxShare = 0.2
+
+    private func reached(_ part: Double) { progress = max(progress, min(1, part)) }
+
+    /// A finished setup fills the Linux disk with about 3 GB.
+    private func measureSetup(from start: Int) {
+        let now = (try? folder.system.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?
+            .totalFileAllocatedSize ?? start
+        let filled = Double(now - start) / 3.0e9
+        reached(Self.linuxShare + min(0.97, filled) * (1 - Self.linuxShare))
+    }
 
     /// The first start. The sign-in goes to Linux once and is then deleted.
     public func setUp(name: String, password: String) async {
@@ -104,6 +133,13 @@ public final class HomeServer {
         let isUpdate = installed != nil && installed != release.version
         state = installed == nil ? .settingUp : isUpdate ? .updating : .starting
         do {
+            if !FileManager.default.fileExists(atPath: folder.system.path) {
+                // A new Linux needs new firmware settings too.
+                try? FileManager.default.removeItem(at: folder.firmware)
+                getReady()
+            }
+            defer { fetching = nil }
+            try await fetching?.value
             if isUpdate { try DataBackup(folder).save() }
             if try await run(release, hold: false) {
                 installedVersion = release.version
@@ -122,6 +158,8 @@ public final class HomeServer {
                 await halt()
                 state = .problem(.couldNotStart)
             }
+        } catch let error as LinuxDisk.Failure {
+            state = .problem(error == .offline ? .offline : .notGenuine)
         } catch Machine.Failure.notSupported {
             await halt()
             state = .problem(.notSupported)
@@ -134,6 +172,16 @@ public final class HomeServer {
         }
     }
 
+    /// Deletes the server and everything it kept. Never the films.
+    public func remove() async throws {
+        fetching?.cancel()
+        await stop()
+        try FileManager.default.removeItem(at: folder.root)
+        state = .off
+        version = nil
+        progress = 0
+    }
+
     public func stop() async {
         guard machine != nil else { return }
         state = .stopping
@@ -143,8 +191,9 @@ public final class HomeServer {
 
     private func finishStarting(_ version: String) {
         self.version = version
+        progress = 1
         state = .on
-        let watcher = FilmsWatcher(folder: films) { [weak self] changed in
+        let watcher = FilmsWatcher(folders: [films.movies, films.shows]) { [weak self] changed in
             Task { @MainActor in await self?.tellAboutFilms(changed) }
         }
         watcher.start()
@@ -192,7 +241,10 @@ public final class HomeServer {
         // keeps going; anything else that takes this long is stuck.
         let limit: Duration = installedVersion == nil ? .seconds(3600) : .seconds(900)
         let clock = ContinuousClock(), end = clock.now + limit
+        let empty = (try? folder.system.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?
+            .totalFileAllocatedSize ?? 0
         while clock.now < end, !died {
+            if state == .settingUp { measureSetup(from: empty) }
             switch GuestStatus.read(folder.status, boot: boot)?.stage {
             case .ready: return true
             case .failed: return false
@@ -206,17 +258,6 @@ public final class HomeServer {
     private func prepare(_ release: ServerRelease, boot: String, hold: Bool) throws {
         try folder.create()
         let files = FileManager.default
-        if !files.fileExists(atPath: folder.system.path) {
-            // Copied beside and then moved, so a crash can't leave half a disk.
-            let fresh = folder.system.appendingPathExtension("new")
-            try? files.removeItem(at: fresh)
-            try files.copyItem(at: pieces.systemDisk, to: fresh)
-            let file = try FileHandle(forWritingTo: fresh)
-            try file.truncate(atOffset: 20 << 30)
-            try file.close()
-            try files.moveItem(at: fresh, to: folder.system)
-            try? files.removeItem(at: folder.firmware)
-        }
         try ServerFolder.makeDisk(at: folder.data, gigabytes: 64)
         for name in ["first-start.sh", "start.sh", "churn", "docker.asc"] {
             let target = folder.toGuest.appending(path: name)
@@ -260,6 +301,13 @@ public final class HomeServer {
         await FilmsMessage(films: films, changed: changed).send(
             key: jellyfinKey) { @Sendable in try await machine.connect(toPort: 8096) }
     }
+
+    #if DEBUG
+    /// For looking at the windows without a server.
+    public func pretend(_ state: State, progress: Double) {
+        (self.state, self.progress) = (state, progress)
+    }
+    #endif
 
     private var jellyfinKey: String? {
         try? String(contentsOf: folder.fromGuest.appending(path: "films-key"), encoding: .utf8)

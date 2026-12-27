@@ -57,6 +57,13 @@ final class Scratch {
 }
 
 @Suite struct ShapeTests {
+    @Test func linuxKeepsItsNetworkIdentity() throws {
+        let scratch = try Scratch(), file = scratch.url.appending(path: "address")
+        let first = try Machine.networkAddress(keptAt: file)
+        #expect(try Machine.networkAddress(keptAt: file) == first)
+        #expect(try Machine.networkAddress(keptAt: scratch.url.appending(path: "other")) != first)
+    }
+
     @Test(arguments: [(8, 8, 4, 2), (4, 16, 2, 2), (14, 64, 4, 4), (10, 24, 4, 3)])
     func takesAFairShare(cores: Int, memory: Int, wantCores: Int, wantMemory: Int) {
         let shape = Machine.Shape.fitting(processors: cores, memoryGigabytes: memory)
@@ -65,16 +72,90 @@ final class Scratch {
     }
 }
 
-@Suite struct FilmsMessageTests {
-    @Test func onlyFilmsAndShowsAreReported() throws {
+@Suite struct FilmsFolderTests {
+    private func make(_ scratch: Scratch, _ folders: String...) throws -> FilmsFolder {
+        let chosen = scratch.url.appending(path: "chosen")
+        for name in folders + [""] {
+            try FileManager.default.createDirectory(at: chosen.appending(path: name), withIntermediateDirectories: true)
+        }
+        return FilmsFolder(chosen: chosen, spare: scratch.url.appending(path: "spare"))
+    }
+
+    @Test func findsFoldersByTheirUsualNames() throws {
+        let films = try make(try Scratch(), "movies", "TV Shows")
+        #expect(films.movies.lastPathComponent == "movies")
+        #expect(films.shows.lastPathComponent == "TV Shows")
+    }
+
+    @Test func aFolderOfLooseFilmsIsTheMovies() throws {
+        let films = try make(try Scratch(), "Alien (1979)")
+        #expect(films.movies == films.chosen)
+        #expect(films.shows.lastPathComponent == "spare")
+    }
+
+    @Test func onlyAnEmptyFolderIsArranged() throws {
         let scratch = try Scratch()
-        let films = scratch.url
-        func at(_ path: String) -> URL { films.appending(path: path) }
+        let fresh = scratch.url.appending(path: "Churn"), used = scratch.url.appending(path: "used")
+        try FilmsFolder.prepare(fresh)
+        #expect(FileManager.default.fileExists(atPath: fresh.appending(path: "TV Shows").path))
+        try FileManager.default.createDirectory(at: used.appending(path: "Alien"), withIntermediateDirectories: true)
+        try FilmsFolder.prepare(used)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: used.path) == ["Alien"])
+    }
+
+    @Test func aDroppedFilmGetsAFolderAndNeverReplacesOne() throws {
+        let scratch = try Scratch()
+        let films = try make(scratch, "Movies")
+        let file = scratch.url.appending(path: "Alien (1979).mkv")
+        try Data("a".utf8).write(to: file)
+        let added = try films.add(file)
+        #expect(added.path.hasSuffix("Movies/Alien (1979)/Alien (1979).mkv"))
+        try Data("b".utf8).write(to: file)
+        try films.add(file)
+        #expect(try Data(contentsOf: added) == Data("a".utf8))
+        #expect(try films.add(added) == added)
+    }
+
+    @Test func linuxIsToldItsOwnNamesForWhatChanged() throws {
+        let films = try make(try Scratch(), "Movies", "TV Shows")
         let message = FilmsMessage(films: films, changed: [
-            at("movies/Metropolis (1927)/Metropolis.mkv"), at("movies/Metropolis (1927)/Metropolis.mkv"),
-            at("movies/.DS_Store"), at("notes.txt"), URL(filePath: "/elsewhere/movies/x.mkv"), at("tv/Show"),
+            films.movies.appending(path: "Metropolis (1927)/a.mkv"), films.movies.appending(path: "Metropolis (1927)/a.mkv"),
+            films.movies.appending(path: ".DS_Store"), films.chosen.appending(path: "notes.txt"),
+            URL(filePath: "/elsewhere/x.mkv"), films.shows.appending(path: "Show"),
         ])
-        #expect(message.paths == ["/data/media/movies/Metropolis (1927)/Metropolis.mkv", "/data/media/tv/Show"])
+        #expect(message.paths == ["/data/media/movies/Metropolis (1927)/a.mkv", "/data/media/tv/Show"])
+    }
+}
+
+@Suite struct LinuxDiskTests {
+    /// A real archive on this Mac's disk, with its true fingerprint.
+    private func archive(in scratch: Scratch) throws -> URL {
+        let disk = scratch.url.appending(path: "disk.raw")
+        try Data("linux".utf8).write(to: disk)
+        let tar = Process()
+        tar.executableURL = URL(filePath: "/usr/bin/tar")
+        tar.arguments = ["-cJf", scratch.url.appending(path: "a.tar.xz").path, "-C", scratch.url.path, "disk.raw"]
+        try tar.run()
+        tar.waitUntilExit()
+        try FileManager.default.removeItem(at: disk)
+        return scratch.url.appending(path: "a.tar.xz")
+    }
+
+    @Test func theRightFileBecomesTheDisk() async throws {
+        let scratch = try Scratch(), file = try archive(in: scratch)
+        let target = scratch.url.appending(path: "system.img")
+        try await LinuxDisk(from: [file], sha512: LinuxDisk.fingerprint(file)).fetch(to: target) { _ in }
+        #expect(try target.resourceValues(forKeys: [.fileSizeKey]).fileSize == 20 << 30)
+        #expect(!FileManager.default.fileExists(atPath: scratch.url.appending(path: "getting-linux").path))
+    }
+
+    @Test func anyOtherFileIsThrownAway() async throws {
+        let scratch = try Scratch(), file = try archive(in: scratch)
+        let target = scratch.url.appending(path: "system.img")
+        await #expect(throws: LinuxDisk.Failure.notGenuine) {
+            try await LinuxDisk(from: [file], sha512: String(repeating: "0", count: 128)).fetch(to: target) { _ in }
+        }
+        #expect(!FileManager.default.fileExists(atPath: target.path))
     }
 }
 
@@ -83,8 +164,8 @@ final class Scratch {
     func aPasswordTheInstallerWouldMisreadIsRefused(password: String) async throws {
         let scratch = try Scratch()
         let folder = ServerFolder(root: scratch.url.appending(path: "server"))
-        let server = HomeServer(folder: folder, films: scratch.url,
-                                pieces: .init(guest: scratch.url, systemDisk: scratch.url))
+        let server = HomeServer(folder: folder, films: FilmsFolder(chosen: scratch.url, spare: scratch.url),
+                                pieces: .init(guest: scratch.url))
         await server.setUp(name: "someone", password: password)
         #expect(server.state == .problem(.setupFailed))
         #expect(!FileManager.default.fileExists(atPath: folder.root.path))

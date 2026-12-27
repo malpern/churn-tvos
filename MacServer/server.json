@@ -1,0 +1,11 @@
+{
+  "version": "c3da06f",
+  "dashboardImage": "ghcr.io/malpern/churn-dashboard:sha-c3da06f-arm64@sha256:8076abbc87313445b8b87080bf2d87e0c8b1c06484597d387c122fa2a7a8fee3",
+  "churnSHA256": "731f5f5bd6361e94691201959edb973012b27227ae31d54bd7809b3cbfe6d262",
+  "linux": {
+    "from": [
+      "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-arm64-20261217-2695.tar.xz"
+    ],
+    "sha512": "01c43b2d68fdf077706b2bb8fff92a47937314d2f862cecfd1d7eab9cba7fe40d58c2bcc80cbe04bb77c2d0876b6448cc5ba23384ea2749af40c1b632c1ef094"
+  }
+}

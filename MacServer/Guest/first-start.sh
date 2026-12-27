@@ -1,17 +1,17 @@
 #!/bin/bash
 # Makes Linux run start.sh, from the app's folder, every time it starts.
 set -euo pipefail
-mkdir -p /films /var/lib/churn-app
+mkdir -p /mnt/films /var/lib/churn-app
 cat > /etc/fstab.churn <<F
 to-guest /opt/churn-app virtiofs ro 0 0
 from-guest /var/lib/churn-app virtiofs rw 0 0
-films /films virtiofs rw 0 0
+films /mnt/films virtiofs rw 0 0
 F
-grep -q ' /films ' /etc/fstab || cat /etc/fstab.churn >> /etc/fstab
+grep -q ' /mnt/films ' /etc/fstab || cat /etc/fstab.churn >> /etc/fstab
 cat > /etc/systemd/system/churn-app.service <<'F'
 [Unit]
 Description=Churn, as the Mac app wants it
-RequiresMountsFor=/opt/churn-app /var/lib/churn-app /films
+RequiresMountsFor=/opt/churn-app /var/lib/churn-app /mnt/films
 Wants=network-online.target
 After=network-online.target
 [Service]

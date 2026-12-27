@@ -9,7 +9,8 @@ say() { # stage, version, detail
 }
 have() { cat $D/app/version 2>/dev/null || true; }
 trap 'say failed "$(have)" "line $LINENO"; exit 1' ERR
-exec > >(tee -a /var/log/churn-app.log) 2>&1
+# Kept in the app's own private folder, for finding out what went wrong.
+(umask 077; : > $OUT/log.txt); exec > >(tee -a $OUT/log.txt) 2>&1
 say starting "" ""
 
 # The data disk is the one without partitions; a new one is blank.
@@ -27,6 +28,14 @@ mkdir -p $D/{state,volumes,downloads,app}
 chown 1000:1000 $D/downloads
 mountpoint -q /var/lib/churn || mount --bind $D/state /var/lib/churn
 mountpoint -q /var/lib/docker/volumes || mount --bind $D/volumes /var/lib/docker/volumes
+
+# The Mac's two folders, inside a top level that belongs to Linux: the installer
+# insists on being able to write there, and the Mac's own top level can't be.
+for f in movies tv; do
+  mkdir -p /films/$f
+  mountpoint -q /films/$f || mount --bind /mnt/films/$f /films/$f
+done
+chown --reference=/films/movies /films
 
 # Docker never starts by itself: its containers would find empty folders.
 if ! command -v docker >/dev/null; then
@@ -52,7 +61,11 @@ if [ "$WANT" != "$HAVE" ]; then
   [ -n "$HAVE" ] && STAGE=updating || STAGE=installing
   say $STAGE "$HAVE" "$WANT"
   IMAGE=$(cat $APP/dashboard-image)
-  docker pull -q "$IMAGE"
+  # The connection can drop out for a bit.
+  for wait in 1 2 4 8 15 30 0; do
+    docker pull -q "$IMAGE" && break
+    [ $wait != 0 ]; sleep $wait
+  done
   install -m 0755 $APP/churn $D/app/churn
   install -m 0755 $D/app/churn /usr/local/bin/churn
   mkdir -p $SRV

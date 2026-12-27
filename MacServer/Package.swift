@@ -6,10 +6,10 @@ import PackageDescription
 let package = Package(
     name: "MacServer",
     platforms: [.macOS("26.0")],
-    products: [.executable(name: "ChurnServer", targets: ["ChurnServer"])],
+    products: [.library(name: "ChurnServerKit", targets: ["ChurnServerKit"])],
     targets: [
         .target(name: "ChurnServerKit"),
-        .executableTarget(name: "ChurnServer", dependencies: ["ChurnServerKit"]),
+        .executableTarget(name: "EngineTrial", dependencies: ["ChurnServerKit"]),
         .testTarget(name: "ChurnServerKitTests", dependencies: ["ChurnServerKit"]),
     ]
 )
