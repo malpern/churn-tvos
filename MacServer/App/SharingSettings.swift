@@ -10,6 +10,8 @@ struct SharingSettings: View {
     @State private var removing = false
     @State private var showsPassword = false
     @State private var opensAtLogin = false
+    /// Nil until it's been added up.
+    @State private var used: Int64?
 
     var body: some View {
         Form {
@@ -22,6 +24,10 @@ struct SharingSettings: View {
             if cinema.server.isSetUp { cinema.readOwner() }
         }
         .onDisappear { showsPassword = false }
+        .task(id: cinema.server.isSetUp) {
+            let folder = cinema.folder
+            used = await Task.detached { folder.spaceUsed() }.value
+        }
     }
 
     private var offer: some View {
@@ -109,9 +115,15 @@ struct SharingSettings: View {
             }
         }
         Section {
-            Button("Stop Sharing and Delete…", role: .destructive) { removing = true }
+            LabeledContent {
+                Button("Stop Sharing and Delete…", role: .destructive) { removing = true }
+            } label: {
+                Text("Space used")
+                Text(used.map { "\($0.formatted(.byteCount(style: .file))), not counting your films" } ?? "Adding it up…")
+            }
         } footer: {
-            Text(cinema.couldNotRemove ? "Churn couldn’t delete everything. Try again." : "Your films stay where they are.")
+            Text(cinema.couldNotRemove ? "Churn couldn’t delete everything. Try again."
+                 : "Your films stay where they are. To remove the app too, choose Churn ▸ Uninstall Churn.")
                 .foregroundStyle(cinema.couldNotRemove ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
         }
         .confirmationDialog("Stop sharing and delete its data?", isPresented: $removing) {

@@ -17,6 +17,10 @@ struct MacApp: App {
     #endif
 
     init() {
+        #if SHARES_FILMS
+        // Before there is a window, or the opening would start behind it.
+        if !UnitTests.running { MoveToApplications.offer() }
+        #endif
         let model = PhoneModel()
         _model = State(initialValue: model)
         #if SHARES_FILMS
@@ -183,6 +187,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     private var knocks: KnockPanel?
 
     func applicationDidFinishLaunching(_: Notification) {
+        MoveToApplications.openWindowIfAsked()
         guard let cinema = Self.cinema else { return }
         knocks = KnockPanel(door: cinema.door)
         guard cinema.server.isSetUp, cinema.sharing else { return }

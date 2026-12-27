@@ -27,7 +27,14 @@ public struct HomeCache: Sendable {
 
     /// The app's own: in Caches, which on a shared Apple TV is the current user's.
     public static func shared() -> HomeCache {
-        HomeCache(folder: URL.cachesDirectory.appending(path: "Home", directoryHint: .isDirectory))
+        var caches = URL.cachesDirectory
+        #if os(macOS)
+        // Outside the App Store's sandbox, Caches is every app's.
+        if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil, let id = Bundle.main.bundleIdentifier {
+            caches.append(path: id, directoryHint: .isDirectory)
+        }
+        #endif
+        return HomeCache(folder: caches.appending(path: "Home", directoryHint: .isDirectory))
     }
 
     public func file(for personId: String) -> URL {

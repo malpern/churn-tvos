@@ -233,7 +233,10 @@ public final class HomeServer {
         // Still downloading: the start ends by itself, and mustn't write here afterwards.
         if machine == nil { await underWay?.value }
         await stop()
-        try FileManager.default.removeItem(at: folder.root)
+        // Not there if sharing was never set up.
+        if FileManager.default.fileExists(atPath: folder.root.path) {
+            try FileManager.default.removeItem(at: folder.root)
+        }
         state = .off
         version = nil
         progress = 0

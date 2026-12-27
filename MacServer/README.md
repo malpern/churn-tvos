@@ -17,6 +17,11 @@ Virtualization framework. Linux runs the same Churn server as everywhere else.
 - Before an update the app copies the data (instant on APFS). If the new server
   doesn't come up, it puts the copy back and carries on with the old one.
 
+**Installing and removing.** Opened from anywhere but Applications, it offers
+to move itself there. Churn ▸ Uninstall Churn… removes the app, the server,
+sign-ins and caches, and never the films. An app dragged to the Trash leaves its
+data, so putting it back carries on where it was.
+
 **Folders.** `Sources/ChurnServerKit` is the engine, `App` the windows, `Guest`
 what runs inside Linux, `Sources/EngineTrial` the engine without windows.
 

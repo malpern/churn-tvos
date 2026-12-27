@@ -73,7 +73,11 @@ struct SharingCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
-        CommandGroup(after: .appInfo) { UpdateButton(updates: updates) }
+        CommandGroup(after: .appInfo) {
+            UpdateButton(updates: updates)
+            Divider()
+            Button("Uninstall Churn…") { Task { await cinema.uninstall() } }.disabled(cinema.uninstalling)
+        }
         CommandGroup(after: .newItem) {
             Button("Add Films…") { addFilms() }
                 .keyboardShortcut("o")

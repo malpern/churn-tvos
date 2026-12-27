@@ -13,7 +13,7 @@ final class Cinema {
     let server: HomeServer
     let door: FrontDoor
     @ObservationIgnored private let sign = HomeSign()
-    private let folder: ServerFolder
+    let folder: ServerFolder
     @ObservationIgnored private var awake: IOPMAssertionID?
     @ObservationIgnored private let model: PhoneModel
     /// The first run is on screen, or being gone through again from Settings.
@@ -30,6 +30,7 @@ final class Cinema {
     private(set) var keychainTrouble = false
     /// Deleting everything didn't work.
     private(set) var couldNotRemove = false
+    private(set) var uninstalling = false
     @ObservationIgnored private var gettingKey: Task<Void, Never>?
     /// The sign-in Churn made for whoever set it up. They only ever need it in a browser.
     private(set) var owner: Owner?
@@ -359,6 +360,67 @@ final class Cinema {
         for key in [Self.filmsKey, Self.loginKey, "sharingOff", "anyTime"] { UserDefaults.standard.removeObject(forKey: key) }
         sharing = true
         if wasHere { model.signOut() }
+    }
+
+    /// Churn ▸ Uninstall Churn…: everything goes but the films, then the app
+    /// itself goes to the Trash.
+    func uninstall() async {
+        guard !uninstalling else { return }
+        NSApp.activate()
+        // Drawn now: macOS can't find the icon once the app has moved.
+        let icon = NSApp.applicationIconImage.tiffRepresentation.flatMap(NSImage.init(data:))
+        let ask = NSAlert()
+        ask.messageText = "Uninstall Churn?"
+        if let icon { ask.icon = icon }
+        ask.informativeText = server.isSetUp
+            ? "Your films stay where they are. Everyone’s sign-ins, settings and places in what they’re watching are deleted for good, and other screens can’t watch from this Mac any more."
+            : "Churn’s settings and sign-in on this Mac are deleted, and the app goes to the Trash. Nothing changes on the Churn you watch from."
+        ask.addButton(withTitle: "Uninstall").hasDestructiveAction = true
+        ask.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+
+        uninstalling = true
+        // Gone at once; the server takes a few seconds to stop behind it.
+        let windows = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain }
+        windows.forEach { $0.orderOut(nil) }
+        let hadFilms = server.isSetUp
+        let films = filmsFolder
+        await remove()
+        guard !couldNotRemove else {
+            uninstalling = false
+            windows.forEach { $0.makeKeyAndOrderFront(nil) }
+            tell("Churn couldn’t delete everything", "Churn is still installed. Try again, or restart your Mac first.")
+            return
+        }
+        if model.client != nil { model.signOut() }
+        // Time to tell the Churn it watched from.
+        try? await Task.sleep(for: .seconds(1))
+
+        let app = Bundle.main.bundleURL
+        let trashed = (try? await NSWorkspace.shared.recycle([app])) != nil
+        if trashed {
+            tell("Churn is uninstalled", hadFilms
+                 ? "Your films are still here:\n\((films.path as NSString).abbreviatingWithTildeInPath)"
+                 : "The app is in the Trash.", icon: icon)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([app])
+            tell("One thing left", "macOS didn’t let Churn move itself. Drag it to the Trash to finish.")
+        }
+        // Last, and without the usual goodbye, which would write settings again.
+        if let id = Bundle.main.bundleIdentifier {
+            Leftovers(bundleID: id).remove()
+            UserDefaults.standard.removePersistentDomain(forName: id)
+            CFPreferencesAppSynchronize(id as CFString)
+        }
+        exit(0)
+    }
+
+    private func tell(_ title: String, _ more: String, icon: NSImage? = nil) {
+        NSApp.activate()
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = (title, more)
+        if let icon { alert.icon = icon }
+        alert.runModal()
     }
 }
 
