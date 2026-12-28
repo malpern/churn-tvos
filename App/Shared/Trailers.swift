@@ -30,7 +30,14 @@ final class TrailerSession: Identifiable {
 
     var player: AVPlayer? { if case let .playing(player) = stage { player } else { nil } }
 
-    /// Usually a few seconds the first time, and at once after that.
+    /// Has Churn fetch a trailer while its title's page is read, so it is here
+    /// when it's wanted. Not for a page only passed through.
+    static func fetchEarly(_ found: Trailer, of title: TrailerOf, client: ChurnClient, after pause: Duration = .seconds(1)) async {
+        guard found.file == .available, (try? await Task.sleep(for: pause)) != nil else { return }
+        _ = try? await client.fetchTrailerEarly(of: title)
+    }
+
+    /// Usually at once, or a few seconds when the page has only just opened.
     func start() async {
         // Churn gives up on its own well before this.
         for _ in 0..<200 {
@@ -187,6 +194,7 @@ extension View {
             guard let client, let found = try? await client.trailer(of: title),
                   !Task.isCancelled, found.youtubeId != nil else { return }
             withAnimation(.easeOut(duration: 0.2)) { trailer.wrappedValue = found }
+            await TrailerSession.fetchEarly(found, of: title, client: client)
         }
     }
 

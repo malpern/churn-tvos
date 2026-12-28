@@ -56,6 +56,34 @@ import Testing
         #expect(hasFailed(session))
     }
 
+    private func found(_ file: String) throws -> Trailer {
+        try JSONDecoder().decode(Trailer.self, from: Data(#"{"youtubeId":"abcdefghijk","file":"\#(file)"}"#.utf8))
+    }
+
+    private func fetchEarly(_ file: String, after pause: Duration = .zero) async throws {
+        await TrailerSession.fetchEarly(try found(file), of: movie,
+                                        client: ChurnClient(baseURL: StubChurn.baseURL, transport: churn), after: pause)
+    }
+
+    @Test func aPageThatStaysOpenHasItsTrailerFetched() async throws {
+        answer("fetching")
+        try await fetchEarly("available")
+        #expect(churn.requests == ["POST trailers/movie/7"])
+    }
+
+    @Test(arguments: ["off", "fetching", "ready", "failed"])
+    func thereIsNothingToFetchEarlyOtherwise(_ file: String) async throws {
+        try await fetchEarly(file)
+        #expect(churn.requests.isEmpty)
+    }
+
+    @Test func aPagePassedThroughFetchesNothing() async throws {
+        let page = Task { try await fetchEarly("available", after: .seconds(60)) }
+        page.cancel()
+        try await page.value
+        #expect(churn.requests.isEmpty)
+    }
+
     /// Closed while waiting: it stops asking, and there is nothing to report.
     @Test func closingWhileWaitingIsNotAFailure() async throws {
         answer("fetching")

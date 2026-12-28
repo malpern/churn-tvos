@@ -1,12 +1,14 @@
 import SwiftUI
 
 /// What is on the screen until a trailer plays: the title's own picture, quiet
-/// behind its name. The first time, Churn has to get the trailer, which takes
-/// several seconds. It goes when the trailer moves, so there is no black gap.
+/// behind its name. Mostly that is a moment. When Churn still has to get the
+/// trailer, it takes several seconds, and then it says so. It goes when the trailer moves, so there is no black gap.
 struct TrailerWait: View {
     let session: TrailerSession
     /// For a player whose own Close comes with controls that have nothing to do yet.
     var close: (() -> Void)?
+    /// Long enough to wonder: before that, a spinner would only flash.
+    @State private var isSlow = false
     @State private var isLong = false
 
     #if os(tvOS)
@@ -26,7 +28,9 @@ struct TrailerWait: View {
         .animation(.easeOut(duration: 0.35), value: session.isMoving)
         .allowsHitTesting(close != nil && !session.isMoving)
         .task {
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.3)) { isSlow = true } }
+            try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { withAnimation(.easeOut(duration: 0.3)) { isLong = true } }
         }
     }
@@ -68,6 +72,7 @@ struct TrailerWait: View {
                     .tint(.white)
                     #endif
                     .accessibilityLabel(Text("Getting the trailer"))
+                    .opacity(isSlow ? 1 : 0)
                 // Its place is kept, so nothing moves when it appears.
                 Text("The first time takes a few seconds.")
                     .font(.callout)

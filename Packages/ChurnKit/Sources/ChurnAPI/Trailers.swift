@@ -50,14 +50,22 @@ public extension ChurnClient {
     /// Whether there is a trailer. Fetches nothing.
     func trailer(of title: TrailerOf) async throws -> Trailer { try await send(request(trailerURL(title))) }
 
-    /// Has Churn fetch the trailer. Answers at once; ask again to hear how that goes.
+    /// Has Churn fetch the trailer, and answers when it's here. After a few
+    /// seconds, or at once from an older Churn, it may still be `fetching`: ask again.
     func askForTrailer(of title: TrailerOf) async throws -> Trailer {
-        try await send(request(trailerURL(title), method: "POST"))
+        try await send(request(trailerURL(title, asking: "wait"), method: "POST"))
     }
 
-    private func trailerURL(_ title: TrailerOf) -> URL {
+    /// Has Churn fetch it before anyone has asked to watch. Answers at once;
+    /// Churn may leave it at `available`, so as not to ask YouTube too often.
+    func fetchTrailerEarly(of title: TrailerOf) async throws -> Trailer {
+        try await send(request(trailerURL(title, asking: "early"), method: "POST"))
+    }
+
+    private func trailerURL(_ title: TrailerOf, asking: String? = nil) -> URL {
         // Zero is for a title known only by its place in the library.
         url("trailers/\(title.kind == .movie ? "movie" : "show")/\(title.tmdbId ?? 0)",
-            query: title.itemId.map { [URLQueryItem(name: "itemId", value: $0)] } ?? [])
+            query: (title.itemId.map { [URLQueryItem(name: "itemId", value: $0)] } ?? [])
+                + (asking.map { [URLQueryItem(name: $0, value: "1")] } ?? []))
     }
 }

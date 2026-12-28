@@ -166,9 +166,12 @@ Done 2026-12-26, on every app and the web.
 
 ### Trailers
 
-- Churn's server fetches a trailer when someone asks and keeps the 40 watched last, so every device
-  plays it in its own player and nothing opens or embeds YouTube. The first time takes a few
-  seconds; after that it starts at once.
+- Churn's server fetches a trailer and keeps the 40 watched last, so every device plays it in its
+  own player and nothing opens or embeds YouTube.
+- It is fetched once a title's page has been open for a second, so it is usually there when someone
+  presses Trailer. Pressed at once, it takes a few seconds, nearly all of it YouTube's answer, which
+  says nothing about how far along it is: so a spinner, after a second, and no progress bar.
+- At most 30 an hour are fetched this way, and none for ten minutes after YouTube refuses one.
 - **An extra, off until an administrator turns it on** in Settings, Extras: YouTube's terms don't allow it.
 - Off, or when YouTube refuses, the button opens YouTube instead.
 - The button appears only when there is a trailer. Movies are looked up without a key; shows need
