@@ -12,8 +12,8 @@ import Testing
             "because": [["tmdbId": 438631, "title": "Arrival"]]
         ] as [String: Any])
         let response = try await client.recommendations()
-        #expect(response.explanation(hiding: []).contains("Arrival"))
-        #expect(!response.explanation(hiding: [Fixture.duneKey]).contains("Arrival"))
+        #expect(response.explanation(hiding: [])?.contains("Arrival") == true)
+        #expect(response.explanation(hiding: [Fixture.duneKey]) == nil)
     }
 
     @Test func trendingSurvivesAnUnavailableRecommendationsFeed() async throws {
@@ -38,6 +38,7 @@ import Testing
         let shelves = try await DiscoverShelves().reloaded(using: client)
 
         #expect(shelves.recommended?.results.first?.title == "Dune")
+        #expect(shelves.recommended?.explanation(hiding: []) == nil)
         #expect(shelves.discover == nil)
         #expect(shelves.problem != nil)
     }

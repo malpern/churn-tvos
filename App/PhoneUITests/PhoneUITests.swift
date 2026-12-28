@@ -432,6 +432,10 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(shelf.waitForExistence(timeout: 10), app.debugDescription)
         let paddington = app.buttons.matching(identifier: "Paddington 2")
         XCTAssertTrue(paddington.element(boundBy: 1).waitForExistence(timeout: 5), app.debugDescription)
+        let pending = app.buttons["Perfect Days"].firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 5))
+        XCTAssertEqual(paddington.firstMatch.frame.width, pending.frame.width, accuracy: 1)
+        XCTAssertEqual(paddington.firstMatch.frame.height, pending.frame.height, accuracy: 1)
         attach(app, "watch later at home")
         paddington.firstMatch.tap()
         XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)

@@ -121,6 +121,7 @@ struct MacShelf<Content: View>: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isHeader)
                     .help("See All")
                 } else {
                     ShelfTitle(title)

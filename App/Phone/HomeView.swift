@@ -90,6 +90,7 @@ struct Shelf<Content: View>: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isHeader)
                     .accessibilityLabel(Text(title))
                     .accessibilityValue(count == 1 ? Text("1 title") : Text("\(count) titles"))
                     .accessibilityHint("See All")
@@ -194,32 +195,33 @@ struct Still: View {
     }
 }
 
-/// Something saved for later: a library poster once it's here, and until then
-/// the card search shows, which opens the page that gets it.
+/// Keep one captioned layout across Watch Later even as titles arrive.
 struct SavedCard: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.screenLayout) private var layout
     let title: SearchResult
 
     var body: some View {
-        if let item = model.library.item(for: title) {
-            ShelfPoster(item: item)
-        } else {
-            // One line, as beside it: the row is as tall as its first poster,
-            // and a taller card would shrink to fit.
-            NavigationLink(value: StoryTitleRow.page(for: title, in: model.library)) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Poster(url: model.image(title.imageUrl), title: title.title, symbol: title.kind == .movie ? "film" : "tv")
-                        .overlay { PosterBadge(status: model.status(of: title)) }
-                    Text(verbatim: title.title).font(.footnote).lineLimit(1)
-                }
-                .frame(width: layout.shelfPosterWidth, alignment: .leading)
+        let item = model.library.item(for: title)
+        let name = item?.name ?? title.title
+        let url = item.flatMap { model.image($0.id, width: 360) } ?? model.image(title.imageUrl)
+        NavigationLink(value: StoryTitleRow.page(for: title, in: model.library)) {
+            VStack(alignment: .leading, spacing: 6) {
+                Poster(url: url, title: name, symbol: title.kind == .movie ? "film" : "tv")
+                    .overlay {
+                        if item == nil { PosterBadge(status: model.status(of: title)) }
+                    }
+                Text(verbatim: name).font(.footnote).lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .hoverEffect(.highlight)
-            .contextMenu { DiscoveryMenu(result: title) }
-            .accessibilityElement(children: .combine)
+            .frame(width: layout.shelfPosterWidth, alignment: .leading)
         }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .contextMenu {
+            if let item { LibraryMenuItems(item: item) }
+            else { DiscoveryMenu(result: title) }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
