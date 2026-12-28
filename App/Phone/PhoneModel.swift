@@ -943,10 +943,20 @@ final class PhoneModel {
     /// Titles still on their way, for the tab's badge.
     var activeCount: Int { arrivals.items.filter { $0.readyAt == nil }.count }
 
+    private var display4K: Bool {
+        #if os(macOS)
+        guard let screen = NSScreen.main else { return false }
+        return screen.frame.width * screen.backingScaleFactor >= 3840
+        #else
+        return UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }
+            .contains { max($0.nativeBounds.width, $0.nativeBounds.height) >= 3840 }
+        #endif
+    }
+
     /// One tap, as on the TV: a movie is added and the best copy for the
     /// household's Apple TV starts downloading; a show is added, and its
     /// seasons are chosen on the web.
-    func get(_ result: SearchResult) async {
+    func get(_ result: SearchResult, quality: DownloadQuality? = nil) async {
         guard let client, fetchSteps[result.key] == nil else { return }
         let key = result.key
         arrivals.add(result, at: .now)
@@ -958,11 +968,10 @@ final class PhoneModel {
             if result.kind == .series {
                 _ = try await client.requestTitle(result)
             } else {
-                // The household watches on a 4K Apple TV, not on this phone.
                 let fetcher = demo
-                    ? MovieFetcher(client: client, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
-                    : MovieFetcher(client: client)
-                let outcome = try await fetcher.fetch(result) { step in await self.setStep(step, for: key) }
+                    ? MovieFetcher(client: client, screen4K: display4K, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
+                    : MovieFetcher(client: client, screen4K: display4K)
+                let outcome = try await fetcher.fetch(result, quality: quality) { step in await self.setStep(step, for: key) }
                 switch outcome {
                 case let .started(movieId):
                     arrivals.update(key) {
@@ -994,9 +1003,9 @@ final class PhoneModel {
     func showGetting(_ source: ShowGetting.Source) -> ShowGetting? {
         guard let client else { return nil }
         let fetcher = demo
-            ? ShowFetcher(client: client, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
-            : ShowFetcher(client: client)
-        return ShowGetting(source: source, client: client, canDownload: canDownload, fetcher: fetcher, started: { [weak self] in
+            ? ShowFetcher(client: client, screen4K: display4K, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
+            : ShowFetcher(client: client, screen4K: display4K)
+        return ShowGetting(source: source, client: client, screen4K: display4K, canDownload: canDownload, fetcher: fetcher, started: { [weak self] in
             await self?.refreshDownloads()
             await self?.updateActivity()
         }, finished: { [weak self] in self?.finished($0) })

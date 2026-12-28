@@ -77,6 +77,9 @@ struct SettingsView: View {
             } footer: {
                 Text("In your preferred language when there's a choice. Changing captions while something plays changes them for what plays next too.")
             }
+            if model.canDownload, let client = model.client {
+                DownloadQualitySection(client: client)
+            }
             if !model.phones.allowed.isEmpty {
                 Section {
                     Button("Forget Allowed iPhones", role: .destructive) { model.phones.forgetAll() }

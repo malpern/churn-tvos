@@ -129,8 +129,9 @@ struct GetMovieButton: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(Brand.accent)
+            .downloadOptions { await model.get(result, quality: $0) }
             if showsDescription {
-                Text("Churn finds the best copy and downloads it to your library.")
+                Text("Churn downloads this movie to your library.")
                     .font(.footnote).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)

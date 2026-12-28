@@ -173,7 +173,7 @@ import Testing
         await getting.load()
         await getting.prepare(season: 1)
         #expect(getting.action(for: 1) == .get(count: 3, bytes: 8_000_000_000))
-        #expect(getting.seasonButton(for: getting.seasons[0])?.detail.hasPrefix("3 episodes · 8") == true)
+        #expect(getting.seasonButton(for: getting.seasons[0])?.detail.hasPrefix("3 episodes · ≈8") == true)
 
         let (partly, _) = self.getting([Self.show([Self.episode(1, downloading: 10), Self.episode(2), Self.episode(3)])])
         await partly.load()
