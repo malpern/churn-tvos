@@ -56,7 +56,10 @@ struct LibraryControls: View {
             .fixedSize()
             #endif
         }
-        .onChange(of: userID) { browse = LibraryBrowse() }
+        .onChange(of: userID) { previous, _ in
+            // A cached library can appear before its signed-in user is known.
+            if previous != nil { browse = LibraryBrowse() }
+        }
     }
 
     @ViewBuilder private var options: some View {

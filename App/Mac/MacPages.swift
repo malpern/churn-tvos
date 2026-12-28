@@ -226,7 +226,7 @@ struct MacPosterTile: View {
                 }
             }
         }
-        .accessibilityLabel(Text(verbatim: item.name))
+        .accessibilityLabel(Text(verbatim: item.name), isEnabled: artOnly)
         .buttonStyle(.plain)
         .pointerHover()
         // Out to Notes, Messages or another Churn window, as a churn:// link.
