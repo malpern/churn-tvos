@@ -59,6 +59,7 @@ fi
 # The image people download: the app, and Applications to drop it on.
 stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/Churn.app"; ln -s /Applications "$stage/Applications"
+python3 Scripts/dmg-window.py "$stage/.DS_Store"
 dmg="$out/Churn.dmg"
 hdiutil create -quiet -volname "Churn" -srcfolder "$stage" -format ULFO "$dmg"
 codesign --timestamp --sign "$identity" "$dmg"

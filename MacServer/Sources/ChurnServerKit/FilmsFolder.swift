@@ -41,6 +41,16 @@ public struct FilmsFolder: Equatable, Sendable {
         }
     }
 
+    /// Takes back the empty folders `prepare` made. True if the folder is gone.
+    /// macOS itself refuses to `rmdir` a folder with anything in it, so this
+    /// can't delete a film, even one that arrives at the last moment.
+    @discardableResult
+    public static func removeIfEmpty(_ chosen: URL, madeByChurn: Bool) -> Bool {
+        guard madeByChurn else { return false }
+        for name in ["Movies", "TV Shows"] { rmdir(chosen.appending(path: name).path) }
+        return rmdir(chosen.path) == 0
+    }
+
     /// Puts a dropped film in place, in a folder of its own as Jellyfin likes.
     /// Copying on the same disk is instant and takes no more space.
     @discardableResult

@@ -308,6 +308,36 @@ final class Scratch {
         #expect(!FileManager.default.fileExists(atPath: folder.root.path))
     }
 
+    /// Try Again pressed just before Uninstall gets its turn just after.
+    @Test @MainActor func nothingComesBackAfterUninstalling() async throws {
+        let scratch = try Scratch()
+        let folder = ServerFolder(root: scratch.url.appending(path: "server"))
+        let server = HomeServer(folder: folder, films: FilmsFolder(chosen: scratch.url, spare: scratch.url),
+                                pieces: .init(guest: scratch.url))
+        try await server.remove(forGood: true)
+        await server.setUp(name: "Sam", password: "pretend")
+        await server.start()
+        #expect(server.state == .off)
+        #expect(!FileManager.default.fileExists(atPath: folder.root.path))
+    }
+
+    @Test(.timeLimit(.minutes(1))) @MainActor func itCanStartAgainAfterStoppingByItself() async throws {
+        let scratch = try Scratch()
+        let folder = ServerFolder(root: scratch.url.appending(path: "server"))
+        try folder.create()
+        try "1".write(to: folder.installed, atomically: true, encoding: .utf8)
+        let server = HomeServer(folder: folder, films: FilmsFolder(chosen: scratch.url, spare: scratch.url),
+                                pieces: .init(guest: scratch.url), port: 0)
+        server.standIn = "127.0.0.1:1"
+        await server.start()
+        #expect(server.state == .on)
+        server.stoppedByItself()
+        #expect(server.state == .problem(.stoppedByItself))
+        await server.start()
+        #expect(server.state == .on)
+        await server.stop()
+    }
+
     @Test(arguments: [("O\u{2019}Brien", "O'Brien"), ("Zoë", "Zoë"), ("Sam/🎬", "Sam"), ("李", "李"), ("🎬", nil), ("", nil)])
     func aMacsNameIsMadeUsable(name: String, usable: String?) {
         #expect(HomeServer.usableName(name) == usable)

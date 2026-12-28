@@ -28,6 +28,7 @@ struct MacApp: App {
         let cinema = Cinema(model: model)
         _cinema = State(initialValue: cinema)
         MacAppDelegate.cinema = cinema
+        model.asksElsewhere = { [weak cinema] in cinema?.asksWhoMayComeIn ?? false }
         #endif
         // Siri, Shortcuts and Spotlight reach the app through the same model.
         AppDependencyManager.shared.add(dependency: model)

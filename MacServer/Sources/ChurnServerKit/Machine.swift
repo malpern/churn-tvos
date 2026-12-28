@@ -42,8 +42,10 @@ public final class Machine: NSObject, VZVirtualMachineDelegate {
 
     public var isRunning: Bool { machine?.state == .running }
 
+    static var isSupported: Bool { VZVirtualMachine.isSupported }
+
     public func start() async throws {
-        guard VZVirtualMachine.isSupported else { throw Failure.notSupported }
+        guard Self.isSupported else { throw Failure.notSupported }
         let configuration = try makeConfiguration()
         try configuration.validate()
         let machine = VZVirtualMachine(configuration: configuration)

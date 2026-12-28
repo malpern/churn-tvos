@@ -163,6 +163,7 @@ final class Cinema {
     /// Churn makes the sign-in itself: the name is the one on this Mac, and
     /// the password is kept in the Keychain.
     func setUp() async {
+        guard !uninstalling else { return }
         settingUp = true
         keychainTrouble = false
         readOwner()
@@ -196,6 +197,9 @@ final class Cinema {
 
     /// Again, from wherever it stopped.
     func retry() async {
+        // A button pressed behind the question waits, then runs once it's
+        // answered: it mustn't bring back what's being deleted.
+        guard !uninstalling else { return }
         cantSignIn = false
         if settingUp {
             guard let owner else { return await setUp() }
@@ -216,6 +220,7 @@ final class Cinema {
     }
 
     func start() async {
+        guard !uninstalling else { return }
         await server.start()
         stayAwake(server.state == .on)
         guard server.state == .on else { return }
@@ -269,6 +274,9 @@ final class Cinema {
     }
 
     var isWatchingHere: Bool { model.client?.baseURL == here }
+
+    /// The panel that floats over everything does the asking.
+    var asksWhoMayComeIn: Bool { isWatchingHere && door.hasKey && server.state == .on }
 
     func share(_ on: Bool) async {
         setSharing(on: on)
@@ -352,7 +360,7 @@ final class Cinema {
         door.close()
         let wasHere = isWatchingHere
         // What's left still needs its sign-in, so keep that until all of it is gone.
-        do { try await server.remove() } catch { return couldNotRemove = true }
+        do { try await server.remove(forGood: uninstalling) } catch { return couldNotRemove = true }
         try? await SMAppService.mainApp.unregister()
         stayAwake(false)
         ownerKeychain.delete()
@@ -393,13 +401,14 @@ final class Cinema {
             return
         }
         if model.client != nil { model.signOut() }
+        let keepsFilms = !FilmsFolder.removeIfEmpty(films, madeByChurn: films == Self.suggestedFolder)
         // Time to tell the Churn it watched from.
         try? await Task.sleep(for: .seconds(1))
 
         let app = Bundle.main.bundleURL
         let trashed = (try? await NSWorkspace.shared.recycle([app])) != nil
         if trashed {
-            tell("Churn is uninstalled", hadFilms
+            tell("Churn is uninstalled", hadFilms && keepsFilms
                  ? "Your films are still here:\n\((films.path as NSString).abbreviatingWithTildeInPath)"
                  : "The app is in the Trash.", icon: icon)
         } else {
@@ -476,7 +485,7 @@ extension HomeServer.Problem {
         case .offline: "Check your connection. Churn picks up where it left off."
         case .notGenuine: "Churn threw away a file that wasn’t the one it expected. Trying again usually fixes it."
         case .portTaken: "Another program is using Churn’s place on your network. Quit it, then try again."
-        case .notSupported: "Sharing needs a Mac with Apple silicon. You can still watch from another Churn at home."
+        case .notSupported: "Films can’t be shared from a Mac that runs inside another one. You can still watch from another Churn at home."
         case .couldNotStart, .stoppedByItself: "Your films and your place in them are safe. Try starting it again."
         case .setupFailed: "Nothing is lost. Check your connection, then try again."
         }

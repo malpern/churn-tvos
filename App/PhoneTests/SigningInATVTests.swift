@@ -22,6 +22,19 @@ import Testing
         #expect(rig.model.waitingDevice?.code == "ABC123")
     }
 
+    /// A Mac that shares its films has a panel of its own for this.
+    @Test func aDeviceAskedAboutElsewhereIsNotOfferedTwice() async {
+        let rig = await PhoneRig.ready()
+        waiting(rig)
+        await rig.model.checkWaitingDevices()
+        rig.model.asksElsewhere = { true }
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice == nil)
+        rig.model.asksElsewhere = { false }
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice != nil)
+    }
+
     @Test func allowingAsksForFaceIDThenSignsItIn() async throws {
         let rig = await PhoneRig.ready()
         waiting(rig)

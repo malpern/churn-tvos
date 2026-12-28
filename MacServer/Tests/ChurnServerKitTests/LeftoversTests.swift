@@ -27,6 +27,20 @@ struct LeftoversTests {
         #expect(!FileManager.default.fileExists(atPath: library.appending(path: "Application Support/Churn").path))
     }
 
+    @Test func onlyEmptyFilmFoldersThatChurnMadeGo() throws {
+        let library = try library()
+        defer { try? FileManager.default.removeItem(at: library) }
+        let empty = library.appending(path: "Empty"), used = library.appending(path: "Used")
+        try FilmsFolder.prepare(empty)
+        try FilmsFolder.prepare(used)
+        let film = try put("Used/Movies/film.mkv", in: library)
+        #expect(!FilmsFolder.removeIfEmpty(empty, madeByChurn: false))
+        #expect(FilmsFolder.removeIfEmpty(empty, madeByChurn: true))
+        #expect(!FileManager.default.fileExists(atPath: empty.path))
+        #expect(!FilmsFolder.removeIfEmpty(used, madeByChurn: true))
+        #expect(FileManager.default.fileExists(atPath: film.path))
+    }
+
     @Test func somethingElseInChurnsFolderStays() throws {
         let library = try library()
         defer { try? FileManager.default.removeItem(at: library) }

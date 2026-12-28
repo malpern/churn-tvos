@@ -274,7 +274,7 @@ struct SetupView: View {
             }
             if looking { ProgressView().controlSize(.small) }
         } bar: {
-            Button("Skip") { go(.place) }.buttonStyle(.plain).foregroundStyle(Color.soft)
+            Button("Skip") { noneFound() }.buttonStyle(.plain).foregroundStyle(Color.soft)
             Spacer()
             next("Look Around") { looking = true }.disabled(looking)
         }
@@ -291,8 +291,14 @@ struct SetupView: View {
             }
             looking = false
             foundNone = true
-            if step == .look, !Task.isCancelled { go(.place) }
+            if step == .look, !Task.isCancelled { noneFound() }
         }
+    }
+
+    /// A Mac that can't share has only one answer to where the films are.
+    private func noneFound() {
+        if !cinema.server.canShare { hosting = false }
+        go(cinema.server.canShare ? .place : .address)
     }
 
     private var foundName: String {
@@ -308,8 +314,10 @@ struct SetupView: View {
             }
             problem
         } bar: {
-            Button("Share films from this Mac instead") { foundOne = nil; hosting = true; cinema.server.getReady(); go(.films) }
-                .buttonStyle(.plain).foregroundStyle(Color.soft)
+            if cinema.server.canShare {
+                Button("Share films from this Mac instead") { foundOne = nil; hosting = true; cinema.server.getReady(); go(.films) }
+                    .buttonStyle(.plain).foregroundStyle(Color.soft)
+            }
             Spacer()
             next("Use This One") {
                 cinema.server.neverMind()
@@ -401,7 +409,9 @@ struct SetupView: View {
 
     private var address: some View {
         @Bindable var model = model
-        return SetupPage(title: "Where is it?", text: "Check that it’s on, and on the same network as this Mac.") {
+        return SetupPage(title: "Where is it?", text: cinema.server.canShare
+            ? "Check that it’s on, and on the same network as this Mac."
+            : "This Mac can’t share films, but it can watch from a Churn on another computer at home.") {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Its address").font(.callout).foregroundStyle(Color.soft)
                 TextField("Its address", text: $model.address, prompt: Text("living-room.local"))
@@ -416,7 +426,7 @@ struct SetupView: View {
             }
             .buttonStyle(.link)
         } bar: {
-            back(.place)
+            back(cinema.server.canShare ? .place : .look)
             Spacer()
             next(model.phase == .finding ? "Connecting…" : "Connect") { Task { await model.connect() } }
                 .disabled(model.address.trimmingCharacters(in: .whitespaces).isEmpty || model.phase == .finding)
@@ -493,7 +503,7 @@ struct SetupView: View {
                     if problem == .setupFailed {
                         Button("Start Over") { Task { await cinema.startOver() } }.buttonStyle(LampButton(quiet: true))
                     }
-                    next("Try Again") { Task { await cinema.retry() } }
+                    if problem != .notSupported { next("Try Again") { Task { await cinema.retry() } } }
                 }
             } else if cinema.keychainTrouble {
                 SetupPage(title: "Churn can’t use your Keychain",

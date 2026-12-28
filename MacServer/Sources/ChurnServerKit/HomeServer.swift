@@ -80,9 +80,17 @@ public final class HomeServer {
         self.films = films
     }
 
+    /// False in a virtual Mac, which can't run another machine inside it.
+    public var canShare: Bool {
+        #if DEBUG
+        if standIn != nil { return true }
+        #endif
+        return Machine.isSupported
+    }
+
     /// Starts fetching Linux while the person is still answering questions.
     public func getReady() {
-        guard fetching == nil, let release = try? pieces.release else { return }
+        guard !isGone, canShare, fetching == nil, let release = try? pieces.release else { return }
         fetching = Task { [weak self, folder, clearing] in
             await clearing?.value
             try folder.create()
@@ -146,13 +154,14 @@ public final class HomeServer {
     public func setUp(name: String, password: String) async {
         // Linux may not have read the first one's answers yet.
         if let underWay { return await underWay.value }
-        guard machine == nil, relay == nil else { return }
+        guard !isGone, machine == nil, relay == nil else { return }
         // The installer reads each answer as the rest of its line.
         func clean(_ text: String) -> Bool {
             !text.isEmpty && !text.contains(where: \.isNewline)
                 && text == text.trimmingCharacters(in: .whitespaces)
         }
         guard clean(name), clean(password) else { return state = .problem(.setupFailed) }
+        guard canShare else { return state = .problem(.notSupported) }
         do {
             try folder.create()
             let lines = "JELLYFIN_ADMIN_USER=\(name)\nJELLYFIN_ADMIN_PASSWORD=\(password)\n"
@@ -169,7 +178,7 @@ public final class HomeServer {
 
     public func start() async {
         if let underWay { return await underWay.value }
-        guard machine == nil, relay == nil else { return }
+        guard !isGone, machine == nil, relay == nil else { return }
         let start = Task { await startNow() }
         underWay = start
         await start.value
@@ -180,6 +189,8 @@ public final class HomeServer {
         #if DEBUG
         if let standIn { return await start(standIn: standIn) }
         #endif
+        // Before downloading anything.
+        guard canShare else { return state = .problem(.notSupported) }
         guard let release = try? pieces.release else { return state = .problem(.couldNotStart) }
         let backup = DataBackup(folder)
         let installed = installedVersion
@@ -228,8 +239,21 @@ public final class HomeServer {
         }
     }
 
-    /// Deletes the server and everything it kept. Never the films.
-    public func remove() async throws {
+    /// The app is being uninstalled: nothing may make the folder again.
+    @ObservationIgnored private var isGone = false
+
+    /// Deletes the server and everything it kept. Never the films. `forGood`
+    /// when the app goes too: a button pressed just before, whose turn comes
+    /// just after, would otherwise bring the server back.
+    public func remove(forGood: Bool = false) async throws {
+        isGone = forGood
+        do { try await removeNow() } catch {
+            isGone = false
+            throw error
+        }
+    }
+
+    private func removeNow() async throws {
         fetching?.cancel()
         // Still downloading: the start ends by itself, and mustn't write here afterwards.
         if machine == nil { await underWay?.value }
@@ -272,6 +296,17 @@ public final class HomeServer {
         self.machine = nil
     }
 
+    /// Lets go of everything, so that Try Again can start from the beginning.
+    func stoppedByItself() {
+        guard state == .on else { return }
+        watcher?.stop()
+        watcher = nil
+        relay?.stop()
+        relay = nil
+        machine = nil
+        state = .problem(.stoppedByItself)
+    }
+
     /// Starts Linux and waits for its word. True once Churn answers.
     private func run(_ release: ServerRelease, hold: Bool) async throws -> Bool {
         let boot = UUID().uuidString
@@ -282,11 +317,7 @@ public final class HomeServer {
         var died = false
         machine.onUnexpectedStop = { [weak self] _ in
             died = true
-            guard let self, self.state == .on else { return }
-            self.watcher?.stop()
-            self.relay?.stop()
-            self.machine = nil
-            self.state = .problem(.stoppedByItself)
+            self?.stoppedByItself()
         }
         self.machine = machine
         try await machine.start()

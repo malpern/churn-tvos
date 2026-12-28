@@ -147,6 +147,9 @@ final class PhoneModel {
     /// The Mac's first run shows which Churn it found and asks the person
     /// before asking that Churn to let this Mac in.
     @ObservationIgnored var asksBeforeKnocking = false
+    /// True when a panel of this Mac's own asks who may come in, so the window
+    /// doesn't ask the same thing behind it.
+    @ObservationIgnored var asksElsewhere: @MainActor () -> Bool = { false }
     @ObservationIgnored private let push: any RemotePushing
     @ObservationIgnored private var needsPushRegistration = false
     @ObservationIgnored private let nearby: any NearbyFinding
@@ -726,6 +729,7 @@ final class PhoneModel {
     /// first one this person hasn't answered. An older Churn says nothing.
     func checkWaitingDevices() async {
         guard phase == .ready, !signingInDevice, let client, !demo else { return }
+        guard !asksElsewhere() else { return waitingDevice = nil }
         guard let waiting = try? await client.waitingDevices() else { return }
         for device in waiting where ownCodes.remove(device.code) != nil {
             answeredDevices.insert(device.code)

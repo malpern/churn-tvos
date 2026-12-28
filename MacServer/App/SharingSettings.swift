@@ -38,12 +38,14 @@ struct SharingSettings: View {
                     cinema.inSetup = true
                     MainWindows.show(openWindow)
                 }
+                .disabled(!cinema.server.canShare)
             } label: {
                 Text("Share films from this Mac")
-                Text("Your iPhone, iPad and Apple TV can watch what’s on it, at home.")
+                Text(cinema.server.canShare ? "Your iPhone, iPad and Apple TV can watch what’s on it, at home."
+                     : HomeServer.Problem.notSupported.help)
             }
         } footer: {
-            Text("You don’t need this to watch from another Churn.").foregroundStyle(.secondary)
+            if cinema.server.canShare { Text("You don’t need this to watch from another Churn.").foregroundStyle(.secondary) }
         }
     }
 
