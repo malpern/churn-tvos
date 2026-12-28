@@ -47,6 +47,50 @@ import Testing
 
     private var at: Double { player.currentTime().seconds }
 
+    /// A player window that counts as the one in front, without ever being shown.
+    private final class FrontWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+    }
+
+    /// Through the window's own listener, which is what decides who gets a key.
+    @Test func theWindowLeavesArrowsAloneWhileSomeoneTypesOrNothingIsReady() throws {
+        var listener: ((NSEvent) -> NSEvent?)?
+        let host = PlayerHost(player: player, scan: scan, notifications: NotificationCenter(), installMonitor: {
+            listener = $0
+            return nil
+        })
+        let window = FrontWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer {
+            host.stopListening()
+            window.contentView = nil
+            window.close()
+        }
+        let right = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: Key.right.text,
+            charactersIgnoringModifiers: Key.right.text, isARepeat: false, keyCode: Key.right.rawValue))
+        #expect(right.window === window)
+        let listen = try #require(listener)
+
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        host.addSubview(text)
+        #expect(window.makeFirstResponder(text))
+        #expect(listen(right) === right)
+        #expect(scan.skipped == nil)
+
+        #expect(window.makeFirstResponder(nil))
+        #expect(listen(right) == nil)
+        #expect(scan.skipped == .init(seconds: 10, target: 4197))
+
+        scan.stop()
+        player.replaceCurrentItem(with: AVPlayerItem(url: URL(filePath: "/nonexistent.mp4")))
+        #expect(listen(right) === right)
+        #expect(scan.skipped == nil)
+    }
+
     @Test(arguments: [true, false]) func quickPressesAddUpAndShowAtOnce(playsAsItIs: Bool) async throws {
         scan.showsPicture = playsAsItIs
         for presses in 1...3 {
