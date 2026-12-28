@@ -63,7 +63,8 @@ the same and are tested by the same tests. The windows are written for the Mac:
   when the window comes back to the front, and every five minutes while it is open.
 - Title pages with the picture across the window, and the overview beside the poster. Titles
   open in their own window (right-click ▸ Open in New Window). The player is a window of its
-  own, with AVKit's controls, full screen, Picture in Picture and an AirPlay button.
+  own, with AVKit's controls, full screen, Picture in Picture and an AirPlay button. Its arrow keys
+  work as the Apple TV remote does: a press skips ten seconds, holding winds at three speeds.
 - The account at the foot of the sidebar: who is signed in, to which Churn, with Settings and Sign Out.
 - Churn ▸ Settings (⌘,): the account, signing out, captions, the menu bar item.
 - On Its Way in the menu bar while something is coming. Ready notifications open it.
@@ -166,9 +167,12 @@ Done 2026-12-26, on every app and the web.
 
 ### Trailers
 
-- Churn's server fetches a trailer when someone asks and keeps the 40 watched last, so every device
-  plays it in its own player and nothing opens or embeds YouTube. The first time takes a few
-  seconds; after that it starts at once.
+- Churn's server fetches a trailer and keeps the 40 watched last, so every device plays it in its
+  own player and nothing opens or embeds YouTube.
+- It is fetched once a title's page has been open for a second, so it is usually there when someone
+  presses Trailer. Pressed at once, it takes a few seconds, nearly all of it YouTube's answer, which
+  says nothing about how far along it is: so a spinner, after a second, and no progress bar.
+- At most 30 an hour are fetched this way, and none for ten minutes after YouTube refuses one.
 - **An extra, off until an administrator turns it on** in Settings, Extras: YouTube's terms don't allow it.
 - Off, or when YouTube refuses, the button opens YouTube instead.
 - The button appears only when there is a trailer. Movies are looked up without a key; shows need

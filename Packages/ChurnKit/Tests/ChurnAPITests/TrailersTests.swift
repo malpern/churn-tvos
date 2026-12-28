@@ -27,7 +27,9 @@ import Testing
         #expect(found.file == .ready)
         #expect(found.fileUrl == "/api/trailers/file/abcdefghijk")
         _ = try await churn.askForTrailer(of: TrailerOf(kind: .series, title: "B", tmdbId: nil, itemId: "s1"))
-        #expect(transport.sent == ["GET /api/v1/trailers/movie/7?", "POST /api/v1/trailers/show/0?itemId=s1"])
+        _ = try await churn.fetchTrailerEarly(of: TrailerOf(kind: .movie, title: "A", tmdbId: 7))
+        #expect(transport.sent == ["GET /api/v1/trailers/movie/7?", "POST /api/v1/trailers/show/0?itemId=s1&wait=1",
+                                   "POST /api/v1/trailers/movie/7?early=1"])
     }
 
     @Test func aTitleWithoutATrailerHasNothingToPlay() async throws {
