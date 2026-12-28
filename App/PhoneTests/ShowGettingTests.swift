@@ -181,6 +181,25 @@ import Testing
         #expect(partly.action(for: 1) == .get(count: 2, bytes: nil))
     }
 
+    @Test func automaticUsesNativePixelsInEitherOrientation() {
+        #expect(!PhoneModel.supports4K(pixels: CGSize(width: 1290, height: 2796)))
+        #expect(!PhoneModel.supports4K(pixels: CGSize(width: 3840, height: 1600)))
+        #expect(PhoneModel.supports4K(pixels: CGSize(width: 2160, height: 3840)))
+        #expect(PhoneModel.supports4K(pixels: CGSize(width: 3840, height: 2160)))
+    }
+
+    @Test func oneTimeSeasonChoiceReachesTheRequest() async throws {
+        let show = Self.show([Self.episode(1), Self.episode(2), Self.episode(3)])
+        let choices = Self.wholeSeason.replacingOccurrences(of: #""groups":["#,
+            with: #""downloadQuality":"saveSpace","groups":[{"tier":3,"label":"4K","releases":[{"id":"uhd","title":"Show.S01.2160p.HEVC","canGrab":true,"seeders":40,"sizeBytes":18000000000,"mappedEpisodeCount":3,"searchSeasonNumber":1}]},"#)
+        let (getting, transport) = getting([show, choices, #"{"status":"grabbed","title":"Show"}"#, show], screen4K: false)
+        await getting.load()
+        await getting.getSeason(1, quality: .bestQuality)
+        let data = try #require(transport.seen.first { $0.url?.lastPathComponent == "grab" }?.httpBody)
+        let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(body?["releaseId"] as? String == "uhd")
+    }
+
     @Test func gettingASeasonStartsItAndReloads() async {
         let (getting, transport) = getting([
             Self.show([Self.episode(1), Self.episode(2), Self.episode(3)]),

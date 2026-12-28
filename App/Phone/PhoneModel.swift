@@ -943,18 +943,23 @@ final class PhoneModel {
     /// Titles still on their way, for the tab's badge.
     var activeCount: Int { arrivals.items.filter { $0.readyAt == nil }.count }
 
+    /// Automatic follows the requesting display, even on a phone. A household
+    /// that watches on a different display can prefer 4K on all devices.
+    static func supports4K(pixels: CGSize) -> Bool {
+        max(pixels.width, pixels.height) >= 3840 && min(pixels.width, pixels.height) >= 2160
+    }
+
     private var display4K: Bool {
         #if os(macOS)
         guard let screen = NSScreen.main else { return false }
-        return screen.frame.width * screen.backingScaleFactor >= 3840
+        return Self.supports4K(pixels: screen.frame.size.applying(CGAffineTransform(scaleX: screen.backingScaleFactor, y: screen.backingScaleFactor)))
         #else
         return UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }
-            .contains { max($0.nativeBounds.width, $0.nativeBounds.height) >= 3840 }
+            .contains { Self.supports4K(pixels: $0.nativeBounds.size) }
         #endif
     }
 
-    /// One tap, as on the TV: a movie is added and the best copy for the
-    /// household's Apple TV starts downloading; a show is added, and its
+    /// One tap, as on the TV: a movie is added and the preferred copy starts downloading; a show is added, and its
     /// seasons are chosen on the web.
     func get(_ result: SearchResult, quality: DownloadQuality? = nil) async {
         guard let client, fetchSteps[result.key] == nil else { return }
