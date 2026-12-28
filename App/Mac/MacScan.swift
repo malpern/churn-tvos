@@ -286,17 +286,16 @@ struct MacScanView: View {
     var body: some View {
         if let way = scan.way {
             VStack(spacing: 8) {
-                HStack(spacing: 10) {
-                    HStack(spacing: 1) {
-                        // Three places, so the time stays still as it goes faster.
-                        ForEach(1...MacScan.speeds.count, id: \.self) { place in
-                            Image(systemName: way == .forward ? "chevron.forward" : "chevron.backward")
-                                .opacity(isLit(place, way) ? 1 : 0.25)
-                        }
-                    }
-                    .font(.body.weight(.bold))
+                // As on Apple TV: the time, which way, and how fast once it is faster.
+                HStack(spacing: 8) {
                     Text(verbatim: PlayerSeek.clock(scan.position) ?? "")
                         .font(.title2.monospacedDigit().weight(.semibold))
+                    Image(systemName: way == .forward ? "forward.circle" : "backward.circle")
+                        .font(.title2.weight(.semibold))
+                    // Keeps its place at the first speed, so nothing moves when it changes.
+                    Text(verbatim: "\(scan.speed)")
+                        .font(.title2.monospacedDigit().weight(.semibold))
+                        .opacity(scan.speed > 1 ? 1 : 0)
                 }
                 ProgressView(value: scan.position, total: max(scan.duration, 1))
                     .frame(width: 260)
@@ -315,9 +314,5 @@ struct MacScanView: View {
             .allowsHitTesting(false)
             .transition(.opacity)
         }
-    }
-
-    private func isLit(_ place: Int, _ way: MacScan.Way) -> Bool {
-        way == .forward ? place <= scan.speed : place > MacScan.speeds.count - scan.speed
     }
 }
