@@ -117,18 +117,14 @@ import Testing
             timestamp: 0, windowNumber: 0, context: nil, characters: "\u{f703}",
             charactersIgnoringModifiers: "\u{f703}", isARepeat: false, keyCode: 124))
         var landed: CMTime?
-        func handle(editing: Bool, status: AVPlayerItem.Status) -> NSEvent? {
-            PlayerSeek.handleKey(right, editingText: editing) { offset in
-                PlayerSeek.jump(by: offset, status: status, position: 156.5, duration: 600) { landed = $0 }
-            }
+        let offset = try #require(PlayerSeek.offset(key: right.specialKey, modifiers: right.modifierFlags))
+        func jump(_ status: AVPlayerItem.Status) -> Bool {
+            PlayerSeek.jump(by: offset, status: status, position: 156.5, duration: 600) { landed = $0 }
         }
-        let editing = handle(editing: true, status: .readyToPlay)
-        let waiting = handle(editing: false, status: .unknown)
-        #expect(editing === right)
-        #expect(waiting === right)
+        #expect(!jump(.unknown))
         #expect(landed == nil)
-        let handled = handle(editing: false, status: .readyToPlay)
-        #expect(handled == nil)
+        #expect(!MacScan(player: AVPlayer()).handle(right))
+        #expect(jump(.readyToPlay))
         #expect(landed?.seconds == 186.5)
     }
 

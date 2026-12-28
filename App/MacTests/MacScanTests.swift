@@ -1,0 +1,132 @@
+import AppKit
+import AVFoundation
+import Testing
+@testable import Churn
+
+/// The arrow keys on a film 8006 seconds long, wound by hand, never on screen.
+@MainActor
+@Suite struct MacScanTests {
+    private let player = AVPlayer()
+    private let scan: MacScan
+
+    init() async throws {
+        scan = MacScan(player: player)
+        let clip = try #require(Bundle(for: Anchor.self).url(forResource: "PlaybackClock", withExtension: "mp4"))
+        let item = AVPlayerItem(url: clip)
+        player.isMuted = true
+        player.replaceCurrentItem(with: item)
+        try await wait { item.status == .readyToPlay }
+        await player.seek(to: CMTime(value: 4187, timescale: 1), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    private func wait(_ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(ready())
+    }
+
+    private enum Key: UInt16 {
+        case left = 123, right = 124, space = 49, escape = 53
+        var text: String {
+            switch self {
+            case .left: "\u{f702}"
+            case .right: "\u{f703}"
+            case .space: " "
+            case .escape: "\u{1b}"
+            }
+        }
+    }
+
+    @discardableResult
+    private func press(_ key: Key, held: Bool = false, _ flags: NSEvent.ModifierFlags = []) throws -> Bool {
+        scan.handle(try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+            characters: key.text, charactersIgnoringModifiers: key.text, isARepeat: held, keyCode: key.rawValue)))
+    }
+
+    private var at: Double { player.currentTime().seconds }
+
+    @Test func quickPressesAddUp() async throws {
+        for _ in 0..<3 { try press(.right) }
+        try await wait { at.rounded() == 4217 }
+        #expect(!scan.isOn)
+    }
+
+    @Test func holdingWindsOnAfterTheKeyIsLetGoUntilSpace() async throws {
+        #expect(try press(.right, held: true))
+        #expect(scan.way == .forward)
+        // Still held: the keyboard repeats, which is not another press.
+        #expect(try press(.right, held: true))
+        #expect(scan.speed == 1)
+        try await wait { scan.position > 4190 }
+        #expect(scan.place == 4187)
+        #expect(player.timeControlStatus == .paused)
+        let reached = scan.position
+        #expect(try press(.space))
+        #expect(!scan.isOn)
+        try await wait { at >= reached - 1 }
+        #expect(player.timeControlStatus != .paused)
+        player.pause()
+    }
+
+    @Test func pressingAgainGoesFasterThenSlowAgainAndTheOtherArrowTurnsRound() throws {
+        scan.begin(.forward, byItself: false)
+        var travelled: [Double] = []
+        for _ in 0..<4 {
+            let before = scan.position
+            scan.wind(for: 1)
+            travelled.append((scan.position - before).rounded())
+            try press(.right)
+        }
+        #expect(travelled == [10, 30, 60, 10])
+        #expect(scan.speed == 2)
+        try press(.left)
+        #expect(scan.way == .back)
+        #expect(scan.speed == 1)
+    }
+
+    @Test func escapeGoesBackToWhereItWas() async throws {
+        scan.begin(.back, byItself: false)
+        scan.wind(for: 60)
+        #expect(scan.position == 3587)
+        #expect(try press(.escape))
+        #expect(!scan.isOn)
+        try await wait { at.rounded() == 4187 }
+        #expect(player.timeControlStatus == .paused)
+        // Then Escape is the window's again, and Space the player's.
+        #expect(try !press(.escape))
+        #expect(try !press(.space))
+    }
+
+    @Test func itPlaysFromTheBeginningAndWaitsAtTheEnd() throws {
+        scan.begin(.forward, byItself: false)
+        scan.wind(for: 10_000)
+        #expect(scan.isOn)
+        #expect(scan.position == scan.duration - 1)
+        try press(.left)
+        scan.wind(for: 10_000)
+        #expect(!scan.isOn)
+        #expect(player.timeControlStatus != .paused)
+        player.pause()
+    }
+
+    @Test func aFilmBeingConvertedKeepsItsPictureUntilItLands() async throws {
+        scan.showsPicture = false
+        scan.begin(.back, byItself: false)
+        scan.wind(for: 3)
+        #expect(scan.position == 4157)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(at == 4187)
+        scan.finish(playing: false)
+        try await wait { at == 4157 }
+    }
+
+    @Test func otherShortcutsStayWithTheSystem() throws {
+        for flag in [NSEvent.ModifierFlags.command, .option, .control] {
+            #expect(try !press(.right, held: true, flag))
+        }
+        #expect(!scan.isOn)
+    }
+}
+
+private final class Anchor {}

@@ -272,6 +272,9 @@ household's Churn.
       each seek ten seconds and leave playback paused. Hold Shift for thirty seconds.
       Check that the timestamp shows the new position briefly and disappears after the last seek.
       Without clicking Play or pressing Tab, press Space to resume, then Space to pause again.
+- [ ] Hold Right, then let go: the film keeps winding on. Press Right again twice for the two
+      faster speeds, and Left to turn round. Space plays from there; do it again and press
+      Escape, which goes back to where it was without leaving full screen.
 - [ ] Resume Arrival in a fresh demo. Leave the pointer still and do not press a key.
       On the first appearance of the controls, the lower-left elapsed clock should start
       near 2:30 and advance with the sample video’s timecode. A correct timeline thumb

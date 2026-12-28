@@ -25,7 +25,7 @@ struct MacPlayerWindow: View {
     }
 
     var body: some View {
-        PlayerSurface(player: playback.player, showControls: controls.visible) { controls.pointerMoved() }
+        PlayerSurface(player: playback.player, scan: playback.scan, showControls: controls.visible) { controls.pointerMoved() }
             .overlay(alignment: .bottom) {
                 if let line = playback.caption {
                     Text(verbatim: line)
@@ -42,7 +42,7 @@ struct MacPlayerWindow: View {
                 if playback.isLoading, problem == nil { ProgressView().controlSize(.large) }
             }
             .overlay(alignment: .top) {
-                if let time = playback.seekTimestamp {
+                if let time = playback.seekTimestamp, !playback.scan.isOn {
                     Text(verbatim: time)
                         .font(.title2.monospacedDigit().weight(.semibold))
                         .foregroundStyle(.white)
@@ -52,8 +52,13 @@ struct MacPlayerWindow: View {
                         .allowsHitTesting(false)
                 }
             }
+            .overlay(alignment: .top) {
+                MacScanView(scan: playback.scan)
+                    .padding(.top, 16)
+                    .animation(.easeOut(duration: 0.2), value: playback.scan.isOn)
+            }
             .overlay(alignment: .bottomLeading) {
-                if playback.isPaused, notes.isWorthOffering, let tmdbId {
+                if playback.isPaused, !playback.scan.isOn, notes.isWorthOffering, let tmdbId {
                     Button("What to Notice") {
                         if notes.canAsk, let client = model.client {
                             asking = Task { await notes.ask(tmdbId: tmdbId, client: client) }
@@ -163,10 +168,11 @@ final class PlayerControls {
 /// the controls are hidden and shown again.
 private struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer
+    let scan: MacScan
     let showControls: Bool
     let pointerMoved: () -> Void
 
-    func makeNSView(context: Context) -> PlayerHost { PlayerHost(player: player) }
+    func makeNSView(context: Context) -> PlayerHost { PlayerHost(player: player, scan: scan) }
 
     func updateNSView(_ host: PlayerHost, context: Context) {
         host.pointerMoved = pointerMoved
@@ -181,6 +187,7 @@ private struct PlayerSurface: NSViewRepresentable {
 
 final class PlayerHost: NSView {
     let video = AVPlayerView()
+    private let scan: MacScan
     private let notifications: NotificationCenter
     typealias InstallMonitor = (@escaping (NSEvent) -> NSEvent?) -> Any?
     private let installMonitor: InstallMonitor
@@ -190,10 +197,11 @@ final class PlayerHost: NSView {
         didSet { if oldValue != showControls { updateButtons() } }
     }
 
-    init(player: AVPlayer, notifications: NotificationCenter = .default,
+    init(player: AVPlayer, scan: MacScan? = nil, notifications: NotificationCenter = .default,
          installMonitor: @escaping InstallMonitor = { handler in
              NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .mouseMoved, .leftMouseDown], handler: handler)
          }) {
+        self.scan = scan ?? MacScan(player: player)
         self.notifications = notifications
         self.installMonitor = installMonitor
         super.init(frame: .zero)
@@ -238,22 +246,23 @@ final class PlayerHost: NSView {
                 return event
             }
             if event.type == .leftMouseDown {
-                guard event.clickCount == 2,
-                      PlayerSeek.isVideoPoint(self.video.convert(event.locationInWindow, from: nil),
-                                              bounds: self.video.bounds, video: self.video.videoBounds) else { return event }
+                let onVideo = PlayerSeek.isVideoPoint(self.video.convert(event.locationInWindow, from: nil),
+                                                      bounds: self.video.bounds, video: self.video.videoBounds)
+                // A click on the controls is theirs: Play, or a place on the timeline.
+                if self.scan.isOn { self.scan.finish(playing: onVideo) }
+                guard event.clickCount == 2, onVideo else { return event }
                 target.toggleFullScreen(nil)
                 return nil
             }
+            let isEditing = target.firstResponder is NSTextView
+            if !isEditing, self.scan.handle(event) { return nil }
             if let player = self.video.player, player.currentItem?.status == .readyToPlay,
                PlayerSeek.handleWindowSpace(event, windowHasFocus: target.firstResponder === target, toggle: {
                    player.timeControlStatus == .paused ? player.play() : player.pause()
                }) {
                 return nil
             }
-            return PlayerSeek.handleKey(event, editingText: target.firstResponder is NSTextView) { offset in
-                guard let player = self.video.player else { return false }
-                return PlayerSeek.jump(player, by: offset)
-            }
+            return event
         }
     }
 
@@ -303,12 +312,6 @@ enum PlayerSeek {
         return true
     }
 
-    @MainActor static func handleKey(_ event: NSEvent, editingText: Bool, jump: (Double) -> Bool) -> NSEvent? {
-        guard !editingText, let seconds = offset(key: event.specialKey, modifiers: event.modifierFlags),
-              jump(seconds) else { return event }
-        return nil
-    }
-
     static func offset(key: NSEvent.SpecialKey?, modifiers: NSEvent.ModifierFlags) -> Double? {
         guard modifiers.intersection([.command, .control, .option]).isEmpty else { return nil }
         let step = modifiers.contains(.shift) ? 30.0 : 10.0
@@ -325,14 +328,6 @@ enum PlayerSeek {
         return duration.isFinite && duration > 0 ? min(seconds, duration) : seconds
     }
 
-    @MainActor static func jump(_ player: AVPlayer, by seconds: Double) -> Bool {
-        guard let item = player.currentItem else { return false }
-        return jump(by: seconds, status: item.status, position: player.currentTime().seconds,
-                    duration: item.duration.seconds) { time in
-            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
-        }
-    }
-
     static func jump(by seconds: Double, status: AVPlayerItem.Status, position: Double,
                      duration: Double, seek: (CMTime) -> Void) -> Bool {
         guard status == .readyToPlay,
@@ -347,7 +342,8 @@ enum PlayerSeek {
 /// playback is, with ChurnPlayback's reporter, as the other apps do.
 @MainActor @Observable
 final class MacPlayback {
-    let player = AVPlayer.forApp()
+    let player: AVPlayer
+    let scan: MacScan
     private(set) var isLoading = true
     private(set) var current: PlayRequest?
     private(set) var title: String?
@@ -380,9 +376,14 @@ final class MacPlayback {
         didSet { oldValue?.end() }
     }
 
+    init() {
+        player = AVPlayer.forApp()
+        scan = MacScan(player: player)
+    }
+
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     private var position: Double {
-        let seconds = player.currentTime().seconds
+        let seconds = scan.place ?? player.currentTime().seconds
         return seconds.isFinite ? seconds : 0
     }
     private var paused: Bool { player.timeControlStatus == .paused }
@@ -413,12 +414,13 @@ final class MacPlayback {
             next = item.nextEpisode
             ask = { RatingQuestion.after(item, position: $0) }
             player.replaceCurrentItem(with: playerItem)
+            scan.showsPicture = item.playbackMethod == .direct
             SharePlay.shared.coordinate(player, playing: request)
             try await resume(playerItem, requested: request.startSeconds, saved: item.positionTicks,
                              runtimeTicks: item.runtimeTicks)
             guard !closed else { return }
             isLoading = false
-            nowPlaying?.begin(player)
+            nowPlaying?.begin(player, scan: scan)
             observe(player, playerItem)
             await applyCaptions(playerItem, tracks: item.subtitles)
             guard !closed else { return }
@@ -449,6 +451,7 @@ final class MacPlayback {
         closed = true
         let (reporter, position, now) = (reporter, position, now)
         watched(ask(position))
+        scan.stop()
         player.pause()
         stopObserving()
         nowPlaying = nil
@@ -456,6 +459,7 @@ final class MacPlayback {
     }
 
     private func stopObserving() {
+        scan.stop()
         hideTimestamp?.cancel()
         seekTimestamp = nil
         if let timeObserver { player.removeTimeObserver(timeObserver) }
@@ -503,6 +507,8 @@ final class MacPlayback {
         tokens = [
             center.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: item, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    // Winding shows its own time, and Churn hears where it ends.
+                    guard self?.scan.isOn != true else { return }
                     if let seconds = self?.player.currentTime().seconds {
                         self?.showSeekTimestamp(at: seconds)
                     }
@@ -549,6 +555,8 @@ final class MacPlayback {
     }
 
     private func playStateChanged() {
+        // Played some other way while winding, as with a media key.
+        if scan.isOn, !paused { scan.finish() }
         guard player.timeControlStatus != .waitingToPlayAtSpecifiedRate, paused != lastPaused else { return }
         lastPaused = paused
         isPaused = paused
@@ -597,6 +605,7 @@ final class MacPlayback {
 private final class NowPlaying {
     private let info: [String: Any]
     private weak var player: AVPlayer?
+    private weak var scan: MacScan?
     private var targets: [(MPRemoteCommand, Any)] = []
 
     init(_ item: PlaybackItem) {
@@ -609,8 +618,9 @@ private final class NowPlaying {
         self.info = info
     }
 
-    func begin(_ player: AVPlayer) {
+    func begin(_ player: AVPlayer, scan: MacScan) {
         self.player = player
+        self.scan = scan
         let commands = MPRemoteCommandCenter.shared()
         func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor (MPRemoteCommandEvent) -> Bool) {
             let target = command.addTarget { event in
@@ -629,7 +639,8 @@ private final class NowPlaying {
         commands.skipBackwardCommand.preferredIntervals = [10]
         on(commands.skipForwardCommand) { [weak self] _ in self?.jump(by: 10) ?? false }
         on(commands.skipBackwardCommand) { [weak self] _ in self?.jump(by: -10) ?? false }
-        on(commands.changePlaybackPositionCommand) { [weak player] event in
+        on(commands.changePlaybackPositionCommand) { [weak player, weak scan] event in
+            scan?.stop()
             guard let player, let event = event as? MPChangePlaybackPositionCommandEvent else { return false }
             player.seek(to: CMTime(seconds: event.positionTime, preferredTimescale: 600))
             return true
@@ -638,8 +649,7 @@ private final class NowPlaying {
     }
 
     private func jump(by seconds: Double) -> Bool {
-        guard let player else { return false }
-        return PlayerSeek.jump(player, by: seconds)
+        scan?.skip(by: seconds) ?? false
     }
 
     /// Where playback is, and whether it's paused; the system counts on from there.

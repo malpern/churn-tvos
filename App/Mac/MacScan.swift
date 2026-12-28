@@ -1,0 +1,206 @@
+import AppKit
+import AVFoundation
+import SwiftUI
+
+/// The arrow keys, as Left and Right on the Apple TV remote. A press skips ten
+/// seconds, and each further one adds ten. Holding it winds the film on or
+/// back, and it keeps going after the key is let go: the same arrow again goes
+/// faster, the other turns round. Space plays from there; Escape goes back to
+/// where it was.
+@MainActor @Observable
+final class MacScan {
+    enum Way: Double { case back = -1, forward = 1 }
+
+    /// Seconds of film to a second, for each of the three speeds.
+    static let speeds = [10.0, 30, 60]
+
+    /// Which way it is winding; nil when it isn't.
+    private(set) var way: Way?
+    private(set) var speed = 1
+    private(set) var position = 0.0
+    private(set) var duration = 0.0
+
+    @ObservationIgnored private let player: AVPlayer
+    /// Whether the picture follows. Not for a film the server converts as it
+    /// plays: that would begin again at every step.
+    @ObservationIgnored var showsPicture = true
+    /// Where it was before, to go back to.
+    @ObservationIgnored private var origin = 0.0
+    @ObservationIgnored private var wasPlaying = false
+    @ObservationIgnored private var winding: Task<Void, Never>?
+    @ObservationIgnored private var isFindingPicture = false
+    /// Where a skip still on its way will land, so quick presses add up.
+    @ObservationIgnored private var landing: Double?
+
+    init(player: AVPlayer) { self.player = player }
+
+    var isOn: Bool { way != nil }
+    /// Where the person is in the film: not where they are only looking.
+    var place: Double? { isOn ? origin : nil }
+
+    /// Skips, or moves along while winding.
+    @discardableResult
+    func skip(by seconds: Double) -> Bool {
+        if isOn {
+            move(by: seconds)
+            return true
+        }
+        guard let item = player.currentItem else { return false }
+        return PlayerSeek.jump(by: seconds, status: item.status, position: landing ?? player.currentTime().seconds,
+                               duration: item.duration.seconds) { time in
+            landing = time.seconds
+            Task {
+                _ = await player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+                if landing == time.seconds { landing = nil }
+            }
+        }
+    }
+
+    /// Only for a film whose length is known. A test winds it by hand.
+    @discardableResult
+    func begin(_ way: Way, byItself: Bool = true) -> Bool {
+        guard !isOn, let item = player.currentItem, item.status == .readyToPlay else { return false }
+        let (length, now) = (item.duration.seconds, landing ?? player.currentTime().seconds)
+        guard length.isFinite, length > 0, now.isFinite else { return false }
+        (self.way, speed, duration, position, origin) = (way, 1, length, now, now)
+        wasPlaying = player.timeControlStatus != .paused
+        player.pause()
+        guard byItself else { return true }
+        winding = Task { [weak self] in
+            let clock = ContinuousClock()
+            var last = clock.now
+            while (try? await Task.sleep(for: .milliseconds(50))) != nil {
+                let now = clock.now
+                self?.wind(for: (now - last) / .seconds(1))
+                last = now
+            }
+        }
+        return true
+    }
+
+    /// Another press while winding: faster, and then slow again; or the other way.
+    func press(_ way: Way) {
+        guard isOn else { return }
+        speed = way == self.way ? speed % Self.speeds.count + 1 : 1
+        self.way = way
+    }
+
+    func wind(for seconds: Double) {
+        guard let way else { return }
+        move(by: way.rawValue * Self.speeds[speed - 1] * seconds)
+        // Back at the beginning there is nothing to wait for. At the end it
+        // waits, so nothing is counted as watched.
+        if way == .back, position <= 0 { finish() }
+    }
+
+    private func move(by seconds: Double) {
+        position = min(max(0, position + seconds), max(0, duration - 1))
+        showPicture()
+    }
+
+    /// The nearest picture that is quick to find, one at a time.
+    private func showPicture() {
+        guard showsPicture, !isFindingPicture else { return }
+        isFindingPicture = true
+        let near = CMTime(seconds: 5, preferredTimescale: 600)
+        Task {
+            _ = await player.seek(to: CMTime(seconds: position, preferredTimescale: 600),
+                                  toleranceBefore: near, toleranceAfter: near)
+            isFindingPicture = false
+        }
+    }
+
+    /// Stops here.
+    func finish(playing: Bool = true) {
+        guard isOn else { return }
+        land(at: position, playing: playing)
+    }
+
+    /// Back to where it was, as it was.
+    func cancel() {
+        guard isOn else { return }
+        land(at: origin, playing: wasPlaying)
+    }
+
+    private func land(at seconds: Double, playing: Bool) {
+        stop()
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        if playing { player.play() }
+    }
+
+    /// Lets go, leaving the player as it is.
+    func stop() {
+        winding?.cancel()
+        winding = nil
+        landing = nil
+        way = nil
+    }
+
+    // MARK: Keys
+
+    /// Whether this was a key for skipping or winding, and has been dealt with.
+    func handle(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if isOn, flags.isEmpty {
+            switch event.charactersIgnoringModifiers {
+            case " ", "\r":
+                if !event.isARepeat { finish() }
+                return true
+            case "\u{1b}":
+                cancel()
+                return true
+            default: break
+            }
+        }
+        guard let seconds = PlayerSeek.offset(key: event.specialKey, modifiers: event.modifierFlags) else { return false }
+        let way: Way = seconds < 0 ? .back : .forward
+        if isOn {
+            if !event.isARepeat { press(way) }
+            return true
+        }
+        return event.isARepeat ? begin(way) : skip(by: seconds)
+    }
+}
+
+/// Which way the film is winding, how fast, and where it has got to.
+struct MacScanView: View {
+    let scan: MacScan
+
+    var body: some View {
+        if let way = scan.way {
+            VStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    HStack(spacing: 1) {
+                        // Three places, so the time stays still as it goes faster.
+                        ForEach(1...MacScan.speeds.count, id: \.self) { place in
+                            Image(systemName: way == .forward ? "chevron.forward" : "chevron.backward")
+                                .opacity(isLit(place, way) ? 1 : 0.25)
+                        }
+                    }
+                    .font(.body.weight(.bold))
+                    Text(verbatim: PlayerSeek.clock(scan.position) ?? "")
+                        .font(.title2.monospacedDigit().weight(.semibold))
+                }
+                ProgressView(value: scan.position, total: max(scan.duration, 1))
+                    .frame(width: 260)
+                    .tint(.white)
+                Text("Space to play from here, Esc to go back")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .background(.black.opacity(0.7), in: .rect(cornerRadius: 16))
+            .environment(\.colorScheme, .dark)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(way == .forward ? Text("Fast-forwarding") : Text("Rewinding"))
+            .accessibilityValue(Text(verbatim: PlayerSeek.clock(scan.position) ?? ""))
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    private func isLit(_ place: Int, _ way: MacScan.Way) -> Bool {
+        way == .forward ? place <= scan.speed : place > MacScan.speeds.count - scan.speed
+    }
+}

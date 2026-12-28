@@ -63,7 +63,8 @@ the same and are tested by the same tests. The windows are written for the Mac:
   when the window comes back to the front, and every five minutes while it is open.
 - Title pages with the picture across the window, and the overview beside the poster. Titles
   open in their own window (right-click ▸ Open in New Window). The player is a window of its
-  own, with AVKit's controls, full screen, Picture in Picture and an AirPlay button.
+  own, with AVKit's controls, full screen, Picture in Picture and an AirPlay button. Its arrow keys
+  work as the Apple TV remote does: a press skips ten seconds, holding winds at three speeds.
 - The account at the foot of the sidebar: who is signed in, to which Churn, with Settings and Sign Out.
 - Churn ▸ Settings (⌘,): the account, signing out, captions, the menu bar item.
 - On Its Way in the menu bar while something is coming. Ready notifications open it.
