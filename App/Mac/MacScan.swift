@@ -21,7 +21,10 @@ final class MacScanKeys {
         self.isDown = isDown
     }
 
-    func stop() { holding?.cancel() }
+    func stop() {
+        holding?.cancel()
+        (holding, hasRepeated) = (nil, false)
+    }
 
     /// Whether this was a key for skipping or winding, and has been dealt with.
     func handle(_ event: NSEvent) -> Bool {
@@ -44,15 +47,16 @@ final class MacScanKeys {
             return true
         }
         if event.isARepeat {
+            // Only of a press that was taken. Otherwise there was nothing to skip in.
+            guard holding != nil else { return false }
             hasRepeated = true
             return true
         }
         // Before the skip that a hold also begins with.
         let start = scan.next
+        stop()
         guard scan.skip(by: seconds) else { return false }
         let key = event.keyCode
-        hasRepeated = false
-        holding?.cancel()
         holding = Task { [weak self] in
             guard (try? await Task.sleep(for: Self.hold)) != nil, let self, hasRepeated || isDown(key) else { return }
             scan.begin(way, from: start)

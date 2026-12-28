@@ -93,6 +93,13 @@ import Testing
         #expect(scan.skipped == nil)
     }
 
+    @Test func holdingAnArrowWithNothingToSkipInIsNotTaken() throws {
+        player.replaceCurrentItem(with: nil)
+        #expect(try !press(.right))
+        #expect(try !press(.right, held: true))
+        #expect(!scan.isOn)
+    }
+
     @Test(arguments: [true, false]) func quickPressesAddUpAndShowAtOnce(playsAsItIs: Bool) async throws {
         scan.showsPicture = playsAsItIs
         for presses in 1...3 {
