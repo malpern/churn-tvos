@@ -196,6 +196,7 @@ public final class FrontDoor {
     private func person(named name: String, key: String) async throws -> Person {
         struct New: Encodable { let name: String }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw Refused(status: 400) }
         func known() async -> Person? {
             await people()?.first { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }
         }

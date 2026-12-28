@@ -592,6 +592,19 @@ private actor PretendChurn {
         #expect(await churn.asked.last { $0.route == "POST tv/invites" }?.body == #"{"personId":"\#(id)"}"#)
     }
 
+    /// Otherwise the household would gain someone with no name to pick.
+    @Test(arguments: ["", "  \n"])
+    func nobodyIsAddedWithoutAName(name: String) async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/people", 200, Self.household)
+        await churn.answer("POST tv/people", 200, #"{"id":"p2","name":""}"#)
+        await churn.answer("POST tv/invites", 200, ##"{"id":"one","pass":"p","path":"/#/get?pass=p&for=x","expiresAt":"x"}"##)
+        let door = try door(churn, in: scratch)
+        #expect(await !door.makeInvite(for: .someoneNew(name)))
+        #expect(door.invite == nil)
+        #expect(await churn.count("POST tv/people") == 0)
+    }
+
     /// Never quietly let in as whoever set Churn up instead.
     @Test func aPhoneKeepsWaitingWhenItsPersonCouldNotBeAdded() async throws {
         let scratch = try Scratch(), churn = PretendChurn()
