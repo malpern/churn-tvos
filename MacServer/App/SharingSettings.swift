@@ -13,12 +13,15 @@ struct SharingSettings: View {
     /// Nil until it's been added up.
     @State private var used: Int64?
 
+    /// Shorter on a small screen, where it scrolls. The rest is the title and tabs.
+    private var height: CGFloat { min(580, max(280, (NSScreen.main?.visibleFrame.height ?? 900) - 140)) }
+
     var body: some View {
         Form {
             if cinema.server.isSetUp { shared } else { offer }
         }
         .formStyle(.grouped)
-        .frame(height: cinema.server.isSetUp ? 580 : nil)
+        .frame(height: cinema.server.isSetUp ? height : nil)
         .onAppear {
             opensAtLogin = cinema.opensAtLogin
             if cinema.server.isSetUp { cinema.readOwner() }
