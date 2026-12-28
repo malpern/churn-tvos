@@ -93,6 +93,8 @@ final class PlayerSession {
 
     @ObservationIgnored private var item: PlaybackItem?
     @ObservationIgnored private var captions: CaptionsDriver?
+    @ObservationIgnored private var scan: FilmScan?
+    @ObservationIgnored private var winding: TVWinding?
     @ObservationIgnored private var reporter: PlaybackReporter?
     @ObservationIgnored private var shownSkip: SkipAction?
     @ObservationIgnored private var timeObserver: Any?
@@ -108,7 +110,7 @@ final class PlayerSession {
 
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     private var position: Double {
-        let seconds = player?.currentTime().seconds ?? 0
+        let seconds = scan?.place ?? player?.currentTime().seconds ?? 0
         return seconds.isFinite ? seconds : 0
     }
 
@@ -158,6 +160,7 @@ final class PlayerSession {
                                               tracks: item.subtitles) { try await client.subtitles($0) }
                 self.captions = captions
                 Task { await captions.start() }
+                if item.playbackMethod == .direct { offerWinding(player, in: controller) }
             }
             offerNextEpisode(item, on: playerItem, stillURL: stillURL)
             addChapters(item, asset: asset, to: playerItem)
@@ -181,6 +184,7 @@ final class PlayerSession {
         player?.pause()
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         captions?.stop()
+        scan?.stop()
         noteTasks.forEach { $0.cancel() }
         notificationTokens.forEach(NotificationCenter.default.removeObserver)
         rateObservation?.invalidate()
@@ -359,6 +363,8 @@ final class PlayerSession {
 
     private func playStateChanged() {
         // Buffering (waitingToPlay) is neither a pause nor a resume.
+        // Played some other way while winding, as from a phone.
+        if let scan, scan.isOn, !paused { scan.finish() }
         guard player?.timeControlStatus != .waitingToPlayAtSpecifiedRate, paused != lastPaused else { return }
         lastPaused = paused
         reportNow()
@@ -367,6 +373,15 @@ final class PlayerSession {
     private func reportNow() {
         let (reporter, position, paused, now) = (reporter, position, paused, now)
         Task { await reporter?.changed(position: position, paused: paused, now: now) }
+    }
+
+    private func offerWinding(_ player: AVPlayer, in controller: AVPlayerViewController) {
+        let scan = FilmScan(player: player)
+        let winding = TVWinding(scan) { [weak self] in
+            self?.offerShowing == false && SharePlay.shared.session == nil
+        }
+        winding.attach(to: controller)
+        (self.scan, self.winding) = (scan, winding)
     }
 
     private func updateSkipButton() {

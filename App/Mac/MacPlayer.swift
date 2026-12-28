@@ -171,7 +171,7 @@ final class PlayerControls {
 /// the controls are hidden and shown again.
 private struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer
-    let scan: MacScan
+    let scan: FilmScan
     let showControls: Bool
     let pointerMoved: () -> Void
 
@@ -190,7 +190,8 @@ private struct PlayerSurface: NSViewRepresentable {
 
 final class PlayerHost: NSView {
     let video = AVPlayerView()
-    private let scan: MacScan
+    private let scan: FilmScan
+    private let keys: MacScanKeys
     private let notifications: NotificationCenter
     typealias InstallMonitor = (@escaping (NSEvent) -> NSEvent?) -> Any?
     private let installMonitor: InstallMonitor
@@ -200,11 +201,12 @@ final class PlayerHost: NSView {
         didSet { if oldValue != showControls { updateButtons() } }
     }
 
-    init(player: AVPlayer, scan: MacScan? = nil, notifications: NotificationCenter = .default,
+    init(player: AVPlayer, scan: FilmScan? = nil, notifications: NotificationCenter = .default,
          installMonitor: @escaping InstallMonitor = { handler in
              NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .mouseMoved, .leftMouseDown], handler: handler)
          }) {
-        self.scan = scan ?? MacScan(player: player)
+        self.scan = scan ?? FilmScan(player: player)
+        keys = MacScanKeys(self.scan)
         self.notifications = notifications
         self.installMonitor = installMonitor
         super.init(frame: .zero)
@@ -258,7 +260,7 @@ final class PlayerHost: NSView {
                 return nil
             }
             let isEditing = target.firstResponder is NSTextView
-            if !isEditing, self.scan.handle(event) { return nil }
+            if !isEditing, self.keys.handle(event) { return nil }
             if let player = self.video.player, player.currentItem?.status == .readyToPlay,
                PlayerSeek.handleWindowSpace(event, windowHasFocus: target.firstResponder === target, toggle: {
                    player.timeControlStatus == .paused ? player.play() : player.pause()
@@ -278,6 +280,7 @@ final class PlayerHost: NSView {
     }
 
     func stopListening() {
+        keys.stop()
         notifications.removeObserver(self, name: NSWindow.willExitFullScreenNotification, object: nil)
         notifications.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
         if let monitor { NSEvent.removeMonitor(monitor) }
@@ -292,16 +295,10 @@ final class PlayerHost: NSView {
     }
 }
 
-enum PlayerSeek {
+extension PlayerSeek {
     // Leave the top window buttons and the bottom transport controls alone.
     static func isVideoPoint(_ point: CGPoint, bounds: CGRect, video: CGRect) -> Bool {
         video.contains(point) && bounds.insetBy(dx: 0, dy: 60).contains(point)
-    }
-
-    static func clock(_ seconds: Double) -> String? {
-        guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else { return nil }
-        // Match the native elapsed label at fractional seconds.
-        return Format.clock(seconds.rounded())
     }
 
     // A seek can move focus off AVKit's play button and onto the window.
@@ -324,12 +321,6 @@ enum PlayerSeek {
         default: return nil
         }
     }
-
-    static func target(position: Double, offset: Double, duration: Double) -> Double? {
-        guard position.isFinite, offset.isFinite else { return nil }
-        let seconds = max(0, position + offset)
-        return duration.isFinite && duration > 0 ? min(seconds, duration) : seconds
-    }
 }
 
 /// One title at a time in a player window, then the next episode. Streams
@@ -338,7 +329,7 @@ enum PlayerSeek {
 @MainActor @Observable
 final class MacPlayback {
     let player: AVPlayer
-    let scan: MacScan
+    let scan: FilmScan
     private(set) var isLoading = true
     private(set) var current: PlayRequest?
     private(set) var title: String?
@@ -373,7 +364,7 @@ final class MacPlayback {
 
     init() {
         player = AVPlayer.forApp()
-        scan = MacScan(player: player)
+        scan = FilmScan(player: player)
     }
 
     private var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -601,7 +592,7 @@ final class MacPlayback {
 private final class NowPlaying {
     private let info: [String: Any]
     private weak var player: AVPlayer?
-    private weak var scan: MacScan?
+    private weak var scan: FilmScan?
     private var targets: [(MPRemoteCommand, Any)] = []
 
     init(_ item: PlaybackItem) {
@@ -614,7 +605,7 @@ private final class NowPlaying {
         self.info = info
     }
 
-    func begin(_ player: AVPlayer, scan: MacScan) {
+    func begin(_ player: AVPlayer, scan: FilmScan) {
         self.player = player
         self.scan = scan
         let commands = MPRemoteCommandCenter.shared()

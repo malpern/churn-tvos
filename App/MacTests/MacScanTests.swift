@@ -8,10 +8,12 @@ import Testing
 @Suite struct MacScanTests {
     private let player = AVPlayer()
     private let keyboard = Keyboard()
-    private let scan: MacScan
+    private let scan: FilmScan
+    private let keys: MacScanKeys
 
     init() async throws {
-        scan = MacScan(player: player) { [keyboard] in keyboard.down.contains($0) }
+        scan = FilmScan(player: player)
+        keys = MacScanKeys(scan) { [keyboard] in keyboard.down.contains($0) }
         let clip = try #require(Bundle(for: Anchor.self).url(forResource: "PlaybackClock", withExtension: "mp4"))
         let item = AVPlayerItem(url: clip)
         player.isMuted = true
@@ -40,7 +42,7 @@ import Testing
 
     @discardableResult
     private func press(_ key: Key, held: Bool = false, _ flags: NSEvent.ModifierFlags = []) throws -> Bool {
-        scan.handle(try #require(NSEvent.keyEvent(
+        keys.handle(try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
             characters: key.text, charactersIgnoringModifiers: key.text, isARepeat: held, keyCode: key.rawValue)))
     }

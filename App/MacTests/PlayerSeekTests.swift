@@ -118,8 +118,8 @@ import Testing
             charactersIgnoringModifiers: "\u{f703}", isARepeat: false, keyCode: 124))
         #expect(PlayerSeek.offset(key: right.specialKey, modifiers: right.modifierFlags) == 30)
         // Nothing to skip in, so the key is left for whatever else wants it.
-        let scan = MacScan(player: AVPlayer())
-        #expect(!scan.handle(right))
+        let scan = FilmScan(player: AVPlayer())
+        #expect(!MacScanKeys(scan).handle(right))
         #expect(scan.skipped == nil)
     }
 

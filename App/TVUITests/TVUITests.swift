@@ -410,6 +410,41 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(episode.waitForExistence(timeout: 10))
     }
 
+    /// Holding Right winds on with the picture, another press goes faster, Back
+    /// goes back to where it was, and the centre plays from there.
+    func testHoldingWindsTheFilm() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = launched(["CHURN_DEMO_MOVIE": movie.address, "CHURN_DEMO_POSITION": "300"])
+        openPaddington(in: app)
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from 5:'")).firstMatch
+        XCTAssertTrue(resume.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+
+        let winding = app.descendants(matching: .any)["winding"]
+        remote.press(.right, forDuration: 1.5)
+        XCTAssertTrue(winding.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(winding.label, "Fast-forwarding")
+        captureScreen(named: "winding")
+        remote.press(.right)
+        RunLoop.current.run(until: .now + 1)
+        captureScreen(named: "winding-faster")
+        remote.press(.menu)
+        XCTAssertTrue(winding.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(movie.isOnScreen(), "Back left the film as well as the winding.")
+
+        remote.press(.left, forDuration: 1)
+        XCTAssertTrue(winding.waitForExistence(timeout: 5), "It never wound a second time.")
+        XCTAssertEqual(winding.label, "Rewinding")
+        remote.press(.right)
+        remote.press(.select)
+        XCTAssertTrue(winding.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(movie.isOnScreen())
+        // Apple's controls have the remote again.
+        closePlayer(showing: movie)
+    }
+
     /// Play shows the picture, and Back offers to go on from there.
     func testPlayingAMovieThenGoingOnFromThere() throws {
         let movie = try TestMovie()
