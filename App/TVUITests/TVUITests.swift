@@ -475,11 +475,12 @@ final class TVUITests: XCTestCase {
         remote.press(.select)
         XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
         // Down opens the first tab, the film's own information.
-        for _ in 0..<3 where !seesOnScreen("odd jobs", timeout: 2) { remote.press(.down) }
-        XCTAssertTrue(seesOnScreen("odd jobs"), "The film's own information is gone.")
-        XCTAssertTrue(seesOnScreen("What to Notice"))
+        // The panel dismisses itself. Read both labels in one frame and
+        // move immediately, before spending any time looking for the next tab.
+        remote.press(.down)
+        XCTAssertTrue(seesOnScreen("odd jobs", "What to Notice"), "Missing film information or notice tab.")
         captureScreen(named: "notice-tabs")
-        for _ in 0..<3 where !seesOnScreen("Ask Claude", timeout: 2) { remote.press(.right) }
+        remote.press(.right)
         XCTAssertTrue(seesOnScreen("Ask Claude"))
         XCTAssertTrue(movie.isOnScreen(timeout: 1), "The film should carry on behind it.")
         remote.press(.down)
@@ -492,7 +493,7 @@ final class TVUITests: XCTestCase {
     }
 
     /// Reads the picture for words: the player doesn't list its panels' elements for tests.
-    private func seesOnScreen(_ words: String, timeout: TimeInterval = 10) -> Bool {
+    private func seesOnScreen(_ words: String..., timeout: TimeInterval = 10) -> Bool {
         let end = Date.now + timeout
         repeat {
             if let screen = XCUIScreen.main.screenshot().image.cgImage {
@@ -500,7 +501,7 @@ final class TVUITests: XCTestCase {
                 request.usesLanguageCorrection = false
                 try? VNImageRequestHandler(cgImage: screen).perform([request])
                 let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-                if lines.contains(where: { $0.localizedCaseInsensitiveContains(words) }) { return true }
+                if words.allSatisfy({ word in lines.contains { $0.localizedCaseInsensitiveContains(word) } }) { return true }
             }
             RunLoop.current.run(until: .now + 0.25)
         } while Date.now < end
