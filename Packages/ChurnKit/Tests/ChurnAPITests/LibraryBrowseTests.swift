@@ -1,0 +1,52 @@
+import Foundation
+import Testing
+@testable import ChurnAPI
+
+@Suite struct LibraryBrowseTests {
+    @Test func browsing() throws {
+        let data = Data("""
+        [
+          {"id":"b","type":"Movie","name":"Béta","year":2004,"rating":9,"genres":["Family","Drama"],
+           "addedBy":{"id":"me","name":"Sam"},"addedAt":"2026-11-22T00:46:36.389Z"},
+          {"id":"a","type":"Movie","name":"Alpha","year":1998,"rating":7,"genres":["Drama"],
+           "addedBy":{"id":"other","name":"Sam"},"addedAt":"2026-12-06T19:13:15Z"},
+          {"id":"c","type":"Movie","name":"Classic"}
+        ]
+        """.utf8)
+        let items = try JSONDecoder().decode([LibraryItem].self, from: data)
+        var browse = LibraryBrowse()
+        func ids() -> [String] { browse.results(in: items, userID: "me").map(\.id) }
+        #expect(LibraryBrowse.genres(in: items) == ["Drama", "Family"])
+        #expect(ids() == ["a", "b", "c"])
+        browse.order = .year
+        #expect(ids() == ["b", "a", "c"])
+        browse.order = .rating
+        #expect(ids() == ["b", "a", "c"])
+        browse.order = .recent
+        #expect(ids() == ["a", "b", "c"])
+        browse.mine = true
+        #expect(ids() == ["b"])
+        #expect(browse.results(in: items, userID: nil).isEmpty)
+        browse.genre = "Family"
+        browse.query = " beta "
+        #expect(ids() == ["b"])
+        browse.genre = "Comedy"
+        #expect(ids().isEmpty)
+        browse = LibraryBrowse()
+        browse.query = "Alpha"
+        #expect(ids() == ["a"])
+    }
+
+    @Test func remainingTime() {
+        func left(_ runtime: Int?, upNext: Bool = false) -> Int? {
+            ContinueWatchingItem(id: "e", kind: .episode, title: "Series", episodeTitle: nil,
+                                 seasonNumber: 1, episodeNumber: 4, seriesId: "s", positionTicks: 10_000_000,
+                                 runtimeTicks: runtime, playedPercentage: 1, upNext: upNext, imageUrl: nil).minutesLeft
+        }
+        #expect(left(11_410_000_000) == 19)
+        #expect(left(11_000_000) == 1)
+        #expect(left(nil) == nil)
+        #expect(left(10_000_000) == nil)
+        #expect(left(11_410_000_000, upNext: true) == nil)
+    }
+}

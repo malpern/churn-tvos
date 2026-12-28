@@ -49,6 +49,7 @@ targetTemplates:
       # Play on Apple TV: the iPhone asks, the TV plays.
       - Shared/PlayOnTV.swift
       - Shared/Discovery.swift
+      - Shared/LibraryControls.swift
       - Shared/TitleSearch.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift

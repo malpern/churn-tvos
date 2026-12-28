@@ -28,6 +28,26 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["churn.demo.invalid"].exists, app.debugDescription)
     }
 
+    func testBrowseFromHome() {
+        let app = signedIn()
+        let movies = app.buttons["Movies"].firstMatch
+        XCTAssertTrue(movies.waitForExistence(timeout: 5))
+        movies.tap()
+        XCTAssertTrue(app.navigationBars["Movies"].waitForExistence(timeout: 5))
+        let filter = app.buttons["Sort & Filter"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        filter.tap()
+        let mine = app.descendants(matching: .any)["Added by Me"].firstMatch
+        XCTAssertTrue(mine.waitForExistence(timeout: 5))
+        mine.tap()
+        XCTAssertTrue(app.staticTexts["1 title"].waitForExistence(timeout: 5))
+        let arrival = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Arrival'")).firstMatch
+        XCTAssertTrue(arrival.isHittable)
+        arrival.tap()
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+    }
+
     func testSigningInShowsTheLibrary() {
         let app = signedIn()
         XCTAssertTrue(app.staticTexts["Continue Watching"].exists)

@@ -98,6 +98,11 @@ public struct LibraryItem: Codable, Sendable, Hashable, Identifiable {
     public let tmdbId: Int?
     public let tvdbId: Int?
     public var genres: [String]? = nil
+    public var addedAt: String? = nil
+    public struct Contributor: Codable, Sendable, Hashable {
+        public let id: String
+    }
+    public var addedBy: Contributor? = nil
 }
 
 public struct LibraryResponse: Decodable, Sendable {

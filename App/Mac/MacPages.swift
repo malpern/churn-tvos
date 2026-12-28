@@ -36,13 +36,13 @@ struct MacHomePage: View {
                     }
                 }
                 if !model.movies.isEmpty {
-                    MacShelf("Movies", seeAll: { navigator.show(.movies) }) {
-                        ForEach(model.movies) { MacPosterTile(item: $0).frame(width: 150) }
+                    MacShelf("Movies", count: model.movies.count, seeAll: { navigator.show(.movies) }) {
+                        ForEach(model.movies) { MacPosterTile(item: $0, artOnly: true).frame(width: 160) }
                     }
                 }
                 if !model.shows.isEmpty {
-                    MacShelf("Shows", seeAll: { navigator.show(.shows) }) {
-                        ForEach(model.shows) { MacPosterTile(item: $0).frame(width: 150) }
+                    MacShelf("Shows", count: model.shows.count, seeAll: { navigator.show(.shows) }) {
+                        ForEach(model.shows) { MacPosterTile(item: $0, artOnly: true).frame(width: 160) }
                     }
                 }
             }
@@ -98,11 +98,13 @@ struct NothingHereYet: View {
 /// A titled row that scrolls sideways.
 struct MacShelf<Content: View>: View {
     let title: LocalizedStringKey
+    let count: Int
     var seeAll: (() -> Void)?
     @ViewBuilder let content: Content
 
-    init(_ title: LocalizedStringKey, seeAll: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: LocalizedStringKey, count: Int = 0, seeAll: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
+        self.count = count
         self.seeAll = seeAll
         self.content = content()
     }
@@ -110,9 +112,18 @@ struct MacShelf<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                ShelfTitle(title)
                 if let seeAll {
-                    Button("See All", action: seeAll).buttonStyle(.link)
+                    Button(action: seeAll) {
+                        HStack {
+                            Text(title).font(.title3.bold())
+                            Image(systemName: "chevron.right")
+                            Text(count.formatted()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("See All")
+                } else {
+                    ShelfTitle(title)
                 }
             }
             .padding(.horizontal, 24)
@@ -167,6 +178,7 @@ struct MacContinueCard: View {
                     .overlay(alignment: .bottom) {
                         if item.positionTicks > 0, item.upNext != true {
                             ProgressView(value: min(item.playedPercentage, 100), total: 100)
+                                .accessibilityHidden(true)
                                 .tint(.white).padding(10)
                         }
                     }
@@ -175,11 +187,8 @@ struct MacContinueCard: View {
                             .glassEffect(.regular, in: .circle)
                     }
                 Text(verbatim: item.title).font(.headline).lineLimit(1)
-                if let episode = item.episodeTitle {
-                    Text(verbatim: [Format.episode(item.seasonNumber, item.episodeNumber), episode]
-                        .compactMap { $0 }.joined(separator: " · "))
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                }
+                Text(verbatim: item.resumeDetail)
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: 280, alignment: .leading)
         }
@@ -203,14 +212,20 @@ struct MacPosterTile: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     let item: ChurnAPI.LibraryItem
+    var artOnly = false
 
     var body: some View {
         NavigationLink(value: Page.title(item)) {
-            PosterCard(url: model.image(item.id, width: 360), title: item.name,
-                       symbol: item.type == .movie ? "film" : "tv", status: nil) {
-                Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)
+            if artOnly {
+                ShelfArtwork(item: item, url: model.image(item.id, width: 360))
+            } else {
+                PosterCard(url: model.image(item.id, width: 360), title: item.name,
+                           symbol: item.type == .movie ? "film" : "tv", status: nil) {
+                    Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)
+                }
             }
         }
+        .accessibilityLabel(Text(verbatim: item.name))
         .buttonStyle(.plain)
         .pointerHover()
         // Out to Notes, Messages or another Churn window, as a churn:// link.
@@ -233,12 +248,19 @@ struct MacLibraryPage: View {
     @Environment(PhoneModel.self) private var model
     let kind: ChurnAPI.LibraryItem.Kind
 
+    @State private var browse = LibraryBrowse()
     private var items: [ChurnAPI.LibraryItem] { kind == .movie ? model.movies : model.shows }
 
     var body: some View {
+        let shown = browse.results(in: items, userID: model.user?.id)
         ScrollView {
+            if !items.isEmpty {
+                LibraryControls(browse: $browse, items: items, userID: model.user?.id, count: shown.count)
+                    .padding(.horizontal, 24).padding(.top, 12)
+                if shown.isEmpty { NoLibraryMatches(browse: $browse) }
+            }
             LazyVGrid(columns: posterColumns, spacing: 26) {
-                ForEach(items) { MacPosterTile(item: $0) }
+                ForEach(shown) { MacPosterTile(item: $0) }
             }
             .padding(24)
         }
@@ -250,7 +272,6 @@ struct MacLibraryPage: View {
             }
         }
         .navigationTitle(kind == .movie ? "Movies" : "Shows")
-        .navigationSubtitle(Text("\(items.count) titles"))
     }
 }
 

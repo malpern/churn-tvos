@@ -4,6 +4,18 @@ import Testing
 @testable import Churn
 
 @Suite struct DiscoveryFeedsTests {
+    @Test func onlyExplainVisibleSuggestions() async throws {
+        let api = StubChurn()
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: api)
+        api.answer("GET recommendations/movies", [
+            "state": "ok", "results": [Fixture.dune],
+            "because": [["tmdbId": 438631, "title": "Arrival"]]
+        ] as [String: Any])
+        let response = try await client.recommendations()
+        #expect(response.explanation(hiding: []).contains("Arrival"))
+        #expect(!response.explanation(hiding: [Fixture.duneKey]).contains("Arrival"))
+    }
+
     @Test func trendingSurvivesAnUnavailableRecommendationsFeed() async throws {
         let api = StubChurn()
         let client = ChurnClient(baseURL: StubChurn.baseURL, transport: api)

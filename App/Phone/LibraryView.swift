@@ -7,34 +7,46 @@ import SwiftUI
 struct LibraryView: View {
     enum Kind { case movies, shows }
 
-    @Environment(PhoneModel.self) private var model
-    @Environment(\.screenLayout) private var layout
     let kind: Kind
 
-    private var items: [ChurnAPI.LibraryItem] { kind == .movies ? model.movies : model.shows }
+    var body: some View {
+        NavigationStack { LibraryPage(kind: kind).opensPages() }
+    }
+}
+
+struct LibraryPage: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
+    let kind: LibraryView.Kind
+    @State private var browse = LibraryBrowse()
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
-                    ForEach(items) { LibraryCard(item: $0) }
-                }
-                .padding(.horizontal, layout.margin)
-                .padding(.bottom, 24)
+        let items = kind == .movies ? model.movies : model.shows
+        let shown = browse.results(in: items, userID: model.user?.id)
+        ScrollView {
+            if !items.isEmpty {
+                LibraryControls(browse: $browse, items: items, userID: model.user?.id, count: shown.count)
+                    .padding(.horizontal, layout.margin)
+                if shown.isEmpty { NoLibraryMatches(browse: $browse) }
             }
-            .overlay {
-                if items.isEmpty {
-                    ContentUnavailableView(kind == .movies ? "No Movies Yet" : "No Shows Yet",
-                                           systemImage: kind == .movies ? "film" : "tv",
-                                           description: Text("They appear here once they're in Churn's library."))
-                }
+            LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
+                ForEach(shown) { LibraryCard(item: $0) }
             }
-            .refreshable { await model.refresh() }
-            .navigationTitle(kind == .movies ? "Movies" : "Shows")
-            .opensPages()
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
+            .padding(.horizontal, layout.margin)
+            .padding(.bottom, 24)
+        }
+        .overlay {
+            if items.isEmpty {
+                ContentUnavailableView(kind == .movies ? "No Movies Yet" : "No Shows Yet",
+                                       systemImage: kind == .movies ? "film" : "tv",
+                                       description: Text("They appear here once they're in Churn's library."))
             }
+        }
+        .refreshable { await model.refresh() }
+        .navigationTitle(kind == .movies ? "Movies" : "Shows")
+        .searchable(text: $browse.query, prompt: "Search Library")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { AccountMenu() }
         }
     }
 }

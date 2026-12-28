@@ -22,12 +22,12 @@ struct HomeView: View {
                         Shelf("Watch Later") { ForEach(saved) { SavedCard(title: $0) } }
                     }
                     if !model.movies.isEmpty {
-                        Shelf("Movies") {
+                        Shelf("Movies", library: .movies, count: model.movies.count) {
                             ForEach(model.movies) { ShelfPoster(item: $0) }
                         }
                     }
                     if !model.shows.isEmpty {
-                        Shelf("Shows") {
+                        Shelf("Shows", library: .shows, count: model.shows.count) {
                             ForEach(model.shows) { ShelfPoster(item: $0) }
                         }
                     }
@@ -66,16 +66,38 @@ struct HomeView: View {
 struct Shelf<Content: View>: View {
     @Environment(\.screenLayout) private var layout
     let title: LocalizedStringKey
+    let library: LibraryView.Kind?
+    let count: Int
     @ViewBuilder let content: Content
 
-    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+    init(_ title: LocalizedStringKey, library: LibraryView.Kind? = nil, count: Int = 0,
+         @ViewBuilder content: () -> Content) {
+        self.library = library
+        self.count = count
         self.title = title
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ShelfTitle(title).padding(.horizontal, layout.margin)
+            Group {
+                if let library {
+                    NavigationLink(value: Page.library(library)) {
+                        HStack(spacing: 8) {
+                            Text(title).font(.title3.bold())
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                            Text(count.formatted()).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(title))
+                    .accessibilityValue(count == 1 ? Text("1 title") : Text("\(count) titles"))
+                    .accessibilityHint("See All")
+                } else {
+                    ShelfTitle(title)
+                }
+            }
+            .padding(.horizontal, layout.margin)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) { content }
                     .scrollTargetLayout()
@@ -93,11 +115,6 @@ struct ContinueCard: View {
     @Environment(\.screenLayout) private var layout
     let item: ContinueWatchingItem
 
-    private var episodeLine: String? {
-        guard let title = item.episodeTitle else { return nil }
-        return [Format.episode(item.seasonNumber, item.episodeNumber), title].compactMap { $0 }.joined(separator: " · ")
-    }
-
     var body: some View {
         Button {
             model.play(PlayRequest(itemId: item.id, title: item.episodeTitle ?? item.title))
@@ -109,6 +126,7 @@ struct ContinueCard: View {
                     .overlay(alignment: .bottom) {
                         if item.positionTicks > 0, item.upNext != true {
                             ProgressView(value: min(item.playedPercentage, 100), total: 100)
+                                .accessibilityHidden(true)
                                 .tint(.white)
                                 .padding(10)
                         }
@@ -120,7 +138,7 @@ struct ContinueCard: View {
                             .glassEffect(.regular, in: .circle)
                     }
                 Text(verbatim: item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(verbatim: episodeLine ?? (item.upNext == true ? "" : remaining))
+                Text(verbatim: item.resumeDetail)
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: layout.continueCardWidth, alignment: .leading)
@@ -150,12 +168,6 @@ struct ContinueCard: View {
                 }
             }
         }
-    }
-
-    private var remaining: String {
-        guard let runtime = item.runtimeTicks, runtime > item.positionTicks else { return "" }
-        let minutes = Int(Ticks.seconds(runtime - item.positionTicks) / 60)
-        return String(localized: "\(Format.duration(minutes: max(minutes, 1))) left")
     }
 }
 
@@ -219,15 +231,12 @@ struct ShelfPoster: View {
 
     var body: some View {
         NavigationLink(value: Page.title(item)) {
-            VStack(alignment: .leading, spacing: 6) {
-                Poster(url: model.image(item.id, width: 300), title: item.name,
-                       symbol: item.type == .movie ? "film" : "tv")
-                Text(verbatim: item.name).font(.footnote).lineLimit(1)
-            }
-            .frame(width: layout.shelfPosterWidth, alignment: .leading)
+            ShelfArtwork(item: item, url: model.image(item.id, width: 360))
+                .frame(width: layout.isLarge ? layout.shelfPosterWidth : min(146, max(120, layout.width * 0.34)))
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
+        .accessibilityLabel(Text(verbatim: item.name))
         .libraryContextMenu(item)
         .accessibilityElement(children: .combine)
     }

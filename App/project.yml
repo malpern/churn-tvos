@@ -43,6 +43,7 @@ targets:
       - Shared/PlayOnTV.swift
       # Learn's subjects, shared with the iPhone and Mac apps.
       - Shared/Discovery.swift
+      - Shared/LibraryControls.swift
       - Shared/TitleSearch.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift
@@ -205,6 +206,7 @@ targets:
       # Play on Apple TV: the iPhone asks, the TV plays.
       - Shared/PlayOnTV.swift
       - Shared/Discovery.swift
+      - Shared/LibraryControls.swift
       - Shared/TitleSearch.swift
       - Shared/BrowseCollections.swift
       - Shared/BrowseViews.swift

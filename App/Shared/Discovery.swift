@@ -109,3 +109,16 @@ func rowsAroundLearn(_ rows: [DiscoverRow]) -> (above: ArraySlice<DiscoverRow>, 
     let cut = rows.firstIndex { $0.id == "trending" }.map { $0 + 1 } ?? 0
     return (rows[..<cut], rows[cut...])
 }
+
+extension RecommendationsResponse {
+    /// Name a source only when the server actually credits it for a visible suggestion.
+    func explanation(hiding hidden: Set<String>) -> String {
+        let sources = lovedFilms
+        for result in results where !hidden.contains(result.key) {
+            if let title = sources[result.id], !title.isEmpty {
+                return String(localized: "Some picks are here because you loved \(title).")
+            }
+        }
+        return String(localized: "Based on what you watch, save and rate.")
+    }
+}
