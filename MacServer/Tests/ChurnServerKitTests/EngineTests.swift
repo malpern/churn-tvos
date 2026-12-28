@@ -658,6 +658,26 @@ private actor PretendChurn {
         _ = await answer.value
     }
 
+    /// Signed out in the list of devices: or else it could never let anyone in again.
+    @Test func aKeyChurnNoLongerKnowsIsReplaced() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        let door = try door(churn, in: scratch)
+        var lost = 0
+        door.lostKey = { lost += 1 }
+        // Not for any other trouble.
+        for answer in [(502, "{}"), (401, "{}"), (403, #"{"error":{"code":"forbidden","message":"No"}}"#)] {
+            await churn.answer("GET tv/pairings/waiting", answer.0, answer.1)
+            await door.look()
+            #expect(door.hasKey)
+        }
+        await churn.answer("GET tv/pairings/waiting", 401, #"{"error":{"code":"device_not_paired","message":"No"}}"#)
+        await door.look()
+        #expect(!door.hasKey)
+        #expect(lost == 1)
+        await door.look()
+        #expect(lost == 1)
+    }
+
     @Test func aLinkThatRanOutSaysSo() async throws {
         let scratch = try Scratch(), churn = PretendChurn()
         await churn.answer("GET tv/people", 200, Self.household)

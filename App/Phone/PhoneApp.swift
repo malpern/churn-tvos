@@ -243,6 +243,8 @@ private struct Arrivals: ViewModifier {
             // From the Live Activity, and churn://play and churn://title links.
             .onOpenURL { url in
                 if let link = DeepLink(url: url) { model.open(link) }
+                // Signed in already, which the link's page can't know: says so.
+                else if let invitation = Invitation(url: url) { model.accept(invitation) }
                 else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { showOnItsWay() }
             }
             // SharePlay: what the group picks opens here (WatchTogether.swift).

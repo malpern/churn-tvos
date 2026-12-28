@@ -67,6 +67,9 @@ public final class FrontDoor {
     @ObservationIgnored public var showsPass = false
     /// An answer is on its way to Churn: its question stays put meanwhile.
     @ObservationIgnored private var answering = false
+    /// Churn no longer knows this Mac's key: it was signed out in the list of
+    /// devices, or away for too long. The key is gone by then.
+    @ObservationIgnored public var lostKey: (@MainActor () async -> Void)?
     /// This Mac is signing itself in, which nobody needs to be asked about.
     @ObservationIgnored private var lettingSelfIn = false
 
@@ -159,8 +162,17 @@ public final class FrontDoor {
     func look() async {
         guard let key else { return }
         struct Waiting: Decodable { let pairings: [Guest] }
-        if let (data, _) = try? await ask("GET", "tv/pairings/waiting", key: key),
-           let waiting = try? JSONDecoder().decode(Waiting.self, from: data).pairings {
+        let heard: Data?
+        do { heard = try await ask("GET", "tv/pairings/waiting", key: key).0 }
+        catch let error as Refused where error.status == 401 && error.code == "device_not_paired" {
+            // Unless there's a newer one by now.
+            guard key == self.key else { return }
+            try? FileManager.default.removeItem(at: keyFile)
+            (guest, pass, passPath, invite) = (nil, nil, nil, nil)
+            await lostKey?()
+            return
+        } catch { heard = nil }
+        if let heard, let waiting = try? JSONDecoder().decode(Waiting.self, from: heard).pairings {
             answered.formIntersection(waiting.map(\.code))
             let next = lettingSelfIn ? nil : waiting.first { !answered.contains($0.code) }
             if !answering, next != guest { guest = next }

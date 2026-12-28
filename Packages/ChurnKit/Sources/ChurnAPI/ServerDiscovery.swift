@@ -66,10 +66,14 @@ public struct ServerDiscovery: Sendable {
     }
 
     /// The first candidate that is a Churn this app can use, as its base URL.
-    public func find(_ candidates: [URL]) async -> URL? {
+    /// `stayingPut`: only where it was said to be. For an address nobody typed
+    /// or chose (a sign on the network, a link): it was checked to be at home,
+    /// and a redirect mustn't lead away from there.
+    public func find(_ candidates: [URL], stayingPut: Bool = false) async -> URL? {
         for candidate in candidates {
             if Task.isCancelled { return nil }
-            if let found = await resolve(candidate) { return found }
+            if let found = await resolve(candidate),
+               !stayingPut || found.host()?.lowercased() == candidate.host()?.lowercased() { return found }
         }
         return nil
     }

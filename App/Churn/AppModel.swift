@@ -201,7 +201,7 @@ final class AppModel {
         discoveryTask?.cancel()
         discovering = true
         discoveryTask = Task {
-            let found = await ServerDiscovery(transport: transport).find(candidates)
+            let found = await ServerDiscovery(transport: transport).find(candidates, stayingPut: fromHome)
             guard !Task.isCancelled else { return }
             guard let found else {
                 if quietly {

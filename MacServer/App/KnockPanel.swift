@@ -57,6 +57,8 @@ private struct Knock: View {
     let people: () async -> [FrontDoor.Person]?
 
     @State private var household: [FrontDoor.Person]?
+    /// Churn couldn't say who's at home yet.
+    @State private var stillAsking = false
     @State private var whose = Whose()
     @State private var answering = false
     @State private var failed = false
@@ -74,7 +76,11 @@ private struct Knock: View {
             Text(verbatim: guest.code)
                 .font(.system(size: 30, weight: .semibold, design: .monospaced)).tracking(4)
                 .accessibilityLabel(guest.code.map(String.init).joined(separator: " "))
-            if let household { WhosePicker(title: "Who is it for?", people: household, allowsMe: true, whose: $whose) }
+            if let household {
+                WhosePicker(title: "Who is it for?", people: household, allowsMe: true, whose: $whose)
+            } else if stillAsking {
+                Text("Finding out who’s at home…").font(.callout).foregroundStyle(.secondary)
+            }
             if failed {
                 Text(whose.isNew ? "That didn’t work. Try another name." : "That didn’t work. Try again.")
                     .font(.callout).foregroundStyle(.orange)
@@ -90,7 +96,17 @@ private struct Knock: View {
         }
         .padding(24).frame(width: 320)
         .background(Color.panel).foregroundStyle(Color.ink).tint(.lamp).preferredColorScheme(.dark)
-        .task { household = await people() }
+        .task {
+            // Until it's known there's no choice, so nothing can be allowed:
+            // it mustn't quietly become whoever runs Churn's.
+            while household == nil, !Task.isCancelled {
+                household = await people()
+                if household == nil {
+                    stillAsking = true
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
+        }
     }
 
     private func reply(_ letIn: Bool) {

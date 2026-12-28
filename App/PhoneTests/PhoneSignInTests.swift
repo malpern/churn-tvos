@@ -446,6 +446,58 @@ import Testing
         #expect(await eventually { rig.model.phase == .ready })
     }
 
+    /// The link works once: looking for Churn, begun before it was opened,
+    /// mustn't start over and waste it when it finds the Mac.
+    @Test func whatWasLookingForChurnLeavesALinkAlone() async throws {
+        let (looking, answer) = AsyncStream.makeStream(of: Void.self)
+        let rig = PhoneRig(wait: { _ in for await _ in looking { break } })
+        rig.churn.unreachableHosts = ["churn"]
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("POST tv/pair/ABC123/use-invite", [:] as [String: Any])
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        // Looking at home already, and about to give up and ask for an address.
+        let started = Task { await rig.model.start() }
+        #expect(await eventually { rig.home.running })
+        rig.model.accept(invitation)
+        #expect(await eventually { rig.churn.requested("POST tv/pair/ABC123/use-invite") })
+        rig.home.found(mac)
+        // Nor may opening it twice.
+        rig.model.accept(invitation)
+        answer.yield()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(rig.model.phase != .address)
+        answer.finish()
+        await started.value
+        #expect(await eventually { rig.model.phase == .ready })
+        #expect(rig.churn.requests.filter { $0 == "POST tv/pair/start" }.count == 1)
+    }
+
+    /// Churn took the pass, but its answer never came back.
+    @Test func aLostAnswerDoesntWasteALink() async {
+        let rig = PhoneRig()
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.lose("POST tv/pair/ABC123/use-invite")
+        rig.churn.answer("POST tv/pair/ABC123/use-invite", status: 409, ["error": ["code": "pairing_already_decided", "message": "No."]])
+        rig.churn.lose("GET tv/pair/ABC123")
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        rig.model.accept(invitation)
+        #expect(await eventually { rig.model.phase == .ready })
+    }
+
+    /// The answer was lost while Churn was still letting this device in: the
+    /// pass is taken by then, but not used up by somebody else.
+    @Test func aLinkStillBeingTakenIsAskedAboutAgain() async {
+        let rig = PhoneRig(wait: { _ in try await Task.sleep(for: .milliseconds(100)) })
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.lose("POST tv/pair/ABC123/use-invite")
+        rig.churn.answer("POST tv/pair/ABC123/use-invite", status: 404, ["error": ["code": "invite_not_found", "message": "No."]])
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        rig.model.accept(invitation)
+        #expect(await eventually { rig.churn.requests.filter { $0 == "POST tv/pair/ABC123/use-invite" }.count == 2 })
+        rig.churn.answer("POST tv/pair/ABC123/use-invite", status: 409, ["error": ["code": "pairing_already_decided", "message": "No."]])
+        #expect(await eventually { rig.model.phase == .ready })
+    }
+
     /// Whoever is signed in stays, and hears why the link did nothing.
     @Test func aLinkOnAPhoneInUseChangesNothingAndSaysSo() async {
         let rig = await PhoneRig.ready()

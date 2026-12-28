@@ -261,6 +261,11 @@ struct MacMainView: View {
         .onOpenURL { url in
             if let link = DeepLink(url: url) { model.open(link) }
             else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { navigator.show(.onItsWay) }
+            #if !SHARES_FILMS
+            // Signed in already, which the link's page can't know: says so.
+            // (Where films are shared, the window's own handler does.)
+            if let invitation = Invitation(url: url) { model.accept(invitation) }
+            #endif
         }
         // SharePlay: what the group picks opens here (WatchTogether.swift).
         .task { if !UnitTests.running { SharePlay.shared.listen { model.open($0) } } }

@@ -3,15 +3,18 @@ import SwiftUI
 
 /// The answer to "Who is it for?".
 struct Whose: Equatable {
-    enum Choice: Hashable { case me, person(FrontDoor.Person), someoneNew }
-    var choice = Choice.me
+    enum Choice: Hashable { case unsaid, me, person(FrontDoor.Person), someoneNew }
+    /// Never "Me" by itself: a child's phone let in as whoever runs Churn
+    /// could let others in.
+    var choice = Choice.unsaid
     var name = ""
 
     var isNew: Bool { choice == .someoneNew }
 
-    /// Nil until a new person has a name.
+    /// Nil until it's said, and until a new person has a name.
     var owner: FrontDoor.Owner? {
         switch choice {
+        case .unsaid: return nil
         case .me: return .me
         case .person(let person): return .person(person)
         case .someoneNew:
@@ -29,10 +32,17 @@ struct WhosePicker: View {
     @Binding var whose: Whose
     @FocusState private var naming: Bool
 
+    /// Whoever has the name being typed.
+    private var known: FrontDoor.Person? {
+        let name = whose.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return people.first { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             if allowsMe || !people.isEmpty {
                 Picker(title, selection: $whose.choice) {
+                    if whose.choice == .unsaid { Text("Choose…").tag(Whose.Choice.unsaid) }
                     if allowsMe { Text("Me").tag(Whose.Choice.me) }
                     ForEach(people) { Text(verbatim: $0.name).tag(Whose.Choice.person($0)) }
                     Divider()
@@ -44,6 +54,11 @@ struct WhosePicker: View {
                 TextField("Their name", text: $whose.name, prompt: Text("Their name"))
                     .labelsHidden().textFieldStyle(.roundedBorder).controlSize(.large).autocorrectionDisabled()
                     .focused($naming)
+                if let known {
+                    Text("\(known.name) is already here. This will be another of their devices.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .onChange(of: whose.isNew) { _, new in naming = new }

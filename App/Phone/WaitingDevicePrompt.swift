@@ -26,10 +26,14 @@ private struct WaitingDevicePrompt: ViewModifier {
                 isPresented: Binding(get: { model.waitingDevice != nil && choosing == nil }, set: { _ in }),
                 presenting: model.waitingDevice
             ) { device in
-                Button("Sign In") { model.allow(device) }
-                    .keyboardShortcut(.defaultAction)
                 if model.household != nil {
+                    // Two equal answers: as whoever runs Churn, a child's
+                    // phone could let others in.
+                    Button("It's Mine") { model.allow(device) }
                     Button("It's for Someone Else…") { choosing = device }
+                } else {
+                    Button("Sign In") { model.allow(device) }
+                        .keyboardShortcut(.defaultAction)
                 }
                 Button("Don't Allow", role: .destructive) { model.deny(device) }
                 Button("Not Now", role: .cancel) { model.putOff(device) }
@@ -75,6 +79,10 @@ private struct WhoseDevice: View {
     @State private var name = ""
 
     private var newName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Whoever has the name being typed.
+    private var known: DevicePerson? {
+        people.first { $0.name.compare(newName, options: .caseInsensitive) == .orderedSame }
+    }
 
     var body: some View {
         NavigationStack {
@@ -94,7 +102,11 @@ private struct WhoseDevice: View {
                 } header: {
                     Text("Someone New")
                 } footer: {
-                    Text("They get their own suggestions, and their own place in what they watch.")
+                    if let known {
+                        Text("\(known.name) is already here. This will be another of their devices.")
+                    } else {
+                        Text("They get their own suggestions, and their own place in what they watch.")
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -115,7 +127,7 @@ private struct WhoseDevice: View {
 
     private func add() {
         // Whoever has the name already, rather than a second one of them.
-        if let known = people.first(where: { $0.name.compare(newName, options: .caseInsensitive) == .orderedSame }) {
+        if let known {
             done(.person(known))
         } else if !newName.isEmpty { done(.someoneNew(newName)) }
     }

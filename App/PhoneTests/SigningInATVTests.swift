@@ -88,6 +88,19 @@ import Testing
         #expect(rig.model.waitingDevice != nil)
     }
 
+    /// Without the choice it would quietly become whoever runs Churn's.
+    @Test func nothingIsAskedUntilItsKnownWhoElseIsHere() async {
+        let rig = await administrator()
+        waiting(rig)
+        rig.churn.answer("GET tv/people", status: 503, ["error": ["code": "jellyfin_unreachable", "message": "No."]])
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice == nil)
+        rig.churn.answer("GET tv/people", ["people": [["id": "p1", "name": "Robin"]]])
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice != nil)
+        #expect(rig.model.household?.map(\.name) == ["Robin"])
+    }
+
     @Test func anOlderChurnOffersNobodyElse() async {
         let rig = await administrator()
         waiting(rig)

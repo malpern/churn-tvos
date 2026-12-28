@@ -175,6 +175,26 @@ let base = URL(string: "https://churn.example.net")!
         #expect(fake.requests.allSatisfy { $0.value(forHTTPHeaderField: "x-churn-pair-token") == "poll" })
     }
 
+    /// Wi-Fi dropped as the approval came: it's still there to collect.
+    @Test func keepsAskingWhenAnAnswerIsLost() async throws {
+        let answers = Mutex([nil, #"{"status":"pending"}"#, nil, nil, #"{"status":"approved","token":"dev"}"#] as [String?])
+        let result = try await ChurnClient(baseURL: base, transport: Dropping(answers: answers)).waitForApproval(start, sleep: noWait)
+        #expect(result.token == "dev")
+        await #expect(throws: URLError.self) {
+            try await ChurnClient(baseURL: base, transport: FakeTransport([])).waitForApproval(start, sleep: noWait)
+        }
+    }
+
+    /// Nil: the answer is lost.
+    private final class Dropping: HTTPTransport {
+        let answers: Mutex<[String?]>
+        init(answers: consuming sending Mutex<[String?]>) { self.answers = answers }
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            guard let body = answers.withLock({ $0.removeFirst() }) else { throw URLError(.networkConnectionLost) }
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
     @Test func refused() async {
         let fake = FakeTransport([ok(#"{"status":"denied"}"#)])
         await #expect(throws: ChurnError.pairingDenied) {

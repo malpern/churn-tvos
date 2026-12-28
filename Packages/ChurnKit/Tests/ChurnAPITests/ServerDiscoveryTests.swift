@@ -36,6 +36,19 @@ private func network(_ replies: [String: FakeNetwork.Reply]) -> ServerDiscovery 
         #expect(found == URL(string: "https://churn.example.ts.net"))
     }
 
+    /// A sign on the network, or a link, says it's at home; it stays there.
+    @Test func anAddressNobodyTypedCantLeadAway() async {
+        let network = network([
+            "http://mac.local:4000": .redirect("https://elsewhere.example/"),
+            "https://elsewhere.example/": .answer(200, "<html>"),
+            "https://elsewhere.example/api/v1/meta": .answer(200, churnMeta),
+            "http://Real.local:4000": .answer(200, "<html>"),
+            "http://Real.local:4000/api/v1/meta": .answer(200, churnMeta),
+        ])
+        #expect(await network.find([URL(string: "http://mac.local:4000")!], stayingPut: true) == nil)
+        #expect(await network.find([URL(string: "http://Real.local:4000")!], stayingPut: true) != nil)
+    }
+
     @Test func aBuiltInAddressComesFirst() async {
         let found = await network([
             "https://media.example.net": .answer(200, "<html>"),

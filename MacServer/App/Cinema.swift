@@ -1,4 +1,5 @@
 import AppKit
+import ChurnAPI
 import ChurnServerKit
 import IOKit.ps
 import IOKit.pwr_mgt
@@ -83,6 +84,7 @@ final class Cinema {
         // CHURN_STAND_IN, or `defaults write com.malpern.churn.mac standIn host:port`.
         server.standIn = environment["CHURN_STAND_IN"] ?? UserDefaults.standard.string(forKey: "standIn")
         #endif
+        door.lostKey = { [weak self] in await self?.regainKey() }
     }
 
     // MARK: Films
@@ -231,7 +233,10 @@ final class Cinema {
         openAtLoginFromNowOn()
         announce()
         // Opened before its own server was up.
-        if isWatchingHere { await model.refresh() }
+        if isWatchingHere {
+            await signBackInHere()
+            await model.refresh()
+        }
     }
 
     /// Said during setup, and in Settings to turn off. Once only, and not
@@ -249,6 +254,23 @@ final class Cinema {
         cantSignIn = await !door.lettingSelfIn { [model, here] letIn in await model.signInHere(here, letIn: letIn) }
     }
 
+    /// This Mac was signed out of its own Churn, and with it every device it
+    /// let in, its own app too. Whoever set Churn up is still known here.
+    private func regainKey() async {
+        guard !uninstalling, !settingUp else { return }
+        await getKey()
+        guard door.hasKey else { return cantSignIn = true }
+        await signBackInHere()
+    }
+
+    /// If this Mac's own app watches from here, and Churn no longer knows it.
+    private func signBackInHere() async {
+        guard isWatchingHere, door.hasKey, !uninstalling, let client = model.client else { return }
+        do { guard try await !client.session().authenticated else { return } }
+        catch ChurnError.http(status: 401, _, _) {} catch { return }
+        await signInHere()
+    }
+
     /// This Mac's key, if it hasn't one: after a setup that was cut short.
     private func getKey() async {
         if let gettingKey { return await gettingKey.value }
@@ -256,7 +278,9 @@ final class Cinema {
         readOwner()
         guard let owner else { return }
         let getting = Task { [door, macName] in
-            _ = try? await door.getKey(name: owner.name, password: owner.password, macName: macName)
+            _ = try? await door.getKey(name: owner.name, password: owner.password,
+                                      // As the list of devices shows it, beside this Mac's app.
+                                      macName: "\(macName) (lets devices in)")
         }
         gettingKey = getting
         await getting.value
