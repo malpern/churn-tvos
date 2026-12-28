@@ -116,16 +116,11 @@ import Testing
             with: .keyDown, location: .zero, modifierFlags: [.shift, .function, .numericPad],
             timestamp: 0, windowNumber: 0, context: nil, characters: "\u{f703}",
             charactersIgnoringModifiers: "\u{f703}", isARepeat: false, keyCode: 124))
-        var landed: CMTime?
-        let offset = try #require(PlayerSeek.offset(key: right.specialKey, modifiers: right.modifierFlags))
-        func jump(_ status: AVPlayerItem.Status) -> Bool {
-            PlayerSeek.jump(by: offset, status: status, position: 156.5, duration: 600) { landed = $0 }
-        }
-        #expect(!jump(.unknown))
-        #expect(landed == nil)
-        #expect(!MacScan(player: AVPlayer()).handle(right))
-        #expect(jump(.readyToPlay))
-        #expect(landed?.seconds == 186.5)
+        #expect(PlayerSeek.offset(key: right.specialKey, modifiers: right.modifierFlags) == 30)
+        // Nothing to skip in, so the key is left for whatever else wants it.
+        let scan = MacScan(player: AVPlayer())
+        #expect(!scan.handle(right))
+        #expect(scan.skipped == nil)
     }
 
     @MainActor @Test func seekFeedbackRestartsAndClearsAfterTheLatestJump() async throws {

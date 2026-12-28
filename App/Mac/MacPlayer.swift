@@ -42,7 +42,7 @@ struct MacPlayerWindow: View {
                 if playback.isLoading, problem == nil { ProgressView().controlSize(.large) }
             }
             .overlay(alignment: .top) {
-                if let time = playback.seekTimestamp, !playback.scan.isOn {
+                if let time = playback.seekTimestamp, !playback.scan.isOn, playback.scan.skipped == nil {
                     Text(verbatim: time)
                         .font(.title2.monospacedDigit().weight(.semibold))
                         .foregroundStyle(.white)
@@ -51,6 +51,9 @@ struct MacPlayerWindow: View {
                         .padding(.top, 16)
                         .allowsHitTesting(false)
                 }
+            }
+            .overlay(alignment: .top) {
+                MacSkipView(scan: playback.scan).padding(.top, 16)
             }
             .overlay(alignment: .top) {
                 MacScanView(scan: playback.scan)
@@ -327,14 +330,6 @@ enum PlayerSeek {
         let seconds = max(0, position + offset)
         return duration.isFinite && duration > 0 ? min(seconds, duration) : seconds
     }
-
-    static func jump(by seconds: Double, status: AVPlayerItem.Status, position: Double,
-                     duration: Double, seek: (CMTime) -> Void) -> Bool {
-        guard status == .readyToPlay,
-              let time = target(position: position, offset: seconds, duration: duration) else { return false }
-        seek(CMTime(seconds: time, preferredTimescale: 600))
-        return true
-    }
 }
 
 /// One title at a time in a player window, then the next episode. Streams
@@ -509,7 +504,8 @@ final class MacPlayback {
                 MainActor.assumeIsolated {
                     // Winding shows its own time, and Churn hears where it ends.
                     guard self?.scan.isOn != true else { return }
-                    if let seconds = self?.player.currentTime().seconds {
+                    // A skip has shown its own already.
+                    if self?.scan.skipped == nil, let seconds = self?.player.currentTime().seconds {
                         self?.showSeekTimestamp(at: seconds)
                     }
                     self?.nowPlaying?.update()

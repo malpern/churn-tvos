@@ -47,11 +47,34 @@ import Testing
 
     private var at: Double { player.currentTime().seconds }
 
-    @Test func quickPressesAddUp() async throws {
-        for _ in 0..<3 { try press(.right) }
+    @Test(arguments: [true, false]) func quickPressesAddUpAndShowAtOnce(playsAsItIs: Bool) async throws {
+        scan.showsPicture = playsAsItIs
+        for presses in 1...3 {
+            try press(.right)
+            // Nothing has been waited for: this is what the next frame shows.
+            #expect(scan.skipped == .init(seconds: Double(presses * 10), target: Double(4187 + presses * 10)))
+        }
         try await wait { at.rounded() == 4217 }
         try await Task.sleep(for: .milliseconds(600))
         #expect(!scan.isOn)
+    }
+
+    @Test func theOtherWayCountsAfreshFromWhereItWasGoing() async throws {
+        try press(.right)
+        try press(.right)
+        try press(.left)
+        #expect(scan.skipped == .init(seconds: -10, target: 4197))
+        try await wait { at.rounded() == 4197 }
+        try await wait { scan.skipped == nil }
+        try press(.left)
+        #expect(scan.skipped == .init(seconds: -10, target: 4187))
+    }
+
+    @Test func windingTakesOverFromTheSkipItBeganWith() throws {
+        try press(.right)
+        scan.begin(.forward, byItself: false)
+        #expect(scan.skipped == nil)
+        #expect(scan.position == 4197)
     }
 
     @Test func holdingWindsOnAfterTheKeyIsLetGoUntilSpace() async throws {

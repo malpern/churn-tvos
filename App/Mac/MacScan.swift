@@ -11,6 +11,14 @@ import SwiftUI
 final class MacScan {
     enum Way: Double { case back = -1, forward = 1 }
 
+    /// What presses have added up to, shown the moment a key goes down rather
+    /// than when the film gets there.
+    struct Skip: Equatable {
+        var seconds: Double
+        var target: Double
+        var way: Way { seconds < 0 ? .back : .forward }
+    }
+
     /// Seconds of film to a second, for each of the three speeds.
     static let speeds = [10.0, 30, 60]
 
@@ -19,6 +27,7 @@ final class MacScan {
     private(set) var speed = 1
     private(set) var position = 0.0
     private(set) var duration = 0.0
+    private(set) var skipped: Skip?
 
     @ObservationIgnored private let player: AVPlayer
     /// Whether the picture follows. Not for a film the server converts as it
@@ -31,13 +40,22 @@ final class MacScan {
     @ObservationIgnored private var isFindingPicture = false
     /// Where a skip still on its way will land, so quick presses add up.
     @ObservationIgnored private var landing: Double?
+    @ObservationIgnored private var going: Task<Void, Never>?
+    @ObservationIgnored private var forgetting: Task<Void, Never>?
+    /// How long the server is given to see whether another press follows,
+    /// before it is asked to begin again somewhere else.
+    private static let settle = Duration.milliseconds(250)
+    /// Near enough for a picture on the way.
+    private static let near = CMTime(seconds: 5, preferredTimescale: 600)
+    /// How long the last skip is still shown, and added to, once it has landed.
+    private static let linger = Duration.milliseconds(900)
 
     /// Waits to see whether a press becomes a hold. Not left to the keyboard's
     /// own repeat, which people slow down or turn off.
     @ObservationIgnored private var holding: Task<Void, Never>?
     @ObservationIgnored private var hasRepeated = false
     @ObservationIgnored private let isDown: (UInt16) -> Bool
-    private static let hold = Duration.milliseconds(450)
+    private static let hold = Duration.milliseconds(300)
 
     init(player: AVPlayer, isDown: @escaping (UInt16) -> Bool = {
         CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0))
@@ -57,15 +75,61 @@ final class MacScan {
             move(by: seconds)
             return true
         }
-        guard let item = player.currentItem else { return false }
-        return PlayerSeek.jump(by: seconds, status: item.status, position: landing ?? player.currentTime().seconds,
-                               duration: item.duration.seconds) { time in
-            landing = time.seconds
-            Task {
+        guard let item = player.currentItem, item.status == .readyToPlay,
+              let target = PlayerSeek.target(position: landing ?? player.currentTime().seconds, offset: seconds,
+                                             duration: item.duration.seconds) else { return false }
+        let before = skipped.flatMap { ($0.seconds < 0) == (seconds < 0) ? $0.seconds : nil } ?? 0
+        skipped = Skip(seconds: before + seconds, target: target)
+        forgetting?.cancel()
+        landing = target
+        // A press while the film is on its way only moves where it is going.
+        if going == nil || !isQuick(target, in: item) { go(on: item) }
+        return true
+    }
+
+    /// Whether the film can be there at once: it plays as it is, or this part has already come.
+    private func isQuick(_ seconds: Double, in item: AVPlayerItem) -> Bool {
+        showsPicture || item.loadedTimeRanges.contains {
+            $0.timeRangeValue.containsTime(CMTime(seconds: seconds, preferredTimescale: 600))
+        }
+    }
+
+    /// Goes to where the presses lead, one seek at a time.
+    private func go(on item: AVPlayerItem) {
+        going?.cancel()
+        going = Task { [weak self] in
+            if let self, let landing, !isQuick(landing, in: item) {
+                guard (try? await Task.sleep(for: Self.settle)) != nil else { return }
+            }
+            while let self, let target = landing, !Task.isCancelled {
+                let time = CMTime(seconds: target, preferredTimescale: 600)
+                if isQuick(target, in: item) {
+                    // In 4K the exact moment takes a third of a second to find, and a
+                    // picture near it a hundredth. So the picture moves with the key.
+                    _ = await player.seek(to: time, toleranceBefore: Self.near, toleranceAfter: Self.near)
+                    guard !Task.isCancelled else { return }
+                    guard landing == target else { continue }
+                }
                 _ = await player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
-                if landing == time.seconds { landing = nil }
+                guard !Task.isCancelled else { return }
+                if landing == target { landed() }
             }
         }
+    }
+
+    private func landed() {
+        landing = nil
+        going = nil
+        forgetting = Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.linger)) != nil else { return }
+            self?.skipped = nil
+        }
+    }
+
+    private func forgetSkip() {
+        going?.cancel()
+        forgetting?.cancel()
+        (going, landing, skipped) = (nil, nil, nil)
     }
 
     /// Only for a film whose length is known. `origin` is where Escape goes back
@@ -77,6 +141,7 @@ final class MacScan {
         guard length.isFinite, length > 0, now.isFinite else { return false }
         (self.way, speed, duration, position) = (way, 1, length, now)
         self.origin = origin ?? now
+        forgetSkip()
         wasPlaying = player.timeControlStatus != .paused
         player.pause()
         guard byItself else { return true }
@@ -116,10 +181,9 @@ final class MacScan {
     private func showPicture() {
         guard showsPicture, !isFindingPicture else { return }
         isFindingPicture = true
-        let near = CMTime(seconds: 5, preferredTimescale: 600)
         Task {
             _ = await player.seek(to: CMTime(seconds: position, preferredTimescale: 600),
-                                  toleranceBefore: near, toleranceAfter: near)
+                                  toleranceBefore: Self.near, toleranceAfter: Self.near)
             isFindingPicture = false
         }
     }
@@ -147,7 +211,7 @@ final class MacScan {
         holding?.cancel()
         winding?.cancel()
         winding = nil
-        landing = nil
+        forgetSkip()
         way = nil
     }
 
@@ -188,6 +252,30 @@ final class MacScan {
             begin(way, from: start)
         }
         return true
+    }
+}
+
+/// How far the presses have gone, and to when.
+struct MacSkipView: View {
+    let scan: MacScan
+
+    var body: some View {
+        if let skipped = scan.skipped {
+            HStack(spacing: 8) {
+                Image(systemName: skipped.way == .forward ? "chevron.forward.2" : "chevron.backward.2")
+                    .font(.body.weight(.bold))
+                // The sign says which way too, for anyone who misses the arrow.
+                Text(verbatim: "\(skipped.way == .forward ? "+" : "−")\(Int(abs(skipped.seconds)))")
+                    .foregroundStyle(.white.opacity(0.75))
+                Text(verbatim: PlayerSeek.clock(skipped.target) ?? "")
+            }
+            .font(.title2.monospacedDigit().weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(.black.opacity(0.7), in: .capsule)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 }
 
