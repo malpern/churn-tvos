@@ -44,6 +44,9 @@ private struct AccountSettings: View {
                 Text("This Mac has its own sign-in. Remove it from Churn's list of paired devices to sign it out from anywhere.")
                     .foregroundStyle(.secondary)
             }
+            if model.canDownload, let client = model.client {
+                DownloadQualitySection(client: client)
+            }
             if model.canDownload {
                 Section {
                     Toggle("Show On Its Way in the menu bar", isOn: $showInMenuBar)

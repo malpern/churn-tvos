@@ -37,6 +37,7 @@ targetTemplates:
       - Shared/FilmScan.swift
       - Shared/Services.swift
       - Shared/CaptionPreference.swift
+      - Shared/DownloadQualitySection.swift
       - Shared/WebSettings.swift
       - Shared/CloudSettings.swift
       - Shared/WatchTogether.swift

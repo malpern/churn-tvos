@@ -63,6 +63,7 @@ struct GetMovieButton: View {
     @Environment(AppModel.self) private var model
     let result: SearchResult
     @State private var confirming = false
+    @State private var oneTimeQuality: DownloadQuality?
 
     private var name: String {
         [result.title, result.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
@@ -71,10 +72,10 @@ struct GetMovieButton: View {
     var body: some View {
         action
         .confirmationDialog(Text("Download \(name)?"), isPresented: $confirming, titleVisibility: .visible) {
-            Button("Download") { Task { await model.get(result) } }
+            Button("Download") { [oneTimeQuality] in Task { await model.get(result, quality: oneTimeQuality) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Churn finds the best copy and downloads it. Follow it in On its way on Home; it moves to your library when it's ready.")
+            Text("Churn downloads a copy to your library. Follow it in On its way on Home; it moves to your library when it's ready.")
         }
     }
 
@@ -91,9 +92,10 @@ struct GetMovieButton: View {
                 ArrivalProgress(status: status)
             }
         } else if model.canRequest(result) {
-            Button { confirming = true } label: {
+            Button { oneTimeQuality = nil; confirming = true } label: {
                 Label(status == nil ? "Download" : "Try again", systemImage: "arrow.down.circle.fill")
             }
+            .downloadOptions { oneTimeQuality = $0; confirming = true }
         } else if result.inLibrary == true {
             Text("Requested").font(.callout).foregroundStyle(.secondary)
         }

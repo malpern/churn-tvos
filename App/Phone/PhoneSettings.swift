@@ -39,6 +39,9 @@ struct PhoneSettings: View {
                     Text("In your preferred language when there's a choice. Changing captions while something plays changes them for what plays next too.")
                 }
 
+                if model.canDownload, let client = model.client {
+                    DownloadQualitySection(client: client)
+                }
                 Section {
                     Toggle("Download over Cellular", isOn: Binding(
                         get: { model.offline.allowsCellular },

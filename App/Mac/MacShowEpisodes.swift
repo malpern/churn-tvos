@@ -56,12 +56,13 @@ struct MacShowEpisodes: View {
             getting.clearNotice()
             if let season { await getting.prepare(season: season) }
         }
+        .modifier(SeasonEstimateRefresh(getting: getting, season: season))
         .task { await getting.watch() }
         .confirmationDialog(Text("Get Every Season?"), isPresented: $confirmingAll) {
             Button("Get All Seasons") { Task { await getting.getAllSeasons() } }
         } message: {
             let offer = getting.allSeasonsOffer
-            Text(verbatim: String(localized: "Churn downloads \(ShowGetting.amount(episodes: offer.episodes, bytes: offer.bytes)) for your Apple TV."))
+            Text(verbatim: String(localized: "Churn downloads \(ShowGetting.amount(episodes: offer.episodes, bytes: offer.bytes)) to your library."))
         }
     }
 
@@ -82,6 +83,7 @@ struct MacShowEpisodes: View {
         }
         .buttonStyle(.glass)
         .controlSize(.large)
+        .downloadOptions { await getting.getSeason(season.seasonNumber, quality: $0) }
         .disabled(working)
     }
 }

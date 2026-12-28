@@ -334,7 +334,7 @@ struct MacFindPage: View {
                     if model.canDownload { Label("Find Something New", systemImage: "sparkle.magnifyingglass") }
                     else { Label("Search Your Library", systemImage: "magnifyingglass") }
                 } description: {
-                    if model.canDownload { Text("Search for a movie or show. Click one and Churn downloads the best copy for your Apple TV.") }
+                    if model.canDownload { Text("Search for a movie or show to add to your library.") }
                     else { Text("Movies, shows and the people in them.") }
                 }
             } else {

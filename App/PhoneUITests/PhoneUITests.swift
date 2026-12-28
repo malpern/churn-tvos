@@ -552,6 +552,22 @@ final class PhoneUITests: XCTestCase {
         attach(app, "play-on-tv-opening")
     }
 
+    func testHouseholdDownloadQuality() {
+        let app = signedIn(.portrait, ["CHURN_DEMO_ADMIN": "1"])
+        app.buttons["Account"].firstMatch.tap()
+        app.buttons["Settings…"].firstMatch.tap()
+        let picker = app.buttons["householdQuality"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), app.debugDescription)
+        attach(app, "quality-default")
+        picker.tap()
+        let save = app.buttons["Save Space"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "quality-menu")
+        save.tap()
+        XCTAssertTrue(app.staticTexts["Prefers 1080p for everyone, even on a 4K display."].waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "quality-saved")
+    }
+
     func testDownloadingOverCellularIsOffUntilTurnedOn() {
         let app = signedIn()
         app.buttons["Account"].firstMatch.tap()
