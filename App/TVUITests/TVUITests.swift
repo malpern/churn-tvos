@@ -410,6 +410,41 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(episode.waitForExistence(timeout: 10))
     }
 
+    /// Holding Right winds on with the picture, another press goes faster, Back
+    /// goes back to where it was, and the centre plays from there.
+    func testHoldingWindsTheFilm() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = launched(["CHURN_DEMO_MOVIE": movie.address, "CHURN_DEMO_POSITION": "300"])
+        openPaddington(in: app)
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from 5:'")).firstMatch
+        XCTAssertTrue(resume.wait(for: \.hasFocus, toEqual: true, timeout: 10), app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
+
+        let winding = app.descendants(matching: .any)["winding"]
+        remote.press(.right, forDuration: 1.5)
+        XCTAssertTrue(winding.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(winding.label, "Fast-forwarding")
+        captureScreen(named: "winding")
+        remote.press(.right)
+        RunLoop.current.run(until: .now + 1)
+        captureScreen(named: "winding-faster")
+        remote.press(.menu)
+        XCTAssertTrue(winding.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(movie.isOnScreen(), "Back left the film as well as the winding.")
+
+        remote.press(.left, forDuration: 1)
+        XCTAssertTrue(winding.waitForExistence(timeout: 5), "It never wound a second time.")
+        XCTAssertEqual(winding.label, "Rewinding")
+        remote.press(.right)
+        remote.press(.select)
+        XCTAssertTrue(winding.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(movie.isOnScreen())
+        // Apple's controls have the remote again.
+        closePlayer(showing: movie)
+    }
+
     /// Play shows the picture, and Back offers to go on from there.
     func testPlayingAMovieThenGoingOnFromThere() throws {
         let movie = try TestMovie()
@@ -440,11 +475,12 @@ final class TVUITests: XCTestCase {
         remote.press(.select)
         XCTAssertTrue(movie.isOnScreen(), "The movie's picture never appeared.")
         // Down opens the first tab, the film's own information.
-        for _ in 0..<3 where !seesOnScreen("odd jobs", timeout: 2) { remote.press(.down) }
-        XCTAssertTrue(seesOnScreen("odd jobs"), "The film's own information is gone.")
-        XCTAssertTrue(seesOnScreen("What to Notice"))
+        // The panel dismisses itself. Read both labels in one frame and
+        // move immediately, before spending any time looking for the next tab.
+        remote.press(.down)
+        XCTAssertTrue(seesOnScreen("odd jobs", "What to Notice"), "Missing film information or notice tab.")
         captureScreen(named: "notice-tabs")
-        for _ in 0..<3 where !seesOnScreen("Ask Claude", timeout: 2) { remote.press(.right) }
+        remote.press(.right)
         XCTAssertTrue(seesOnScreen("Ask Claude"))
         XCTAssertTrue(movie.isOnScreen(timeout: 1), "The film should carry on behind it.")
         remote.press(.down)
@@ -457,7 +493,7 @@ final class TVUITests: XCTestCase {
     }
 
     /// Reads the picture for words: the player doesn't list its panels' elements for tests.
-    private func seesOnScreen(_ words: String, timeout: TimeInterval = 10) -> Bool {
+    private func seesOnScreen(_ words: String..., timeout: TimeInterval = 10) -> Bool {
         let end = Date.now + timeout
         repeat {
             if let screen = XCUIScreen.main.screenshot().image.cgImage {
@@ -465,7 +501,7 @@ final class TVUITests: XCTestCase {
                 request.usesLanguageCorrection = false
                 try? VNImageRequestHandler(cgImage: screen).perform([request])
                 let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-                if lines.contains(where: { $0.localizedCaseInsensitiveContains(words) }) { return true }
+                if words.allSatisfy({ word in lines.contains { $0.localizedCaseInsensitiveContains(word) } }) { return true }
             }
             RunLoop.current.run(until: .now + 0.25)
         } while Date.now < end

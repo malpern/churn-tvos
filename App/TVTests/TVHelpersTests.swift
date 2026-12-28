@@ -205,3 +205,12 @@ import Testing
         #expect(image.size.width == image.size.height)
     }
 }
+
+@Suite @MainActor struct WindingInputTests {
+    @Test func leavesButtonsAndRestrictedPlaybackAlone() {
+        #expect(TVWinding.acceptsHold(winding: false, allowed: true, onButton: false))
+        #expect(!TVWinding.acceptsHold(winding: false, allowed: false, onButton: false))
+        #expect(!TVWinding.acceptsHold(winding: false, allowed: true, onButton: true))
+        #expect(!TVWinding.acceptsHold(winding: true, allowed: true, onButton: false))
+    }
+}
