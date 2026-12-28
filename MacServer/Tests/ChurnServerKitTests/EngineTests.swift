@@ -605,6 +605,15 @@ private actor PretendChurn {
         #expect(await churn.count("POST tv/people") == 0)
     }
 
+    @Test func nobodyIsAddedWhileItIsntKnownWhoIsHere() async throws {
+        let scratch = try Scratch(), churn = PretendChurn()
+        await churn.answer("GET tv/people", 502)
+        await churn.answer("POST tv/people", 200, #"{"id":"p2","name":"Robin"}"#)
+        let door = try door(churn, in: scratch)
+        #expect(await !door.makeInvite(for: .someoneNew("Robin")))
+        #expect(await churn.count("POST tv/people") == 0)
+    }
+
     /// Never quietly let in as whoever set Churn up instead.
     @Test func aPhoneKeepsWaitingWhenItsPersonCouldNotBeAdded() async throws {
         let scratch = try Scratch(), churn = PretendChurn()

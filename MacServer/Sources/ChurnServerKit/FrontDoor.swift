@@ -209,10 +209,9 @@ public final class FrontDoor {
         struct New: Encodable { let name: String }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw Refused(status: 400) }
-        func known() async -> Person? {
-            await people()?.first { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }
-        }
-        if let person = await known() { return person }
+        // Not being told who's here isn't the same as nobody having the name.
+        guard let people = await people() else { throw URLError(.cannotParseResponse) }
+        if let person = people.first(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }) { return person }
         let (data, _) = try await ask("POST", "tv/people", key: key, body: New(name: name))
         return try JSONDecoder().decode(Person.self, from: data)
     }
