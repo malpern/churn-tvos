@@ -64,11 +64,19 @@ final class TVWinding: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizerShouldBegin(_ press: UIGestureRecognizer) -> Bool {
         // Everything but a hold belongs to Apple's controls until the film winds.
-        press is Hold ? !scan.isOn && isAllowed() && !isOnAButton : scan.isOn
+        accepts(press)
     }
 
     func gestureRecognizer(_ press: UIGestureRecognizer, shouldReceive event: UIPress) -> Bool {
-        press is Hold ? !scan.isOn : scan.isOn
+        accepts(press)
+    }
+
+    private func accepts(_ press: UIGestureRecognizer) -> Bool {
+        press is Hold ? Self.acceptsHold(winding: scan.isOn, allowed: isAllowed(), onButton: isOnAButton) : scan.isOn
+    }
+
+    static func acceptsHold(winding: Bool, allowed: Bool, onButton: Bool) -> Bool {
+        !winding && allowed && !onButton
     }
 
     /// Apple's controls wait to hear that a press isn't ours.
