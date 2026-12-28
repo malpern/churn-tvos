@@ -32,7 +32,19 @@ final class MacScan {
     /// Where a skip still on its way will land, so quick presses add up.
     @ObservationIgnored private var landing: Double?
 
-    init(player: AVPlayer) { self.player = player }
+    /// Waits to see whether a press becomes a hold. Not left to the keyboard's
+    /// own repeat, which people slow down or turn off.
+    @ObservationIgnored private var holding: Task<Void, Never>?
+    @ObservationIgnored private var hasRepeated = false
+    @ObservationIgnored private let isDown: (UInt16) -> Bool
+    private static let hold = Duration.milliseconds(450)
+
+    init(player: AVPlayer, isDown: @escaping (UInt16) -> Bool = {
+        CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0))
+    }) {
+        self.player = player
+        self.isDown = isDown
+    }
 
     var isOn: Bool { way != nil }
     /// Where the person is in the film: not where they are only looking.
@@ -56,13 +68,15 @@ final class MacScan {
         }
     }
 
-    /// Only for a film whose length is known. A test winds it by hand.
+    /// Only for a film whose length is known. `origin` is where Escape goes back
+    /// to, if not here. A test winds it by hand.
     @discardableResult
-    func begin(_ way: Way, byItself: Bool = true) -> Bool {
+    func begin(_ way: Way, from origin: Double? = nil, byItself: Bool = true) -> Bool {
         guard !isOn, let item = player.currentItem, item.status == .readyToPlay else { return false }
         let (length, now) = (item.duration.seconds, landing ?? player.currentTime().seconds)
         guard length.isFinite, length > 0, now.isFinite else { return false }
-        (self.way, speed, duration, position, origin) = (way, 1, length, now, now)
+        (self.way, speed, duration, position) = (way, 1, length, now)
+        self.origin = origin ?? now
         wasPlaying = player.timeControlStatus != .paused
         player.pause()
         guard byItself else { return true }
@@ -130,6 +144,7 @@ final class MacScan {
 
     /// Lets go, leaving the player as it is.
     func stop() {
+        holding?.cancel()
         winding?.cancel()
         winding = nil
         landing = nil
@@ -158,7 +173,21 @@ final class MacScan {
             if !event.isARepeat { press(way) }
             return true
         }
-        return event.isARepeat ? begin(way) : skip(by: seconds)
+        if event.isARepeat {
+            hasRepeated = true
+            return true
+        }
+        // Before the skip that a hold also begins with.
+        let start = landing ?? player.currentTime().seconds
+        guard skip(by: seconds) else { return false }
+        let key = event.keyCode
+        hasRepeated = false
+        holding?.cancel()
+        holding = Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.hold)) != nil, let self, hasRepeated || isDown(key) else { return }
+            begin(way, from: start)
+        }
+        return true
     }
 }
 

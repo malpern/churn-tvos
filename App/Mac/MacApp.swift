@@ -85,6 +85,9 @@ struct MacApp: App {
         .defaultSize(width: 1280, height: 720)
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)
+        // Brought back at launch it's black, before there's a server to play
+        // from, and Play then only finds that window again.
+        .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
         .commandsRemoved()
 

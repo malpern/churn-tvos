@@ -7,10 +7,11 @@ import Testing
 @MainActor
 @Suite struct MacScanTests {
     private let player = AVPlayer()
+    private let keyboard = Keyboard()
     private let scan: MacScan
 
     init() async throws {
-        scan = MacScan(player: player)
+        scan = MacScan(player: player) { [keyboard] in keyboard.down.contains($0) }
         let clip = try #require(Bundle(for: Anchor.self).url(forResource: "PlaybackClock", withExtension: "mp4"))
         let item = AVPlayerItem(url: clip)
         player.isMuted = true
@@ -49,16 +50,20 @@ import Testing
     @Test func quickPressesAddUp() async throws {
         for _ in 0..<3 { try press(.right) }
         try await wait { at.rounded() == 4217 }
+        try await Task.sleep(for: .milliseconds(600))
         #expect(!scan.isOn)
     }
 
     @Test func holdingWindsOnAfterTheKeyIsLetGoUntilSpace() async throws {
-        #expect(try press(.right, held: true))
-        #expect(scan.way == .forward)
+        // The keyboard needn't repeat: some people turn that off.
+        keyboard.down = [Key.right.rawValue]
+        #expect(try press(.right))
+        try await wait { scan.way == .forward }
+        keyboard.down = []
         // Still held: the keyboard repeats, which is not another press.
         #expect(try press(.right, held: true))
         #expect(scan.speed == 1)
-        try await wait { scan.position > 4190 }
+        try await wait { scan.position > 4200 }
         #expect(scan.place == 4187)
         #expect(player.timeControlStatus == .paused)
         let reached = scan.position
@@ -130,3 +135,7 @@ import Testing
 }
 
 private final class Anchor {}
+
+@MainActor private final class Keyboard {
+    var down: Set<UInt16> = []
+}
