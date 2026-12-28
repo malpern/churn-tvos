@@ -5,6 +5,27 @@ import SwiftUI
 struct MacRootView: View {
     @Environment(PhoneModel.self) private var model
 
+    #if SHARES_FILMS
+    @Environment(Cinema.self) private var cinema
+
+    /// The first run until someone is watching, then the library.
+    var body: some View {
+        Group {
+            if model.phase == .launching {
+                Color.black.ignoresSafeArea()
+            } else if model.phase == .ready, !cinema.inSetup {
+                MacMainView()
+                    .signsInWaitingDevices()
+                    .takesFilms()
+            } else {
+                // Leaves room for the Dock on the smallest screens.
+                SetupView()
+            }
+        }
+        .onOpenURL { if let invitation = Invitation(url: $0) { model.accept(invitation) } }
+        .animation(.smooth, value: cinema.inSetup)
+    }
+    #else
     var body: some View {
         Group {
             if model.phase == .ready {
@@ -12,10 +33,13 @@ struct MacRootView: View {
                     .signsInWaitingDevices()
             } else {
                 MacSignInView()
+                    // "Open Churn" on the page Churn Server's code leads to.
+                    .onOpenURL { if let invitation = Invitation(url: $0) { model.accept(invitation) } }
             }
         }
         .animation(.smooth, value: model.phase)
     }
+    #endif
 }
 
 /// Finding Churn and signing in by pairing, as on iPhone: the intro once,
@@ -78,8 +102,8 @@ struct MacSignInView: View {
                 signIn(url, waiting: true)
                 Text("Continue in Churn's page to finish.")
                     .font(.callout).foregroundStyle(.secondary)
-            case let .waitingForPhone(_, code):
-                WaitingForPhoneView(code: code)
+            case let .waitingForPhone(url, code):
+                WaitingForPhoneView(code: code, mac: HomeChurn.macName(url))
             }
         }
     }
@@ -93,7 +117,11 @@ struct MacSignInView: View {
                     if waiting {
                         ProgressView().controlSize(.small)
                     } else {
-                        Label("Sign In with Passkey", systemImage: "person.badge.key.fill")
+                        if HomeChurn.macName(url) == nil {
+                            Label("Sign In with Passkey", systemImage: "person.badge.key.fill")
+                        } else {
+                            Text("Sign In with Your Name")
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -108,7 +136,11 @@ struct MacSignInView: View {
             Button {
                 model.signInFromPhone()
             } label: {
-                Label("Sign In with iPhone", systemImage: "iphone").frame(maxWidth: .infinity)
+                if let mac = HomeChurn.macName(url) {
+                    Label("Ask \(mac)", systemImage: "macbook").frame(maxWidth: .infinity)
+                } else {
+                    Label("Sign In with iPhone", systemImage: "iphone").frame(maxWidth: .infinity)
+                }
             }
             .buttonStyle(.glass)
             .controlSize(.extraLarge)
@@ -140,7 +172,7 @@ private struct AddressForm: View {
                 .controlSize(.large)
                 .autocorrectionDisabled()
                 .onSubmit { Task { await model.connect() } }
-            Text("The address you open Churn at in Safari. On a tailnet, “churn” is usually enough.")
+            Text("The address you open Churn at in Safari, or the name of the Mac it’s on, like living-room.local.")
                 .font(.callout).foregroundStyle(.secondary)
             Button {
                 Task { await model.connect() }
@@ -172,8 +204,10 @@ struct MacMainView: View {
                 Section {
                     row(.home)
                     row(.discover)
-                    row(.onItsWay).badge(model.activeCount)
-                    row(.find)
+                    if model.canDownload {
+                        row(.onItsWay).badge(model.activeCount)
+                        row(.find)
+                    }
                 }
                 Section("Library") {
                     row(.movies)
@@ -227,15 +261,24 @@ struct MacMainView: View {
         .onOpenURL { url in
             if let link = DeepLink(url: url) { model.open(link) }
             else if url.scheme == DeepLink.scheme, url.host() == "on-its-way" { navigator.show(.onItsWay) }
+            #if !SHARES_FILMS
+            // Signed in already, which the link's page can't know: says so.
+            // (Where films are shared, the window's own handler does.)
+            if let invitation = Invitation(url: url) { model.accept(invitation) }
+            #endif
         }
         // SharePlay: what the group picks opens here (WatchTogether.swift).
         .task { if !UnitTests.running { SharePlay.shared.listen { model.open($0) } } }
         // A title dragged in from another window, or a churn:// link from anywhere.
+#if !SHARES_FILMS
+        // Where films can be dropped too, `takesFilms` sees to both: only one
+        // of two drop targets in the same place hears of a drop.
         .dropDestination(for: URL.self) { urls, _ in
             guard let link = urls.lazy.compactMap(DeepLink.init(url:)).first else { return false }
             model.open(link)
             return true
         }
+#endif
         .onContinueUserActivity(ChurnActivity.titleType) { model.continueActivity(type: $0.activityType, userInfo: $0.userInfo) }
         .onContinueUserActivity(ChurnActivity.watchingType) { model.continueActivity(type: $0.activityType, userInfo: $0.userInfo) }
     }
@@ -300,7 +343,7 @@ struct MacAccountFooter: View {
     @Environment(\.openSettings) private var openSettings
 
     private var name: String { model.user?.name ?? String(localized: "Signed In") }
-    private var host: String? { model.client?.baseURL.host() }
+    private var host: String? { model.churnName }
 
     var body: some View {
         Menu {

@@ -34,6 +34,9 @@ final class MacNavigator {
             }
         }
 
+        /// Only where Churn downloads.
+        var isForGetting: Bool { self == .onItsWay || self == .find }
+
         /// ⌘1 to ⌘6, in the sidebar's order.
         var key: KeyEquivalent {
             KeyEquivalent(Character(String((Self.allCases.firstIndex(of: self) ?? 0) + 1)))

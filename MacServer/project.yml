@@ -1,0 +1,91 @@
+# Generate the Xcode project with `xcodegen` in this folder (it isn't committed).
+# Scripts/build.sh does that and puts the server's pieces in place.
+name: ChurnHome
+include: [../App/MacSources.yml]
+options:
+  bundleIdPrefix: com.malpern
+  deploymentTarget: { macOS: "26.0" }
+packages:
+  ChurnServerKit: { path: . }
+  ChurnKit: { path: ../Packages/ChurnKit }
+  Sparkle: { url: https://github.com/sparkle-project/Sparkle, from: 2.9.4 }
+targets:
+  ChurnHome:
+    templates: [MacSources]
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+        excludes: [Resources/Guest, Film]
+      # The moving picture of the first run. Not in the repository: without it
+      # there's a still.
+      - path: App/Film
+        type: folder
+        buildPhase: resources
+        optional: true
+      - path: App/Resources/Guest
+        type: folder
+        buildPhase: resources
+        optional: true
+    dependencies:
+      - { package: ChurnServerKit, product: ChurnServerKit }
+      - { package: Sparkle }
+      - { package: ChurnKit, product: ChurnAPI }
+      - { package: ChurnKit, product: ChurnPlayback }
+    entitlements:
+      path: App/Churn.entitlements
+      properties:
+        com.apple.security.virtualization: true
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Churn
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.entertainment
+        ITSAppUsesNonExemptEncryption: false
+        # churn://connect, churn://play/<id>, churn://title/<id>. A Debug build
+        # answers to another name, so it never takes links from a real Churn.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.malpern.churn
+            CFBundleURLSchemes: [$(CHURN_SCHEME)]
+        NSUserActivityTypes: [com.malpern.churn.title, com.malpern.churn.watching]
+        ChurnServer: $(CHURN_SERVER)
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+        NSHumanReadableCopyright: Based on Churn by Git-Monke, MIT License.
+        # Finding Churn at home, being found by the household's devices, and
+        # Apple TVs showing their code.
+        NSBonjourServices: [_churn._tcp, _churn-tv._tcp]
+        NSLocalNetworkUsageDescription: Churn looks for other Churns at home, and lets your iPhone and Apple TV find this Mac. Nothing leaves your home.
+        # Updates: signed twice, by Apple's notary and by our own key, and the
+        # list of updates itself has to be signed too.
+        SUFeedURL: $(CHURN_FEED)
+        SUPublicEDKey: $(CHURN_UPDATE_KEY)
+        SUEnableAutomaticChecks: true
+        SUAutomaticallyUpdate: true
+        SUVerifyUpdateBeforeExtraction: true
+        SURequireSignedFeed: true
+        SUEnableSystemProfiling: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.malpern.churn.mac
+        PRODUCT_NAME: Churn
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) SHARES_FILMS
+        CHURN_SCHEME: churn
+        CHURN_SERVER: ""
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_EMIT_LOC_STRINGS: YES
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        CHURN_FEED: https:/$()/raw.githubusercontent.com/malpern/churn-tvos/main/MacServer/appcast.xml
+        # The public half. The private one is in the maintainer's encrypted
+        # secrets file (Scripts/release.sh). Debug builds leave this empty, so they never update.
+        CHURN_UPDATE_KEY: 21s7vVCxRAD5HO782jcVjYyQLpwqVS8hBQ179YOejj8=
+        SWIFT_VERSION: "6.0"
+        ENABLE_HARDENED_RUNTIME: YES
+        ARCHS: arm64
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Debug: { CHURN_UPDATE_KEY: "", CHURN_SCHEME: churn-dev, SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG SHARES_FILMS" }

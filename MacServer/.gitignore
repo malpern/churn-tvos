@@ -1,0 +1,9 @@
+.build
+.build-test
+*.xcodeproj
+build
+App/Info.plist
+App/Churn.entitlements
+App/Film
+App/Resources/Guest
+dist

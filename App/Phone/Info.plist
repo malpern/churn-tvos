@@ -46,6 +46,7 @@
 	</dict>
 	<key>NSBonjourServices</key>
 	<array>
+		<string>_churn._tcp</string>
 		<string>_churn-tv._tcp</string>
 		<string>_churn-play._tcp</string>
 	</array>

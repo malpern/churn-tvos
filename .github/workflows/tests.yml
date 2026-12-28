@@ -1,6 +1,6 @@
 name: Tests
 
-# ChurnKit and iPhone app tests on main and every pull request.
+# ChurnKit, Mac sharing and iPhone app tests on main and every pull request.
 #
 # The Mac app and cross-device tests are not here: they need a Mac with a login
 # session, which the mini's runner doesn't have and GitHub often couldn't supply.
@@ -29,6 +29,11 @@ jobs:
           swift --version
       - name: Unit tests (parallel, random order)
         working-directory: Packages/ChurnKit
+        run: swift test --parallel
+      # Everything the Mac app does to share films, against pretend servers and
+      # folders of its own: it needs no login session.
+      - name: Mac sharing tests (parallel, random order)
+        working-directory: MacServer
         run: swift test --parallel
 
   iphone-app:

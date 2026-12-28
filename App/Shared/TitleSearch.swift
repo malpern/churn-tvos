@@ -16,9 +16,10 @@ final class TitleSearch {
 
     /// What fits, from the library at once and from Churn when it has
     /// answered. An answer to an older search isn't shown against a newer one.
-    func matches(_ text: String, in library: [LibraryItem]) -> SearchMatches {
+    func matches(_ text: String, in library: [LibraryItem], canDownload: Bool = true) -> SearchMatches {
         if titles.items != library { titles = LibraryTitles(library) }
-        return SearchMatches(query: text, library: titles, response: isAnswered(text) ? response : nil)
+        return SearchMatches(query: text, library: titles, response: isAnswered(text) ? response : nil,
+                             canDownload: canDownload)
     }
 
     /// What the first person found was in, when the search was their name.

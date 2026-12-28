@@ -19,6 +19,8 @@ final class StubChurn: HTTPTransport {
         var bodies: [String: Data] = [:]
         var offline = false
         var unreachable: Set<String> = []
+        /// Answers to lose on the way back, by route.
+        var losing: [String: Int] = [:]
     }
 
     private let state = Mutex(State())
@@ -64,6 +66,9 @@ final class StubChurn: HTTPTransport {
         set { state.withLock { $0.unreachable = newValue } }
     }
 
+    /// Hears `route` this many times without its answer getting back.
+    func lose(_ route: String, times: Int = 1) { state.withLock { $0.losing[route] = times } }
+
     /// Every request so far, as "METHOD path".
     var requests: [String] { state.withLock { $0.seen } }
 
@@ -86,6 +91,10 @@ final class StubChurn: HTTPTransport {
             s.seen.append(route)
             s.queries.append(url.query() ?? "")
             if let body = request.httpBody { s.bodies[route] = body }
+            if let left = s.losing[route], left > 0 {
+                s.losing[route] = left - 1
+                return (nil, true)
+            }
             return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""))
         }
         if offline { throw URLError(.notConnectedToInternet) }

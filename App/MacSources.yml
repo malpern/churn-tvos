@@ -1,0 +1,67 @@
+# What both Mac apps are made of: Churn from the App Store or TestFlight
+# (project.yml here), and the Churn that can also share this Mac's films
+# (MacServer/project.yml), which the App Store's rules leave no room for.
+targetTemplates:
+  MacSources:
+    sources:
+      - path: Mac
+        excludes: ["*.plist", "*.entitlements"]
+      # The iPhone and iPad app's model, sign-in and cards.
+      - Phone/PhoneModel.swift
+      - Phone/PhoneServices.swift
+      - Phone/PhoneKeychain.swift
+      - Phone/Destinations.swift
+      - Phone/Intents.swift
+      - Phone/OfflineLibrary.swift
+      - Phone/OfflineStorage.swift
+      - Phone/OrderedHLSDownload.swift
+      - Phone/ReadyNotifications.swift
+      - Phone/WebApproval.swift
+      - Phone/WaitingDevicePrompt.swift
+      - Phone/WaitingForPhoneView.swift
+      - Phone/DiscoverViews.swift
+      - Phone/SearchViews.swift
+      - Phone/Accent.swift
+      - Phone/PosterCards.swift
+      - Phone/MoviePreview.swift
+      - Phone/CriticsRow.swift
+      - Phone/RatingViews.swift
+      - Phone/Extras.swift
+      - Phone/CaptionsButton.swift
+      # The brand, wordmark and intro, and formatting, shared with the TV app.
+      - Churn/Intro.swift
+      - Churn/Format.swift
+      - Shared/DemoServer.swift
+      - Shared/DemoCatalogue.swift
+      - Shared/QuietPlayer.swift
+      - Shared/Services.swift
+      - Shared/CaptionPreference.swift
+      - Shared/WebSettings.swift
+      - Shared/CloudSettings.swift
+      - Shared/WatchTogether.swift
+      - Shared/PlayRequest.swift
+      - Shared/RowActions.swift
+      - Shared/NearbyTVs.swift
+      # Bonjour: a Mac at home running Churn's server.
+      - Shared/HomeFinder.swift
+      # Play on Apple TV: the iPhone asks, the TV plays.
+      - Shared/PlayOnTV.swift
+      - Shared/Discovery.swift
+      - Shared/TitleSearch.swift
+      - Shared/BrowseCollections.swift
+      - Shared/BrowseViews.swift
+      - Shared/DiscoveryHero.swift
+      - Shared/ThisDayInFiction.swift
+      - Shared/Stories.swift
+      - Shared/Directors.swift
+      - Shared/Guides.swift
+      - Shared/ShowGetting.swift
+      # Ratings and Claude's suggestions, and Rotten Tomatoes' pictures.
+      - Shared/Critics.swift
+      - Shared/PlayerNotes.swift
+      - Shared/YourRatings.swift
+      - Shared/WatchLater.swift
+      - Shared/Commentary.swift
+      - Shared/Trailers.swift
+      - Shared/TrailerWait.swift
+      - Shared/Ratings.xcassets

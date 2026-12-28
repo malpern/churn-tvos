@@ -30,6 +30,17 @@ private func results(_ items: [(String, Int?)]) throws -> [SearchResult] {
         #expect(matches.elsewhere.map(\.title) == ["Aliens"])
     }
 
+    /// Nobody can press Get there, so a title that isn't in is no answer.
+    @Test func whereNothingDownloadsOnlyTheLibraryAnswers() throws {
+        let json = #"{"query":"ali","services":[],"results":[{"key":"r","kind":"movie","service":"radarr","title":"Aliens","year":1986,"inLibrary":false}]}"#
+        let response: SearchResponse = try decode(json)
+        let titles = LibraryTitles(try library([("Alien", 1979)]))
+        #expect(SearchMatches(query: "ali", library: titles, response: response).elsewhere.map(\.title) == ["Aliens"])
+        let matches = SearchMatches(query: "ali", library: titles, response: response, canDownload: false)
+        #expect(matches.inLibrary.map(\.name) == ["Alien"])
+        #expect(matches.elsewhere.isEmpty)
+    }
+
     @Test func accentsAndCaseDoNotMatter() throws {
         let matches = SearchMatches(query: "ame", library: try library([("Amélie", 2001)]), results: [])
         #expect(matches.inLibrary.map(\.name) == ["Amélie"])

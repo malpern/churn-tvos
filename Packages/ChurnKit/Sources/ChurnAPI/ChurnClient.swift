@@ -268,7 +268,18 @@ public struct ChurnClient: Sendable, Equatable {
     public func pairingStatus(_ start: PairingStart) async throws -> PairingStatus {
         var req = try request(url("tv/pair/\(start.code)"))
         req.setValue(start.pollToken, forHTTPHeaderField: "x-churn-pair-token")
+        req.timeoutInterval = 15  // someone is waiting, and it's asked again
         return try await send(req)
+    }
+
+    /// Signs this device in with a pass from Churn's Mac app, which works once.
+    /// The next `pairingStatus` then brings the token.
+    public func useInvite(_ pass: String, for start: PairingStart) async throws {
+        struct Body: Encodable { let pass: String }
+        var req = try request(url("tv/pair/\(start.code)/use-invite"), method: "POST", body: Body(pass: pass))
+        req.setValue(start.pollToken, forHTTPHeaderField: "x-churn-pair-token")
+        req.timeoutInterval = 15
+        try await perform(req)
     }
 
     /// Where a person approves the code: Churn's own page, opened from the QR code.
@@ -294,9 +305,24 @@ public struct ChurnClient: Sendable, Equatable {
         return response.pairings
     }
 
-    /// Signs the waiting device in, as this app's person.
-    public func approveDevice(_ device: WaitingDevice) async throws {
-        try await perform(request(url("tv/pair/\(device.code)/approve"), method: "POST"))
+    /// Signs the waiting device in, as this app's person or as someone else.
+    public func approveDevice(_ device: WaitingDevice, for person: DevicePerson? = nil) async throws {
+        struct ForPerson: Encodable { let personId: String }
+        try await perform(request(url("tv/pair/\(device.code)/approve"), method: "POST",
+                                  body: person.map { ForPerson(personId: $0.id) }))
+    }
+
+    /// Everyone else a waiting device can be for. Only whoever runs this Churn
+    /// may ask; an older Churn answers 404.
+    public func devicePeople() async throws -> [DevicePerson] {
+        struct Response: Decodable { let people: [DevicePerson] }
+        let response: Response = try await send(request(url("tv/people")))
+        return response.people
+    }
+
+    /// Adds someone to the household, with only a name.
+    public func addPerson(named name: String) async throws -> DevicePerson {
+        try await send(request(url("tv/people"), method: "POST", body: ["name": name]))
     }
 
     /// Refuses the waiting device; it is told so.
@@ -333,11 +359,18 @@ public struct ChurnClient: Sendable, Equatable {
         sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async throws -> (token: String, user: AuthUser?) {
         let interval = Duration.seconds(max(start.pollIntervalSeconds, 1))
+        // Answers lost on the way, in a row: Wi-Fi drops, and the approval may
+        // be in already.
+        var lost = 0
         while true {
             try await sleep(interval)
             let status: PairingStatus
             do {
                 status = try await pairingStatus(start)
+                lost = 0
+            } catch let error as URLError where error.code != .cancelled && lost < 4 {
+                lost += 1
+                continue
             } catch let error as ChurnError {
                 // An expired or unknown code comes back as 404 or 410.
                 if case let .http(code, _, _) = error, code == 404 || code == 410 { throw ChurnError.pairingExpired }

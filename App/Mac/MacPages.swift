@@ -51,13 +51,47 @@ struct MacHomePage: View {
         .overlay {
             if !model.reachable && model.library.isEmpty {
                 ContentUnavailableView("Can't Reach Churn", systemImage: "wifi.slash",
-                                       description: Text("Check that this Mac is on the same network or tailnet as Churn."))
+                                       description: Text("Check that this Mac is on the same network as Churn, or connected to it with Tailscale."))
             } else if model.library.isEmpty && model.continueWatching.isEmpty {
-                ContentUnavailableView("Nothing to Watch Yet", systemImage: "play.rectangle",
-                                       description: Text("Movies and shows in Churn's library appear here."))
+                NothingHereYet("Nothing to Watch Yet", symbol: "play.rectangle",
+                               text: "Movies and shows in Churn's library appear here.")
             }
         }
         .navigationTitle("Home")
+    }
+}
+
+/// An empty page. On the Mac that shares the films, it says how to add some.
+struct NothingHereYet: View {
+    let title: LocalizedStringKey, symbol: String, text: LocalizedStringKey
+    #if SHARES_FILMS
+    @Environment(Cinema.self) private var cinema
+    #endif
+
+    init(_ title: LocalizedStringKey, symbol: String, text: LocalizedStringKey) {
+        (self.title, self.symbol, self.text) = (title, symbol, text)
+    }
+
+    var body: some View {
+        #if SHARES_FILMS
+        if cinema.isWatchingHere {
+            ContentUnavailableView {
+                Label(title, systemImage: symbol)
+            } description: {
+                Text("Drop films or a folder of episodes on this window, or put them in Movies and TV Shows in your films folder.")
+            } actions: {
+                Button("Show Films in Finder") { NSWorkspace.shared.open(cinema.filmsFolder) }
+            }
+        } else {
+            plain
+        }
+        #else
+        plain
+        #endif
+    }
+
+    private var plain: some View {
+        ContentUnavailableView(title, systemImage: symbol, description: Text(text))
     }
 }
 
@@ -210,9 +244,9 @@ struct MacLibraryPage: View {
         }
         .overlay {
             if items.isEmpty {
-                ContentUnavailableView(kind == .movie ? "No Movies Yet" : "No Shows Yet",
-                                       systemImage: kind == .movie ? "film" : "tv",
-                                       description: Text("They appear here once they're in Churn's library."))
+                NothingHereYet(kind == .movie ? "No Movies Yet" : "No Shows Yet",
+                               symbol: kind == .movie ? "film" : "tv",
+                               text: "They appear here once they're in Churn's library.")
             }
         }
         .navigationTitle(kind == .movie ? "Movies" : "Shows")
@@ -293,13 +327,15 @@ struct MacFindPage: View {
     private var trimmed: String { navigator.query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let matches = search.matches(trimmed, in: model.library)
+        let matches = search.matches(trimmed, in: model.library, canDownload: model.canDownload)
         Group {
             if trimmed.isEmpty {
                 ContentUnavailableView {
-                    Label("Find Something New", systemImage: "sparkle.magnifyingglass")
+                    if model.canDownload { Label("Find Something New", systemImage: "sparkle.magnifyingglass") }
+                    else { Label("Search Your Library", systemImage: "magnifyingglass") }
                 } description: {
-                    Text("Search for a movie or show. Click one and Churn downloads the best copy for your Apple TV.")
+                    if model.canDownload { Text("Search for a movie or show. Click one and Churn downloads the best copy for your Apple TV.") }
+                    else { Text("Movies, shows and the people in them.") }
                 }
             } else {
                 ScrollView {
@@ -335,7 +371,7 @@ struct MacFindPage: View {
                 }
             }
         }
-        .navigationTitle("Find Something New")
+        .navigationTitle(model.canDownload ? "Find Something New" : "Search")
         // Text dragged in from anywhere is searched for.
         .dropDestination(for: String.self) { texts, _ in
             guard let text = texts.first?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return false }

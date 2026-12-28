@@ -29,6 +29,9 @@ public struct AuthUser: Decodable, Sendable, Hashable {
 public struct SessionResponse: Decodable, Sendable {
     public let authenticated: Bool
     public let user: AuthUser?
+    /// Churn can get new titles. False where nothing downloads, so the apps
+    /// don't offer it; absent from an older Churn, which always could.
+    public let downloads: Bool?
 }
 
 public struct PairingStart: Decodable, Sendable, Hashable {
@@ -54,6 +57,14 @@ public struct WaitingDevice: Decodable, Sendable, Hashable, Identifiable {
         self.deviceName = deviceName
         self.expiresAt = expiresAt
     }
+}
+
+/// Someone in the household whose device a waiting one can be.
+public struct DevicePerson: Decodable, Sendable, Hashable, Identifiable {
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) { (self.id, self.name) = (id, name) }
 }
 
 struct WaitingDevicesResponse: Decodable {
@@ -444,13 +455,14 @@ public struct SearchMatches: Sendable, Equatable {
     }
 
     /// - Parameter response: Churn's answer to this query, once there is one.
-    public init(query: String, library: LibraryTitles, response: SearchResponse?) {
+    /// - Parameter canDownload: false leaves out titles nobody could get here.
+    public init(query: String, library: LibraryTitles, response: SearchResponse?, canDownload: Bool = true) {
         let typed = TitleMatch.words(query)
         let ranked = zip(library.items, library.words)
             .compactMap { item, words in TitleMatch.rank(typed, in: words).map { (item: item, order: $0) } }
         inLibrary = Self.inOrder(ranked)
         let results = response?.results ?? []
-        elsewhere = results.filter { !library.owned.contains(LibraryTitles.identity($0.title, $0.year)) }
+        elsewhere = !canDownload ? [] : results.filter { !library.owned.contains(LibraryTitles.identity($0.title, $0.year)) }
         people = response?.people ?? []
         guide = response?.guide
         peopleFirst = response?.peopleFirst == true && !people.isEmpty

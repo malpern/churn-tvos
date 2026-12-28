@@ -5,11 +5,19 @@ import SwiftUI
 struct WaitingForPhoneView: View {
     @Environment(PhoneModel.self) private var model
     let code: String
+    /// The Mac at home that runs this Churn, which can let this device in.
+    var mac: String?
 
     var body: some View {
         VStack(spacing: 14) {
-            Text("Open Churn on your iPhone and allow this \(ThisDevice.name).")
-                .multilineTextAlignment(.center)
+            Group {
+                if let mac {
+                    Text("Allow this \(ThisDevice.name) on \(mac).")
+                } else {
+                    Text("Open Churn on your iPhone and allow this \(ThisDevice.name).")
+                }
+            }
+            .multilineTextAlignment(.center)
             Text(verbatim: code)
                 .font(.system(size: 44, weight: .semibold, design: .monospaced))
                 .tracking(6)
@@ -18,7 +26,7 @@ struct WaitingForPhoneView: View {
                 .accessibilityLabel(Text("Code \(code.map(String.init).joined(separator: " "))"))
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Check that your iPhone shows this code.")
+                Text(mac == nil ? "Check that your iPhone shows this code." : "Check that your Mac shows this code.")
                     .foregroundStyle(.secondary)
             }
             .font(.callout)

@@ -67,33 +67,49 @@ struct SignInView: View {
                     Text("Continue in Churn's page to finish.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-            case let .waitingForPhone(_, code):
-                WaitingForPhoneView(code: code)
+            case let .waitingForPhone(url, code):
+                WaitingForPhoneView(code: code, mac: HomeChurn.macName(url))
             }
         }
     }
 
     private func signInButton(_ url: URL, waiting: Bool = false) -> some View {
         VStack(spacing: 14) {
-            Button {
-                model.signIn(presenting: approval)
-            } label: {
-                Group {
-                    if waiting {
-                        ProgressView().tint(Brand.night)
-                    } else {
-                        Label("Sign In with Passkey", systemImage: "person.badge.key.fill")
-                    }
+            if let mac = HomeChurn.macName(url), !waiting {
+                // A Mac at home lets devices in itself, with nothing to type.
+                Button { model.signInFromPhone() } label: {
+                    Text("Ask \(mac)").font(.headline).frame(maxWidth: .infinity).frame(height: 30)
                 }
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-                .frame(height: 30)
+                .buttonStyle(.glassProminent)
+                .tint(Brand.peach)
+                .foregroundStyle(Brand.night)
+                .controlSize(.large)
+                Button { model.signIn(presenting: approval) } label: {
+                    Text("Sign In with Your Name").frame(maxWidth: .infinity).frame(height: 30)
+                }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+            } else {
+                Button {
+                    model.signIn(presenting: approval)
+                } label: {
+                    Group {
+                        if waiting {
+                            ProgressView().tint(Brand.night)
+                        } else {
+                            Label("Sign In with Passkey", systemImage: "person.badge.key.fill")
+                        }
+                    }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 30)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Brand.peach)
+                .foregroundStyle(Brand.night)
+                .controlSize(.large)
+                .disabled(waiting)
             }
-            .buttonStyle(.glassProminent)
-            .tint(Brand.peach)
-            .foregroundStyle(Brand.night)
-            .controlSize(.large)
-            .disabled(waiting)
             HStack(spacing: 4) {
                 Image(systemName: "server.rack").imageScale(.small)
                 Text(verbatim: url.host() ?? url.absoluteString)
@@ -122,7 +138,7 @@ struct SignInView: View {
                 .padding(.horizontal, 16)
                 .frame(height: 52)
                 .glassEffect(.regular.interactive(), in: .capsule)
-            Text("The address you open Churn at in Safari. On a tailnet, “churn” is usually enough.")
+            Text("The address you open Churn at in Safari, or the name of the Mac it’s on, like living-room.local.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Button {

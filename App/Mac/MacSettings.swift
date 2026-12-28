@@ -4,13 +4,18 @@ import SwiftUI
 /// Churn ▸ Settings (⌘,): the account and Churn, playback, and for admins the household's extras.
 struct MacSettings: View {
     @Environment(PhoneModel.self) private var model
+    /// The page last open, as Settings windows remember.
+    @AppStorage("settingsTab") private var tab = "account"
 
     var body: some View {
-        TabView {
-            Tab("Account", systemImage: "person.crop.circle") { AccountSettings() }
-            Tab("Playback", systemImage: "play.rectangle") { PlaybackSettings() }
+        TabView(selection: $tab) {
+            Tab("Account", systemImage: "person.crop.circle", value: "account") { AccountSettings() }
+            Tab("Playback", systemImage: "play.rectangle", value: "playback") { PlaybackSettings() }
+            #if SHARES_FILMS
+            Tab("Sharing", systemImage: "tv.badge.wifi", value: "sharing") { SharingSettings() }
+            #endif
             if model.user?.isAdmin == true {
-                Tab("Extras", systemImage: "puzzlepiece.extension") { Form { ExtrasSection() }.formStyle(.grouped) }
+                Tab("Extras", systemImage: "puzzlepiece.extension", value: "extras") { Form { ExtrasSection() }.formStyle(.grouped) }
             }
         }
         .frame(width: 460)
@@ -20,13 +25,13 @@ struct MacSettings: View {
 
 private struct AccountSettings: View {
     @Environment(PhoneModel.self) private var model
-    @AppStorage("showOnItsWayInMenuBar") private var showInMenuBar = true
+    @AppStorage(MenuBarOnItsWay.key) private var showInMenuBar = true
 
     var body: some View {
         Form {
             Section {
                 LabeledContent("Churn") {
-                    Text(verbatim: model.client?.baseURL.host() ?? String(localized: "Not signed in"))
+                    Text(verbatim: model.churnName ?? String(localized: "Not signed in"))
                 }
                 LabeledContent("Signed in as") {
                     Text(verbatim: model.user?.name ?? "—")
@@ -39,11 +44,13 @@ private struct AccountSettings: View {
                 Text("This Mac has its own sign-in. Remove it from Churn's list of paired devices to sign it out from anywhere.")
                     .foregroundStyle(.secondary)
             }
-            Section {
-                Toggle("Show On Its Way in the menu bar", isOn: $showInMenuBar)
-            } footer: {
-                Text("While something is on its way. Churn tells you when it's ready to watch.")
-                    .foregroundStyle(.secondary)
+            if model.canDownload {
+                Section {
+                    Toggle("Show On Its Way in the menu bar", isOn: $showInMenuBar)
+                } footer: {
+                    Text("While something is on its way. Churn tells you when it's ready to watch.")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .formStyle(.grouped)
@@ -65,6 +72,9 @@ private struct PlaybackSettings: View {
 
 /// On Its Way in the menu bar: what's coming, how far along, and a way in.
 struct MenuBarOnItsWay: View {
+    /// Not the first version's "showOnItsWayInMenuBar": macOS turned that off
+    /// for everyone, whenever nothing was on its way.
+    static let key = "onItsWayInMenuBar"
     @Environment(PhoneModel.self) private var model
     @Environment(\.openWindow) private var openWindow
 

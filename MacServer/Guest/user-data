@@ -1,0 +1,13 @@
+#cloud-config
+# Read once, on Linux's first start. Everything else is in the app's folder, so
+# an app update can change it.
+ssh_pwauth: false
+disable_root: true
+users: []
+package_update: false
+bootcmd:
+  - [systemctl, disable, --now, ssh.service, ssh.socket]
+runcmd:
+  - mkdir -p /opt/churn-app
+  - mountpoint -q /opt/churn-app || mount -t virtiofs -o ro to-guest /opt/churn-app
+  - [bash, /opt/churn-app/first-start.sh]

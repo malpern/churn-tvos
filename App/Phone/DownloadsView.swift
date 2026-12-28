@@ -25,25 +25,31 @@ struct DownloadsView: View {
     let findSomething: () -> Void
     @State private var editMode = EditMode.inactive
 
+    /// Where Churn downloads nothing, only what's saved on this device.
+    private var hasQueue: Bool { model.canDownload || !model.arrivals.items.isEmpty }
+    private var showing: DownloadSection { hasQueue ? section : .onDevice }
+
     var body: some View {
         NavigationStack {
             Group {
-                switch section {
+                switch showing {
                 case .onItsWay: OnItsWayView(findSomething: findSomething)
                 case .onDevice: SavedDownloadsView()
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                DownloadsSectionPicker(section: $section, menuStyle: typeSize.isAccessibilitySize)
-                    .padding(.horizontal, layout.margin)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: layout.readableWidth ?? .infinity)
-                    .frame(maxWidth: .infinity)
-                    .background(.background)
+                if hasQueue {
+                    DownloadsSectionPicker(section: $section, menuStyle: typeSize.isAccessibilitySize)
+                        .padding(.horizontal, layout.margin)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: layout.readableWidth ?? .infinity)
+                        .frame(maxWidth: .infinity)
+                        .background(.background)
+                }
             }
             .navigationTitle("Downloads")
             .toolbar {
-                if section == .onDevice && !model.offline.shelf.titles.isEmpty {
+                if showing == .onDevice && !model.offline.shelf.titles.isEmpty {
                     ToolbarItem(placement: .topBarLeading) { EditButton() }
                 }
                 ToolbarItem(placement: .topBarTrailing) { AccountMenu() }

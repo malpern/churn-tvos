@@ -15,14 +15,16 @@ struct FindView: View {
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let matches = search.matches(trimmed, in: model.library)
+        let matches = search.matches(trimmed, in: model.library, canDownload: model.canDownload)
         NavigationStack {
             Group {
                 if trimmed.isEmpty {
                     ContentUnavailableView {
-                        Label("Find Something New", systemImage: "sparkle.magnifyingglass")
+                        if model.canDownload { Label("Find Something New", systemImage: "sparkle.magnifyingglass") }
+                        else { Label("Search Your Library", systemImage: "magnifyingglass") }
                     } description: {
-                        Text("Tap a movie to preview it or a show to choose seasons and episodes.")
+                        if model.canDownload { Text("Tap a movie to preview it or a show to choose seasons and episodes.") }
+                        else { Text("Movies, shows and the people in them.") }
                     }
                 } else {
                     results(matches)
@@ -135,7 +137,7 @@ struct AccountMenu: View {
             if let user = model.user {
                 Text(verbatim: user.name)
             }
-            if let host = model.client?.baseURL.host() {
+            if let host = model.churnName {
                 Text(verbatim: host)
             }
             Toggle("Captions", systemImage: "captions.bubble", isOn: CaptionsChoice.shared.binding)

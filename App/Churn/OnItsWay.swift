@@ -75,11 +75,13 @@ struct OnItsWayShelf: View {
         let all = model.arrivals.items
         let items = all.filter { $0.readyAt != nil } + all.filter { $0.readyAt == nil }
         // Always on Home, so there is a way to get something new from here.
-        Shelf(items.isEmpty ? "Get something new" : "On its way") {
-            ForEach(items) { ArrivalCard(arrival: $0) }
-            FindSomethingNewCard()
+        if model.canDownload || !items.isEmpty {
+            Shelf(items.isEmpty ? "Get something new" : "On its way") {
+                ForEach(items) { ArrivalCard(arrival: $0) }
+                if model.canDownload { FindSomethingNewCard() }
+            }
+            .watchesDownloads()
         }
-        .watchesDownloads()
     }
 }
 

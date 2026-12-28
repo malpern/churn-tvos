@@ -113,6 +113,8 @@ struct PhoneServices {
     var push: any RemotePushing = NoRemotePush()
     /// TVs signing in on this Wi-Fi. Finds none unless given.
     var nearby: any NearbyFinding = NoNearbyTVs()
+    /// A Mac at home running Churn's server. Finds none unless given.
+    var home: any HomeFinding = NoHomeFinder()
     /// Apple TVs on this Wi-Fi with Churn open. Finds none unless given.
     var tvs: any TVPlaying = NoTVs()
 
@@ -151,7 +153,13 @@ struct PhoneServices {
         #endif
         let activity: any LiveActivityShowing = NoLiveActivity()
         // The Mac streams from Churn; saving titles for offline is iPhone and iPad's.
-        let offline = OfflineLibrary(directory: URL.applicationSupportDirectory.appending(path: "Offline-mac"),
+        #if SHARES_FILMS
+        // Outside the App Store's sandbox, Application Support is everyone's.
+        let support = URL.applicationSupportDirectory.appending(path: "Churn")
+        #else
+        let support = URL.applicationSupportDirectory
+        #endif
+        let offline = OfflineLibrary(directory: support.appending(path: "Offline-mac"),
                                      sessions: nil, artwork: transport)
         #endif
         #if os(iOS)
@@ -169,7 +177,7 @@ struct PhoneServices {
         #endif
         // The demo keeps its sign-in and preferences in places of its own,
         // so a demo launch leaves the real sign-in as it was.
-        return PhoneServices(transport: transport, store: demo ? InMemoryPairingStore() : PhoneKeychain(),
+        return PhoneServices(transport: transport, store: demo ? InMemoryPairingStore() : PhoneKeychain(service: PhoneKeychain.appService),
                              defaults: demo ? DemoStorage.defaults() : .standard,
                              cloud: demo ? nil : CloudSettings.store,
                              cookies: HTTPCookieStorage.shared, notices: ReadyNotifications.shared,
@@ -179,7 +187,8 @@ struct PhoneServices {
                              builtInServer: builtIn?.isEmpty == false ? builtIn : nil, demo: demo,
                              confirmOwner: { await OwnerCheck.confirm($0) },
                              push: demo ? NoRemotePush() : pushes,
-                             nearby: demo ? NoNearbyTVs() : NearbyBrowser(), tvs: tvs)
+                             nearby: demo ? NoNearbyTVs() : NearbyBrowser(),
+                             home: demo ? NoHomeFinder() : HomeFinder(), tvs: tvs)
     }
 }
 

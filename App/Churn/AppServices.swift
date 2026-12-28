@@ -36,6 +36,8 @@ struct AppServices {
     /// Tells iPhones and Macs on this Wi-Fi which code the TV shows. Says
     /// nothing unless given.
     var nearby: any NearbyAnnouncing = SilentAnnouncer()
+    /// A Mac at home running Churn's server. Finds none unless given.
+    var home: any HomeFinding = NoHomeFinder()
     /// iPhones on this Wi-Fi asking to play something. Hears none unless given.
     var phones: any PlayHearing = NoPlayHearing()
 
@@ -69,6 +71,7 @@ struct AppServices {
             },
             demo: demo, demoArrivals: demoArrivals,
             nearby: demo ? SilentAnnouncer() : NearbyAnnouncer(),
+            home: demo ? NoHomeFinder() : HomeFinder(),
             phones: demo && !PlayOnTV.demoUsesWiFi ? NoPlayHearing() : PlayListener())
     }
 }

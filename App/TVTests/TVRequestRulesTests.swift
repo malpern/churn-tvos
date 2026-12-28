@@ -24,6 +24,17 @@ import Testing
         #expect(rig.model.canRequest(dune))
     }
 
+    @Test(arguments: [(false, false), (true, true), (nil, true)] as [(Bool?, Bool)])
+    func gettingIsOfferedOnlyWhereChurnDownloads(says: Bool?, offered: Bool) async throws {
+        let rig = TVRig(signedIn: household())
+        var session: [String: Any] = ["authenticated": true, "user": ["id": "sam", "name": "Sam", "isAdmin": false]]
+        session["downloads"] = says
+        rig.churn.answer("GET auth/session", session)
+        await rig.model.start()
+        #expect(rig.model.canDownload == offered)
+        #expect(rig.model.canRequest(try searchResult(id: Self.dune)) == offered)
+    }
+
     @Test func aMovieAskedForOnTheWebButNeverDownloadedCanBeDownloaded() async throws {
         let rig = await TVRig.ready()
         let dune = try known(available: false)

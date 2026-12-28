@@ -55,6 +55,18 @@ import Testing
                             finished: { [outcomes] in outcomes.all.append($0) }), transport)
     }
 
+    @Test func whereNothingDownloadsAShowOnlyPlays() async {
+        let client = ChurnClient(baseURL: Self.base, token: "t",
+                                 transport: Answers([Self.show([Self.episode(1, "jellyfin", jellyfin: true), Self.episode(2)])]))
+        let noon = Self.noon
+        let getting = ShowGetting(source: .jellyfin("s"), client: client, canDownload: false, now: { noon })
+        await getting.load()
+        #expect(!getting.canGet)
+        #expect(getting.episodes(in: 1).map { getting.action(for: $0) } == [.play, .notFound])
+        #expect(getting.action(for: 1) == .none)
+        #expect(getting.allSeasonsOffer.episodes == 0)
+    }
+
     @Test func eachEpisodeOffersWhatItCan() async {
         let (getting, _) = getting([Self.show([
             Self.episode(1, "jellyfin", jellyfin: true), Self.episode(2, downloading: 40),

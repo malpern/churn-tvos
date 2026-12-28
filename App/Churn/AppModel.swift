@@ -33,6 +33,8 @@ final class AppModel {
     private(set) var discovering = false
     private(set) var client: ChurnClient?
     private(set) var user: AuthUser?
+    /// This Churn can get new titles. One that can't says so.
+    private(set) var canDownload = true
 
     // The filtered lists are stored, not computed, so views that show them
     // don't refilter the library each time they redraw.
@@ -79,6 +81,7 @@ final class AppModel {
     /// How long to wait between asks whether a pairing was approved.
     @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let nearby: any NearbyAnnouncing
+    @ObservationIgnored private let home: any HomeFinding
     @ObservationIgnored private let phoneHearing: any PlayHearing
     /// iPhones allowed to play here, and one waiting to be.
     let phones: PhoneRequests
@@ -101,12 +104,14 @@ final class AppModel {
         demo = services.demo
         wait = services.wait
         nearby = services.nearby
+        home = services.home
         phoneHearing = services.phones
         phones = PhoneRequests(defaults: services.defaults)
         recentSearches = RecentSearches(defaults: services.defaults)
         demoArrivals = services.demoArrivals
         server = ServerMemory(defaults: services.defaults, cloud: services.cloud)
         address = server.saved ?? ""
+        home.found = { [weak self] address in self?.foundAtHome(address) }
         phoneHearing.answer = { [weak self] ask, asking in
             await self?.answer(ask, asking: asking) ?? .unavailable
         }
@@ -177,6 +182,7 @@ final class AppModel {
         discoveryTask?.cancel()
         discoveryTask = nil
         discovering = false
+        home.stop()
     }
 
     /// Checks the address is a Churn this app can use, then shows a code to
@@ -191,18 +197,34 @@ final class AppModel {
         search(candidates, quietly: false)
     }
 
-    private func search(_ candidates: [URL], quietly: Bool) {
+    private func search(_ candidates: [URL], quietly: Bool, fromHome: Bool = false) {
         discoveryTask?.cancel()
         discovering = true
         discoveryTask = Task {
-            let found = await ServerDiscovery(transport: transport).find(candidates)
+            let found = await ServerDiscovery(transport: transport).find(candidates, stayingPut: fromHome)
             guard !Task.isCancelled else { return }
-            discovering = false
             guard let found else {
+                if quietly {
+                    if fromHome {
+                        // It says it's here but doesn't answer. Looking again
+                        // at once would find it again at once, for ever.
+                        discovering = false
+                        try? await wait(.seconds(15))
+                        guard !Task.isCancelled, phase == .connect else { return }
+                    }
+                    // Perhaps a Mac at home runs Churn. It keeps looking while
+                    // the address can be typed: tvOS may ask the person first.
+                    home.start()
+                    try? await wait(.seconds(3))
+                }
+                guard !Task.isCancelled else { return }
+                discovering = false
                 // Typed: pair with it anyway, so the error says what went wrong.
                 if !quietly, let first = candidates.first { startPairing(first) }
                 return
             }
+            discovering = false
+            home.stop()
             address = found.absoluteString
             server.remember(address)
             #if DEBUG
@@ -211,6 +233,14 @@ final class AppModel {
             #endif
             startPairing(found)
         }
+    }
+
+    /// A Mac at home says it runs Churn: show it a code, unless this Apple TV
+    /// has an address already or someone is typing one.
+    private func foundAtHome(_ found: URL) {
+        guard phase == .connect, address.isEmpty else { return }
+        home.stop()
+        search([found], quietly: true, fromHome: true)
     }
 
     /// Someone else pairs this Apple TV from their own phone, as themselves.
@@ -285,7 +315,8 @@ final class AppModel {
             library = snapshot.library
             continueWatching = snapshot.continueWatching
             await open(client, user: nil, refreshing: false)
-            guard let user = try? await client.session().user, self.client == client else { return }
+            guard let session = try? await client.session(), let user = session.user, self.client == client else { return }
+            canDownload = session.downloads != false
             self.user = user
             remember(user, for: person)
             return
@@ -296,6 +327,7 @@ final class AppModel {
                 throw ChurnError.http(status: 401, code: nil, message: nil)
             }
             remember(user, for: person)
+            canDownload = session.downloads != false
             await open(client, user: user)
         } catch let error as ChurnError where error.isUnauthorized {
             unpair(person.id, saying: Self.unpairedMessage(person.name))
@@ -700,7 +732,7 @@ final class AppModel {
         let fetcher = demo
             ? ShowFetcher(client: client, screen4K: screen4K(), sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
             : ShowFetcher(client: client, screen4K: screen4K())
-        return ShowGetting(source: source, client: client, screen4K: screen4K(), fetcher: fetcher,
+        return ShowGetting(source: source, client: client, screen4K: screen4K(), canDownload: canDownload, fetcher: fetcher,
                            started: { [weak self] in await self?.refreshDownloads() })
     }
 
@@ -854,6 +886,7 @@ extension AppModel {
     /// Nobody has asked for it, or a movie was asked for (perhaps on the web)
     /// and never downloaded, or the last try here didn't work.
     func canRequest(_ result: SearchResult) -> Bool {
+        guard canDownload else { return false }
         if let status = requestStatus(for: result) { return status.canRetry }
         if result.canRequest { return true }
         return result.kind == .movie && result.inLibrary == true && result.available != true && result.tmdbId != nil

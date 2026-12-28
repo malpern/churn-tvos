@@ -18,7 +18,7 @@ struct SearchView: View {
 
     var body: some View {
         @Bindable var model = model
-        let matches = search.matches(trimmed, in: model.library)
+        let matches = search.matches(trimmed, in: model.library, canDownload: model.canDownload)
         let films = search.films(for: matches)
         ScrollView {
             SearchResults {
