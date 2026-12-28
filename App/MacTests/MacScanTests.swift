@@ -70,6 +70,16 @@ import Testing
         #expect(scan.skipped == .init(seconds: -10, target: 4187))
     }
 
+    @Test(arguments: [true, false]) func aPlaceChosenWhileWindingGoesOnAsItWas(playing: Bool) async throws {
+        if playing { player.play() }
+        try #require(scan.begin(.forward, byItself: false))
+        #expect(player.timeControlStatus == .paused)
+        scan.go(to: 1000)
+        #expect(!scan.isOn)
+        #expect((player.rate > 0) == playing)
+        try await wait { abs(at - 1000) < 5 }
+    }
+
     @Test func windingTakesOverFromTheSkipItBeganWith() throws {
         try press(.right)
         scan.begin(.forward, byItself: false)

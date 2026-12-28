@@ -200,6 +200,12 @@ final class MacScan {
         land(at: origin, playing: wasPlaying)
     }
 
+    /// Somewhere chosen another way, as on Control Center's timeline. Winding had
+    /// paused the film, so it goes on from there if it was playing.
+    func go(to seconds: Double) {
+        land(at: seconds, playing: isOn && wasPlaying)
+    }
+
     private func land(at seconds: Double, playing: Bool) {
         stop()
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)

@@ -635,10 +635,9 @@ private final class NowPlaying {
         commands.skipBackwardCommand.preferredIntervals = [10]
         on(commands.skipForwardCommand) { [weak self] _ in self?.jump(by: 10) ?? false }
         on(commands.skipBackwardCommand) { [weak self] _ in self?.jump(by: -10) ?? false }
-        on(commands.changePlaybackPositionCommand) { [weak player, weak scan] event in
-            scan?.stop()
-            guard let player, let event = event as? MPChangePlaybackPositionCommandEvent else { return false }
-            player.seek(to: CMTime(seconds: event.positionTime, preferredTimescale: 600))
+        on(commands.changePlaybackPositionCommand) { [weak scan] event in
+            guard let scan, let event = event as? MPChangePlaybackPositionCommandEvent else { return false }
+            scan.go(to: event.positionTime)
             return true
         }
         update()
