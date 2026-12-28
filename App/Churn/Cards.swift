@@ -181,6 +181,7 @@ struct LibraryGrid: View {
     let kind: LibraryItem.Kind
 
     @State private var browse = LibraryBrowse()
+    @FocusState private var filtersFocused: Bool
     private var title: LocalizedStringResource { kind == .movie ? "Movies" : "Shows" }
     private var items: [LibraryItem] { kind == .movie ? model.movies : model.shows }
 
@@ -194,11 +195,22 @@ struct LibraryGrid: View {
             } else {
                 let shown = browse.results(in: items, userID: model.user?.id)
                 LibraryControls(browse: $browse, items: items, userID: model.user?.id, count: shown.count)
+                    .focused($filtersFocused)
                     .padding(.bottom, 36)
                 if shown.isEmpty { NoLibraryMatches(browse: $browse) }
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 60) {
-                    ForEach(shown) { PosterCard(item: $0) }
+                    ForEach(shown) { item in
+                        PosterCard(item: item)
+                            .onMoveCommand { direction in
+                                // A short first row has no poster directly below the filter.
+                                // Continue right from its last poster to reach the controls.
+                                if direction == .right, shown.count < columns.count, item.id == shown.last?.id {
+                                    filtersFocused = true
+                                }
+                            }
+                    }
                 }
+                .focusSection()
             }
         }
         .navigationTitle(Text(title))
