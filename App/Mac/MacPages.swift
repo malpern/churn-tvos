@@ -36,12 +36,12 @@ struct MacHomePage: View {
                     }
                 }
                 if !model.movies.isEmpty {
-                    MacShelf("Movies", count: model.movies.count, seeAll: { navigator.show(.movies) }) {
+                    MacShelf("Movies", count: model.movies.count, seeAll: { navigator.show(.movies, fromRoot: true) }) {
                         ForEach(model.movies) { MacPosterTile(item: $0, artOnly: true).frame(width: 160) }
                     }
                 }
                 if !model.shows.isEmpty {
-                    MacShelf("Shows", count: model.shows.count, seeAll: { navigator.show(.shows) }) {
+                    MacShelf("Shows", count: model.shows.count, seeAll: { navigator.show(.shows, fromRoot: true) }) {
                         ForEach(model.shows) { MacPosterTile(item: $0, artOnly: true).frame(width: 160) }
                     }
                 }
@@ -179,7 +179,7 @@ struct MacContinueCard: View {
                     .overlay(alignment: .bottom) {
                         if item.positionTicks > 0, item.upNext != true {
                             ProgressView(value: min(item.playedPercentage, 100), total: 100)
-                                .accessibilityHidden(true)
+                                .accessibilityHidden(item.timeLeft != nil)
                                 .tint(.white).padding(10)
                         }
                     }

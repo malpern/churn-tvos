@@ -36,12 +36,12 @@ struct HomeView: View {
                     Shelf("Watch Later") { ForEach(saved) { TitleCard(result: $0) } }
                 }
                 if !model.movies.isEmpty {
-                    Shelf("Movies", count: model.movies.count, seeAll: { model.tab = .movies }) {
+                    Shelf("Movies", count: model.movies.count, seeAll: { model.homePath.append(LibraryItem.Kind.movie) }) {
                         ForEach(model.movies) { PosterCard(item: $0, artOnly: true) }
                     }
                 }
                 if !model.shows.isEmpty {
-                    Shelf("Shows", count: model.shows.count, seeAll: { model.tab = .shows }) {
+                    Shelf("Shows", count: model.shows.count, seeAll: { model.homePath.append(LibraryItem.Kind.series) }) {
                         ForEach(model.shows) { PosterCard(item: $0, artOnly: true) }
                     }
                 }

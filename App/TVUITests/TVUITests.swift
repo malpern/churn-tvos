@@ -38,6 +38,15 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch.exists)
     }
 
+    func testHomeLibraryLinkReturnsToHome() {
+        let app = launched()
+        let movies = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Movies,'")).firstMatch
+        step(.down, atMost: 7, toReach: movies)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Search & Filter"].waitForExistence(timeout: 10))
+        goBack(to: movies, in: app)
+    }
+
     func testLibraryFiltersOpenWithRemote() {
         let app = launched()
         moveToTab("Movies", in: app)

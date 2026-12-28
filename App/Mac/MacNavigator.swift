@@ -58,7 +58,8 @@ final class MacNavigator {
         Binding(get: { self.paths[section] ?? [] }, set: { self.paths[section] = $0 })
     }
 
-    func show(_ section: Section) {
+    func show(_ section: Section, fromRoot: Bool = false) {
+        if fromRoot { paths[section] = [] }
         self.section = section
         if section == .find { focusFind += 1 }
     }

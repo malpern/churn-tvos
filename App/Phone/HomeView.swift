@@ -127,7 +127,7 @@ struct ContinueCard: View {
                     .overlay(alignment: .bottom) {
                         if item.positionTicks > 0, item.upNext != true {
                             ProgressView(value: min(item.playedPercentage, 100), total: 100)
-                                .accessibilityHidden(true)
+                                .accessibilityHidden(item.timeLeft != nil)
                                 .tint(.white)
                                 .padding(10)
                         }
