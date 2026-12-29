@@ -25,6 +25,7 @@ final class OfflineLibrary {
     private var nextSequence = 0
     private var historyDirectory: URL { directory.appending(path: "finished") }
     private var needsStopReload = false
+    private var historyScanned = false
     #if os(iOS)
     @ObservationIgnored var onlineForPlayback: @Sendable () -> Bool = { NetworkWatch.shared.isOnline }
     #endif
@@ -57,8 +58,10 @@ final class OfflineLibrary {
     // overwriting newer reports or stopping playback tracking for other items.
     private func loadStops(for id: String? = nil) -> Bool {
         guard needsStopReload, let owner = completionOwner else { return true }
+        historyScanned = false
         let files: [URL]
         do {
+            guard try historyDirectory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { return false }
             files = try FileManager.default.contentsOfDirectory(at: historyDirectory, includingPropertiesForKeys: nil)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             guard stops.isEmpty else { return false }
@@ -80,6 +83,7 @@ final class OfflineLibrary {
             paths.append(url)
             loaded.append(stop)
         }
+        historyScanned = true
         stops = loaded
         stopFiles = paths
         needsStopReload = !unreadableItems.isEmpty
@@ -88,7 +92,7 @@ final class OfflineLibrary {
     }
 
     private func appendStop(_ title: OfflineTitle) throws {
-        guard let owner = completionOwner else { throw CancellationError() }
+        guard historyScanned, let owner = completionOwner else { throw CancellationError() }
         try FileManager.default.createDirectory(at: historyDirectory, withIntermediateDirectories: true)
         let sequence = String(format: "%020lld", Int64(nextSequence))
         let file = historyDirectory.appending(path: "\(owner)-\(sequence)-\(itemKey(title.id))-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))")
@@ -555,7 +559,8 @@ final class OfflineLibrary {
         stopFiles = []
         unreadableItems = []
         stops = []
-        try? FileManager.default.removeItem(at: directory.appending(path: "finished"))
+        historyScanned = false
+        try? deleteItem(historyDirectory)
         for title in shelf.titles { await remove(title.id) }
     }
 
@@ -567,7 +572,7 @@ final class OfflineLibrary {
     }
 
     func finishEpisode(_ played: OfflineTitle, positionTicks: Int) {
-        guard completionOwner != nil, loadStops(), var title = shelf.title(played.id), title.isReady, title.isEpisode,
+        guard completionOwner != nil, loadStops(for: played.id), var title = shelf.title(played.id), title.isReady, title.isEpisode,
               title.matchesDownload(played), title.path == played.path, positionTicks > 0 else { return }
         title.path = nil
         title.bytes = nil
@@ -634,7 +639,7 @@ final class OfflineLibrary {
                     client: ChurnClient, generation: UUID) async {
         guard generation == playbackGeneration else { return }
         _ = await ordered(replay.id) { [self] in
-            if kind == .stop, firstStop(replay.id) != nil || !loadStops(for: replay.id) {
+            if kind == .stop, !loadStops(for: replay.id) || firstStop(replay.id) != nil {
                 var stop = replay
                 stop.positionTicks = report.positionTicks
                 stop.unsent = true

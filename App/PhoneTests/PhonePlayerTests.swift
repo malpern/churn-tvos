@@ -175,11 +175,13 @@ import UIKit
         let title = try #require(rig.offline.title("j1"))
         rig.offline.finishEpisode(title, positionTicks: Ticks.ticks(8))
         let directory = rig.folder.appending(path: "finished")
-        let leftover = rig.folder.appending(path: "leftover")
-        try rig.blockCompletionWrites()
-        await rig.offline.removeAll()
-        if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
-        try FileManager.default.moveItem(at: leftover, to: directory)
+        let signingOut = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server, deleteItem: { url in
+            if url.lastPathComponent == "finished" { throw CocoaError(.fileWriteNoPermission) }
+            try FileManager.default.removeItem(at: url)
+        })
+        signingOut.selectSam(rig.server)
+        await signingOut.removeAll()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 1)
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         reopened.selectSam(rig.server)
         rig.server.answer("GET auth/session", ["authenticated": true, "user": ["id": "lee", "name": "Lee", "isAdmin": false]])
@@ -254,7 +256,7 @@ import UIKit
         #expect(rig.offline.pendingPositions.map(\.id) == ["j1"])
     }
 
-    @Test func unreadableHistoryKeepsTheVideoUntilTheQueueCanBeLoaded() throws {
+    @Test func damagedRecordDoesNotBlockRemovingAnotherEpisode() throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
         let first = try #require(rig.offline.title("j1"))
@@ -269,12 +271,34 @@ import UIKit
         reopened.selectSam(rig.server)
         let second = try #require(reopened.title("j2"))
         reopened.finishEpisode(second, positionTicks: 70)
-        #expect(reopened.playableURL("j2") != nil)
+        #expect(reopened.playableURL("j2") == nil)
         #expect(try Data(contentsOf: file) == damaged)
         try history.write(to: file)
-        reopened.finishEpisode(second, positionTicks: 70)
         #expect(reopened.playableURL("j2") == nil)
         #expect(reopened.pendingPositions.map(\.id) == ["j1", "j2"])
+    }
+
+    @Test func initialDirectoryFailurePreservesOrderWhenAccessReturns() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: Ticks.ticks(8))
+        try rig.blockCompletionWrites()
+        rig.offline = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        rig.offline.selectSam(rig.server)
+        let second = try #require(rig.offline.title("j2"))
+        rig.offline.finishEpisode(second, positionTicks: 70)
+        #expect(rig.offline.playableURL("j2") != nil)
+        rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
+        let session = try await rig.play()
+        let directory = rig.folder.appending(path: "finished")
+        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.moveItem(at: rig.folder.appending(path: "leftover"), to: directory)
+        await session.close()?.value
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect(reopened.pendingPositions.map(\.id) == ["j1", "j1"])
+        #expect(reopened.pendingPositions.first?.positionTicks == Ticks.ticks(8))
     }
 
     @Test func failedDeletionCannotResendAnOlderPosition() throws {
