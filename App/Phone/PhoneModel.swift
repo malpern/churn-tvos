@@ -291,6 +291,9 @@ final class PhoneModel {
             phase = .signIn(Demo.baseURL)
             return
         }
+        #if os(iOS)
+        guard await finishCleanup(generation), phase == .launching else { return }
+        #endif
         let pairing: Household?
         do { pairing = locallySignedOut ? nil : try store.lookupPairing() }
         catch PairingAccessError.locked { waitingForUnlock = true; return }
@@ -630,16 +633,11 @@ final class PhoneModel {
         await open(signedIn, checking: false)
     }
 
-    /// - Parameter checking: ask Churn whether the saved token still works.
-    private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
-        let opening = signOuts
-        await removalTask?.value
-        guard opening == signOuts else { return }
-        #if os(iOS)
-        if let personId, !canUseDownloads(client.baseURL,personId,restoring:true) { return }
+    #if os(iOS)
+    private func finishCleanup(_ opening: Int) async -> Bool {
         if !demo, defaults.bool(forKey: "offlineCleanupRequired") {
             await beginDownloadRemoval().value
-            guard opening == signOuts else { return }
+            guard opening == signOuts else { return false }
             guard offline.shelf.titles.isEmpty else {
                 needsDownloadCleanup = true
                 self.client = nil
@@ -647,12 +645,24 @@ final class PhoneModel {
                 self.personId = nil
                 message = String(localized: "Churn needs to finish removing the previous account’s downloads before opening your library.")
                 phase = .launching
-                return
+                return false
             }
             needsDownloadCleanup = false
             message = nil
             defaults.removeObject(forKey: "offlineCleanupRequired")
         }
+        return true
+    }
+    #endif
+
+    /// - Parameter checking: ask Churn whether the saved token still works.
+    private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
+        let opening = signOuts
+        await removalTask?.value
+        guard opening == signOuts else { return }
+        #if os(iOS)
+        if let personId, !canUseDownloads(client.baseURL,personId,restoring:true) { return }
+        guard await finishCleanup(opening) else { return }
         #endif
         offlineLaunch = false
         needsForegroundValidation = !loadLibrary
@@ -847,6 +857,7 @@ final class PhoneModel {
         let season: Int
         let number: Int
         var itemID: String?
+        var expires = Date.now.addingTimeInterval(14 * 86400)
 
         func matchesShow(_ item: ChurnAPI.LibraryItem) -> Bool {
             if let tvdbId, let known = item.tvdbId { return known == tvdbId }
@@ -933,8 +944,12 @@ final class PhoneModel {
                 }
                 guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
                 guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { break }
-                guard let detail = details[series], detail.sonarrId == request.show,
-                      let episode = detail.episodes.first(where: { request.matches($0, showID: detail.sonarrId) && $0.playable }),
+                let episode = details[series]?.episodes.first { request.matches($0, showID: details[series]?.sonarrId) }
+                if let status = episode?.download?.status, ["failed","cancelled","canceled","warning"].contains(status) {
+                    cancelSave(request.id)
+                    break
+                }
+                guard let episode, episode.playable,
                       let id = episode.jellyfinId else {
                     // The old series can survive a reimport without the episode.
                     if series == request.seriesId && request.needsLookup != true {
@@ -960,7 +975,7 @@ final class PhoneModel {
                     startingEpisodes.insert(request.id)
                     await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId,
                                            automaticWiFi: true, stillRequested: {
-                        inTime(deadline) && session == signOuts && downloadWiFi && episodeSaves.contains { $0.id == request.id }
+                        inTime(deadline) && session == signOuts && downloadWiFi && episodeSaves.contains { $0.id == request.id && $0.expires > .now }
                     }) {
                         if session == signOuts { cancelSave(request.id) }
                     }
@@ -1008,7 +1023,10 @@ final class PhoneModel {
     }
 
     private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?, waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
-        if needsForegroundValidation || offlineLaunch, !(await validateRestoredSession(foreground:false)) { return }
+        if deadline != nil || needsForegroundValidation || offlineLaunch {
+            guard await validateRestoredSession(foreground:false), session == signOuts else { return }
+        }
+        for entry in episodeSaves where entry.expires <= .now { cancelSave(entry.id) }
         await offline.waitForTransfers()
         guard inTime(deadline), session == signOuts else { return }
         // A slow inbox must not prevent episode saves, or vice versa.
