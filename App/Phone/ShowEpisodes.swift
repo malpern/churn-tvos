@@ -270,8 +270,13 @@ struct EpisodeRow: View {
                         .font(.subheadline.weight(.semibold)).lineLimit(2)
                     Text(verbatim: getting.statusLine(for: episode, runtime: Format.duration(minutes:)))
                         .font(.footnote).foregroundStyle(.secondary)
-                    if pending != nil {
-                        Text("Queued for iPhone").font(.footnote).foregroundStyle(.secondary)
+                    if let pending {
+                        if model.failedRequests["episode." + pending.id.uuidString] != nil ||
+                            pending.itemID.flatMap({ model.offline.problems[$0] }) != nil {
+                            Text("Couldn’t save to iPhone. Retry in Downloads.").font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            Text("Queued for iPhone").font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                     if let overview = episode.overview {
                         Text(verbatim: overview).font(.footnote).foregroundStyle(.secondary).lineLimit(2)

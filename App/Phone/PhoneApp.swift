@@ -103,13 +103,11 @@ struct PhoneApp: App {
             ReadyNotifications.shared.scheduleCheck(waiting: waiting)
             return
         }
-        async let arrivals = model.checkBackgroundArrivals()
         for await path in NWPathMonitor() {
             model.downloadWiFi = Self.permitsDownloads(path)
             break
         }
-        await model.checkQueuedDownloads(until: deadline)
-        _ = await arrivals
+        await model.phoneRefresh(until: deadline)
     }
 }
 

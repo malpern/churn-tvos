@@ -254,6 +254,25 @@ import Testing
         #expect(rig.model.offline.hasTransferOrCopy("ep"))
     }
 
+    @Test(.timeLimit(.minutes(1))) func knownEpisodeDoesNotWaitForMissingSeries() async throws {
+        let rig = try await request()
+        let known = try #require(rig.model.episodeSaves.first)
+        let pending = PhoneModel.EpisodeSave(id: UUID(), show: 10, seriesId: nil, tvdbId: nil, name: "Other", season: 1, number: 1)
+        rig.defaults.set(try JSONEncoder().encode([pending, known]), forKey: "episodeSaves.\(StubChurn.baseURL.absoluteString).sam")
+        rig.model.restoreEpisodeSaves()
+        try #require(rig.model.episodeSaves.count == 2)
+        rig.churn.answer(library, show(ready: true))
+        rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
+        let started = rig.churn.suspend("GET library")
+        rig.model.downloadWiFi = true
+        let task = Task { await rig.model.checkQueuedDownloads() }
+        for await _ in started { break }
+        let saved = await eventually(.seconds(3)) { rig.model.offline.hasTransferOrCopy("ep") }
+        task.cancel()
+        await task.value
+        #expect(saved)
+    }
+
     @Test func replacementEpisodeGetsItsOwnAttempt() async throws {
         let rig = try await request()
         rig.model.downloadWiFi = true
@@ -283,7 +302,7 @@ import Testing
         #expect(rig.model.offline.hasTransferOrCopy("ep"))
     }
 
-    @Test func deadlineDuringPlaybackLookupKeepsTheQueue() async throws {
+    @Test(.timeLimit(.minutes(1))) func deadlineDuringPlaybackLookupKeepsTheQueue() async throws {
         let rig = try await request()
         rig.churn.answer(library, show(ready: true))
         let playback = "GET playback/items/ep"
@@ -352,6 +371,15 @@ private final class PausedArtwork: HTTPTransport {
         await rig.model.becameActive()
         #expect(ready)
         #expect(rig.churn.requested("GET library"))
+    }
+
+    @Test func idlePhoneOnlyChecksInboxOnCellular() async {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.restoreBackgroundSession()
+        await rig.model.phoneRefresh(until: .now.advanced(by: .seconds(10)))
+        #expect(rig.churn.requested(inbox))
+        #expect(!rig.churn.requested("GET library"))
+        #expect(!rig.churn.requested("GET activity"))
     }
 
     @Test func coldBackgroundLaunchChecksInboxWithoutAWindow() async {

@@ -635,7 +635,7 @@ final class PhoneModel {
             else { defaults.set(try? JSONEncoder().encode(episodeSaves), forKey: episodeKey) }
         }
     }
-    private(set) var startingEpisode: UUID?
+    private(set) var startingEpisodes = Set<UUID>()
 
     func restoreEpisodeSaves() {
         let data = episodeKey.flatMap { defaults.data(forKey: $0) }
@@ -675,11 +675,14 @@ final class PhoneModel {
         !Task.isCancelled && (deadline.map { ContinuousClock.now < $0 } ?? true)
     }
 
-    private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
-        guard downloadWiFi else { return }
+    private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
+                                   requests: [EpisodeSave], lookup: Bool) async {
+        guard !requests.isEmpty, downloadWiFi, session == signOuts, inTime(deadline) else { return }
+        if lookup { await refreshQueuedLibrary(client, session: session) }
+        guard session == signOuts, inTime(deadline) else { return }
         var details: [String: ShowDetail] = [:]
         var checked = Set<String>()
-        for request in backgroundOrder(episodeSaves, queue: "episodes", background: deadline != nil) {
+        for request in backgroundOrder(requests, queue: lookup ? "lookup" : "episodes", background: deadline != nil) {
             guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
             // A request from search may predate the show's first library entry.
             // A title is only a lookup hint. Require the same server show ID.
@@ -717,7 +720,7 @@ final class PhoneModel {
                     let key = "episode." + request.id.uuidString
                     guard failedRequests[key] == nil, offline.problems[id] == nil, offline.storagePrompt == nil,
                           offline.title(id)?.removalRequested != true else { break }
-                    startingEpisode = request.id
+                    startingEpisodes.insert(request.id)
                     await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId,
                                            automaticWiFi: true, stillRequested: {
                         inTime(deadline) && session == signOuts && downloadWiFi && episodeSaves.contains { $0.id == request.id }
@@ -727,7 +730,7 @@ final class PhoneModel {
                     if session == signOuts, episodeSaves.contains(where: { $0.id == request.id }), let issue = offline.problems[id] {
                         failedRequests[key] = issue
                     }
-                    startingEpisode = nil
+                    startingEpisodes.remove(request.id)
                 } else {
                     cancelSave(request.id)
                 }
@@ -764,12 +767,12 @@ final class PhoneModel {
         let wifiClient = client.wifiOnly
         async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
         async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
-        if downloadWiFi, !episodeSaves.isEmpty {
-            if episodeSaves.contains(where: { $0.seriesId == nil || $0.needsLookup == true }) {
-                await refreshQueuedLibrary(client, session: session)
-            }
-            await startEpisodeSaves(wifiClient, session: session, deadline: deadline)
-        }
+        let known = episodeSaves.filter { $0.seriesId != nil && $0.needsLookup != true }
+        let unknown = episodeSaves.filter { $0.seriesId == nil || $0.needsLookup == true }
+        async let resolving: Void = startEpisodeSaves(wifiClient, session: session, deadline: deadline,
+                                                     requests: unknown, lookup: true)
+        await startEpisodeSaves(wifiClient, session: session, deadline: deadline, requests: known, lookup: false)
+        await resolving
         await movies
         await extras
     }
@@ -1054,6 +1057,32 @@ final class PhoneModel {
     /// A background refresh: signs back in from the saved sign-in if the app
     /// was launched for this, then looks once. Returns whether anything is
     /// still on its way.
+    #if os(iOS)
+    func phoneRefresh(until deadline: ContinuousClock.Instant) async {
+        guard phase == .ready, !Task.isCancelled else { return }
+        // Idle phones just check their inbox. Only established arrivals
+        // justify the broader library and widget work in the background.
+        guard activeCount > 0 else {
+            await checkQueuedDownloads(until: deadline)
+            return
+        }
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                async let alerts = self.checkBackgroundArrivals()
+                await self.checkQueuedDownloads(until: deadline)
+                _ = await alerts
+                return true
+            }
+            group.addTask {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                return false
+            }
+            _ = await group.next()
+            group.cancelAll()
+        }
+    }
+    #endif
+
     func checkInBackground() async -> Bool {
         await restoreBackgroundSession()
         return await checkBackgroundArrivals()
