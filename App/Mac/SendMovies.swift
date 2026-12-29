@@ -87,10 +87,12 @@ struct SendMovies: View {
             problem = String(localized: "The library changed. Check your selection and try again.")
             return
         }
+        let session = model.signOuts
         sending = true
         defer { sending = false }
         do {
             try await client.queueMovies(ids, on: phone.id)
+            guard session == model.signOuts else { return }
             model.phoneConfirmation = String(localized: "Queued for \(phone.name)")
             dismiss()
         } catch {

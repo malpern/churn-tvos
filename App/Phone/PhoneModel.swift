@@ -138,7 +138,7 @@ final class PhoneModel {
     @ObservationIgnored private var libraryLoaded = false
     /// Counts sign-outs, so a first look that ends after one doesn't mark the
     /// next sign-in's library loaded.
-    @ObservationIgnored private var signOuts = 0
+    @ObservationIgnored private(set) var signOuts = 0
     /// Who is signed in, from the saved sign-in, so On Its Way loads and
     /// saves even when Churn can't be asked (offline, or a background launch).
     @ObservationIgnored private var personId: String?
@@ -504,6 +504,13 @@ final class PhoneModel {
                 user = session.user
                 downloadsOn = session.downloads ?? true
             } catch let error as ChurnError where error.isUnauthorized {
+                #if os(iOS)
+                if let personId {
+                    defaults.removeObject(forKey: "episodeSaves.\(client.baseURL.absoluteString).\(personId)")
+                    defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId)")
+                }
+                await offline.removeAll()
+                #endif
                 store.delete()
                 message = String(localized: "This \(ThisDevice.name) was signed out of Churn. Sign in again.")
                 phase = .signIn(client.baseURL)
@@ -569,12 +576,15 @@ final class PhoneModel {
     private(set) var checkingInbox = false
     var demoMode: Bool { demo }
     var downloadWiFi = false
-    private let receiptKey = "phoneMovieReceipts"
+    private var receiptKey: String {
+        "phoneMovieReceipts.\(client?.baseURL.absoluteString ?? "").\(personId ?? "")"
+    }
 
     struct EpisodeSave: Codable, Identifiable {
         let id: UUID
         let show: Int
         let seriesId: String?
+        let tvdbId: Int?
         let name: String
         let season: Int
         let number: Int
@@ -607,9 +617,10 @@ final class PhoneModel {
     func getAndSave(_ episode: ShowEpisode, getting: ShowGetting, seriesId: String?) async {
         guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
         let session = signOuts
+        let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { nil }
         await getting.getEpisode(episode) {
             guard session == signOuts, !episodeSaves.contains(where: { $0.matches(episode, showID: show) }) else { return }
-            episodeSaves.append(EpisodeSave(id: UUID(), show: show, seriesId: seriesId, name: name,
+            episodeSaves.append(EpisodeSave(id: UUID(), show: show, seriesId: seriesId, tvdbId: tvdbId, name: name,
                                             season: episode.seasonNumber, number: episode.episodeNumber))
         }
     }
@@ -627,7 +638,8 @@ final class PhoneModel {
             // A request from search may predate the show's first library entry.
             // A title is only a lookup hint. Require the same server show ID.
             let candidates = request.seriesId.map { [$0] } ?? shows.filter {
-                $0.name.localizedCaseInsensitiveCompare(request.name) == .orderedSame
+                if let tvdbId = request.tvdbId, let known = $0.tvdbId { return known == tvdbId }
+                return $0.name.localizedCaseInsensitiveCompare(request.name) == .orderedSame
             }.map(\.id)
             for series in candidates {
                 if checked.insert(series).inserted {
@@ -643,11 +655,13 @@ final class PhoneModel {
                     guard offline.problems[id] == nil, offline.storagePrompt == nil,
                           offline.title(id)?.removalRequested != true else { break }
                     startingEpisode = request.id
-                    await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId, automaticWiFi: true)
+                    await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId, automaticWiFi: true) {
+                        if session == signOuts { cancelSave(request.id) }
+                    }
                     startingEpisode = nil
+                } else {
+                    cancelSave(request.id)
                 }
-                guard session == signOuts else { return }
-                if offline.hasTransferOrCopy(id) { cancelSave(request.id) }
                 break
             }
         }
@@ -672,11 +686,14 @@ final class PhoneModel {
                 guard offline.title(id)?.removalRequested != true else { continue }
                 guard downloadWiFi, movies.contains(where: { $0.id == id }),
                       offline.problems[id] == nil, offline.storagePrompt == nil else { continue }
-                await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true)
+                await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true) {
+                    if session == signOuts { acknowledge(entry) }
+                }
+            } else {
+                acknowledge(entry)
             }
-            guard session == signOuts else { return }
-            if offline.hasTransferOrCopy(id) { acknowledge(entry) }
         }
+        guard session == signOuts else { return }
         let accepted = defaults.stringArray(forKey: receiptKey) ?? []
         if !accepted.isEmpty, let remaining = try? await client.phoneInbox(received: accepted), session == signOuts {
             defaults.removeObject(forKey: receiptKey)
@@ -712,6 +729,9 @@ final class PhoneModel {
             Task {
                 try? await client.unregisterLiveActivity()
                 try? await client.unregisterSignInAlerts()
+                #if os(iOS)
+                if UIDevice.current.userInterfaceIdiom == .phone { try? await client.signOutPhone() }
+                #endif
             }
         }
         push.tokenChanged = { _ in }

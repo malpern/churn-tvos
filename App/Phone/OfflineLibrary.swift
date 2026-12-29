@@ -258,7 +258,8 @@ final class OfflineLibrary {
     // MARK: Downloading
 
     /// Asks Churn for the stream at download quality and saves it.
-    func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, automaticWiFi: Bool = false) async {
+    func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, automaticWiFi: Bool = false,
+                  didStart: () -> Void = {}) async {
         if case .downloading = shelf.title(itemId)?.state { return }
         guard !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
@@ -279,6 +280,7 @@ final class OfflineLibrary {
             }
             let item = try await client.playback(itemId: itemId, quality: Self.quality)
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
+            if automaticWiFi { try Task.checkCancellation() }
             guard item.id == itemId, let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)
@@ -319,10 +321,12 @@ final class OfflineLibrary {
                 task?.taskDescription = description
                 task?.resume()
             }
+            didStart()
             await saveArtwork(title, client: client)
             await saveCaptions(item, for: title, client: client)
         } catch {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
+            if automaticWiFi && (Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled) { return }
             recordFailure(itemId, message: OfflineStorage.failureMessage(error))
         }
     }

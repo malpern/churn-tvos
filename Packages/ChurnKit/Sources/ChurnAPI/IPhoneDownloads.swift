@@ -16,6 +16,12 @@ public struct PhoneInbox: Decodable, Sendable {
 }
 
 public extension ChurnClient {
+    func signOutPhone() async throws {
+        guard token != nil else { return }
+        let (data, response) = try await transport.send(request(url("auth/logout"), method: "POST"))
+        try Self.check(response, data)
+    }
+
     func downloadPhones() async throws -> [DownloadPhone] {
         struct Response: Decodable { let phones: [DownloadPhone] }
         return try await send(request(url("iphone-downloads")), as: Response.self).phones

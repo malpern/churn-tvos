@@ -1,3 +1,4 @@
+import Foundation
 import ChurnAPI
 import ChurnPlayback
 import Testing
@@ -60,6 +61,34 @@ import Testing
         #expect(!rig.churn.requested("GET playback/items/j1"))
     }
 
+    @Test func cancellationDuringArtworkConsumesTheRequest() async throws {
+        let art = PausedArtwork()
+        let rig = PhoneRig(signedIn: household(), artwork: art)
+        await rig.model.start()
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, ["phoneId": "phone", "requests": [["id": "one", "itemId": "j1"]]])
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        let poll = Task { await rig.model.checkQueuedDownloads() }
+        for await _ in art.started.stream { break }
+        let removed = rig.model.movieInbox.isEmpty
+        await rig.model.offline.remove("j1")
+        art.resume.continuation.finish()
+        await poll.value
+        #expect(removed)
+        #expect(rig.churn.body(of: inbox)?["received"] as? [String] == ["one"])
+    }
+
+    @Test func revokedSessionClearsSavedTransfers() async throws {
+        let rig = PhoneRig(signedIn: household())
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: rig.churn)
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        await rig.model.offline.download("j1", seriesId: nil, client: client)
+        try #require(rig.model.offline.hasTransferOrCopy("j1"))
+        rig.churn.answer("GET auth/session", status: 401, [:] as [String: String])
+        await rig.model.start()
+        #expect(!rig.model.offline.hasTransferOrCopy("j1"))
+    }
+
     @Test func sendsTheSelectedMoviesToOnePhone() async throws {
         let rig = await PhoneRig.ready()
         let client = try #require(rig.model.client)
@@ -87,7 +116,7 @@ import Testing
                 "episodes": [episode]]
     }
 
-    private func request(rejected: Bool = false) async throws -> PhoneRig {
+    private func request(rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
         let rig = await PhoneRig.ready()
         rig.churn.answer(library, show())
         let release: [String: Any] = ["id": "one", "title": "Show.S28E01.1080p.WEB-DL.x264", "canGrab": true,
@@ -95,10 +124,19 @@ import Testing
         rig.churn.answer("GET library/shows/sonarr/7/releases", ["state": "ready", "fetchedAt": "2026-12-06T11:00:00.000Z",
                                                                   "groups": [["tier": 2, "label": "1080p", "releases": [release]]]])
         rig.churn.answer(grab, status: rejected ? 502 : 204, [:] as [String: String])
-        let getting = try #require(rig.model.showGetting(.jellyfin("j3")))
+        let source: ShowGetting.Source
+        if fromSearch {
+            let result = try JSONDecoder().decode(SearchResult.self, from: Data(#"{"key":"show","kind":"series","title":"Localized","tvdbId":400001}"#.utf8))
+            source = .search(result)
+            rig.churn.answer("POST requests", ["status": "added", "title": "Localized", "id": 7])
+            rig.churn.answer("GET library/shows/sonarr/7", show())
+        } else {
+            source = .jellyfin("j3")
+        }
+        let getting = try #require(rig.model.showGetting(source))
         await getting.load()
         let episode = try #require(getting.detail?.episodes.first)
-        await rig.model.getAndSave(episode, getting: getting, seriesId: "j3")
+        await rig.model.getAndSave(episode, getting: getting, seriesId: fromSearch ? nil : "j3")
         try #require(rig.churn.requested(grab))
         return rig
     }
@@ -129,6 +167,15 @@ import Testing
         #expect(rig.churn.requests.filter { $0 == "GET playback/items/ep" }.count == 1)
     }
 
+    @Test func importedSearchResultUsesTVDBEvenWithADifferentTitle() async throws {
+        let rig = try await request(fromSearch: true)
+        rig.churn.answer(library, show(ready: true))
+        rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
+        rig.model.downloadWiFi = true
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.hasTransferOrCopy("ep"))
+    }
+
     @Test func rejectedRequestNeverQueuesAPhoneCopy() async throws {
         let rig = try await request(rejected: true)
         #expect(rig.model.episodeSaves.isEmpty)
@@ -148,5 +195,16 @@ import Testing
         #expect(rig.model.episodeSaves.count == 1)
         rig.model.signOut()
         #expect(rig.model.episodeSaves.isEmpty)
+    }
+}
+
+private final class PausedArtwork: HTTPTransport {
+    let started = AsyncStream<Void>.makeStream()
+    let resume = AsyncStream<Void>.makeStream()
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        started.continuation.yield(())
+        for await _ in resume.stream { break }
+        throw URLError(.cancelled)
     }
 }

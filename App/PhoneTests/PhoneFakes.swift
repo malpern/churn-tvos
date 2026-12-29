@@ -83,7 +83,7 @@ struct PhoneRig {
     let model: PhoneModel
 
     init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
-         defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
+         artwork: (any HTTPTransport)? = nil, defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
          wait: @escaping @Sendable (Duration) async throws -> Void = { _ in
              try Task.checkCancellation()
              await Task.yield()
@@ -92,7 +92,7 @@ struct PhoneRig {
         if let cloudAddress { cloud.set(cloudAddress, forKey: "serverAddress") }
         store = MemoryPairingStore(signedIn)
         if let savedAddress { defaults.set(savedAddress, forKey: "serverAddress") }
-        let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
+        let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: artwork ?? churn)
         model = PhoneModel(services: PhoneServices(
             transport: churn, store: store, defaults: defaults, cloud: cloud, cookies: cookies, notices: notices,
             activity: activity, offline: offline, spotlight: spotlight,

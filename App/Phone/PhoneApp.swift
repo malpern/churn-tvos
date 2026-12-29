@@ -150,7 +150,7 @@ struct PhoneTabs: View {
                 }
                 .screenLayout()
             }
-            .badge(model.activeCount + model.offline.downloadingCount + model.movieInbox.count)
+            .badge(model.activeCount + model.offline.downloadingCount + model.movieInbox.count + model.episodeSaves.count)
             // Not the old Downloads tab's ID: hiding that one mustn't hide the queue.
             .customizationID("allDownloads")
             Tab(value: .search, role: .search) {
@@ -254,7 +254,7 @@ struct PhoneTabs: View {
     private func choose(_ chosen: PhoneTab) {
         if chosen == .downloads, tab != .downloads {
             downloadSection = downloadSection.opening(queueIsEmpty: model.arrivals.items.isEmpty,
-                                                      deviceIsEmpty: model.offline.shelf.titles.isEmpty && model.movieInbox.isEmpty,
+                                                      deviceIsEmpty: model.offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty,
                                                       reachable: model.reachable)
         }
         tab = chosen

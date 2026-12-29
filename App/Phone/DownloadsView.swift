@@ -109,11 +109,13 @@ private struct SavedDownloadsView: View {
                                     offline.retryQueuedDownload(id)
                                     Task { await model.checkQueuedDownloads() }
                                 }
+                                .accessibilityLabel("Retry, \(request.name), season \(request.season), episode \(request.number)")
                             }
                             Button("Cancel iPhone Download", systemImage: "xmark.circle") {
                                 model.cancelSave(request.id)
                             }
                             .labelStyle(.iconOnly)
+                            .accessibilityLabel("Cancel iPhone Download, \(request.name), season \(request.season), episode \(request.number)")
                             .disabled(model.startingEpisode == request.id)
                         }
                         .buttonStyle(.borderless)
@@ -140,11 +142,13 @@ private struct SavedDownloadsView: View {
                                     offline.retryQueuedDownload(request.itemId)
                                     Task { await model.checkQueuedDownloads() }
                                 }
+                                .accessibilityLabel("Retry, \(movie?.name ?? request.itemId)")
                             }
                             Button("Cancel", systemImage: "xmark.circle") {
                                 Task { await model.dismissTransfer(request) }
                             }
                             .labelStyle(.iconOnly)
+                            .accessibilityLabel("Cancel, \(movie?.name ?? request.itemId)")
                         }
                         .buttonStyle(.borderless)
                         .disabled(model.checkingInbox)
