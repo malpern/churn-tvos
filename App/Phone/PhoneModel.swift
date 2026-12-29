@@ -135,7 +135,7 @@ final class PhoneModel {
     /// already looking for Churn may start over and waste it.
     @ObservationIgnored private var usingInvite: (id: UUID, invitation: Invitation)?
     /// Asked for before anyone was signed in: done once the library opens.
-    @ObservationIgnored private var whenReady: [(local: @MainActor () -> Bool, action: @MainActor () -> Void)] = []
+    @ObservationIgnored private var whenReady: [(playback: Bool, local: @MainActor () -> Bool, action: @MainActor () -> Void)] = []
     @ObservationIgnored private var triedForeground = false
     /// The first look at the library since signing in has finished (or
     /// failed, offline), so a queued action sees the library, not an empty list.
@@ -679,7 +679,10 @@ final class PhoneModel {
                 guard opening == signOuts else { return }
                 if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
                 #if os(iOS)
-                if !demo { defaults.set(true, forKey: "offlineCleanupRequired") }
+                if !demo {
+                    defaults.set(true,forKey:"locallySignedOut")
+                    defaults.set(true, forKey: "offlineCleanupRequired")
+                }
                 if let personId {
                     defaults.removeObject(forKey: "episodeSaves.\(client.baseURL.absoluteString).\(personId)")
                     defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).failed")
@@ -795,7 +798,7 @@ final class PhoneModel {
 
     /// Does it now if the library is loaded, or once it is: Siri, Spotlight,
     /// Handoff and links on a cold launch arrive before the first look.
-    func onceReady(local: @escaping @MainActor () -> Bool = { false }, _ action: @escaping @MainActor () -> Void) {
+    func onceReady(playback: Bool = false, local: @escaping @MainActor () -> Bool = { false }, _ action: @escaping @MainActor () -> Void) {
         if phase == .ready {
             if libraryLoaded {
                 if !library.isEmpty || !local() { action() }
@@ -803,7 +806,7 @@ final class PhoneModel {
             }
             if triedForeground && local() { return }
         }
-        whenReady.append((local, action))
+        whenReady.append((playback, local, action))
     }
 
     func playSaved(_ id: String, at seconds: Double? = nil) -> Bool {
@@ -1024,9 +1027,7 @@ final class PhoneModel {
     }
 
     private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?, waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
-        if deadline != nil || needsForegroundValidation || offlineLaunch {
-            guard await validateRestoredSession(foreground:false), session == signOuts else { return }
-        }
+        guard await validateRestoredSession(foreground:false), session == signOuts else { return }
         for entry in episodeSaves where entry.expires <= .now { cancelSave(entry.id) }
         await offline.waitForTransfers()
         guard inTime(deadline), session == signOuts else { return }
@@ -1255,6 +1256,7 @@ final class PhoneModel {
     func signOut() { endSession(keepDownloads: false) }
 
     private func endSession(keepDownloads: Bool) {
+        if !demo { defaults.set(true,forKey:"locallySignedOut") }
         waitingForUnlock = false
         needsDownloadDecision = false
         wakeSessionWaiters()
@@ -2163,6 +2165,7 @@ final class PhoneModel {
     }
 
     func play(_ request: PlayRequest) {
+        whenReady.removeAll { $0.playback }
         playing = request
         playCount += 1
     }
