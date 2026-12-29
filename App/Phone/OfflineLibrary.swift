@@ -29,8 +29,11 @@ final class OfflineLibrary {
     @ObservationIgnored private let events = SessionEvents()
     @ObservationIgnored private var reconnecting: Task<Void, Never>?
 
+    @ObservationIgnored var onReconnectWait: (() -> Void)?
+
     func waitForTransfers() async {
         guard let reconnecting else { return }
+        onReconnectWait?()
         // Expiring background work can stop waiting without cancelling
         // the shared session reconnect needed by the next foreground launch.
         let finished = AsyncStream<Void>.makeStream()

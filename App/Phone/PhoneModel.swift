@@ -963,6 +963,13 @@ final class PhoneModel {
             freshMovieRequests.formIntersection(incoming.map(\.id))
             // The server returns the entire outstanding queue for this phone
             // after receipts and expiry. An absent request is no longer active.
+            let active = Set(incoming.map(\.id))
+            let items = Set(incoming.map(\.itemId))
+            for retired in movieInbox where !items.contains(retired.itemId) {
+                offline.clearAutomaticProblem(retired.itemId)
+            }
+            let remaining = failedRequests.filter { $0.key.hasPrefix("episode.") || active.contains($0.key) }
+            if remaining.count != failedRequests.count { failedRequests = remaining }
             movieInbox = incoming
             return true
         } catch let error as ChurnError where error.isUnauthorized {
@@ -1274,7 +1281,7 @@ final class PhoneModel {
         }
         if skipIdleLibrary, activeCount == 0, downloads.items.isEmpty,
            Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge {
-            if needsForegroundValidation { await validateRestoredSession(foreground:false) }
+            await validateRestoredSession(foreground:false)
             return false
         }
         await refreshLibrary(foreground: false)

@@ -144,8 +144,6 @@ import Testing
         rig.churn.answer("GET playback/items/j1", status: 503, [:] as [String: String])
         await rig.model.checkQueuedDownloads()
         #expect(rig.model.offline.problems["j1"] != nil)
-        rig.churn.answer(inbox, ["phoneId": "phone", "requests": [] as [[String: String]]])
-        await rig.model.checkQueuedDownloads()
         let next = PhoneRig(signedIn: household(), defaults: rig.defaults)
         await next.model.start()
         next.churn.answer(inbox, response)
@@ -471,19 +469,29 @@ private final class PausedArtwork: HTTPTransport {
         #expect(rig.model.offline.title("j1") == nil)
     }
 
-    @Test func foregroundJoinsDelayedBackgroundOpening() async {
+    @Test(.timeLimit(.minutes(1))) func foregroundJoinsDelayedBackgroundOpening() async {
         let gate = AsyncStream<Void>.makeStream()
         let wait = Task { for await _ in gate.stream {} }
         let rig = PhoneRig(signedIn: household(), reconnecting: wait)
         rig.defaults.set(true, forKey: "offlineCleanupRequired")
         var ready = false
         rig.model.onceReady { ready = true }
+        let entered = AsyncStream<Void>.makeStream()
+        rig.model.offline.onReconnectWait = { entered.continuation.finish() }
         let background = Task { await rig.model.restoreBackgroundSession() }
-        await Task.yield()
-        let activation = Task { await rig.model.becameActive() }
-        let release = Task { await Task.yield(); gate.continuation.finish() }
+        for await _ in entered.stream {}
+        let started = AsyncStream<Void>.makeStream()
+        var activated = false
+        let activation = Task {
+            started.continuation.finish()
+            await rig.model.becameActive()
+            activated = true
+        }
+        for await _ in started.stream {}
+        #expect(!activated)
+        #expect(!ready)
+        gate.continuation.finish()
         await rig.model.start()
-        await release.value
         await background.value
         await activation.value
         #expect(ready)
@@ -676,6 +684,31 @@ private final class PausedArtwork: HTTPTransport {
         rig.churn.answer(inbox, ["phoneId":"p","requests":[["id":"two","itemId":"new2"]]])
         await rig.model.checkQueuedDownloads()
         #expect(reads() == before + 2)
+    }
+
+    @Test func failedPreparationRetiresWithExpiredMovie() async {
+        let rig = await PhoneRig.ready()
+        let response = ["phoneId": "phone", "requests": [["id": "one", "itemId": "j1"]]] as [String: Any]
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, response)
+        rig.churn.answer("GET playback/items/j1", status: 503, [:] as [String: String])
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.problems["j1"] != nil)
+        rig.churn.answer(inbox, ["phoneId": "phone", "requests": [] as [[String: String]]])
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.problems["j1"] == nil)
+        #expect(rig.model.failedRequests["one"] == nil)
+    }
+
+    @Test func recentlyOpenedIdlePhoneChecksForRevocation() async {
+        let rig = await PhoneRig.ready()
+        let before = rig.churn.requests.filter { $0 == "GET library" }.count
+        rig.churn.answer("GET activity", ["items":[] as [Any]])
+        rig.churn.answer(inbox, status:503, [:] as [String:String])
+        rig.churn.answer("GET auth/session", status:401, [:] as [String:String])
+        await rig.model.phoneRefresh(until:.now.advanced(by:.seconds(8)))
+        #expect(rig.churn.requests.filter { $0 == "GET library" }.count == before)
+        #expect(rig.store.saved == nil)
     }
 
     @Test func recentLibraryStillChecksForRevocationOnAnIdlePhone() async {
