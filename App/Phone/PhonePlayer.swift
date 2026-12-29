@@ -267,6 +267,8 @@ final class ItemSession {
 
     private var savedTitle: OfflineTitle?
     private var streamingDownloadedItem = false
+    private var waitingForMovement = false
+    private var endedDuringStartup = false
     private let viewing = UUID()
     private var next: NextEpisode?
     private var segments: Segments?
@@ -440,6 +442,8 @@ final class ItemSession {
                 // Ready to play doesn't guarantee that the first frame decodes.
                 // Protect a pending completion until the replay actually moves.
                 if offline.title(request.itemId)?.unsent == true {
+                    waitingForMovement = true
+                    defer { waitingForMovement = false }
                     while !closed && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {
                         if playerItem.status == .failed { throw playerItem.error ?? ChurnError.invalidAddress }
                         guard !replay.timedOut(at: .now, paused: paused) else {
@@ -481,7 +485,11 @@ final class ItemSession {
         rateObservation?.invalidate()
         // Read now: the player goes on to the next episode.
         let (stopped, time) = (position, now)
-        return Task { [reporter] in await reporter?.stop(position: stopped, now: time) }
+        let needsStart = endedDuringStartup
+        return Task { [reporter] in
+            if needsStart { await reporter?.start(position: stopped, now: time) }
+            await reporter?.stop(position: stopped, now: time)
+        }
     }
 
     private func observe(_ player: AVPlayer, _ playerItem: AVPlayerItem) {
@@ -521,6 +529,12 @@ final class ItemSession {
 
     private func reachedEnd() {
         guard !closed else { return }
+        // An end notification or Skip Credits can beat the first replay sample.
+        if waitingForMovement, savedTitle.map(offline.sameCopy) ?? streamingDownloadedItem {
+            endedDuringStartup = true
+            offline.beginViewing(request.itemId, key: viewing, stream: streamingDownloadedItem)
+            offline.finishedOpening(request.itemId, key: viewing)
+        }
         if UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let client, let next,
            next.id != savedTitle.id, offline.playableURL(next.id) != nil {
             offline.finishEpisode(savedTitle, viewing: viewing, ticks: Ticks.ticks(max(0, position)), client: client)

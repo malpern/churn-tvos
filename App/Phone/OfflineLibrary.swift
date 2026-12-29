@@ -616,11 +616,11 @@ final class OfflineLibrary {
                     replayFailed()
                     return
                 }
-                // Commentary can continue online unless a previously saved
+                // Playback can continue online unless a previously saved
                 // stop could overwrite its newer position after a relaunch.
-                let safeToStream = streaming.contains(title.id) && shelf.title(title.id)?.unsent == false
+                let safeToSend = shelf.title(title.id)?.unsent == false
                 shelf = updated
-                guard safeToStream else { return }
+                guard safeToSend else { return }
             }
         }
         guard online, let client, let owner = pairing(client), owner == owners[viewing] else { return }

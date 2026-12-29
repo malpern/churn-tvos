@@ -119,6 +119,24 @@ import UIKit
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func endingBeforeFirstReplaySampleStillCleansUp() async throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        rig.offline.played("j1", positionTicks: 42, sent: false)
+        let controller = AVPlayerViewController()
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", startSeconds: 7.99),
+                                  client: client, offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
+        defer { session.close() }
+        var next: NextEpisode?
+        session.ended = { next = $0 }
+        await session.start(in: controller)
+        try #require(await eventually { next?.id == "j2" })
+        #expect(await eventually(.seconds(2)) { rig.offline.title("j1") == nil })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func completedCommentaryReplayIgnoresOldServerSeek() async throws {
         let rig = try Rig(savedEpisodes: true, duration: 100)
         try await rig.run {
@@ -535,7 +553,8 @@ private final class WaitingForStop: HTTPTransport {
         #expect(library.title("j1")?.positionTicks == 0)
     }
 
-    @Test func commentaryCanReportWithUnwritableStorageAndNoEarlierPendingStop() async throws {
+    @Test(arguments: [false, true])
+    func playbackCanReportWithUnwritableStorageAndNoEarlierPendingStop(stream: Bool) async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = rig.offline
@@ -544,7 +563,7 @@ private final class WaitingForStop: HTTPTransport {
         let path = rig.folder.appending(path: "offline.json")
         try FileManager.default.moveItem(at: path, to: rig.folder.appending(path: "backup"))
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
-        let key = library.beginViewing(first.id, stream: true)
+        let key = library.beginViewing(first.id, stream: stream)
         for kind in [PlaybackReport.Kind.start, .progress, .stop] {
             await library.reportPlayback(first, viewing: key, kind: kind, report: first.stopReport, client: client)
         }
