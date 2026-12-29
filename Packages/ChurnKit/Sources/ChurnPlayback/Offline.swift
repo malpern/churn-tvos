@@ -83,7 +83,7 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
 public struct OfflineShelf: Sendable {
     public private(set) var titles: [OfflineTitle] = []
     /// The last successful write can differ from memory after a storage failure.
-    public private(set) var persistedUnsentIDs: Set<String> = []
+    public private(set) var persistedUnsent: [OfflineTitle] = []
     private let file: URL
 
     /// - Parameter directory: where the list is kept; the caller owns it (the
@@ -93,7 +93,7 @@ public struct OfflineShelf: Sendable {
         if let data = try? Data(contentsOf: file),
            let saved = try? JSONDecoder().decode([OfflineTitle].self, from: data) {
             titles = saved
-            persistedUnsentIDs = Set(unsent.map(\.id))
+            persistedUnsent = unsent
         }
     }
 
@@ -165,7 +165,7 @@ public struct OfflineShelf: Sendable {
     public mutating func save() throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(titles).write(to: file, options: .atomic)
-        persistedUnsentIDs = Set(unsent.map(\.id))
+        persistedUnsent = unsent
     }
 }
 

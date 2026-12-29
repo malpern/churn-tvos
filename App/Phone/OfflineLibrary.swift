@@ -494,7 +494,7 @@ final class OfflineLibrary {
 
     private func protectedPosition(_ id: String, owner: Data?) -> Bool {
         guard let current = shelf.title(id), current.unsent, let original = current.positionPairing else { return false }
-        return original != (owner ?? Data())
+        return !original.isEmpty && original != owner
     }
 
     @ObservationIgnored private var deferredSync: [String: (OfflineTitle, ChurnClient, Int)] = [:]
@@ -646,7 +646,7 @@ final class OfflineLibrary {
                 }
                 // Playback can continue online unless a previously saved
                 // stop could overwrite its newer position after a relaunch.
-                let safeToSend = !shelf.persistedUnsentIDs.contains(title.id)
+                let safeToSend = !shelf.persistedUnsent.contains { $0.id == title.id }
                 shelf = updated
                 guard safeToSend else { return }
             }
@@ -692,7 +692,9 @@ final class OfflineLibrary {
         }
         // An earlier write may have failed. Never deliver a newer position
         // while an older one could return after the next launch.
-        do { try shelf.save() } catch { return false }
+        if !shelf.persistedUnsent.contains(title) {
+            do { try shelf.save() } catch { return false }
+        }
         guard (try? await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)) != nil,
               generation == downloadGeneration else { return false }
         if opening[title.id] != nil {
@@ -720,7 +722,7 @@ final class OfflineLibrary {
             shelf = updated
         } catch {
             // Acknowledgements count only after the persisted unsent flag clears.
-            if !sent || !shelf.persistedUnsentIDs.contains(id) { shelf = updated }
+            if !sent || !shelf.persistedUnsent.contains(where: { $0.id == id }) { shelf = updated }
         }
     }
 

@@ -755,6 +755,42 @@ private final class WaitingForStop: HTTPTransport {
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
     }
 
+    @Test func savedCompletionCanSyncWhenStorageIsFull() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        rig.offline.finishEpisode(first, viewing: rig.offline.beginViewing(first.id), ticks: 42, client: client)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let pending = try #require(reopened.shelf.unsent.first)
+        let path = rig.folder.appending(path: "offline.json")
+        try FileManager.default.moveItem(at: path, to: rig.folder.appending(path: "saved"))
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        #expect(await reopened.syncPosition(pending, client: client))
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
+        #expect(reopened.playableURL("j1") == nil)
+    }
+
+    @Test func pairedPlaybackCanReplaceLocalOnlyPosition() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        await rig.offline.reportPlayback(first, viewing: rig.offline.beginViewing(first.id), kind: .stop,
+                                         report: first.stopReport, client: nil)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        reopened.selectPairing(client)
+        var start = first
+        start.positionTicks = 17
+        let key = reopened.beginViewing(first.id)
+        await reopened.reportPlayback(first, viewing: key, kind: .start, report: start.stopReport, client: client, online: false)
+        #expect(reopened.title("j1")?.positionTicks == 17)
+        reopened.finishEpisode(first, viewing: key, ticks: 42, client: client)
+        await reopened.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: client)
+        #expect(reopened.title("j1") == nil)
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
+    }
+
     @Test func offlineStopIsSavedBeforeAnEarlierRequestReturns() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
