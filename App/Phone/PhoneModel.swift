@@ -521,8 +521,7 @@ final class PhoneModel {
         guard opening == signOuts else { return }
         #if os(iOS)
         if defaults.bool(forKey: "offlineCleanupRequired") {
-            await offline.waitForTransfers()
-            await offline.removeAll()
+            await beginDownloadRemoval().value
             guard opening == signOuts else { return }
             guard offline.shelf.titles.isEmpty else {
                 needsDownloadCleanup = true
@@ -562,7 +561,8 @@ final class PhoneModel {
                 resetForegroundActions()
                 signOuts += 1
                 #if os(iOS)
-                await offline.removeAll()
+                await beginDownloadRemoval().value
+                guard opening + 1 == signOuts else { return }
                 #endif
                 message = String(localized: "This \(ThisDevice.name) was signed out of Churn. Sign in again.")
                 phase = .signIn(client.baseURL)
@@ -752,7 +752,10 @@ final class PhoneModel {
                 }
                 guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
                 guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { break }
-                guard let detail = details[series], detail.sonarrId == request.show else {
+                guard let detail = details[series], detail.sonarrId == request.show,
+                      let episode = detail.episodes.first(where: { request.matches($0, showID: detail.sonarrId) && $0.playable }),
+                      let id = episode.jellyfinId else {
+                    // The old series can survive a reimport without the episode.
                     if series == request.seriesId && request.needsLookup != true {
                         episodeSaves[index].needsLookup = true
                     }
@@ -762,8 +765,6 @@ final class PhoneModel {
                     episodeSaves[index].seriesId = series
                     episodeSaves[index].needsLookup = nil
                 }
-                guard let episode = detail.episodes.first(where: { request.matches($0, showID: detail.sonarrId) && $0.playable }),
-                      let id = episode.jellyfinId else { break }
                 if episodeSaves[index].itemID != id {
                     if let old = episodeSaves[index].itemID {
                         offline.clearAutomaticProblem(old)
@@ -1008,6 +1009,20 @@ final class PhoneModel {
         lastLibraryCheck = .distantPast
     }
 
+    @discardableResult
+    private func beginDownloadRemoval() -> Task<Void, Never> {
+        let previous = removalTask
+        let task = Task { [offline] in
+            await previous?.value
+            #if os(iOS)
+            await offline.waitForTransfers()
+            #endif
+            await offline.removeAll()
+        }
+        removalTask = task
+        return task
+    }
+
     func signOut() {
         needsDownloadCleanup = false
         message = nil
@@ -1047,7 +1062,7 @@ final class PhoneModel {
         watchLater.clear()
         defaults.removeObject(forKey: "usedPlayOnTV")
         needsForegroundValidation = false
-        removalTask = Task { await offline.removeAll() }
+        beginDownloadRemoval()
         store.delete()
         if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil

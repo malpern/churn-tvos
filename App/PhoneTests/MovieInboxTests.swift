@@ -370,9 +370,9 @@ import Testing
         #expect(rig.model.offline.hasTransferOrCopy("replacement"))
     }
 
-    @Test func followsReimportAfterSeriesIdentifierChanges() async throws {
+    @Test(arguments: [true, false]) func followsReimportAfterSeriesIdentifierChanges(sameShow: Bool) async throws {
         let rig = try await request()
-        rig.churn.answer(library, show(8, ready: true))
+        rig.churn.answer(library, sameShow ? show() : show(8, ready: true))
         rig.churn.answer("GET library", ["state": "ok", "items": [["id": "replacement", "type": "Series", "name": "Show"]]])
         rig.churn.answer("GET library/shows/jellyfin/replacement", show(ready: true))
         rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
@@ -442,6 +442,27 @@ private final class PausedArtwork: HTTPTransport {
 
 @MainActor @Suite struct PhoneQueueRecoveryTests {
     let inbox = "POST iphone-downloads/inbox"
+
+    @Test(.timeLimit(.minutes(1))) func revokedSessionWaitsForReconnectionBeforeRemovingCopies() async {
+        let gate = AsyncStream<Void>.makeStream()
+        let signal = AsyncStream<Void>.makeStream()
+        let rig = PhoneRig(signedIn: household(), reconnecting: Task { for await _ in gate.stream {} })
+        rig.model.offline.onReconnectWait = { signal.continuation.finish() }
+        rig.churn.answer("GET auth/session",status:401, [:] as [String:String])
+        var ended = false
+        let launch = Task {
+            await rig.model.start()
+            ended = true
+            signal.continuation.finish()
+        }
+        for await _ in signal.stream {}
+        #expect(!ended)
+        #expect(rig.store.saved == nil)
+        gate.continuation.finish()
+        await launch.value
+        #expect(ended)
+        #expect(rig.model.client == nil)
+    }
 
     @Test func blockedRemovalKeepsTheNextPairingForRetry() async throws {
         var denied = true
@@ -609,9 +630,11 @@ private final class PausedArtwork: HTTPTransport {
         rig.model.downloadWiFi = true
         rig.churn.answer("GET playback/items/j1", Fixture.playback())
         let started = rig.churn.suspend(inbox)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+        let outer = AsyncStream<Void>.makeStream()
+        defer { outer.continuation.finish() }
         await rig.model.checkQueuedDownloads(until: deadline) { instant in
-            if instant == deadline { try? await Task.sleep(until: deadline, clock: .continuous) }
+            if instant == deadline { for await _ in outer.stream {} }
             else { for await _ in started { break } }
         }
         #expect(rig.model.offline.hasTransferOrCopy("j1"))
