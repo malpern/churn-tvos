@@ -6,7 +6,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: read
 
 concurrency:
   group: ai-review-${{ github.event.pull_request.number }}
@@ -15,18 +15,59 @@ concurrency:
 jobs:
   review:
     name: AI review
-    # Keep external changes off the private runner. A skipped required job
-    # can count as success, so explicitly fail on the hosted runner.
-    runs-on: ${{ github.repository == 'malpern/churn-tvos' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'malpern' && fromJSON('["self-hosted","churn-mini"]') || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
     steps:
-      - name: Require a trusted branch
-        if: runner.environment != 'self-hosted'
-        run: exit 1
-      # The installed helper reads the public diff as data. Never check out
-      # or execute PR code here. Only Claude quota errors trigger Codex.
-      - name: Review and publish findings for this commit
+      # The owner's independent reviewer polls for this job. It accepts only
+      # the installed workflow version and sends no credentials to Actions.
+      # No checkout, private runner, workflow dispatch or write token here.
+      - name: Verify a completed review for this commit and attempt
         env:
           GH_TOKEN: ${{ github.token }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: '"$HOME/dotfiles/bin/churn-review"'
+        shell: python
+        run: |
+          import json, os, pathlib, re, subprocess, sys, time
+          def signed_report(body):
+              import base64
+              import tempfile
+              from pathlib import Path
+              message, separator, tail = body.rpartition("\n\n<!-- signature ")
+              if not separator or not tail.endswith(" -->"):
+                  return False
+              with tempfile.TemporaryDirectory() as tmp:
+                  keys, sig = Path(tmp) / "keys", Path(tmp) / "sig"
+                  keys.write_text("review ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJtfhXsBiuR48ra+hS/Pk/ffb9+Et1ew99TSSiUekaGn\n")
+                  try:
+                      sig.write_bytes(base64.b64decode(tail[:-4], validate=True))
+                  except ValueError:
+                      return False
+                  return subprocess.run(["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(keys), "-I", "review",
+                                         "-n", "churn-review", "-s", str(sig)], input=message.encode(),
+                                        capture_output=True, timeout=10).returncode == 0
+          env = os.environ
+          pr = json.loads(pathlib.Path(env["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
+          repo = env["GITHUB_REPOSITORY"]
+          if (repo != "malpern/churn-tvos" or pr["head"]["repo"]["full_name"] != repo
+                  or pr["user"]["login"] != "malpern" or pr["base"]["ref"] != "main"):
+              sys.exit("A trusted branch is required.")
+          number, head = pr["number"], pr["head"]["sha"]
+          run, attempt = env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"]
+          marker = (rf"<!-- churn-review:v2 provider=(claude|codex) pr={number} head={head} "
+                    rf"run={run} attempt={attempt} -->")
+          for _ in range(80):
+              pages = json.loads(subprocess.check_output([
+                  "gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{number}/comments?per_page=100"
+              ], timeout=30))
+              reports = [c["body"] for page in pages for c in page
+                         if c["user"]["login"] == "malpern" and c["user"]["type"] == "User"
+                         and re.search(rf"\n{marker}\n", c["body"])]
+              if reports:
+                  if len(reports) != 1 or not signed_report(reports[0]) or not re.match(
+                          rf"(?:No problems found\.|[1-9]\d* problems: 0 important\.)\n{marker}\n\n.+\n\n    \S",
+                          reports[0]):
+                      sys.exit("Review blocked. Read the findings on this pull request.")
+                  print(f"Verified review of {head} for run {run}, attempt {attempt}")
+                  break
+              time.sleep(15)
+          else:
+              sys.exit("No independent review arrived.")
