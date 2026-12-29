@@ -212,6 +212,23 @@ private final class PausedArtwork: HTTPTransport {
 @MainActor @Suite struct PhoneQueueRecoveryTests {
     let inbox = "POST iphone-downloads/inbox"
 
+    @Test func coldBackgroundLaunchChecksInboxWithoutAWindow() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "j1"]]])
+        await rig.model.restoreBackgroundSession()
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.phase == .ready)
+        #expect(rig.model.movieInbox.first?.id == "one")
+    }
+
+    @Test func cancelledEpisodeCannotStartAfterPlaybackLookup() async throws {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        let client = try #require(rig.model.client)
+        await rig.model.offline.download("j1", seriesId: "j3", client: client, automaticWiFi: true, stillRequested: { false })
+        #expect(!rig.model.offline.hasTransferOrCopy("j1"))
+    }
+
     @Test func revocationWhileOpenSignsOut() async throws {
         let rig = await PhoneRig.ready()
         rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "j1"]]])
@@ -268,7 +285,7 @@ private final class PausedArtwork: HTTPTransport {
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn)
         churn.answer("GET playback/items/j1", Fixture.playback())
         var accepted = false
-        await offline.download("j1", seriesId: nil, client: client, automaticWiFi: true) { accepted = true }
+        await offline.download("j1", seriesId: nil, client: client, automaticWiFi: true, didStart: { accepted = true })
         #expect(!accepted)
         #expect(!offline.hasTransferOrCopy("j1"))
         #expect(offline.problems["j1"] != nil)

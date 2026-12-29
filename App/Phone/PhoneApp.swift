@@ -95,7 +95,9 @@ struct PhoneApp: App {
 
     @MainActor
     private func refreshInBackground() async {
-        let waiting = await model.checkInBackground()
+        // On a cold launch the window may not exist. Restore before
+        // evaluating wantsPhoneChecks and before any library network work.
+        await model.restoreBackgroundSession()
         if wantsPhoneChecks {
             // On a background launch the window's path monitor may not exist.
             for await path in NWPathMonitor() {
@@ -104,6 +106,7 @@ struct PhoneApp: App {
             }
             await model.checkQueuedDownloads()
         }
+        let waiting = await model.checkBackgroundArrivals()
         ReadyNotifications.shared.scheduleCheck(waiting: waiting || wantsPhoneChecks)
     }
 }

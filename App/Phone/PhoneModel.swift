@@ -581,6 +581,16 @@ final class PhoneModel {
     private(set) var startingMovie: String?
     var demoMode: Bool { demo }
     var downloadWiFi = false
+    private var demoReceipts: [String] = []
+    private var pendingReceipts: [String] {
+        get { demo ? demoReceipts : defaults.stringArray(forKey: receiptKey) ?? [] }
+        set {
+            if demo { demoReceipts = newValue }
+            else if newValue.isEmpty { defaults.removeObject(forKey: receiptKey) }
+            else { defaults.set(newValue, forKey: receiptKey) }
+        }
+    }
+
     private var receiptKey: String {
         "phoneMovieReceipts.\(client?.baseURL.absoluteString ?? "").\(personId ?? "")"
     }
@@ -657,18 +667,21 @@ final class PhoneModel {
                 }
                 guard session == signOuts, downloadWiFi, !Task.isCancelled else { return }
                 guard let detail = details[series], detail.sonarrId == request.show,
-                      let episode = detail.episodes.first(where: { request.matches($0, showID: detail.sonarrId) && $0.playable }),
-                      let id = episode.jellyfinId,
                       let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { continue }
+                if episodeSaves[index].seriesId == nil { episodeSaves[index].seriesId = series }
+                guard let episode = detail.episodes.first(where: { request.matches($0, showID: detail.sonarrId) && $0.playable }),
+                      let id = episode.jellyfinId else { break }
                 if episodeSaves[index].itemID != id {
-                    episodeSaves[index].seriesId = series
                     episodeSaves[index].itemID = id
                 }
                 if !offline.hasTransferOrCopy(id) {
                     guard offline.problems[id] == nil, offline.storagePrompt == nil,
                           offline.title(id)?.removalRequested != true else { break }
                     startingEpisode = request.id
-                    await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId, automaticWiFi: true) {
+                    await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId,
+                                           automaticWiFi: true, stillRequested: {
+                        session == signOuts && downloadWiFi && episodeSaves.contains { $0.id == request.id }
+                    }) {
                         if session == signOuts { cancelSave(request.id) }
                     }
                     startingEpisode = nil
@@ -716,7 +729,7 @@ final class PhoneModel {
                       offline.problems[id] == nil, offline.storagePrompt == nil else { continue }
                 startingMovie = entry.id
                 defer { startingMovie = nil }
-                await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true) {
+                await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true, stillRequested: { session == signOuts && downloadWiFi }) {
                     if session == signOuts { acknowledge(entry) }
                 }
             } else {
@@ -724,19 +737,19 @@ final class PhoneModel {
             }
         }
         guard session == signOuts else { return }
-        if defaults.stringArray(forKey: receiptKey)?.isEmpty == false {
+        if !pendingReceipts.isEmpty {
             _ = await refreshInbox(client, session: session)
         }
     }
 
     private func refreshInbox(_ client: ChurnClient, session: Int) async -> Bool {
-        let receipts = Array((defaults.stringArray(forKey: receiptKey) ?? []).prefix(50))
+        let receipts = Array((pendingReceipts).prefix(50))
         do {
             let entries = try await client.phoneInbox(received: receipts)
             guard session == signOuts else { return false }
             // Cancellations made during the request still need their own receipt.
-            let pending = defaults.stringArray(forKey: receiptKey) ?? []
-            defaults.set(pending.filter { !receipts.contains($0) }, forKey: receiptKey)
+            let pending = pendingReceipts
+            pendingReceipts = pending.filter { !receipts.contains($0) }
             downloadPhoneCode = String(entries.phoneId.prefix(8))
             let incoming = entries.requests.filter { !pending.contains($0.id) }
             for request in incoming where !movieInbox.contains(where: { $0.id == request.id }) {
@@ -753,9 +766,9 @@ final class PhoneModel {
     }
 
     private func acknowledge(_ entry: MovieTransfer) {
-        var ids = defaults.stringArray(forKey: receiptKey) ?? []
+        var ids = pendingReceipts
         ids.append(entry.id)
-        defaults.set(ids, forKey: receiptKey)
+        pendingReceipts = ids
         movieInbox.removeAll { $0.id == entry.id }
     }
 
@@ -773,7 +786,7 @@ final class PhoneModel {
         episodeSaves = []
         downloadPhoneCode = nil
         movieInbox = []
-        defaults.removeObject(forKey: receiptKey)
+        pendingReceipts = []
         #endif
         // Churn stops pushing to this device's Live Activity; asked before
         // the sign-in is cleared below.
@@ -929,11 +942,19 @@ final class PhoneModel {
     /// was launched for this, then looks once. Returns whether anything is
     /// still on its way.
     func checkInBackground() async -> Bool {
+        await restoreBackgroundSession()
+        return await checkBackgroundArrivals()
+    }
+
+    func restoreBackgroundSession() async {
         if phase == .launching {
-            guard !demo, let saved = store.load(), let person = saved.current else { return false }
+            guard !demo, let saved = store.load(), let person = saved.current else { return }
             personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false)
         }
+    }
+
+    func checkBackgroundArrivals() async -> Bool {
         guard let client, phase == .ready else { return false }
         if let latest = try? await client.downloads() {
             _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
