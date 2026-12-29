@@ -451,6 +451,7 @@ final class OfflineLibrary {
         var remaining = shelf
         try remaining.remove(id)
         shelf = remaining
+        if let file = receipt(for: title) { try? FileManager.default.removeItem(at: file) }
         if !streaming.contains(id) { retireViewing(id) }
         acknowledged[id] = nil
         removeDownloadDetails(id)
@@ -654,6 +655,7 @@ final class OfflineLibrary {
         if !preserve, matches(title, viewing: viewing) {
             // Empty data marks an unknown pairing, distinct from legacy shelf rows.
             let owner = owners[viewing] ?? Data()
+            let oldReceipt = shelf.title(title.id).flatMap { receipt(for: $0) }
             var updated = shelf
             do {
                 try updated.update(title.id) {
@@ -667,6 +669,7 @@ final class OfflineLibrary {
                     $0.unsent = true
                 }
                 shelf = updated
+                if let oldReceipt { try? FileManager.default.removeItem(at: oldReceipt) }
             } catch {
                 // The persisted completion still permits removal. Do not let
                 // the replay continue or publish a start that cannot survive relaunch.
@@ -686,14 +689,14 @@ final class OfflineLibrary {
         // A cookie-only session can report its own live viewing. It cannot
         // acknowledge any paired stop or removal.
         if client.token == nil, selectedPairing != nil { return }
-        let streamStop = kind == .stop && streaming.contains(title.id)
+        let stream = streaming.contains(title.id)
         let generation = downloadGeneration
         _ = await ordered(title.id) { [self] in
             // A replay can supersede the viewing while its terminal request
             // waits. Close that session in order, without changing the replay.
             guard generation == downloadGeneration else { return false }
-            if kind == .stop {
-                guard streamStop || sameCopy(title) else { return true }
+            if kind == .stop || kind == .start {
+                guard stream || sameCopy(title) else { return true }
             } else {
                 guard canReport(title, viewing: viewing),
                       shelf.title(title.id)?.finishedViewing != viewing else { return true }
@@ -759,7 +762,6 @@ final class OfflineLibrary {
             // Unlike manual removal, leave the completed copy and its receipt
             // intact on failure. A refresh or relaunch retries just the deletion.
             do { try deleteDownload(title.id) } catch { return }
-            try? FileManager.default.removeItem(at: receipt)
         } else {
             played(title.id, positionTicks: title.positionTicks, sent: true)
         }

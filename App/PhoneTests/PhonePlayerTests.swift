@@ -604,6 +604,31 @@ private final class WaitingForStop: HTTPTransport {
         #expect(library.shelf.unsent.isEmpty)
     }
 
+    @Test func successfulReplayRetiresOldReceipt() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let key = library.beginViewing(first.id)
+        library.finishEpisode(first, viewing: key, ticks: 42, client: client)
+        let pending = try #require(library.shelf.unsent.first)
+        let sync = Task { await library.syncPosition(pending, client: client) }
+        try #require(await eventually { transport.waiting != nil })
+        let opening = UUID()
+        library.openingDownload(first.id, key: opening)
+        transport.release()
+        #expect(await sync.value)
+        let receipt = rig.folder.appending(path: "ack-" + key.uuidString)
+        #expect(FileManager.default.fileExists(atPath: receipt.path))
+        library.beginViewing(first.id, key: opening)
+        library.finishedOpening(first.id, key: opening)
+        await library.reportPlayback(first, viewing: opening, kind: .start, report: first.stopReport, client: client, online: false)
+        #expect(!FileManager.default.fileExists(atPath: receipt.path))
+    }
+
     @Test func queuedStreamStopPrecedesTheNextViewing() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -884,8 +909,9 @@ private final class WaitingForStop: HTTPTransport {
         #expect(rig.server.requests.count == 1)
     }
 
-    @Test func queuedStreamStartMustPrecedeItsStop() async throws {
-        let rig = try LibraryRig()
+    @Test(arguments: [false, true])
+    func queuedStreamStartMustPrecedeItsStop(downloaded: Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes: downloaded)
         defer { rig.stop() }
         let library = rig.offline
         let transport = WaitingForStop(rig.server)
@@ -897,12 +923,20 @@ private final class WaitingForStop: HTTPTransport {
         let previous = Task { await library.reportStream("j1", viewing: old, kind: .stop, report: report, client: slow) }
         try #require(await eventually { transport.waiting != nil })
         let key = library.beginViewing("j1", stream: true)
+        func send(_ kind: PlaybackReport.Kind) async {
+            if let title = library.title("j1") {
+                await library.reportPlayback(title, viewing: key, kind: kind, report: report, client: client)
+            } else {
+                await library.reportStream("j1", viewing: key, kind: kind, report: report, client: client)
+            }
+        }
         let before = library.reportTicket("j1")
-        let start = Task { await library.reportStream("j1", viewing: key, kind: .start, report: report, client: client) }
+        let start = Task { await send(.start) }
         try #require(await eventually { library.reportTicket("j1") != before })
         let ticket = library.reportTicket("j1")
-        let stop = Task { await library.reportStream("j1", viewing: key, kind: .stop, report: report, client: client) }
+        let stop = Task { await send(.stop) }
         try #require(await eventually { library.reportTicket("j1") != ticket })
+        library.beginViewing("j1")
         transport.release()
         await previous.value
         await start.value
