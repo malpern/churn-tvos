@@ -1136,6 +1136,21 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.shouldScheduleRefresh)
     }
 
+    @Test(arguments:[false,true]) func queueLookupAfterOfflineLaunch(background:Bool) async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.offline = true
+        rig.model.open(.play(itemId:"j1"))
+        await rig.model.start()
+        rig.churn.offline = false
+        rig.useWiFi()
+        rig.offerMovie()
+        await rig.model.checkQueuedDownloads(until:background ? .now + .seconds(10) : nil)
+        #expect(!rig.model.library.isEmpty)
+        #expect(rig.model.playCount == (background ? 0 : 1))
+        await rig.model.refresh()
+        #expect(rig.model.playCount == 1)
+    }
+
     @Test func manualRefreshAfterOfflineActivationReleasesLinks() async {
         let rig = await PhoneRig.restored()
         var count = 0
