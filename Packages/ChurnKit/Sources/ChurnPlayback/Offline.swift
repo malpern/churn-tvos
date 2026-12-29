@@ -43,6 +43,7 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     public var unsent: Bool
     /// Only this pairing can acknowledge a finished iPhone episode and remove it.
     public var removeAfterSyncFor: Data?
+    public var finishedViewing: UUID?
 
     public init(item: PlaybackItem, seriesId: String?, addedAt: Date) {
         id = item.id

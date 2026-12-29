@@ -467,13 +467,25 @@ final class OfflineLibrary {
         return Data(SHA256.hash(data: Data((client.baseURL.absoluteString + "\0" + token).utf8)))
     }
 
-    func beginViewing(_ id: String) -> UUID {
-        let key = UUID()
+    #if os(iOS)
+    @ObservationIgnored var onlineForPlayback: @Sendable () -> Bool = { NetworkWatch.shared.isOnline }
+    #endif
+    @ObservationIgnored private var opening: [String: UUID] = [:]
+
+    func openingDownload(_ id: String, key: UUID) { opening[id] = key }
+
+    func finishedOpening(_ id: String, key: UUID) {
+        if opening[id] == key { opening[id] = nil }
+    }
+
+    @discardableResult
+    func beginViewing(_ id: String, key: UUID = UUID()) -> UUID {
         viewings[id] = key
         if shelf.title(id)?.removeAfterSyncFor != nil {
             // A replay supersedes the previous viewing. Never delete underneath it.
             try? shelf.update(id) {
                 $0.removeAfterSyncFor = nil
+                $0.finishedViewing = nil
                 $0.unsent = false
                 $0.positionTicks = 0
             }
@@ -493,6 +505,7 @@ final class OfflineLibrary {
             $0.positionTicks = ticks
             $0.unsent = true
             $0.removeAfterSyncFor = owner
+            $0.finishedViewing = viewing
         }
     }
 
@@ -534,7 +547,7 @@ final class OfflineLibrary {
         guard title.unsent, shelf.title(title.id) == title else { return true }
         if let owner = title.removeAfterSyncFor, owner != pairing(client) { return true }
         guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return false }
-        guard shelf.title(title.id) == title else { return true }
+        guard shelf.title(title.id) == title, opening[title.id] == nil else { return true }
         if title.removeAfterSyncFor != nil && title.isEpisode && title.isReady {
             completeRemoval(title.id)
         } else {

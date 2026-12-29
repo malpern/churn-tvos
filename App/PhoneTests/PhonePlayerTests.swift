@@ -263,7 +263,56 @@ private struct PairingReportCheck: HTTPTransport {
 }
 
 @MainActor
+private final class WaitingForStop: HTTPTransport {
+    let server: StubChurn
+    var waiting: CheckedContinuation<Void, Never>?
+    init(_ server: StubChurn) { self.server = server }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        await withCheckedContinuation { waiting = $0 }
+        return try await server.send(request)
+    }
+}
+
+@MainActor
 @Suite struct CompletionHistoryTests {
+    @Test func failedCommentaryLeavesPendingCompletionAlone() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        let stop = try #require(library.shelf.unsent.first)
+        rig.server.forget("GET playback/items/j1")
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", audio: 1),
+                                  client: client, offline: library, churnPosition: nil, coordinate: { _, _ in })
+        var failed = false
+        session.failed = { _ in failed = true }
+        await session.start(in: AVPlayerViewController())
+        session.close()
+        #expect(failed)
+        #expect(library.title("j1") == stop)
+    }
+
+    @Test func acknowledgementOfFirstViewingCannotRemoveIdenticalReplay() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        let stop = try #require(library.shelf.unsent.first)
+        let sync = Task { await library.syncPosition(stop, client: client) }
+        try #require(await eventually { transport.waiting != nil })
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        transport.waiting?.resume()
+        #expect(await sync.value)
+        #expect(library.title("j1")?.unsent == true)
+        #expect(library.playableURL("j1") != nil)
+    }
+
     @Test func onlyTheOriginalPairingCanConfirmCleanup() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -339,6 +388,7 @@ private class LibraryRig {
             }
         }
         offline = OfflineLibrary(directory: folder, sessions: nil, artwork: server)
+        offline.onlineForPlayback = { true }
     }
 
     func stop() {
@@ -373,6 +423,7 @@ private final class Rig: LibraryRig {
     }
 
     func play(_ request: PlayRequest, disconnected: Bool = false) async throws -> ItemSession {
+        offline.onlineForPlayback = { !disconnected }
         server.offline = disconnected
         player.present(request,
                        client: ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: server),

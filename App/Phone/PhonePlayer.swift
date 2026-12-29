@@ -247,7 +247,7 @@ final class ItemSession {
 
     private var player: AVPlayer?
     private var savedTitle: OfflineTitle?
-    private var viewing = UUID()
+    private let viewing = UUID()
     private var next: NextEpisode?
     private var segments: Segments?
     /// Once closed: what to ask this person about, if they watched most of it.
@@ -304,16 +304,18 @@ final class ItemSession {
         let id = request.itemId
         guard let url = offline.playableURL(id), let title = offline.title(id) else { return nil }
         savedTitle = title
+        offline.openingDownload(id, key: viewing)
+        let online = offline.onlineForPlayback
         let (client, offline, viewing) = (client, offline, viewing)
         let reporter = PlaybackReporter(playSessionId: title.playSessionId, mediaSourceId: title.mediaSourceId,
                                         playbackMethod: title.playbackMethod.rawValue) { kind, report in
             await offline.reportPlayback(title, viewing: viewing, kind: kind, report: report,
-                                         client: NetworkWatch.shared.isOnline ? client : nil)
+                                         client: online() ? client : nil)
         }
         return Source(item: AVPlayerItem(asset: AVURLAsset(url: url)),
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
                                               episode: title.episodeNumber, overview: title.overview),
-                      positionTicks: OfflineStart.positionTicks(local: title, churn: churnPosition),
+                      positionTicks: title.removeAfterSyncFor == nil ? OfflineStart.positionTicks(local: title, churn: churnPosition) : 0,
                       runtimeTicks: title.runtimeTicks, next: offline.next(after: id),
                       segments: title.segments, reporter: reporter,
                       ask: { RatingQuestion.after(title, position: $0) },
@@ -352,10 +354,10 @@ final class ItemSession {
         defer { time.end() }
         do {
             guard !closed else { return }
-            viewing = offline.beginViewing(request.itemId)
+            defer { offline.finishedOpening(request.itemId, key: viewing) }
             let source: Source
             // A download may hold only the film's own sound.
-            let wantsCommentary = request.audio != nil && client != nil && NetworkWatch.shared.isOnline
+            let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
             if !wantsCommentary, let saved = saved() { source = saved } else { source = try await streamed() }
             guard !closed else { return }
             let playerItem = source.item
@@ -391,6 +393,8 @@ final class ItemSession {
                                           load: source.loadCaptions)
             self.captions = captions
             Task { await captions.start() }
+            if savedTitle != nil { offline.beginViewing(request.itemId, key: viewing) }
+            offline.finishedOpening(request.itemId, key: viewing)
             player.play()
             await reporter?.start(position: position, now: now)
         } catch {
