@@ -677,6 +677,15 @@ final class PhoneModel {
     }
     #endif
 
+    private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
+        guard session.authenticated else { throw ChurnError.http(status:401,code:nil,message:nil) }
+        guard let id = session.user?.id, !id.isEmpty else { throw URLError(.badServerResponse) }
+        guard id == personId else { requireNewSignIn(client); return false }
+        user = session.user
+        downloadsOn = session.downloads ?? true
+        return true
+    }
+
     /// - Parameter checking: ask Churn whether the saved token still works.
     private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
         let opening = signOuts
@@ -692,41 +701,24 @@ final class PhoneModel {
             do {
                 let session = try await client.session()
                 guard opening == signOuts else { return }
-                guard session.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
-                guard let id = session.user?.id, !id.isEmpty else { throw URLError(.badServerResponse) }
-                guard id == personId else { requireNewSignIn(client); return }
-                user = session.user
-                downloadsOn = session.downloads ?? true
+                guard try accept(session,client) else { return }
             } catch let error as ChurnError where error.isUnauthorized {
                 guard opening == signOuts else { return }
                 if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
-                #if os(iOS)
-                if !demo {
-                    defaults.set(true,forKey:"locallySignedOut")
-                    defaults.set(true, forKey: "offlineCleanupRequired")
+                if !demo, let personId {
+                    let account = client.baseURL.absoluteString + "." + personId
+                    for key in ["episodeSaves."+account,"pendingReady."+account,
+                                "phoneMovieReceipts."+account+".failed","phoneMovieReceipts."+account+".inbox"] {
+                        defaults.removeObject(forKey:key)
+                    }
                 }
-                if let personId {
-                    defaults.removeObject(forKey: "episodeSaves.\(client.baseURL.absoluteString).\(personId)")
-                    defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).failed")
-                    defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).inbox")
-                }
-                #endif
-                clearAccountSurfaces()
-                if let personId {
-                    defaults.removeObject(forKey: "pendingReady.\(client.baseURL.absoluteString).\(personId)")
-                }
-                forgetPairing()
-                self.client = nil
-                self.personId = nil
-                resetForegroundActions()
-                signOuts += 1
+                signOut()
                 message = String(localized: "This \(ThisDevice.name) was signed out of Churn. Sign in again.")
                 phase = .signIn(client.baseURL)
-                #if os(iOS)
-                await beginDownloadRemoval().value
-                #endif
+                if loadLibrary { await removalTask?.value }
                 return
             } catch {
+                guard loadLibrary else { personId = nil; return }
                 // Offline: keep local copies, but revalidate before account writes.
                 offlineLaunch = true
                 reachable = false
@@ -849,12 +841,7 @@ final class PhoneModel {
     // stream supplied by the sending Mac.
     private(set) var downloadPhoneCode: String?
     private(set) var movieInbox: [MovieTransfer] = [] {
-        didSet {
-            guard !demo, client != nil, personId != nil else { return }
-            let key = receiptKey + ".inbox"
-            if movieInbox.isEmpty { defaults.removeObject(forKey: key) }
-            else if let data = try? JSONEncoder().encode(movieInbox) { defaults.set(data, forKey: key) }
-        }
+        didSet { persist(movieInbox, accountKey("phoneMovieReceipts").map { $0 + ".inbox" }) }
     }
     @ObservationIgnored private var queueTask: Task<Void, Never>?
     var checkingInbox: Bool { queueTask != nil }
@@ -897,17 +884,10 @@ final class PhoneModel {
         }
     }
 
-    private var episodeKey: String? {
-        guard !demo, let personId, let client else { return nil }
-        return "episodeSaves.\(client.baseURL.absoluteString).\(personId)"
-    }
+    private var episodeKey: String? { accountKey("episodeSaves") }
 
     private(set) var episodeSaves: [EpisodeSave] = [] {
-        didSet {
-            guard let episodeKey else { return }
-            if episodeSaves.isEmpty { defaults.removeObject(forKey: episodeKey) }
-            else { defaults.set(try? JSONEncoder().encode(episodeSaves), forKey: episodeKey) }
-        }
+        didSet { persist(episodeSaves, episodeKey) }
     }
     private(set) var startingEpisodes = Set<UUID>()
 
@@ -976,7 +956,7 @@ final class PhoneModel {
                     break
                 }
                 guard let episode, episode.playable, let id = episode.jellyfinId else {
-                    if !lookup { episodeSaves[index].needsLookup = true }
+                    if !lookup { episodeSaves[index].needsLookup = details[series] != nil }
                     continue
                 }
                 episodeSaves[index].needsLookup = nil
@@ -1396,12 +1376,8 @@ final class PhoneModel {
         }
         // Just signed in, or opened offline or in the background: learn who is
         // signed in, and whether this Churn downloads, once it answers.
-        if foreground, user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
-            guard generation == signOuts else { return }
-            guard let id = session.user?.id, !id.isEmpty else { needsForegroundValidation = true; return }
-            guard id == personId else { requireNewSignIn(client); return }
-            user = session.user
-            downloadsOn = session.downloads ?? true
+        if foreground, user == nil || downloadsOn == nil, items != nil {
+            guard await validateRestoredSession() else { return }
         }
         guard generation == signOuts else { return }
         await findHouseTVs(client)
@@ -1439,25 +1415,27 @@ final class PhoneModel {
     }
 
     func didOpenArrivals() {
-        noticeDelivery?.cancel()
-        pendingNotices = [:]
         notices.clear()
+    }
+
+    private func persist<T: Collection & Encodable>(_ items:T, _ key:String?) {
+        guard let key else { return }
+        if items.isEmpty { defaults.removeObject(forKey:key) }
+        else if let data = try? JSONEncoder().encode(items) { defaults.set(data,forKey:key) }
+    }
+
+    private func accountKey(_ name:String) -> String? {
+        guard !demo, let client, let personId else { return nil }
+        return name + "." + client.baseURL.absoluteString + "." + personId
     }
 
     private struct PendingNotice: Codable {
         let arrival: Arrival
         var claimed = false
     }
-    private var noticeKey: String? {
-        guard !demo, let client, let personId else { return nil }
-        return "pendingReady.\(client.baseURL.absoluteString).\(personId)"
-    }
+    private var noticeKey: String? { accountKey("pendingReady") }
     private var pendingNotices: [String: PendingNotice] = [:] {
-        didSet {
-            guard let noticeKey else { return }
-            if pendingNotices.isEmpty { defaults.removeObject(forKey: noticeKey) }
-            else if let data = try? JSONEncoder().encode(pendingNotices) { defaults.set(data, forKey: noticeKey) }
-        }
+        didSet { persist(pendingNotices, noticeKey) }
     }
     @ObservationIgnored private var noticeDelivery: Task<Set<String>, Never>?
     private var postingNotices = false
@@ -1478,7 +1456,10 @@ final class PhoneModel {
             guard generation == signOuts, !Task.isCancelled else { return }
             let pending = pendingNotices.values.filter { $0.claimed == claimed }.map(\.arrival)
             guard !pending.isEmpty else { continue }
-            let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.prefix(200).map(\.key)
+            if claimed, !demo {
+                guard await validateRestoredSession(foreground:false), generation == signOuts else { return }
+            }
+            let keys = claimed ? [] : pending.prefix(200).map(\.key)
             if !keys.isEmpty {
                 // Use the existing server contract and local fallback when unreachable.
                 let mine: Set<String>?
@@ -1670,7 +1651,7 @@ final class PhoneModel {
             defer { backgroundOpening = nil; restoringSession = false }
             guard generation == signOuts, phase == .launching else { return }
             personId = person.userId
-            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false, loadLibrary: false)
+            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true, loadLibrary: false)
         }
         backgroundOpening = opening
         await opening.value
@@ -1720,11 +1701,7 @@ final class PhoneModel {
         do {
             let result = try await client.session()
             guard current == signOuts else { return false }
-            guard result.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
-            guard let id = result.user?.id, !id.isEmpty else { needsForegroundValidation = true; return false }
-            guard id == personId else { requireNewSignIn(client); return false }
-            user = result.user
-            downloadsOn = result.downloads ?? true
+            guard try accept(result,client) else { return false }
             offlineLaunch = false
             if foreground { needsForegroundValidation = false }
             activateServices(client)
@@ -1742,7 +1719,7 @@ final class PhoneModel {
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
-        if waitingForUnlock && phase == .launching { return await start() }
+        if phase == .launching && (waitingForUnlock || needsForegroundValidation) { return await start() }
         let generation = signOuts
         await backgroundOpening?.value
         guard generation == signOuts, phase == .ready else { return }

@@ -457,8 +457,8 @@ import Testing
         #expect(await rig.model.checkInBackground() == true)
         #expect(rig.model.phase == .ready)
         #expect(rig.churn.requested("GET activity"))
-        // Not checking the token on a background launch: no session ask first.
-        #expect(rig.churn.requests.first != "GET auth/session")
+        // Verify the account before exposing any saved queue.
+        #expect(rig.churn.requests.first == "GET auth/session")
     }
 
     @Test func nothingOnItsWayMeansNoMoreChecks() async {
