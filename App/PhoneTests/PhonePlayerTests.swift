@@ -114,6 +114,21 @@ import UIKit
         if completed { #expect(session.position < 4) } else { #expect(session.position >= 39) }
     }
 
+    @Test func repairingTheSameOfflinePairingDoesNotInterruptAdvance() async throws {
+        let rig = try Rig(segments: ["outro": ["startSec": 0, "endSec": 8]], savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let old = UUID().uuidString
+        rig.offline.selectViewer(client: client, person: old, transport: rig.server)
+        let session = try await rig.play(PlayRequest(itemId: "j1", title: "Episode"), disconnected: true)
+        let button = try #require(session.skipButton?.button)
+        try #require(await eventually { !button.isHidden })
+        rig.offline.selectViewer(client: client, person: "sam", transport: rig.server, previousPlaybackID: old)
+        button.sendActions(for: .primaryActionTriggered)
+        try #require(await eventually { rig.player.session?.request.itemId == "j2" })
+        #expect((rig.offline.title("j1") == nil) == (UIDevice.current.userInterfaceIdiom == .phone))
+    }
+
     @Test func pendingCompletionOverridesStaleStreamPosition() async throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
@@ -773,6 +788,28 @@ import UIKit
         #expect(reopened.pendingPositions.map(\.id) == ["j1"])
     }
 
+    @Test func streamingAMissingDownloadCannotRollBackToItsOldShelfPosition() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let file = try #require(rig.offline.playableURL("j1"))
+        rig.offline.played("j1", positionTicks: 40, sent: false)
+        try FileManager.default.removeItem(at: file)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
+        let local = await rig.offline.prepareStream("j1", client: client)
+        #expect(local == 40)
+        var replay = try #require(rig.offline.title("j1"))
+        replay.state = .downloading(progress: 0)
+        replay.downloadID = nil
+        replay.positionTicks = 60
+        rig.server.answer("POST playback/items/j1/stop", [:] as [String: Any])
+        await rig.offline.sendStream(replay, wasReplay: local != nil, kind: .stop, report: replay.stopReport,
+                                     client: client, generation: rig.offline.playbackGeneration)
+        for position in rig.offline.pendingPositions { _ = await rig.offline.retryPosition(position, client: client) }
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 60)
+        #expect(rig.offline.pendingPositions.isEmpty)
+    }
+
     @Test func failedShelfWriteDoesNotExposeAnotherViewersPosition() throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -994,7 +1031,8 @@ private final class Rig: LibraryRig {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIViewController()
-        window.windowLevel = .alert
+        // This serialized suite is the sole owner of presentation windows in ChurnPhoneTests.
+        window.windowLevel = .normal
         window.isHidden = false
         self.window = window
         player = PhonePlayer(presenter: { window.rootViewController })

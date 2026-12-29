@@ -63,8 +63,14 @@ final class OfflineLibrary {
             } catch { viewerWritePending = true }
         }
         guard changed else { return }
+        let verified = ChurnClient(baseURL: server, token: client.token, transport: PlaybackTransport(base: transport))
+        if completionOwner == owner, viewer?.client == client, previousPlaybackID == viewer?.person {
+            // The same pairing reconnected while a saved episode was playing.
+            viewer = (person, verified)
+            return
+        }
         invalidatePlayback()
-        viewer = (person, ChurnClient(baseURL: server, token: client.token, transport: PlaybackTransport(base: transport)))
+        viewer = (person, verified)
         completionOwner = owner
         stops = []
         stopFiles = []
@@ -773,6 +779,17 @@ final class OfflineLibrary {
         let previous = deliveredPositions[id]?.0
         var local = pendingReplayPosition(id)
         _ = await ordered(id) { [self] in
+            // A missing video can still have an offline seek. Move that seek
+            // into the same delivery order as the upcoming streamed viewing.
+            if var saved = shelf.title(id), saved.unsent, saved.positionOwner == completionOwner,
+               pendingPositions.contains(saved) {
+                local = saved.positionTicks
+                saved.path = nil
+                saved.bytes = nil
+                saved.state = .downloading(progress: 0)
+                _ = saved.takeOtherPositions()
+                do { try appendStop(saved) } catch { return false }
+            }
             local = pendingReplayPosition(id) ?? local
             return await drain(id, client: client)
         }
