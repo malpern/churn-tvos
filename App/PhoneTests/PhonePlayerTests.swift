@@ -313,6 +313,48 @@ private final class WaitingForStop: HTTPTransport {
 
 @MainActor
 @Suite struct CompletionHistoryTests {
+    @Test func backwardSeekDuringStartupDoesNotDiscardReplay() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        let stop = try #require(library.shelf.unsent.first)
+        var start = ItemSession.ReplayStart(previous: 6)
+        let jumped = start.advanced(to: 1, playing: false)
+        #expect(!jumped)
+        let moved = start.advanced(to: 1.25, playing: true)
+        try #require(moved)
+        let replay = library.beginViewing(first.id)
+        library.playbackAdvanced(first.id, viewing: replay)
+        var resumed = first
+        resumed.positionTicks = Ticks.ticks(1.25)
+        await library.reportPlayback(first, viewing: replay, kind: .stop, report: resumed.stopReport, client: client, online: false)
+        #expect(await library.syncPosition(stop, client: client))
+        #expect(library.title("j1")?.positionTicks == resumed.positionTicks)
+        #expect(library.playableURL("j1") != nil)
+    }
+
+    @Test func commentaryRetryKeepsItsPlaybackSessionAfterRestart() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let commentary = PlaybackReport(positionTicks: 42, playSessionId: "commentary", mediaSourceId: "second",
+                                        isPaused: true, playbackMethod: "transcode")
+        rig.server.lose("POST playback/items/j1/stop")
+        await library.reportPlayback(first, viewing: library.beginViewing(first.id), kind: .stop, report: commentary, client: client)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let retry = try #require(reopened.shelf.unsent.first)
+        #expect(await reopened.syncPosition(retry, client: client))
+        let body = try #require(rig.server.body(of: "POST playback/items/j1/stop"))
+        #expect(body["playSessionId"] as? String == "commentary")
+        #expect(body["mediaSourceId"] as? String == "second")
+        #expect(body["playbackMethod"] as? String == "transcode")
+    }
+
     @Test func lateProgressCannotReopenAStoppedViewing() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }

@@ -246,6 +246,15 @@ final class ItemSession {
     var failed: (String) -> Void = { _ in }
 
     private var player: AVPlayer?
+    struct ReplayStart {
+        var previous: Double
+
+        mutating func advanced(to position: Double, playing: Bool) -> Bool {
+            defer { previous = position }
+            return playing && position > previous
+        }
+    }
+
     private var savedTitle: OfflineTitle?
     private var streamingDownloadedItem = false
     private let viewing = UUID()
@@ -401,13 +410,13 @@ final class ItemSession {
                                           load: source.loadCaptions)
             self.captions = captions
             Task { await captions.start() }
-            let initialPosition = position
+            var replay = ReplayStart(previous: position)
             player.play()
             if savedTitle != nil || streamingDownloadedItem {
                 // Ready to play doesn't guarantee that the first frame decodes.
                 // Protect a pending completion until the replay actually moves.
                 if offline.title(request.itemId)?.finishedViewing != nil {
-                    while !closed && position <= initialPosition {
+                    while !closed && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {
                         if playerItem.status == .failed { throw playerItem.error ?? ChurnError.invalidAddress }
                         try await Task.sleep(for: .milliseconds(20))
                     }

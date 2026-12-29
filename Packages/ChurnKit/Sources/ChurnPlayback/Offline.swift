@@ -44,6 +44,8 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     /// Only this pairing can acknowledge a finished iPhone episode and remove it.
     public var positionPairing: Data?
     public var positionID: UUID?
+    /// A commentary can use a different source and session from the saved file.
+    public var pendingStop: PlaybackReport?
     public var finishedViewing: UUID?
 
     public init(item: PlaybackItem, seriesId: String?, addedAt: Date) {
@@ -140,6 +142,7 @@ public struct OfflineShelf: Sendable {
         try update(id) {
             $0.positionTicks = positionTicks
             $0.unsent = !sent
+            $0.pendingStop = nil
         }
     }
 

@@ -503,6 +503,7 @@ final class OfflineLibrary {
         activePlayback.remove(title.id)
         try? shelf.update(title.id) {
             $0.positionTicks = ticks
+            $0.pendingStop = nil
             $0.unsent = true
             $0.positionPairing = owner
             $0.finishedViewing = viewing
@@ -544,6 +545,9 @@ final class OfflineLibrary {
                 $0.positionTicks = report.positionTicks
                 $0.positionPairing = owner
                 $0.positionID = position
+                $0.pendingStop = PlaybackReport(positionTicks: report.positionTicks, playSessionId: report.playSessionId,
+                                                mediaSourceId: report.mediaSourceId, isPaused: true,
+                                                playbackMethod: report.playbackMethod)
                 $0.unsent = true
             }
         }
@@ -570,7 +574,7 @@ final class OfflineLibrary {
         guard !activePlayback.contains(title.id), opening[title.id] == nil,
               title.unsent, shelf.title(title.id) == title else { return true }
         if let owner = title.positionPairing, owner != pairing(client) { return true }
-        guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return false }
+        guard (try? await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)) != nil else { return false }
         guard shelf.title(title.id) == title, opening[title.id] == nil, !activePlayback.contains(title.id) else { return true }
         if title.finishedViewing != nil && title.positionPairing != nil && title.isEpisode && title.isReady {
             completeRemoval(title.id)

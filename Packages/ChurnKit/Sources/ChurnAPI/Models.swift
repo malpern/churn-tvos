@@ -328,7 +328,7 @@ public struct PlaybackItemResponse: Decodable, Sendable {
 }
 
 /// Body of POST /api/v1/playback/items/:id/{start,progress,stop}.
-public struct PlaybackReport: Encodable, Sendable, Equatable {
+public struct PlaybackReport: Codable, Sendable, Hashable {
     public enum Kind: String, Sendable { case start, progress, stop }
     public let positionTicks: Int
     public let playSessionId: String?
