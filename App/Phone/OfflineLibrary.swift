@@ -1,6 +1,7 @@
 import AVFoundation
 import ChurnAPI
 import ChurnPlayback
+import CryptoKit
 import Foundation
 import Observation
 
@@ -19,6 +20,22 @@ final class OfflineLibrary {
     private(set) var shelf: OfflineShelf
     // Keep unsent stops separate from Downloads so they survive removing the video.
     private var finished: OfflineShelf
+    @ObservationIgnored private var deliveries: [OfflineTitle: Task<Bool, Never>] = [:]
+    @ObservationIgnored private var completionOwner: String?
+
+    @ObservationIgnored private var viewer: (person: String, client: ChurnClient)?
+    private(set) var playbackGeneration = UUID()
+
+    func selectViewer(client: ChurnClient, person: String, transport: any HTTPTransport) {
+        let server = client.baseURL
+        let owner = SHA256.hash(data: Data((server.absoluteString + "\0" + person).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        guard completionOwner != owner || viewer?.client != client else { return }
+        playbackGeneration = UUID()
+        viewer = (person, ChurnClient(baseURL: server, token: client.token, transport: PlaybackTransport(base: transport)))
+        completionOwner = owner
+        finished = OfflineShelf(directory: directory.appending(path: "finished").appending(path: owner))
+    }
     /// Downloads Churn wouldn't start, by item, until tried again.
     private(set) var problems: [String: String] = [:]
     private(set) var storagePrompt: OfflineStoragePrompt?
@@ -457,8 +474,13 @@ final class OfflineLibrary {
     func removeAll() async {
         storagePrompt = nil
         downloadGeneration += 1
-        for title in shelf.titles { await remove(title.id) }
         for title in finished.titles { _ = try? finished.remove(title.id) }
+        playbackGeneration = UUID()
+        viewer = nil
+        completionOwner = nil
+        for task in deliveries.values { task.cancel() }
+        deliveries.removeAll()
+        for title in shelf.titles { await remove(title.id) }
     }
 
     var pendingPositions: [OfflineTitle] {
@@ -468,7 +490,7 @@ final class OfflineLibrary {
     }
 
     func finishEpisode(_ played: OfflineTitle, positionTicks: Int) {
-        guard var title = shelf.title(played.id), title.isReady, title.isEpisode,
+        guard completionOwner != nil, var title = shelf.title(played.id), title.isReady, title.isEpisode,
               title.matchesDownload(played), title.path == played.path, positionTicks > 0 else { return }
         title.path = nil
         title.bytes = nil
@@ -478,7 +500,50 @@ final class OfflineLibrary {
         var pending = finished
         do { try pending.add(title) } catch { return }
         finished = pending
+        // Don't leave a second, older position behind if the file can't be deleted.
+        try? shelf.played(title.id, positionTicks: positionTicks, sent: true)
         completeRemoval(title.id)
+    }
+
+    func isCompletion(_ title: OfflineTitle) -> Bool { finished.title(title.id) == title }
+
+    /// A refresh and a replay can both need the previous stop at the same time.
+    func deliverCompletion(for id: String, client: ChurnClient) async -> Bool {
+        guard let stop = finished.title(id) else { return true }
+        guard let viewer, viewer.client == client, client.token != nil else { return false }
+        let generation = playbackGeneration
+        if let delivery = deliveries[stop] { return await delivery.value }
+        let delivery = Task {
+            guard !Task.isCancelled, generation == playbackGeneration,
+                  let session = try? await viewer.client.session(), session.authenticated,
+                  session.user?.id == viewer.person, generation == playbackGeneration,
+                  (try? await viewer.client.report(itemId: id, .stop, stop.stopReport)) != nil,
+                  generation == playbackGeneration else { return false }
+            acknowledge(stop)
+            return finished.title(id) == nil
+        }
+        deliveries[stop] = delivery
+        let sent = await delivery.value
+        deliveries[stop] = nil
+        return sent
+    }
+
+    func sendPlayback(_ title: OfflineTitle, kind: PlaybackReport.Kind, report: PlaybackReport,
+                      client: ChurnClient?, generation: UUID) async {
+        guard generation == playbackGeneration else { return }
+        var sent = false
+        if let client {
+            if finished.title(title.id)?.matchesDownload(title) == true {
+                if kind == .stop { _ = await deliverCompletion(for: title.id, client: client) }
+                return
+            }
+            if await deliverCompletion(for: title.id, client: client),
+               generation == playbackGeneration, shelf.title(title.id)?.matchesDownload(title) == true {
+                sent = (try? await client.report(itemId: title.id, kind, report)) != nil
+            }
+        }
+        guard generation == playbackGeneration else { return }
+        reported(title, kind: kind, positionTicks: report.positionTicks, sent: sent)
     }
 
     func reported(_ title: OfflineTitle, kind: PlaybackReport.Kind, positionTicks: Int, sent: Bool) {
@@ -489,8 +554,6 @@ final class OfflineLibrary {
             return
         }
         guard let current = shelf.title(title.id), current.isReady, current.matchesDownload(title) else { return }
-        // A replay can start offline before the earlier viewing has synced.
-        if sent, let previous = finished.title(title.id) { acknowledge(previous) }
         played(title.id, positionTicks: positionTicks, sent: sent)
     }
 
@@ -502,7 +565,9 @@ final class OfflineLibrary {
                 do { try shelf.played(title.id, positionTicks: title.positionTicks, sent: true) }
                 catch { return }
             }
-            _ = try? finished.remove(title.id)
+            var pending = finished
+            do { try pending.remove(title.id) } catch { return }
+            finished = pending
         } else if shelf.title(title.id) == title {
             played(title.id, positionTicks: title.positionTicks, sent: true)
         }
@@ -836,5 +901,17 @@ private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSession
 private extension OfflineTitle {
     func matchesDownload(_ other: OfflineTitle) -> Bool {
         id == other.id && downloadID == other.downloadID && addedAt == other.addedAt
+    }
+}
+
+/// Validate and report a deferred completion with the same pairing, even if
+/// the shared media cookie belongs to a different sign-in.
+private struct PlaybackTransport: HTTPTransport {
+    let base: any HTTPTransport
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        var bearer = request
+        bearer.httpShouldHandleCookies = false
+        return try await base.send(bearer)
     }
 }

@@ -511,6 +511,7 @@ final class PhoneModel {
                 // Offline: keep the sign-in and show what there is.
             }
         }
+        if let personId { offline.selectViewer(client: client, person: personId, transport: transport) }
         self.client = client
         // Churn updates the Live Activity by push between the app's own looks.
         activity.tokenChanged = { token in
@@ -1037,7 +1038,12 @@ final class PhoneModel {
 
     private func sendOfflinePositions(_ client: ChurnClient) async {
         for title in offline.pendingPositions {
+            guard self.client == client else { return }
             guard offline.pendingPositions.contains(title) else { continue }
+            if offline.isCompletion(title) {
+                guard await offline.deliverCompletion(for: title.id, client: client) else { return }
+                continue
+            }
             guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return }
             offline.acknowledge(title)
         }

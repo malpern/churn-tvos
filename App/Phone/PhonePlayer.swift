@@ -238,6 +238,7 @@ final class ItemSession {
     let request: PlayRequest
     private let client: ChurnClient?
     private let offline: OfflineLibrary
+    private let generation: UUID
     private let churnPosition: Int?
     private let tmdbId: Int?
     private let coordinate: @MainActor (AVPlayer, PlayRequest) -> Void
@@ -277,6 +278,7 @@ final class ItemSession {
         self.request = request
         self.client = client
         self.offline = offline
+        self.generation = offline.playbackGeneration
         self.churnPosition = churnPosition
         self.tmdbId = tmdbId
         self.coordinate = coordinate
@@ -303,14 +305,10 @@ final class ItemSession {
         let id = request.itemId
         guard let url = offline.playableURL(id), let title = offline.title(id) else { return nil }
         savedTitle = title
-        let (client, offline) = (client, offline)
+        let (client, offline, generation) = (client, offline, generation)
         let reporter = PlaybackReporter(playSessionId: title.playSessionId, mediaSourceId: title.mediaSourceId,
                                         playbackMethod: title.playbackMethod.rawValue) { kind, report in
-            var sent = false
-            if let client, NetworkWatch.shared.isOnline {
-                sent = (try? await client.report(itemId: id, kind, report)) != nil
-            }
-            await offline.reported(title, kind: kind, positionTicks: report.positionTicks, sent: sent)
+            await offline.sendPlayback(title, kind: kind, report: report, client: NetworkWatch.shared.isOnline ? client : nil, generation: generation)
         }
         return Source(item: AVPlayerItem(asset: AVURLAsset(url: url)),
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
@@ -324,11 +322,18 @@ final class ItemSession {
 
     private func streamed() async throws -> Source {
         guard let client else { throw ChurnError.http(status: 0, code: "offline", message: String(localized: "Churn can't be reached, and this isn't downloaded.")) }
+        let (offline, generation) = (offline, generation)
+        guard generation == offline.playbackGeneration else { throw CancellationError() }
+        _ = await offline.deliverCompletion(for: request.itemId, client: client)
+        guard !closed, generation == offline.playbackGeneration else { throw CancellationError() }
         let stream = try await ChurnStream.open(request.itemId, quality: NetworkWatch.shared.quality,
                                                 audio: request.audio, client: client)
         let item = stream.item
         let itemId = item.id
         let reporter = PlaybackReporter(item: item) { kind, report in
+            guard await offline.playbackGeneration == generation,
+                  await offline.deliverCompletion(for: itemId, client: client),
+                  await offline.playbackGeneration == generation else { return }
             try await client.report(itemId: itemId, kind, report)
         }
         return Source(item: stream.playerItem(),
@@ -457,7 +462,7 @@ final class ItemSession {
         guard !closed else { return }
         let ticks = Ticks.ticks(max(0, position))
         close()
-        if UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let next,
+        if generation == offline.playbackGeneration, UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let next,
            next.id != savedTitle.id, offline.playableURL(next.id) != nil {
             offline.finishEpisode(savedTitle, positionTicks: ticks)
         }
