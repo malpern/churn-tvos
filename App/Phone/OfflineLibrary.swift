@@ -343,7 +343,9 @@ final class OfflineLibrary {
         } catch {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
             if automaticWiFi && (Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled) { return }
-            recordFailure(itemId, message: OfflineStorage.failureMessage(error))
+            let message = OfflineStorage.failureMessage(error)
+            if automaticWiFi { problems[itemId] = message }
+            recordFailure(itemId, message: message)
         }
     }
 

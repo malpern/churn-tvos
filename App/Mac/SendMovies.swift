@@ -29,7 +29,7 @@ struct SendMovies: View {
                     Picker("iPhone", selection: $destination) {
                         ForEach(phones) { phone in
                             let duplicate = phones.filter { $0.name == phone.name }.count > 1
-                            Text(verbatim: duplicate ? "\(phone.name) · \(phone.id.prefix(4))" : phone.name).tag(phone.id)
+                            Text(verbatim: duplicate ? "\(phone.name) · \(phone.id.prefix(8))" : phone.name).tag(phone.id)
                         }
                     }
                     TextField("Find a movie", text: $search).textFieldStyle(.roundedBorder)

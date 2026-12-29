@@ -61,7 +61,7 @@ import Testing
         #expect(!rig.churn.requested("GET playback/items/j1"))
     }
 
-    @Test func cancellationDuringArtworkConsumesTheRequest() async throws {
+    @Test(.timeLimit(.minutes(1))) func cancellationDuringArtworkConsumesTheRequest() async throws {
         let art = PausedArtwork()
         let rig = PhoneRig(signedIn: household(), artwork: art)
         await rig.model.start()
@@ -235,6 +235,31 @@ private final class PausedArtwork: HTTPTransport {
         rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "two", "itemId": "j1"]]])
         await rig.model.checkQueuedDownloads()
         #expect(rig.model.offline.hasTransferOrCopy("j1"))
+    }
+
+    @Test func refreshesTheLibraryForANewMovie() async {
+        let rig = await PhoneRig.ready()
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "fresh"]]])
+        rig.churn.answer("GET library", ["state": "ok", "items": StubChurn.library + [["id": "fresh", "type": "Movie", "name": "Fresh"]]])
+        rig.churn.answer("GET playback/items/fresh", Fixture.playback("fresh"))
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.hasTransferOrCopy("fresh"))
+    }
+
+    @Test func failedRetryDoesNotRepeatOnEveryPoll() async throws {
+        let rig = await PhoneRig.ready()
+        let client = try #require(rig.model.client)
+        rig.model.downloadWiFi = true
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        await rig.model.offline.download("j1", seriesId: nil, client: client, automaticWiFi: true)
+        rig.model.offline.finished("j1", error: ChurnError.invalidAddress)
+        rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "j1"]]])
+        rig.churn.answer("GET playback/items/j1", status: 503, [:] as [String: String])
+        await rig.model.checkQueuedDownloads()
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.problems["j1"] != nil)
+        #expect(rig.churn.requests.filter { $0 == "GET playback/items/j1" }.count == 2)
     }
 
     @Test func missingSessionDoesNotConsumeRequest() async {

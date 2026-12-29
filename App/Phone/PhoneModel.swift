@@ -591,6 +591,11 @@ final class PhoneModel {
         let number: Int
         var itemID: String?
 
+        func matchesShow(_ item: ChurnAPI.LibraryItem) -> Bool {
+            if let tvdbId, let known = item.tvdbId { return known == tvdbId }
+            return item.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+        }
+
         func matches(_ episode: ShowEpisode, showID: Int?) -> Bool {
             show == showID && season == episode.seasonNumber && number == episode.episodeNumber
         }
@@ -641,10 +646,7 @@ final class PhoneModel {
             guard session == signOuts, downloadWiFi, !Task.isCancelled else { return }
             // A request from search may predate the show's first library entry.
             // A title is only a lookup hint. Require the same server show ID.
-            let candidates = request.seriesId.map { [$0] } ?? shows.filter {
-                if let tvdbId = request.tvdbId, let known = $0.tvdbId { return known == tvdbId }
-                return $0.name.localizedCaseInsensitiveCompare(request.name) == .orderedSame
-            }.map(\.id)
+            let candidates = request.seriesId.map { [$0] } ?? shows.filter { request.matchesShow($0) }.map(\.id)
             for series in candidates {
                 if checked.insert(series).inserted {
                     details[series] = try? await client.show(jellyfinId: series)
@@ -677,6 +679,21 @@ final class PhoneModel {
         checkingInbox = true
         defer { checkingInbox = false }
         let refreshed = await refreshInbox(client, session: session)
+        guard session == signOuts, !Task.isCancelled else { return }
+        // The Mac or another device may have added a new title since launch.
+        // Refresh once per batch only if we cannot resolve a queued selection.
+        if downloadWiFi {
+            let missingMovie = movieInbox.contains { request in !movies.contains { $0.id == request.itemId } }
+            let missingShow = episodeSaves.contains { request in
+                request.seriesId == nil && !shows.contains { request.matchesShow($0) }
+            }
+            if missingMovie || missingShow {
+                let original = library
+                if let items = try? await client.library().items, session == signOuts, library == original {
+                    library = items
+                }
+            }
+        }
         guard session == signOuts, !Task.isCancelled else { return }
         await startEpisodeSaves(client, session: session)
         guard refreshed else { return }
@@ -711,7 +728,7 @@ final class PhoneModel {
             // Cancellations made during the request still need their own receipt.
             let pending = defaults.stringArray(forKey: receiptKey) ?? []
             defaults.set(pending.filter { !receipts.contains($0) }, forKey: receiptKey)
-            downloadPhoneCode = String(entries.phoneId.prefix(4))
+            downloadPhoneCode = String(entries.phoneId.prefix(8))
             let incoming = entries.requests.filter { !pending.contains($0.id) }
             for request in incoming where !movieInbox.contains(where: { $0.id == request.id }) {
                 offline.retryQueuedDownload(request.itemId)
