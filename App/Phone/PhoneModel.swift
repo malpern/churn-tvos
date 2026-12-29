@@ -1039,8 +1039,7 @@ final class PhoneModel {
 
     private func sendOfflinePositions(_ client: ChurnClient) async {
         for title in offline.shelf.unsent {
-            if await !offline.syncPosition(title, client: client),
-               offline.shelf.persistedUnsent.contains(title) { return }
+            if await !offline.syncPosition(title, client: client, continueOnStorageError: true) { return }
         }
     }
 

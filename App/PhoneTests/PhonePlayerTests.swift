@@ -866,6 +866,14 @@ private final class WaitingForStop: HTTPTransport {
         let pending = try #require(reopened.shelf.unsent.first)
         #expect(pending.positionTicks == 42)
         #expect(reopened.ownsPosition(pending, client: nil))
+        let cookie = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        #expect(!reopened.ownsPosition(pending, client: cookie))
+        let other = reopened.beginViewing(first.id)
+        await reopened.reportPlayback(first, viewing: other, kind: .start,
+                                      report: first.stopReport, client: cookie)
+        #expect(reopened.title(first.id) == pending)
+        await reopened.reportPlayback(first, viewing: other, kind: .stop,
+                                      report: first.stopReport, client: cookie, online: false)
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
         #expect(await reopened.syncPosition(pending, client: client))
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
@@ -882,6 +890,48 @@ private final class WaitingForStop: HTTPTransport {
         let stop = try #require(reopened.shelf.unsent.first)
         #expect(await reopened.syncPosition(stop, client: client))
         #expect(rig.server.requested("POST playback/items/j1/stop"))
+    }
+
+    @Test func damagedReceiptDoesNotBlockAnotherCompletion() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        for id in ["j1", "j2"] {
+            let episode = try #require(library.title(id))
+            library.finishEpisode(episode, viewing: library.beginViewing(id), ticks: 42, client: client)
+        }
+        let first = try #require(library.shelf.unsent.first?.finishedViewing)
+        try Data([2]).write(to: rig.folder.appending(path: "ack-" + first.uuidString))
+        let model = PhoneModel(services: PhoneServices(transport: rig.server, store: MemoryPairingStore(household()),
+                               defaults: freshDefaults(), cookies: MemoryCookieJar(), notices: FakeNotices(),
+                               activity: FakeActivity(), offline: library, spotlight: nil))
+        await model.start()
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        #expect(library.title("j1")?.unsent == true)
+        #expect(rig.server.requested("POST playback/items/j2/stop"))
+        #expect(library.title("j2") == nil)
+    }
+
+    @Test func ordinaryStopRetriesOnlyTheShelfWrite() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let first = try #require(library.title("j1"))
+        await library.reportPlayback(first, viewing: library.beginViewing(first.id), kind: .stop,
+                                     report: first.stopReport, client: client, online: false)
+        let pending = try #require(library.shelf.unsent.first)
+        let path = rig.folder.appending(path: "offline.json")
+        let backup = rig.folder.appending(path: "saved")
+        try FileManager.default.moveItem(at: path, to: backup)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        #expect(await library.syncPosition(pending, client: client))
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.moveItem(at: backup, to: path)
+        #expect(await library.syncPosition(pending, client: client))
+        #expect(rig.server.requests.count == 1)
+        #expect(OfflineShelf(directory: rig.folder).unsent.isEmpty)
     }
 
     @Test func unwritablePositionDoesNotBlockAnotherCompletion() async throws {

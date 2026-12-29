@@ -500,8 +500,12 @@ final class OfflineLibrary {
     #endif
     @ObservationIgnored private var streaming: Set<String> = []
     func ownsPosition(_ title: OfflineTitle, client: ChurnClient?) -> Bool {
-        guard let owner = title.positionPairing else { return client == nil && selectedPairing == nil }
-        return owner == ((client == nil ? selectedPairing : client.flatMap(pairing)) ?? Data())
+        if let client {
+            guard let owner = pairing(client) else { return false }
+            return title.positionPairing == owner
+        }
+        if let selectedPairing { return title.positionPairing == selectedPairing }
+        return title.positionPairing?.isEmpty ?? true
     }
 
     private func protectedPosition(_ id: String, owner: Data?) -> Bool {
@@ -641,7 +645,9 @@ final class OfflineLibrary {
             owners[viewing] = owner
         }
         // Only an actual replay start can replace a pending completion.
-        let preserve = protectedPosition(title.id, owner: owners[viewing])
+        // Cookie sessions may report live but have no durable local identity.
+        let cookieOnly = client.map { pairing($0) == nil } ?? false
+        let preserve = cookieOnly || protectedPosition(title.id, owner: owners[viewing])
         let replay = !preserve && kind == .start && activePlayback.contains(title.id) && shelf.title(title.id)?.finishedViewing != nil
         if !preserve, !replay, let current = shelf.title(title.id), let finished = current.finishedViewing, matches(title, viewing: viewing) {
             if kind == .stop {
@@ -708,22 +714,22 @@ final class OfflineLibrary {
             guard (try? await client.report(itemId: title.id, kind, report)) != nil else { return false }
             if matches(title, viewing: viewing), let current = shelf.title(title.id),
                current.positionID == position, current.finishedViewing == nil {
-                played(title.id, positionTicks: report.positionTicks, sent: true)
+                applyAcknowledgement(current)
             }
             return true
         }
     }
 
-    func syncPosition(_ title: OfflineTitle, client: ChurnClient) async -> Bool {
+    func syncPosition(_ title: OfflineTitle, client: ChurnClient, continueOnStorageError: Bool = false) async -> Bool {
         guard !activePlayback.contains(title.id) else { return true }
         let generation = downloadGeneration
         return await ordered(title.id) { [self] in
             guard generation == downloadGeneration else { return false }
-            return await sendPosition(title, client: client, generation: generation)
+            return await sendPosition(title, client: client, generation: generation, continueOnStorageError: continueOnStorageError)
         }
     }
 
-    private func sendPosition(_ title: OfflineTitle, client: ChurnClient, generation: Int) async -> Bool {
+    private func sendPosition(_ title: OfflineTitle, client: ChurnClient, generation: Int, continueOnStorageError: Bool) async -> Bool {
         // Refresh converts an unsent position to a stop only after playback closes.
         guard !activePlayback.contains(title.id), title.unsent, shelf.title(title.id) == title else { return true }
         // An older shelf has no trustworthy indication of who watched.
@@ -745,12 +751,12 @@ final class OfflineLibrary {
         // An earlier write may have failed. Never deliver a newer position
         // while an older one could return after the next launch.
         if !shelf.persistedUnsent.contains(title) {
-            do { try shelf.save() } catch { return false }
+            do { try shelf.save() } catch { return continueOnStorageError }
         }
         // Reserve and flush the byte before issuing the stop. Keep its file
         // open across the request, including if the directory becomes unavailable.
         let reservation: FileHandle?
-        do { reservation = try reserveReceipt(title) } catch { return false }
+        do { reservation = try reserveReceipt(title) } catch { return continueOnStorageError }
         defer { try? reservation?.close() }
         guard (try? await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)) != nil,
               generation == downloadGeneration else { return false }
@@ -810,6 +816,9 @@ final class OfflineLibrary {
             do { try deleteDownload(title.id) } catch { return }
         } else {
             played(title.id, positionTicks: title.positionTicks, sent: true)
+            if shelf.title(title.id) == title, title.unsent {
+                acknowledged[title.id] = title
+            }
         }
     }
 
