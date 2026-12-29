@@ -140,7 +140,7 @@ final class MemoryPairingStore: PairingStore {
 
     init(_ household: Household? = nil) { saved = household }
 
-    func load() -> Household? { saved }
+    func load() -> Household? { pairingTemporarilyUnavailable ? nil : saved }
 
     func save(_ household: Household) throws {
         if failsToSave { throw CocoaError(.fileWriteNoPermission) }

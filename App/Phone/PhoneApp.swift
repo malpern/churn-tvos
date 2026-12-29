@@ -49,6 +49,9 @@ struct PhoneApp: App {
                 outcome.map { $0.succeeded ? .success : .error }
             }
             .task { if !UnitTests.running { await model.start() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                if model.waitingForUnlock && !UnitTests.running { Task { await model.start() } }
+            }
             .task(id: model.phase == .ready && scenePhase == .active) {
                 guard !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone,
                       model.phase == .ready, scenePhase == .active else { return }

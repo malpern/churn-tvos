@@ -670,12 +670,46 @@ private struct TimingOutArtwork: HTTPTransport {
         shelf.fileArrived("j1", at:source, response:HTTPURLResponse(url:StubChurn.baseURL,statusCode:200,httpVersion:nil,headerFields:nil))
         shelf.finished("j1",error:nil)
         try #require(shelf.playableURL("j1") != nil)
+        shelf.played("j1", positionTicks: 120000000, sent: false)
         rig.churn.offline = true
         rig.model.open(.play(itemId:"j1"))
         rig.model.open(.play(itemId:"j2"))
         await rig.model.becameActive()
         #expect(rig.model.playing?.itemId == "j1")
+        #expect(rig.model.playing?.startSeconds == nil)
         #expect(rig.model.playCount == 1)
+    }
+
+    @Test func lockedPhoneRestoresAfterUnlock() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.store.pairingTemporarilyUnavailable = true
+        await rig.model.start()
+        #expect(rig.model.phase == .launching)
+        #expect(rig.model.shouldScheduleRefresh)
+        #expect(rig.model.client == nil)
+        rig.store.pairingTemporarilyUnavailable = false
+        await rig.model.becameActive()
+        #expect(rig.model.phase == .ready)
+        #expect(rig.store.deletes == 0)
+    }
+
+    @Test(arguments:[true,false]) func newPairingCannotInheritUnownedVideos(remove:Bool) async throws {
+        let rig = PhoneRig()
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "old", transport: rig.churn)
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        await rig.model.offline.download("j1", seriesId:nil, client:client)
+        try #require(rig.model.offline.title("j1") != nil)
+        rig.model.phase = .signIn(StubChurn.baseURL)
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        rig.model.signIn(presenting: FakeApprovalPage())
+        try #require(await eventually { rig.model.phase == .ready || rig.model.phase == .launching })
+        try #require(rig.model.needsDownloadDecision)
+        #expect(rig.store.saved == nil)
+        if remove { await rig.model.removePreviousDownloads() }
+        else { rig.model.keepPreviousDownloads() }
+        #expect((rig.model.offline.title("j1") == nil) == remove)
+        #expect(rig.model.phase == .address)
     }
 
     @Test func scheduledRefreshSurvivesUnavailablePairingStore() async {

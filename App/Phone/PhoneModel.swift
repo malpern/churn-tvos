@@ -232,6 +232,31 @@ final class PhoneModel {
         for await _ in signal.stream {}
     }
     private(set) var needsDownloadCleanup = false
+    private(set) var waitingForUnlock = false
+    private(set) var needsDownloadDecision = false
+
+    func keepPreviousDownloads() {
+        guard needsDownloadDecision else { return }
+        needsDownloadDecision = false
+        message = nil
+        resetForegroundActions()
+        phase = .address
+    }
+
+    func removePreviousDownloads() async {
+        guard needsDownloadDecision else { return }
+        needsDownloadDecision = false
+        defaults.set(true,forKey:"offlineCleanupRequired")
+        await beginDownloadRemoval().value
+        guard phase == .launching else { return }
+        if !offline.shelf.titles.isEmpty {
+            needsDownloadDecision = true
+            return
+        }
+        defaults.removeObject(forKey:"offlineCleanupRequired")
+        message = nil
+        phase = .address
+    }
     @ObservationIgnored private var backgroundOpening: Task<Void, Never>?
     @ObservationIgnored private var foregroundOpening: Task<Void, Never>?
     private var needsForegroundValidation = false
@@ -245,7 +270,7 @@ final class PhoneModel {
             await becameActive()
             return
         }
-        guard phase == .launching, !restoringSession else { return }
+        guard phase == .launching, !restoringSession, !needsDownloadDecision else { return }
         restoringSession = true
         defer { restoringSession = false }
         if demo {
@@ -253,7 +278,10 @@ final class PhoneModel {
             phase = .signIn(Demo.baseURL)
             return
         }
-        if let saved = store.load(), let person = saved.current {
+        let pairing = store.load()
+        waitingForUnlock = pairing == nil && store.pairingTemporarilyUnavailable
+        guard !waitingForUnlock else { return }
+        if let saved = pairing, let person = saved.current {
             personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true)
             return
@@ -307,7 +335,7 @@ final class PhoneModel {
     /// already signed in stays where they are.
     func accept(_ invitation: Invitation) {
         guard !demo else { return }
-        guard phase != .ready, store.load()?.current == nil else {
+        guard phase != .ready, !needsDownloadDecision, store.load()?.current == nil, !store.pairingTemporarilyUnavailable else {
             deviceProblem = String(localized: "This \(ThisDevice.name) is already signed in to Churn. To change who it's for, sign out first, then open the link again.")
             return
         }
@@ -535,8 +563,18 @@ final class PhoneModel {
         var household = Household(baseURL: baseURL)
         let userId = user?.id ?? UUID().uuidString
         household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
-        personId = userId
+        #if os(iOS)
+        if !demo, !offline.shelf.titles.isEmpty,
+           !defaults.bool(forKey:"offlineCleanupRequired"),
+           defaults.stringArray(forKey:"offlineOwner") != [baseURL.absoluteString,userId] {
+            message = String(localized:"Churn can’t verify that the downloads on this device belong to this account. Remove them to sign in again, or cancel to keep them. Your shared library won’t change.")
+            needsDownloadDecision = true
+            phase = .launching
+            return
+        }
+        #endif
         if !demo { try store.save(household) }
+        personId = userId
         // This Mac's own Churn is "localhost" only here, never to the person's
         // other devices, which share the address through iCloud.
         if baseURL.host() != "localhost" { server.remember(baseURL.absoluteString) }
@@ -568,6 +606,7 @@ final class PhoneModel {
             defaults.removeObject(forKey: "offlineCleanupRequired")
         }
         #endif
+        if !demo, let personId { defaults.set([client.baseURL.absoluteString,personId],forKey:"offlineOwner") }
         needsForegroundValidation = !loadLibrary
         if checking {
             do {
@@ -695,7 +734,7 @@ final class PhoneModel {
         #if os(iOS)
         guard phase == .ready, !needsDownloadCleanup, offline.playableURL(id) != nil,
               let title = offline.title(id) else { return false }
-        play(PlayRequest(itemId: id, title: title.name, startSeconds: seconds ?? 0))
+        play(PlayRequest(itemId: id, title: title.name, startSeconds: seconds))
         return true
         #else
         return false
@@ -1124,6 +1163,8 @@ final class PhoneModel {
     }
 
     func signOut() {
+        waitingForUnlock = false
+        needsDownloadDecision = false
         wakeSessionWaiters()
         noticeDelivery?.cancel()
         noticeDelivery = nil
@@ -1488,7 +1529,7 @@ final class PhoneModel {
 
     func restoreBackgroundSession() async {
         if let backgroundOpening { return await backgroundOpening.value }
-        guard phase == .launching, !restoringSession, !needsDownloadCleanup,
+        guard phase == .launching, !restoringSession, !needsDownloadCleanup, !needsDownloadDecision,
               !demo, let saved = store.load(), let person = saved.current else { return }
         restoringSession = true
         let generation = signOuts
@@ -1562,6 +1603,7 @@ final class PhoneModel {
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
+        if waitingForUnlock && phase == .launching { return await start() }
         let generation = signOuts
         await backgroundOpening?.value
         guard generation == signOuts, phase == .ready else { return }
