@@ -287,8 +287,13 @@ final class PhoneModel {
 
     func start() async {
         let generation = signOuts
-        await backgroundOpening?.value
-        guard generation == signOuts else { return }
+        // A short background refresh may have left a session lookup in flight.
+        // The foreground owns its own lookup and joins only shared file cleanup.
+        if phase == .launching, let pending = backgroundOpening {
+            pending.cancel()
+            backgroundOpening = nil
+            restoringSession = false
+        }
         if phase == .ready, needsForegroundValidation || foregroundOpening != nil {
             await becameActive()
             return
@@ -690,20 +695,20 @@ final class PhoneModel {
     private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
         let opening = signOuts
         await removalTask?.value
-        guard opening == signOuts else { return }
+        guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
         #if os(iOS)
         if let personId, !canUseDownloads(client.baseURL,personId,restoring:true) { return }
-        guard await finishCleanup(opening) else { return }
+        guard await finishCleanup(opening), loadLibrary || !Task.isCancelled else { return }
         #endif
         offlineLaunch = false
         needsForegroundValidation = !loadLibrary
         if checking {
             do {
                 let session = try await client.session()
-                guard opening == signOuts else { return }
+                guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
                 guard try accept(session,client) else { return }
             } catch let error as ChurnError where error.isUnauthorized {
-                guard opening == signOuts else { return }
+                guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
                 if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
                 if !demo, let personId {
                     let account = client.baseURL.absoluteString + "." + personId
@@ -724,7 +729,7 @@ final class PhoneModel {
                 reachable = false
             }
         }
-        guard opening == signOuts else { return }
+        guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
         if !demo, let personId { defaults.set([client.baseURL.absoluteString,personId],forKey:"offlineOwner") }
         waitingForUnlock = false
         self.client = client
@@ -1026,9 +1031,9 @@ final class PhoneModel {
     }
 
     private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
-        guard await validateRestoredSession(foreground:false), session == signOuts else { return }
-        if deadline == nil && triedForeground {
-            needsForegroundValidation = false
+        let foreground = deadline == nil && triedForeground
+        guard await validateRestoredSession(foreground:foreground), session == signOuts else { return }
+        if foreground {
             if !libraryLoaded {
                 await refresh()
                 guard session == signOuts, !Task.isCancelled else { return }
@@ -1653,8 +1658,8 @@ final class PhoneModel {
         restoringSession = true
         let generation = signOuts
         let opening = Task {
-            defer { backgroundOpening = nil; restoringSession = false }
-            guard generation == signOuts, phase == .launching else { return }
+            defer { if !Task.isCancelled { backgroundOpening = nil; restoringSession = false } }
+            guard !Task.isCancelled, generation == signOuts, phase == .launching else { return }
             personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true, loadLibrary: false)
         }
@@ -1725,9 +1730,8 @@ final class PhoneModel {
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
-        if phase == .launching && (waitingForUnlock || needsForegroundValidation) { return await start() }
+        if phase == .launching && (backgroundOpening != nil || waitingForUnlock || needsForegroundValidation) { return await start() }
         let generation = signOuts
-        await backgroundOpening?.value
         guard generation == signOuts, phase == .ready else { return }
         if let foregroundOpening { return await foregroundOpening.value }
         let opening = Task {
@@ -1770,10 +1774,12 @@ final class PhoneModel {
     func checkWaitingDevices() async {
         guard phase == .ready, !signingInDevice, let client, !demo else { return }
         guard !asksElsewhere() else { return waitingDevice = nil }
-        guard let waiting = try? await client.waitingDevices() else { return }
+        let generation = signOuts
+        guard let waiting = try? await client.waitingDevices(), generation == signOuts else { return }
         for device in waiting where ownCodes.remove(device.code) != nil {
             answeredDevices.insert(device.code)
             try? await client.denyDevice(device)
+            guard generation == signOuts else { return }
         }
         let unanswered = waiting.filter { !answeredDevices.contains($0.code) }
         // One already offered stays put while it waits; otherwise a TV in
@@ -1790,8 +1796,9 @@ final class PhoneModel {
                 catch ChurnError.http(status: 403...404, _, _) {}
                 // Otherwise on the next look: without the choice it would
                 // quietly be signed in as whoever runs Churn.
-                catch { return waitingDevice = nil }
+                catch { if generation == signOuts { waitingDevice = nil }; return }
             }
+            guard generation == signOuts else { return }
             household = others
         }
         guard phase == .ready, !signingInDevice, deviceProblem == nil, next.map({ !answeredDevices.contains($0.code) }) ?? true else { return }
@@ -1888,8 +1895,9 @@ final class PhoneModel {
     }
 
     func refreshDownloads() async {
+        let generation = signOuts
         await checkWaitingDevices()
-        guard let client, let latest = try? await client.downloads() else { return }
+        guard generation == signOuts, let client, let latest = try? await client.downloads(), generation == signOuts else { return }
         let now = Date.now
         let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
                                             at: now, lastCheck: lastLibraryCheck)
@@ -2050,8 +2058,11 @@ final class PhoneModel {
     // MARK: Watching
 
     private func sendOfflinePositions(_ client: ChurnClient) async {
+        let generation = signOuts
         for title in offline.shelf.unsent {
-            guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return }
+            guard generation == signOuts, offline.title(title.id) == title,
+                  (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil,
+                  generation == signOuts, offline.title(title.id) == title else { return }
             offline.played(title.id, positionTicks: title.positionTicks, sent: true)
         }
     }
