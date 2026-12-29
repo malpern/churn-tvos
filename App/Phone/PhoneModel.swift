@@ -732,7 +732,7 @@ final class PhoneModel {
     private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
                                    requests: [EpisodeSave], lookup: Bool) async {
         guard !requests.isEmpty, downloadWiFi, session == signOuts, inTime(deadline) else { return }
-        if lookup { await refreshQueuedLibrary(client, session: session) }
+        if lookup { await refreshQueuedLibrary(client, session: session, ids: requests.map { $0.id.uuidString }) }
         guard session == signOuts, inTime(deadline) else { return }
         var details: [String: ShowDetail] = [:]
         var checked = Set<String>()
@@ -801,6 +801,7 @@ final class PhoneModel {
         guard phase == .ready, let client, !checkingInbox else { return }
         let session = signOuts
         checkingInbox = true
+        checkedLibraryThisPass = false
         defer { checkingInbox = false }
         guard let deadline else {
             await processQueues(client, session: session, deadline: nil, waitUntil: waitUntil)
@@ -838,7 +839,30 @@ final class PhoneModel {
         }
     }
 
-    private func refreshQueuedLibrary(_ client: ChurnClient, session: Int) async {
+    @ObservationIgnored private var checkedLibraryThisPass = false
+    @ObservationIgnored private var libraryWaiters: [CheckedContinuation<Void, Never>]?
+
+    private func refreshQueuedLibrary(_ client: ChurnClient, session: Int, ids: [String]) async {
+        let key = receiptKey + ".lookups"
+        let now = Date.now
+        var recent = (defaults.dictionary(forKey: key) as? [String:Date] ?? [:]).filter {
+            (0..<Self.libraryMaxAge).contains(now.timeIntervalSince($0.value))
+        }
+        guard ids.contains(where: { recent[$0] == nil }) else { return }
+        for id in ids { recent[id] = now }
+        if !demo { defaults.set(recent, forKey: key) }
+        if libraryWaiters != nil {
+            await withCheckedContinuation { libraryWaiters?.append($0) }
+            return
+        }
+        guard !checkedLibraryThisPass else { return }
+        checkedLibraryThisPass = true
+        libraryWaiters = []
+        defer {
+            let waiting = libraryWaiters ?? []
+            libraryWaiters = nil
+            for waiter in waiting { waiter.resume() }
+        }
         let original = library
         if let response = try? await client.wifiOnly.library(), response.state == .ok, session == signOuts, library == original, !Task.isCancelled {
             library = response.items
@@ -891,7 +915,7 @@ final class PhoneModel {
     private func startMovies(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
                              entries: [MovieTransfer], lookup: Bool) async {
         guard !entries.isEmpty, session == signOuts, inTime(deadline) else { return }
-        if lookup && downloadWiFi { await refreshQueuedLibrary(client, session: session) }
+        if lookup && downloadWiFi { await refreshQueuedLibrary(client, session: session, ids: entries.map(\.id)) }
         guard session == signOuts, inTime(deadline) else { return }
         for entry in backgroundOrder(entries, queue: lookup ? "movieLookup" : "movies", background: deadline != nil) {
             guard inTime(deadline), session == signOuts else { return }
@@ -1075,7 +1099,9 @@ final class PhoneModel {
         }
         // Just signed in, or opened offline or in the background: learn who is
         // signed in, and whether this Churn downloads, once it answers.
-        if needsForegroundValidation, foreground, response?.state == .ok {
+        if !foreground {
+            await validateRestoredSession(foreground: false)
+        } else if needsForegroundValidation, response?.state == .ok {
             await validateRestoredSession()
         } else if user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
             guard generation == signOuts else { return }
@@ -1253,8 +1279,8 @@ final class PhoneModel {
     /// Waits for the widgets' files to be written.
     func widgetsSaved() async { await widgetsTask?.value }
 
-    private func validateRestoredSession() async {
-        guard needsForegroundValidation, let client else { return }
+    private func validateRestoredSession(foreground: Bool = true) async {
+        guard needsForegroundValidation || !foreground, let client else { return }
         let current = signOuts
         do {
             let result = try await client.session()
@@ -1262,7 +1288,7 @@ final class PhoneModel {
             guard result.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
             user = result.user
             downloadsOn = result.downloads ?? true
-            needsForegroundValidation = false
+            if foreground { needsForegroundValidation = false }
         } catch let error as ChurnError where error.isUnauthorized {
             guard current == signOuts else { return }
             signOut()

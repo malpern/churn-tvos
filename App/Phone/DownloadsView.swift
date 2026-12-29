@@ -120,7 +120,6 @@ private struct SavedDownloadsView: View {
                             }
                             .labelStyle(.iconOnly)
                             .accessibilityLabel("Cancel iPhone Download, \(request.name), season \(request.season), episode \(request.number)")
-                            .disabled(model.startingEpisodes.contains(request.id))
                         }
                         .buttonStyle(.borderless)
                     }

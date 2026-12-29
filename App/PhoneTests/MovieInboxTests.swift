@@ -652,6 +652,32 @@ private final class PausedArtwork: HTTPTransport {
         #expect(!next.churn.requested("GET library"))
     }
 
+    @Test func backgroundRevocationClearsSessionEvenIfInboxIsDown() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.answer(inbox,status:503, [:] as [String:String])
+        rig.churn.answer("GET auth/session",status:401, [:] as [String:String])
+        await rig.model.phoneRefresh(until:.now.advanced(by:.seconds(8)))
+        #expect(rig.model.phase != .ready)
+        #expect(rig.store.saved == nil)
+        #expect(rig.model.client == nil)
+    }
+
+    @Test func missingMoviesAndEpisodesShareOneLookupAndBackOff() async throws {
+        let rig = await PhoneRig.ready()
+        let pending = PhoneModel.EpisodeSave(id: UUID(), show: 10, seriesId: nil, tvdbId: nil, name: "Other", season: 1, number: 1)
+        rig.defaults.set(try JSONEncoder().encode([pending]), forKey: "episodeSaves.\(StubChurn.baseURL.absoluteString).sam")
+        rig.model.restoreEpisodeSaves()
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, ["phoneId":"p","requests":[["id":"one","itemId":"new"]]])
+        let reads = { rig.churn.requests.filter { $0 == "GET library" }.count }
+        let before = reads()
+        for _ in 0..<3 { await rig.model.checkQueuedDownloads() }
+        #expect(reads() == before + 1)
+        rig.churn.answer(inbox, ["phoneId":"p","requests":[["id":"two","itemId":"new2"]]])
+        await rig.model.checkQueuedDownloads()
+        #expect(reads() == before + 2)
+    }
+
     @Test func foregroundFinishesInterruptedFirstLook() async {
         let rig = PhoneRig(signedIn: household())
         await rig.model.restoreBackgroundSession()
