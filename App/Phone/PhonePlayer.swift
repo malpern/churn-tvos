@@ -368,7 +368,7 @@ final class ItemSession {
                     self?.replaySaveFailed()
                 }
             } else {
-                try await client.report(itemId: itemId, kind, report)
+                await offline.reportStream(itemId, kind: kind, report: report, client: client)
             }
         }
         return Source(item: stream.playerItem(),
@@ -448,6 +448,12 @@ final class ItemSession {
                         try await Task.sleep(for: .milliseconds(paused ? 250 : 50))
                     }
                     guard !closed else { return }
+                }
+                if let savedTitle, !offline.sameCopy(savedTitle) {
+                    player.pause()
+                    close()
+                    ended(nil)
+                    return
                 }
                 offline.beginViewing(request.itemId, key: viewing, stream: streamingDownloadedItem)
             }

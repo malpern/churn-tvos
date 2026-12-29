@@ -519,7 +519,7 @@ final class OfflineLibrary {
         viewings[title.id] == viewing && sameCopy(title)
     }
 
-    private func sameCopy(_ title: OfflineTitle) -> Bool {
+    func sameCopy(_ title: OfflineTitle) -> Bool {
         guard let copy = shelf.title(title.id) else { return false }
         return copy.isReady && copy.downloadID == title.downloadID &&
             copy.addedAt == title.addedAt && copy.path == title.path
@@ -558,13 +558,22 @@ final class OfflineLibrary {
         matches(title, viewing: viewing) || (viewings[title.id] == viewing && streaming.contains(title.id))
     }
 
+    func reportStream(_ id: String, kind: PlaybackReport.Kind, report: PlaybackReport, client: ChurnClient) async {
+        // A preceding commentary stop can still be in flight after the file is gone.
+        let generation = downloadGeneration
+        _ = await ordered(id) { [self] in
+            guard generation == downloadGeneration else { return false }
+            return (try? await client.report(itemId: id, kind, report)) != nil
+        }
+    }
+
     func reportPlayback(_ title: OfflineTitle, viewing: UUID, kind: PlaybackReport.Kind,
                         report: PlaybackReport, client: ChurnClient?, online: Bool = true,
                         replayFailed: @MainActor () -> Void = {}) async {
-        guard canReport(title, viewing: viewing) else { return }
         defer {
             if kind == .stop, viewings[title.id] == viewing { retireViewing(title.id) }
         }
+        guard canReport(title, viewing: viewing) else { return }
         if let owner = client.flatMap(pairing) {
             guard owners[viewing] == nil || owners[viewing] == owner else { return }
             owners[viewing] = owner
