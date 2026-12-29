@@ -468,9 +468,12 @@ extension OfflineLibraryTests {
         #expect(rig.churn.requests.filter { $0 == "GET playback/items/ep" }.count == 1)
     }
 
-    @Test func importedSearchResultUsesTVDBEvenWithADifferentTitle() async throws {
-        let rig = try await request(fromSearch: true)
-        rig.churn.answer(library, show(ready: true))
+    @Test(arguments:[true,false]) func renamedSeries(search:Bool) async throws {
+        let rig = try await request(fromSearch:search)
+        rig.useWiFi()
+        if !search { await rig.poll() }
+        rig.churn.answer("GET library",["state":"ok","items":[["id":"other","name":"New","type":"Series","tvdbId":400001]]])
+        rig.churn.answer("GET library/shows/jellyfin/other",show(ready:true))
         rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
         rig.useWiFi()
         await rig.poll()
@@ -948,6 +951,15 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.phase == .address)
     }
 
+    @Test func warmOutage() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.lose("GET auth/session")
+        await rig.model.becameActive()
+        rig.revoke()
+        await rig.model.refresh()
+        #expect(rig.model.client == nil)
+    }
+
     @Test func revokedWarmSession() async {
         let rig = PhoneRig(signedIn:household(),phoneDestination:false)
         await rig.model.start()
@@ -1166,7 +1178,8 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.shouldScheduleRefresh)
     }
 
-    @Test(arguments:[false,true]) func queueLookupAfterOfflineLaunch(background:Bool) async {
+    @Test(arguments:[0,1,2]) func queueLookupAfterOfflineLaunch(_ mode:Int) async {
+        let background = mode == 1
         let rig = PhoneRig.paired()
         rig.churn.offline = true
         rig.model.playSpoken("the bear")
@@ -1174,7 +1187,7 @@ private struct TimingOutArtwork: HTTPTransport {
         await rig.model.start()
         rig.churn.offline = false
         rig.useWiFi()
-        rig.offerMovie()
+        if mode != 2 { rig.offerMovie() }
         await rig.model.checkQueuedDownloads(until:background ? .now + .seconds(10) : nil)
         #expect(!rig.model.library.isEmpty)
         #expect(rig.model.playCount == (background ? 0 : 1))

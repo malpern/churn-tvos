@@ -560,6 +560,7 @@ final class PhoneModel {
         let client = ChurnClient(baseURL: server, transport: transport)
         do {
             let start = try await startPairing(client)
+            guard pairingAttempt == attempt, !Task.isCancelled else { return false }
             await letIn(start.code)
             let approval = try await client.waitForApproval(start, sleep: wait)
             guard pairingAttempt == attempt else { return false }
@@ -916,7 +917,7 @@ final class PhoneModel {
     func getAndSave(_ episode: ShowEpisode, getting: ShowGetting, seriesId: String?) async {
         guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
         let session = signOuts
-        let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { nil }
+        let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { shows.first { $0.id == seriesId }?.tvdbId }
         await getting.getEpisode(episode) {
             guard session == signOuts, !episodeSaves.contains(where: { $0.matches(episode, showID: show) }) else { return }
             episodeSaves.append(EpisodeSave(id: UUID(), show: show, seriesId: seriesId, tvdbId: tvdbId, name: name,
@@ -949,7 +950,7 @@ final class PhoneModel {
     private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
                                    requests: [EpisodeSave], lookup: Bool) async {
         guard !requests.isEmpty, downloadWiFi, session == signOuts, inTime(deadline) else { return }
-        if lookup { await refreshQueuedLibrary(client, session: session, foreground: deadline == nil, ids: requests.map { $0.id.uuidString }) }
+        if lookup { await refreshQueuedLibrary(client, session: session, ids: requests.map { $0.id.uuidString }) }
         guard session == signOuts, inTime(deadline) else { return }
         var details: [String: ShowDetail] = [:]
         var checked = Set<String>()
@@ -1049,7 +1050,13 @@ final class PhoneModel {
 
     private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?, waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
         guard await validateRestoredSession(foreground:false), session == signOuts else { return }
-        if deadline == nil && triedForeground { needsForegroundValidation = false }
+        if deadline == nil && triedForeground {
+            needsForegroundValidation = false
+            if !libraryLoaded {
+                await refresh()
+                guard session == signOuts, !Task.isCancelled else { return }
+            }
+        }
         for entry in episodeSaves where entry.expires <= .now { cancelSave(entry.id) }
         await offline.waitForTransfers()
         guard inTime(deadline), session == signOuts else { return }
@@ -1082,7 +1089,7 @@ final class PhoneModel {
     // Throttle only within the session that actually holds the library.
     @ObservationIgnored private var recentLookups: [String: Date] = [:]
 
-    private func refreshQueuedLibrary(_ client: ChurnClient, session: Int, foreground: Bool, ids: [String]) async {
+    private func refreshQueuedLibrary(_ client: ChurnClient, session: Int, ids: [String]) async {
         guard session == signOuts, !Task.isCancelled else { return }
         let pass = lookup
         let now = Date.now
@@ -1098,9 +1105,6 @@ final class PhoneModel {
                session == signOuts, library == original, !Task.isCancelled {
                 library = response.items
                 pass.succeeded = true
-                if foreground && triedForeground && !libraryLoaded {
-                    await refreshLibrary(foreground: true)
-                }
             }
             let waiting = pass.waiting ?? []
             pass.waiting = nil
@@ -1156,7 +1160,7 @@ final class PhoneModel {
     private func startMovies(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
                              entries: [MovieTransfer], lookup: Bool) async {
         guard !entries.isEmpty, session == signOuts, inTime(deadline) else { return }
-        if lookup && downloadWiFi { await refreshQueuedLibrary(client, session: session, foreground: deadline == nil, ids: entries.map(\.id)) }
+        if lookup && downloadWiFi { await refreshQueuedLibrary(client, session: session, ids: entries.map(\.id)) }
         guard session == signOuts, inTime(deadline) else { return }
         for entry in backgroundOrder(entries, queue: lookup ? "movieLookup" : "movies", background: deadline != nil) {
             guard inTime(deadline), session == signOuts else { return }
@@ -1745,7 +1749,7 @@ final class PhoneModel {
             signOut()
             if foreground { await removalTask?.value }
         } catch {
-            // Keep local copies accessible offline. Validate again on return.
+            if current == signOuts { needsForegroundValidation = true }
         }
         return false
     }
