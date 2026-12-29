@@ -71,6 +71,20 @@ import Testing
         await model.offline.download("j1", seriesId: nil, client: client)
         #expect(model.offline.hasTransferOrCopy("j1"))
         #expect(model.offline.title("j1")?.wifiOnly == true)
+        #expect(rig.churn.restricted("GET playback/items/j1"))
+    }
+
+    @Test func losingWiFiWhilePreparingDoesNotRequireManualRetry() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "j1"]]])
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        rig.churn.lose("GET playback/items/j1")
+        rig.model.downloadWiFi = true
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.problems["j1"] == nil)
+        #expect(rig.model.failedRequests.isEmpty)
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.hasTransferOrCopy("j1"))
     }
 
     @Test func cancellationWhileWaitingNeverStartsTheMovie() async throws {

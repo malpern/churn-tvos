@@ -273,6 +273,7 @@ final class OfflineLibrary {
         guard !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
         let requiresWiFi = automaticWiFi || shelf.title(itemId)?.automaticWiFi == true
+        let client = requiresWiFi ? client.wifiOnly : client
         let attempt = UUID()
         preparing[itemId] = attempt
         defer { if preparing[itemId] == attempt { preparing[itemId] = nil } }
@@ -358,6 +359,11 @@ final class OfflineLibrary {
         } catch {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
             if automaticWiFi && (Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled) { return }
+            if automaticWiFi, let network = error as? URLError,
+               [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
+                .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code) {
+                return
+            }
             let message = OfflineStorage.failureMessage(error)
             if automaticWiFi { automaticProblems.insert(itemId); problems[itemId] = message }
             recordFailure(itemId, message: message)
@@ -861,18 +867,5 @@ private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSession
         } else {
             on(task) { $0.finished($1, error: error) }
         }
-    }
-}
-
-/// Also constrain side files and automatic playback lookups on redirects
-/// and when the interface changes after the path monitor's last update.
-struct WiFiTransport: HTTPTransport {
-    let base: any HTTPTransport
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        var request = request
-        request.allowsCellularAccess = false
-        request.allowsExpensiveNetworkAccess = false
-        request.allowsConstrainedNetworkAccess = false
-        return try await base.send(request)
     }
 }

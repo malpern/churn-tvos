@@ -758,7 +758,7 @@ final class PhoneModel {
         await offline.waitForTransfers()
         guard inTime(deadline), session == signOuts else { return }
         // A slow inbox must not prevent episode saves, or vice versa.
-        let wifiClient = ChurnClient(baseURL: client.baseURL, token: client.token, transport: WiFiTransport(base: transport))
+        let wifiClient = client.wifiOnly
         async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
         async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
         if downloadWiFi, !episodeSaves.isEmpty {
@@ -818,7 +818,7 @@ final class PhoneModel {
                 guard offline.problems[id] == nil else { continue }
                 startingMovie = entry.id
                 defer { startingMovie = nil }
-                let wifiClient = ChurnClient(baseURL: client.baseURL, token: client.token, transport: WiFiTransport(base: transport))
+                let wifiClient = client.wifiOnly
                 await offline.download(id, seriesId: nil, client: wifiClient, protecting: playing?.itemId, automaticWiFi: true, stillRequested: { inTime(deadline) && session == signOuts && downloadWiFi }) {
                     if session == signOuts { acknowledge(entry) }
                 }
@@ -949,32 +949,42 @@ final class PhoneModel {
 
     func refresh() async {
         guard let client else { return }
+        let generation = signOuts
         // First, where anything watched offline stopped, so Continue
         // Watching (here and on the TV) includes it.
         await sendOfflinePositions(client)
+        guard generation == signOuts else { return }
         async let libraryResponse = try? client.library()
         async let resumeItems = try? client.continueWatching().items
         let response = await libraryResponse
+        guard generation == signOuts else { return }
         let items = response?.items
         reachable = items != nil
         if let items {
             library = items
             await spotlight?.update(items)
+            guard generation == signOuts else { return }
         }
         if let items = await resumeItems {
+            guard generation == signOuts else { return }
             continueWatching = items
             continueWatchingKnown = true
         }
         // Just signed in, or opened offline or in the background: learn who is
         // signed in, and whether this Churn downloads, once it answers.
         if user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
+            guard generation == signOuts else { return }
             user = session.user
             downloadsOn = session.downloads ?? true
         }
         await findHouseTVs(client)
+        guard generation == signOuts else { return }
         await ratings.load(client)
+        guard generation == signOuts else { return }
         await watchLater.load(client)
+        guard generation == signOuts else { return }
         let requests = try? await client.requested()
+        guard generation == signOuts else { return }
         if let requests { requested = requests }
         lastLibraryCheck = .now
         syncWithChurn(refreshedLibrary: response?.state == .ok && requests != nil)
@@ -988,7 +998,9 @@ final class PhoneModel {
         if !new.isEmpty {
             // Churn may have pushed some of these already.
             let mine = demo ? Set(new.map(\.key)) : await client.claimReady(new.map(\.key))
+            guard generation == signOuts else { return }
             await notices.post(new.filter { mine.contains($0.key) }) { image($0) }
+            guard generation == signOuts else { return }
         }
         await updateActivity()
     }
@@ -1054,13 +1066,15 @@ final class PhoneModel {
 
     func checkBackgroundArrivals() async -> Bool {
         guard let client, phase == .ready else { return false }
-        if let latest = try? await client.downloads() {
+        let current = signOuts
+        let latest = try? await client.downloads()
+        guard current == signOuts, !Task.isCancelled else { return false }
+        if let latest {
             _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
                                           at: .now, lastCheck: lastLibraryCheck)
             downloads = latest
             downloadsKnown = true
         }
-        let current = signOuts
         await refresh()
         guard current == signOuts else { return false }
         finishFirstLook()
