@@ -36,6 +36,8 @@ import UIKit
         #expect(rig.offline.playableURL("j1") != nil)
         guard phone else { return }
         try #require(await eventually { rig.offline.title("j1")?.unsent == true })
+        await rig.player.session?.close()?.value
+        rig.player.stop()
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         let stop = try #require(reopened.title("j1"))
         #expect(stop.positionTicks >= Ticks.ticks(7.9))
@@ -47,6 +49,7 @@ import UIKit
         await model.start()
         #expect(rig.server.requested("POST playback/items/j1/stop"))
         #expect(reopened.title("j1") == nil)
+        #expect(OfflineShelf(directory: rig.folder).title("j1") == nil)
         #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(reopened.playableURL("j2") != nil)
     }
@@ -305,6 +308,35 @@ private final class WaitingForStop: HTTPTransport {
 
 @MainActor
 @Suite struct CompletionHistoryTests {
+    @Test func refreshingDuringFailedProgressDoesNotStopActivePlayback() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let refresh = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let key = library.beginViewing(first.id)
+        rig.server.lose("POST playback/items/j1/progress")
+        let progress = Task {
+            await library.reportPlayback(first, viewing: key, kind: .progress, report: first.stopReport, client: client)
+        }
+        try #require(await eventually { transport.waiting != nil })
+        defer { transport.waiting?.resume() }
+        let pending = try #require(library.shelf.unsent.first)
+        let sync = Task { await library.syncPosition(pending, client: refresh) }
+        await Task.yield()
+        transport.waiting?.resume()
+        transport.waiting = nil
+        await progress.value
+        #expect(await sync.value)
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        #expect(library.title("j1")?.unsent == true)
+        await library.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: refresh)
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+        #expect(library.title("j1")?.unsent == false)
+    }
+
     @Test func offlineStopIsSavedBeforeAnEarlierRequestReturns() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }

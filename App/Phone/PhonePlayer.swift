@@ -247,6 +247,7 @@ final class ItemSession {
 
     private var player: AVPlayer?
     private var savedTitle: OfflineTitle?
+    private var streamingDownloadedItem = false
     private let viewing = UUID()
     private var next: NextEpisode?
     private var segments: Segments?
@@ -329,6 +330,7 @@ final class ItemSession {
         let itemId = item.id
         let (offline, viewing) = (offline, viewing)
         let download = offline.title(itemId)
+        streamingDownloadedItem = download?.isReady == true
         let reporter = PlaybackReporter(item: item) { kind, report in
             if let download, download.isReady {
                 await offline.reportPlayback(download, viewing: viewing, kind: kind, report: report, client: client)
@@ -399,7 +401,7 @@ final class ItemSession {
                                           load: source.loadCaptions)
             self.captions = captions
             Task { await captions.start() }
-            offline.beginViewing(request.itemId, key: viewing)
+            if savedTitle != nil || streamingDownloadedItem { offline.beginViewing(request.itemId, key: viewing) }
             offline.finishedOpening(request.itemId, key: viewing)
             player.play()
             await reporter?.start(position: position, now: now)

@@ -460,6 +460,7 @@ final class OfflineLibrary {
 
     // Only the latest viewing of this exact copy may schedule or confirm removal.
     @ObservationIgnored private var viewings: [String: UUID] = [:]
+    @ObservationIgnored private var activePlayback: Set<String> = []
     @ObservationIgnored private var reports: [String: (UUID, Task<Bool, Never>)] = [:]
 
     private func pairing(_ client: ChurnClient) -> Data? {
@@ -481,6 +482,7 @@ final class OfflineLibrary {
     @discardableResult
     func beginViewing(_ id: String, key: UUID = UUID()) -> UUID {
         viewings[id] = key
+        activePlayback.insert(id)
         if shelf.title(id)?.finishedViewing != nil {
             // Cancel deletion, keeping the previous stop until playback advances.
             try? shelf.update(id) { $0.finishedViewing = nil }
@@ -496,6 +498,7 @@ final class OfflineLibrary {
 
     func finishEpisode(_ title: OfflineTitle, viewing: UUID, ticks: Int, client: ChurnClient) {
         guard title.isEpisode, ticks > 0, matches(title, viewing: viewing), let owner = pairing(client) else { return }
+        activePlayback.remove(title.id)
         try? shelf.update(title.id) {
             $0.positionTicks = ticks
             $0.unsent = true
@@ -521,6 +524,7 @@ final class OfflineLibrary {
     func reportPlayback(_ title: OfflineTitle, viewing: UUID, kind: PlaybackReport.Kind,
                         report: PlaybackReport, client: ChurnClient?, online: Bool = true) async {
         guard viewings[title.id] == viewing else { return }
+        if kind == .stop { activePlayback.remove(title.id) }
         if let current = shelf.title(title.id), current.finishedViewing == viewing, matches(title, viewing: viewing) {
             if kind == .stop, online, let client { _ = await syncPosition(current, client: client) }
             return
@@ -551,11 +555,14 @@ final class OfflineLibrary {
     }
 
     func syncPosition(_ title: OfflineTitle, client: ChurnClient) async -> Bool {
-        await ordered(title.id) { [self] in await sendPosition(title, client: client) }
+        guard !activePlayback.contains(title.id) else { return true }
+        return await ordered(title.id) { [self] in await sendPosition(title, client: client) }
     }
 
     private func sendPosition(_ title: OfflineTitle, client: ChurnClient) async -> Bool {
-        guard title.unsent, shelf.title(title.id) == title else { return true }
+        // Refresh converts an unsent position to a stop only after playback closes.
+        guard !activePlayback.contains(title.id), opening[title.id] == nil,
+              title.unsent, shelf.title(title.id) == title else { return true }
         if let owner = title.positionPairing, owner != pairing(client) { return true }
         guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return false }
         guard shelf.title(title.id) == title, opening[title.id] == nil else { return true }
