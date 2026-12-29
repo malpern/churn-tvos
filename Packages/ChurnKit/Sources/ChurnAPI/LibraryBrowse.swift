@@ -10,6 +10,11 @@ public struct LibraryBrowse: Equatable, Sendable {
 
     public init() {}
 
+    /// A cached library may appear before the first sign-in finishes.
+    public mutating func accountChanged(from previous: String?) {
+        if previous != nil { self = LibraryBrowse() }
+    }
+
     public static func genres(in items: [LibraryItem]) -> [String] {
         Set(items.flatMap { $0.genres ?? [] }).filter { !$0.isEmpty }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }

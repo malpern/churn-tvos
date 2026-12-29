@@ -37,6 +37,29 @@ import Testing
         #expect(ids() == ["a"])
     }
 
+    @Test func recentSortOrdersBothDateFormatsBeforeUnknownDates() throws {
+        let items = try JSONDecoder().decode([LibraryItem].self, from: Data("""
+        [
+          {"id":"a","type":"Movie","name":"Alpha"},
+          {"id":"b","type":"Movie","name":"Beta","addedAt":"unknown"},
+          {"id":"c","type":"Movie","name":"Charlie","addedAt":"2026-12-06T19:13:15Z"},
+          {"id":"d","type":"Movie","name":"Delta","addedAt":"2026-12-06T19:13:15.389Z"}
+        ]
+        """.utf8))
+        var browse = LibraryBrowse()
+        browse.order = .recent
+        #expect(browse.results(in: items, userID: nil).map(\.id) == ["d", "c", "a", "b"])
+    }
+
+    @Test func cachedSignInPreservesFiltersButChangingAccountsClearsThem() {
+        var browse = LibraryBrowse()
+        browse.query = "Movie"
+        browse.accountChanged(from: nil)
+        #expect(browse.query == "Movie")
+        browse.accountChanged(from: "other")
+        #expect(browse == LibraryBrowse())
+    }
+
     @Test func remainingTime() {
         func left(_ runtime: Int?, upNext: Bool = false) -> Int? {
             ContinueWatchingItem(id: "e", kind: .episode, title: "Series", episodeTitle: nil,

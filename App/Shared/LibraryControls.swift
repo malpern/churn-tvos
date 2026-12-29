@@ -6,6 +6,16 @@ extension ContinueWatchingItem {
         minutesLeft.map { String(localized: "\(Format.duration(minutes: $0)) left") }
     }
 
+    var spokenResumeTitle: String {
+        [title, Format.spokenEpisode(seasonNumber, episodeNumber), episodeTitle]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    var spokenResumeProgress: Text {
+        if upNext == true || positionTicks <= 0 { return Text("Up next") }
+        return Text(verbatim: timeLeft ?? Format.watched(percent: playedPercentage))
+    }
+
     var resumeDetail: String {
         let number = Format.episode(seasonNumber, episodeNumber)
         let parts = timeLeft.map { [number ?? episodeTitle, $0] } ?? [number, episodeTitle]
@@ -55,10 +65,6 @@ struct LibraryControls: View {
             }
             .fixedSize()
             #endif
-        }
-        .onChange(of: userID) { previous, _ in
-            // A cached library can appear before its signed-in user is known.
-            if previous != nil { browse = LibraryBrowse() }
         }
     }
 

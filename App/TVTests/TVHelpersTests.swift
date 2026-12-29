@@ -13,6 +13,15 @@ import Testing
         #expect(Format.clock(4000) == "1:06:40")
     }
 
+    @Test func voiceOverKeepsTheEpisodeNameWhenTimeIsShown() throws {
+        let item = try JSONDecoder().decode(ContinueWatchingItem.self, from: Data("""
+        {"id":"e","kind":"episode","title":"Series","episodeTitle":"Pilot","seasonNumber":1,
+         "episodeNumber":4,"positionTicks":10000000,"runtimeTicks":11410000000,"playedPercentage":1}
+        """.utf8))
+        #expect(item.timeLeft != nil)
+        #expect(item.spokenResumeTitle == "Series, Season 1, Episode 4, Pilot")
+    }
+
     @Test func durations() {
         #expect(Format.duration(minutes: 22) == "22 min")
         #expect(Format.duration(minutes: 106) == "1 hr, 46 min")

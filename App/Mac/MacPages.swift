@@ -205,6 +205,8 @@ struct MacContinueCard: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: item.spokenResumeTitle))
+        .accessibilityValue(item.spokenResumeProgress)
     }
 }
 
@@ -274,6 +276,7 @@ struct MacLibraryPage: View {
             }
         }
         .navigationTitle(kind == .movie ? "Movies" : "Shows")
+        .onChange(of: model.user?.id) { previous, _ in browse.accountChanged(from: previous) }
     }
 }
 

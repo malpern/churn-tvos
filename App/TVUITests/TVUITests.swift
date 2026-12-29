@@ -42,6 +42,8 @@ final class TVUITests: XCTestCase {
         let app = launched()
         let movies = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Movies,'")).firstMatch
         step(.down, atMost: 7, toReach: movies)
+        let poster = app.buttons.matching(NSPredicate(format: "label == 'Arrival' AND value == '2016'")).firstMatch
+        XCTAssertTrue(poster.waitForExistence(timeout: 5))
         remote.press(.select)
         XCTAssertTrue(app.buttons["Search & Filter"].waitForExistence(timeout: 10))
         goBack(to: movies, in: app)

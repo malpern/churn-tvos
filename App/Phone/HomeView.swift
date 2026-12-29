@@ -147,6 +147,8 @@ struct ContinueCard: View {
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: item.spokenResumeTitle))
+        .accessibilityValue(item.spokenResumeProgress)
         .accessibilityHint(Text(item.positionTicks > 0 ? "Resumes playing" : "Plays"))
         // Touch and hold: start over, or save it for later, without opening the page.
         .contextMenu {

@@ -37,6 +37,7 @@ struct PosterCard: View {
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(Text(verbatim: item.name))
+        .accessibilityValue(Text(verbatim: artOnly ? item.year.map(String.init) ?? "" : ""))
         .focusedValue(\.shelfBackdrop, model.imageURL(item.id, .backdrop, width: 1920))
         .contextMenu { WatchLaterMenuItem(title: SearchResult(item)) }
         .accessibilityAction(named: Text("Play"), play)
@@ -124,10 +125,8 @@ struct ContinueCard: View {
         .buttonStyle(.borderless)
         .focusedValue(\.shelfBackdrop, model.imageURL(item.seriesId ?? item.id, .backdrop, width: 1920))
         .onPlayPauseCommand(perform: play)
-        .accessibilityLabel(Text(verbatim: [item.title, Format.spokenEpisode(item.seasonNumber, item.episodeNumber), item.episodeTitle]
-            .compactMap { $0 }.joined(separator: ", ")))
-        .accessibilityValue(item.upNext == true || item.playedPercentage <= 0
-            ? Text("Up next") : Text(verbatim: item.timeLeft ?? Format.watched(percent: item.playedPercentage)))
+        .accessibilityLabel(Text(verbatim: item.spokenResumeTitle))
+        .accessibilityValue(item.spokenResumeProgress)
     }
 }
 
@@ -214,6 +213,7 @@ struct LibraryGrid: View {
             }
         }
         .navigationTitle(Text(title))
+        .onChange(of: model.user?.id) { previous, _ in browse.accountChanged(from: previous) }
     }
 }
 
