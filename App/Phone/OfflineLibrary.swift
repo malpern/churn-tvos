@@ -483,11 +483,13 @@ final class OfflineLibrary {
     func beginViewing(_ id: String, key: UUID = UUID()) -> UUID {
         viewings[id] = key
         activePlayback.insert(id)
-        if shelf.title(id)?.finishedViewing != nil {
-            // Cancel deletion, keeping the previous stop until playback advances.
-            try? shelf.update(id) { $0.finishedViewing = nil }
-        }
         return key
+    }
+
+    func playbackAdvanced(_ id: String, viewing: UUID) {
+        guard viewings[id] == viewing, activePlayback.contains(id),
+              shelf.title(id)?.finishedViewing != nil else { return }
+        try? shelf.update(id) { $0.finishedViewing = nil }
     }
 
     private func matches(_ title: OfflineTitle, viewing: UUID) -> Bool {
@@ -524,11 +526,15 @@ final class OfflineLibrary {
     func reportPlayback(_ title: OfflineTitle, viewing: UUID, kind: PlaybackReport.Kind,
                         report: PlaybackReport, client: ChurnClient?, online: Bool = true) async {
         guard viewings[title.id] == viewing else { return }
-        if kind == .stop { activePlayback.remove(title.id) }
-        if let current = shelf.title(title.id), current.finishedViewing == viewing, matches(title, viewing: viewing) {
-            if kind == .stop, online, let client { _ = await syncPosition(current, client: client) }
+        if let current = shelf.title(title.id), let finished = current.finishedViewing, matches(title, viewing: viewing) {
+            if kind == .stop {
+                activePlayback.remove(title.id)
+                if finished == viewing, online, let client { _ = await syncPosition(current, client: client) }
+            }
             return
         }
+        guard activePlayback.contains(title.id) else { return }
+        if kind == .stop { activePlayback.remove(title.id) }
         // Save before waiting on an earlier request, even if the network seems up.
         // Starting alone is not evidence that the viewer got past the opening.
         let position = UUID()
@@ -565,7 +571,7 @@ final class OfflineLibrary {
               title.unsent, shelf.title(title.id) == title else { return true }
         if let owner = title.positionPairing, owner != pairing(client) { return true }
         guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return false }
-        guard shelf.title(title.id) == title, opening[title.id] == nil else { return true }
+        guard shelf.title(title.id) == title, opening[title.id] == nil, !activePlayback.contains(title.id) else { return true }
         if title.finishedViewing != nil && title.positionPairing != nil && title.isEpisode && title.isReady {
             completeRemoval(title.id)
         } else {

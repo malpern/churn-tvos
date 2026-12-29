@@ -15,104 +15,109 @@ import UIKit
     @Test(.timeLimit(.minutes(1)), arguments: [true, false])
     func advancingRemovesOnlyTheFinishedIPhoneDownloadAfterSync(skipCredits: Bool) async throws {
         let rig = try Rig(segments: ["outro": ["startSec": 0, "endSec": 8]], savedEpisodes: true)
-        defer { rig.stop() }
-        let file = try #require(rig.offline.playableURL("j1"))
-        let session = try await rig.play(PlayRequest(itemId: "j1", title: "Show"), disconnected: skipCredits)
-        if skipCredits {
-            let button = try #require(session.skipButton?.button)
-            try #require(await eventually { !button.isHidden })
-            button.sendActions(for: .primaryActionTriggered)
-        }
-        try #require(await eventually(.seconds(15)) {
-            rig.player.session?.request.itemId == "j2" && (rig.player.session?.position ?? 0) > 0
-        })
-        let phone = UIDevice.current.userInterfaceIdiom == .phone
-        #expect(rig.offline.playableURL("j2") != nil)
-        if !skipCredits && phone {
-            #expect(await eventually { rig.offline.title("j1") == nil })
+        try await rig.run {
+            let file = try #require(rig.offline.playableURL("j1"))
+            let session = try await rig.play(PlayRequest(itemId: "j1", title: "Show"), disconnected: skipCredits)
+            if skipCredits {
+                let button = try #require(session.skipButton?.button)
+                try #require(await eventually { !button.isHidden })
+                button.sendActions(for: .primaryActionTriggered)
+            }
+            try #require(await eventually(.seconds(15)) {
+                rig.player.session?.request.itemId == "j2" && (rig.player.session?.position ?? 0) > 0
+            })
+            let phone = UIDevice.current.userInterfaceIdiom == .phone
+            #expect(rig.offline.playableURL("j2") != nil)
+            if !skipCredits && phone {
+                #expect(await eventually { rig.offline.title("j1") == nil })
+                #expect(!FileManager.default.fileExists(atPath: file.path))
+                return
+            }
+            #expect(rig.offline.playableURL("j1") != nil)
+            guard phone else { return }
+            try #require(await eventually { rig.offline.title("j1")?.unsent == true })
+            await rig.player.session?.close()?.value
+            rig.player.stop()
+            let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+            let stop = try #require(reopened.title("j1"))
+            #expect(stop.positionTicks >= Ticks.ticks(7.9))
+            rig.server.offline = false
+            let model = PhoneModel(services: PhoneServices(transport: rig.server, store: MemoryPairingStore(household()),
+                                                           defaults: freshDefaults(), cookies: MemoryCookieJar(),
+                                                           notices: FakeNotices(), activity: FakeActivity(),
+                                                           offline: reopened, spotlight: nil))
+            await model.start()
+            #expect(rig.server.requested("POST playback/items/j1/stop"))
+            #expect(reopened.title("j1") == nil)
+            #expect(OfflineShelf(directory: rig.folder).title("j1") == nil)
             #expect(!FileManager.default.fileExists(atPath: file.path))
-            return
+            #expect(reopened.playableURL("j2") != nil)
         }
-        #expect(rig.offline.playableURL("j1") != nil)
-        guard phone else { return }
-        try #require(await eventually { rig.offline.title("j1")?.unsent == true })
-        await rig.player.session?.close()?.value
-        rig.player.stop()
-        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
-        let stop = try #require(reopened.title("j1"))
-        #expect(stop.positionTicks >= Ticks.ticks(7.9))
-        rig.server.offline = false
-        let model = PhoneModel(services: PhoneServices(transport: rig.server, store: MemoryPairingStore(household()),
-                                                       defaults: freshDefaults(), cookies: MemoryCookieJar(),
-                                                       notices: FakeNotices(), activity: FakeActivity(),
-                                                       offline: reopened, spotlight: nil))
-        await model.start()
-        #expect(rig.server.requested("POST playback/items/j1/stop"))
-        #expect(reopened.title("j1") == nil)
-        #expect(OfflineShelf(directory: rig.folder).title("j1") == nil)
-        #expect(!FileManager.default.fileExists(atPath: file.path))
-        #expect(reopened.playableURL("j2") != nil)
     }
 
     @Test(.timeLimit(.minutes(1)))
     func successfulCommentaryPreventsDeletionByEarlierStop() async throws {
         let rig = try Rig(savedEpisodes: true)
-        defer { rig.stop() }
-        let transport = WaitingForStop(rig.server)
-        let library = rig.offline
-        let first = try #require(library.title("j1"))
-        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
-        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
-        let stop = try #require(library.shelf.unsent.first)
-        let sync = Task { await library.syncPosition(stop, client: client) }
-        try #require(await eventually { transport.waiting != nil })
-        defer { transport.waiting?.resume() }
-        _ = try await rig.play(PlayRequest(itemId: "j1", title: "Show", audio: 1))
-        #expect(!rig.server.requested("POST playback/items/j1/start"))
-        transport.waiting?.resume()
-        transport.waiting = nil
-        #expect(await sync.value)
-        #expect(await eventually { rig.server.requested("POST playback/items/j1/start") })
-        #expect(library.playableURL("j1") != nil)
-        #expect(library.title("j1")?.finishedViewing == nil)
+        try await rig.run {
+            let transport = WaitingForStop(rig.server)
+            let library = rig.offline
+            let first = try #require(library.title("j1"))
+            let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+            library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+            let stop = try #require(library.shelf.unsent.first)
+            let sync = Task { await library.syncPosition(stop, client: client) }
+            try #require(await eventually { transport.waiting != nil })
+            defer { transport.waiting?.resume() }
+            _ = try await rig.play(PlayRequest(itemId: "j1", title: "Show", audio: 1))
+            #expect(!rig.server.requested("POST playback/items/j1/start"))
+            transport.waiting?.resume()
+            transport.waiting = nil
+            #expect(await sync.value)
+            #expect(await eventually { rig.server.requested("POST playback/items/j1/start") })
+            #expect(library.playableURL("j1") != nil)
+            #expect(library.title("j1")?.finishedViewing == nil)
+        }
     }
 
     @Test(.timeLimit(.minutes(1)))
     func lastSavedEpisodeStaysWhenThereIsNoNextEpisode() async throws {
         let rig = try Rig(segments: ["outro": ["startSec": 0, "endSec": 8]], savedEpisodes: true)
-        defer { rig.stop() }
-        await rig.offline.remove("j2")
-        let session = try await rig.play()
-        let button = try #require(session.skipButton?.button)
-        try #require(await eventually { !button.isHidden })
-        button.sendActions(for: .primaryActionTriggered)
-        try #require(await eventually { rig.closed == 1 })
-        try #require(await eventually { rig.server.requested("POST playback/items/j1/stop") && rig.offline.title("j1")?.unsent == false })
-        #expect(rig.offline.title("j1")?.finishedViewing == nil)
-        #expect(rig.offline.playableURL("j1") != nil)
+        try await rig.run {
+            await rig.offline.remove("j2")
+            let session = try await rig.play()
+            let button = try #require(session.skipButton?.button)
+            try #require(await eventually { !button.isHidden })
+            button.sendActions(for: .primaryActionTriggered)
+            try #require(await eventually { rig.closed == 1 })
+            try #require(await eventually { rig.server.requested("POST playback/items/j1/stop") && rig.offline.title("j1")?.unsent == false })
+            #expect(rig.offline.title("j1")?.finishedViewing == nil)
+            #expect(rig.offline.playableURL("j1") != nil)
+        }
     }
 
     @Test(.timeLimit(.minutes(1)))
     func aNaturalEndWithTheNextDownloadRemovedKeepsTheEpisode() async throws {
         let rig = try Rig(savedEpisodes: true)
-        defer { rig.stop() }
-        _ = try await rig.play()
-        await rig.offline.remove("j2")
-        try #require(await eventually(.seconds(15)) { rig.player.session?.request.itemId == "j2" })
-        try #require(await eventually { rig.server.requested("POST playback/items/j1/stop") && rig.offline.title("j1")?.unsent == false })
-        #expect(rig.offline.title("j1")?.finishedViewing == nil)
-        #expect(rig.offline.playableURL("j1") != nil)
+        try await rig.run {
+            _ = try await rig.play()
+            await rig.offline.remove("j2")
+            try #require(await eventually(.seconds(15)) { rig.player.session?.request.itemId == "j2" })
+            try #require(await eventually { rig.server.requested("POST playback/items/j1/stop") && rig.offline.title("j1")?.unsent == false })
+            #expect(rig.offline.title("j1")?.finishedViewing == nil)
+            #expect(rig.offline.playableURL("j1") != nil)
+        }
     }
 
     @Test(.timeLimit(.minutes(1)))
     func stoppingEarlyKeepsTheDownload() async throws {
         let rig = try Rig(savedEpisodes: true)
-        defer { rig.stop() }
-        _ = try await rig.play()
-        rig.player.stop()
-        try #require(await eventually { rig.server.requested("POST playback/items/j1/stop") && rig.offline.title("j1")?.unsent == false })
-        #expect(rig.offline.title("j1")?.finishedViewing == nil)
-        #expect(rig.offline.playableURL("j1") != nil)
+        try await rig.run {
+            _ = try await rig.play()
+            rig.player.stop()
+            try #require(await eventually { rig.server.requested("POST playback/items/j1/stop") && rig.offline.title("j1")?.unsent == false })
+            #expect(rig.offline.title("j1")?.finishedViewing == nil)
+            #expect(rig.offline.playableURL("j1") != nil)
+        }
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -308,6 +313,38 @@ private final class WaitingForStop: HTTPTransport {
 
 @MainActor
 @Suite struct CompletionHistoryTests {
+    @Test func lateProgressCannotReopenAStoppedViewing() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let key = library.beginViewing(first.id)
+        var last = first
+        last.positionTicks = 42
+        await library.reportPlayback(first, viewing: key, kind: .stop, report: last.stopReport, client: client)
+        for kind in [PlaybackReport.Kind.progress, .start] {
+            await library.reportPlayback(first, viewing: key, kind: kind, report: first.stopReport, client: client)
+        }
+        #expect(OfflineShelf(directory: rig.folder).title(first.id)?.positionTicks == 42)
+        #expect(rig.server.requests.last == "POST playback/items/j1/stop")
+    }
+
+    @Test func zeroLengthReplayKeepsCompletionEligibleForCleanup() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        let stop = try #require(library.shelf.unsent.first)
+        let replay = library.beginViewing(first.id)
+        await library.reportPlayback(first, viewing: replay, kind: .stop, report: first.stopReport, client: nil)
+        #expect(OfflineShelf(directory: rig.folder).title(first.id) == stop)
+        #expect(await library.syncPosition(stop, client: client))
+        #expect(library.title(first.id) == nil)
+    }
+
     @Test func refreshingDuringFailedProgressDoesNotStopActivePlayback() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -422,7 +459,8 @@ private final class WaitingForStop: HTTPTransport {
         let key = library.beginViewing(first.id)
         library.finishEpisode(first, viewing: key, ticks: Ticks.ticks(8), client: client)
         let stop = try #require(library.shelf.unsent.first)
-        _ = library.beginViewing("j1")
+        let replay = library.beginViewing("j1")
+        library.playbackAdvanced("j1", viewing: replay)
         let recovered = try #require(OfflineShelf(directory: rig.folder).unsent.first)
         #expect(recovered.positionTicks == stop.positionTicks)
         #expect(recovered.finishedViewing == nil)
@@ -523,6 +561,21 @@ private final class Rig: LibraryRig {
     /// What the system does as the small window opens.
     func dismissFullScreen() async {
         await withCheckedContinuation { done in window.rootViewController!.dismiss(animated: false) { done.resume() } }
+    }
+
+    func run(_ test: @MainActor () async throws -> Void) async throws {
+        do { try await test() }
+        catch {
+            await finish()
+            throw error
+        }
+        await finish()
+    }
+
+    private func finish() async {
+        await player.session?.close()?.value
+        await player.lastReport?.value
+        stop()
     }
 
     override func stop() {

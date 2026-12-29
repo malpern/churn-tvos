@@ -401,9 +401,22 @@ final class ItemSession {
                                           load: source.loadCaptions)
             self.captions = captions
             Task { await captions.start() }
-            if savedTitle != nil || streamingDownloadedItem { offline.beginViewing(request.itemId, key: viewing) }
-            offline.finishedOpening(request.itemId, key: viewing)
+            let initialPosition = position
             player.play()
+            if savedTitle != nil || streamingDownloadedItem {
+                // Ready to play doesn't guarantee that the first frame decodes.
+                // Protect a pending completion until the replay actually moves.
+                if offline.title(request.itemId)?.finishedViewing != nil {
+                    while !closed && position <= initialPosition {
+                        if playerItem.status == .failed { throw playerItem.error ?? ChurnError.invalidAddress }
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                    guard !closed else { return }
+                }
+                offline.beginViewing(request.itemId, key: viewing)
+                offline.playbackAdvanced(request.itemId, viewing: viewing)
+            }
+            offline.finishedOpening(request.itemId, key: viewing)
             await reporter?.start(position: position, now: now)
         } catch {
             guard !closed else { return }
