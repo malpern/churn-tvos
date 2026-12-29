@@ -259,6 +259,7 @@ import UIKit
         defer { rig.stop() }
         let title = try #require(rig.offline.title("j1"))
         let transport = DelayedStop(server: rig.server)
+        rig.offline = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: transport)
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
         let model = PhoneModel(services: PhoneServices(transport: transport, store: MemoryPairingStore(household()),
                                                        defaults: freshDefaults(), cookies: MemoryCookieJar(),
@@ -270,11 +271,13 @@ import UIKit
         defer { transport.release() }
         try #require(await eventually { transport.waiting != nil })
         rig.offline.finishEpisode(title, positionTicks: 80)
+        let earlier = try #require(rig.offline.reportTicket("j1"))
         let final = Task { await rig.offline.deliverCompletion(for: "j1", client: client) }
-        try await Task.sleep(for: .milliseconds(150))
+        try #require(await eventually { rig.offline.reportTicket("j1") != earlier })
         transport.release()
         await refresh.value
         #expect(await final.value)
+        #expect(transport.positions == [10, 80])
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 80)
     }
 
@@ -318,6 +321,49 @@ import UIKit
         try history.write(to: file)
         #expect(reopened.playableURL("j2") == nil)
         #expect(reopened.pendingPositions.map(\.id) == ["j1", "j2"])
+    }
+
+    @Test func streamedViewingDuringDirectoryFailureSurvivesRelaunch() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(first, positionTicks: 80)
+        await rig.offline.remove("j2")
+        try rig.blockCompletionWrites()
+        rig.offline = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        rig.offline.selectSam(rig.server)
+        let session = try await rig.play("j2")
+        await session.close()?.value
+        let directory = rig.folder.appending(path: "finished")
+        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.moveItem(at: rig.folder.appending(path: "leftover"), to: directory)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect(reopened.pendingPositions.map(\.id) == ["j1", "j2"])
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        #expect(await reopened.deliverCompletion(for: "j2", client: client))
+        #expect(rig.server.requested("POST playback/items/j2/stop"))
+    }
+
+    @Test func aDelayedReportCannotOvertakeTwoCompletedViewings() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(first, positionTicks: 80)
+        var replacement = first
+        replacement.downloadID = UUID()
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.add(replacement)
+        let replay = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        replay.selectSam(rig.server)
+        replay.finishEpisode(replacement, positionTicks: 80)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        await replay.sendPlayback(replacement, kind: .progress, report: replacement.stopReport,
+                                  client: client, generation: replay.playbackGeneration)
+        await replay.sendPlayback(replacement, kind: .stop, report: replacement.stopReport,
+                                  client: client, generation: replay.playbackGeneration)
+        #expect(!rig.server.requested("POST playback/items/j1/progress"))
+        #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 2)
     }
 
     @Test func initialDirectoryFailurePreservesOrderWhenAccessReturns() async throws {
@@ -654,12 +700,17 @@ private final class Rig {
 private final class DelayedStop: HTTPTransport {
     let server: StubChurn
     var waiting: CheckedContinuation<Void, Never>?
+    var positions: [Int] = []
     init(server: StubChurn) { self.server = server }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if request.url?.path.hasSuffix("/j1/stop") == true, let body = request.httpBody,
            (try JSONSerialization.jsonObject(with: body) as? [String: Any])?["positionTicks"] as? Int == 10 {
             await withCheckedContinuation { waiting = $0 }
+        }
+        if request.url?.path.hasSuffix("/j1/stop") == true, let body = request.httpBody,
+           let ticks = (try JSONSerialization.jsonObject(with: body) as? [String: Any])?["positionTicks"] as? Int {
+            positions.append(ticks)
         }
         return try await server.send(request)
     }

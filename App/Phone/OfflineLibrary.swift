@@ -26,6 +26,18 @@ final class OfflineLibrary {
     private var historyDirectory: URL { directory.appending(path: "finished") }
     private var needsStopReload = false
     private var historyScanned = false
+    private var recoveryDirectory: URL { directory.appending(path: "pending-playback") }
+    private var completedDownloads: Set<DownloadKey> = []
+    private struct DownloadKey: Hashable {
+        let id: String
+        let attempt: UUID?
+        let added: Date
+        init(_ title: OfflineTitle) {
+            id = title.id
+            attempt = title.downloadID
+            added = title.addedAt
+        }
+    }
     #if os(iOS)
     @ObservationIgnored var onlineForPlayback: @Sendable () -> Bool = { NetworkWatch.shared.isOnline }
     #endif
@@ -83,6 +95,25 @@ final class OfflineLibrary {
             paths.append(url)
             loaded.append(stop)
         }
+        // Stops captured during a directory outage follow every earlier stop.
+        // Move them atomically so an interrupted recovery never duplicates one.
+        do {
+            let waiting = try FileManager.default.contentsOfDirectory(at: recoveryDirectory, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix(owner + "-") }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            if !waiting.isEmpty {
+                try FileManager.default.createDirectory(at: historyDirectory, withIntermediateDirectories: true)
+                for url in waiting {
+                    let suffix = url.lastPathComponent.split(separator: "-").suffix(2).joined(separator: "-")
+                    let sequence = String(format: "%020lld", Int64(nextSequence))
+                    try FileManager.default.moveItem(at: url, to: historyDirectory.appending(path: "\(owner)-\(sequence)-\(suffix)"))
+                    nextSequence += 1
+                }
+                return loadStops(for: id)
+            }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // No recovery directory has been needed yet.
+        } catch { return false }
         historyScanned = true
         stops = loaded
         stopFiles = paths
@@ -92,7 +123,17 @@ final class OfflineLibrary {
     }
 
     private func appendStop(_ title: OfflineTitle) throws {
-        guard historyScanned, let owner = completionOwner else { throw CancellationError() }
+        guard let owner = completionOwner else { throw CancellationError() }
+        if !historyScanned {
+            // No sequence can be assigned until the original folder is readable.
+            try FileManager.default.createDirectory(at: recoveryDirectory, withIntermediateDirectories: true)
+            let order = String(format: "%020lld", Int64(Date.now.timeIntervalSince1970 * 1_000_000))
+            let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            let file = recoveryDirectory.appending(path: "\(owner)-\(order)-\(itemKey(title.id))-\(nonce)")
+            try JSONEncoder().encode(title).write(to: file, options: .atomic)
+            needsStopReload = true
+            return
+        }
         try FileManager.default.createDirectory(at: historyDirectory, withIntermediateDirectories: true)
         let sequence = String(format: "%020lld", Int64(nextSequence))
         let file = historyDirectory.appending(path: "\(owner)-\(sequence)-\(itemKey(title.id))-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))")
@@ -546,6 +587,7 @@ final class OfflineLibrary {
         playbackGeneration = UUID()
         for (_, task) in deliveries.values { task.cancel() }
         deliveries.removeAll()
+        completedDownloads.removeAll()
     }
 
     /// Signing out takes the household's downloads with it.
@@ -561,6 +603,7 @@ final class OfflineLibrary {
         stops = []
         historyScanned = false
         try? deleteItem(historyDirectory)
+        try? deleteItem(recoveryDirectory)
         for title in shelf.titles { await remove(title.id) }
     }
 
@@ -580,6 +623,7 @@ final class OfflineLibrary {
         title.unsent = true
         // Don't discard the only record of an offline viewing if storage is full.
         do { try appendStop(title) } catch { return }
+        completedDownloads.insert(DownloadKey(title))
         // Don't leave a second, older position behind if the file can't be deleted.
         try? shelf.played(title.id, positionTicks: positionTicks, sent: true)
         completeRemoval(title.id)
@@ -587,6 +631,8 @@ final class OfflineLibrary {
 
     /// Keep the server's last position in viewing order even when a refresh,
     /// a live progress event and the final stop all overlap.
+    func reportTicket(_ id: String) -> UUID? { deliveries[id]?.0 }
+
     private func ordered(_ id: String, _ send: @escaping @MainActor () async -> Bool) async -> Bool {
         let generation = playbackGeneration
         let previous = deliveries[id]?.1
@@ -664,7 +710,7 @@ final class OfflineLibrary {
         _ = await ordered(title.id) { [self] in
             var sent = false
             if let client {
-                if firstStop(title.id)?.matchesDownload(title) == true {
+                if completedDownloads.contains(DownloadKey(title)) || stops.contains(where: { $0.matchesDownload(title) }) {
                     if kind == .stop { return await drain(title.id, client: client) }
                     return false
                 }
@@ -679,7 +725,7 @@ final class OfflineLibrary {
     }
 
     func reported(_ title: OfflineTitle, kind: PlaybackReport.Kind, positionTicks: Int, sent: Bool) {
-        if let stop = firstStop(title.id), stop.matchesDownload(title) {
+        if let stop = stops.first(where: { $0.matchesDownload(title) }) {
             if kind == .stop, sent, positionTicks == stop.positionTicks {
                 acknowledge(stop)
             }
