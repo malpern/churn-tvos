@@ -943,7 +943,14 @@ final class PhoneModel {
 			guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
 			let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { shows.first { $0.id == seriesId }?.tvdbId }
 			await getting.getEpisode(episode) {
-				guard session == signOuts, getting.uses(client), !episodeSaves.contains(where: { $0.matches(episode, showID: show) }) else { return }
+				guard session == signOuts, getting.uses(client) else { return }
+				if let i=episodeSaves.firstIndex(where:{$0.matches(episode,showID:show)}) {
+					if episodeSaves[i].itemID==nil {
+						failedRequests["episode."+episodeSaves[i].id.uuidString]=nil
+						episodeSaves[i].needsLookup=true
+					}
+					return
+				}
 				episodeSaves.append(EpisodeSave(id: UUID(), show: show, seriesId: seriesId, tvdbId: tvdbId, name: name,
 												season: episode.seasonNumber, number: episode.episodeNumber))
 			}
@@ -1364,6 +1371,7 @@ final class PhoneModel {
 		wakeSessionWaiters()
 		noticeDelivery?.cancel()
 		noticeDelivery = nil
+		if keepDownloads { personId=nil }
 		pendingNotices = [:]
 		postingNotices = false
 		needsDownloadCleanup = false
@@ -1578,8 +1586,9 @@ final class PhoneModel {
 				catch { return }
 				guard generation == signOuts else { return }
 				guard let mine else {
-					pendingNotices = [:]
+					pendingNotices = pendingNotices.filter { !keys.contains($0.key) }
 					needsForegroundValidation = true
+					_ = await validateRestoredSession(foreground:false)
 					return
 				}
 				// Persist a confirmed grant even when the refresh just expired.
