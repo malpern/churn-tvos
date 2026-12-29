@@ -208,7 +208,7 @@ struct MacTitlePage: View {
                     .padding(.horizontal, 8)
             }
             .buttonStyle(.glassProminent)
-            .tint(.white)
+            .tint(Brand.peach)
             .foregroundStyle(.black)
             .controlSize(.extraLarge)
             // Return plays, as Space does in the player.

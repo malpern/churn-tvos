@@ -339,7 +339,7 @@ struct TitlePage: View {
                         .frame(height: 30)
                 }
                 .buttonStyle(.glassProminent)
-                .tint(.white)
+                .tint(Brand.peach)
                 .foregroundStyle(.black)
                 .controlSize(.large)
                 // Full width on a phone; on a large screen, a button's width

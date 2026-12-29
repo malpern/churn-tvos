@@ -10,6 +10,7 @@ struct Poster: View {
     let url: URL?
     let title: String
     var symbol = "film"
+    var namesPlaceholder = false
 
     var body: some View {
         Color.clear
@@ -30,7 +31,12 @@ struct Poster: View {
     private var placeholder: some View {
         ZStack {
             LinearGradient(colors: [Color(white: 0.22), Color(white: 0.13)], startPoint: .top, endPoint: .bottom)
-            Image(systemName: symbol).font(.title).foregroundStyle(.tertiary)
+            if namesPlaceholder {
+                Text(verbatim: title).font(.headline).foregroundStyle(.white)
+                    .multilineTextAlignment(.center).padding(8)
+            } else {
+                Image(systemName: symbol).font(.title).foregroundStyle(.tertiary)
+            }
         }
     }
 }
@@ -294,5 +300,29 @@ struct ArrivalMenu: View {
         } else if model.status(of: arrival).canRetry {
             Button("Try Again", systemImage: "arrow.clockwise") { Task { await model.get(arrival.result) } }
         }
+    }
+}
+
+/// Home keeps the art unobstructed. Pointer users can reveal the caption
+/// without changing the height of the shelf. The grid always names the film.
+struct ShelfArtwork: View {
+    let item: ChurnAPI.LibraryItem
+    let url: URL?
+    @State private var hovering = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Poster(url: url, title: item.name, namesPlaceholder: true)
+            .overlay(alignment: .bottom) {
+                if hovering || typeSize.isAccessibilitySize {
+                    Text(verbatim: item.name).font(.headline).foregroundStyle(.white)
+                        .lineLimit(3).minimumScaleFactor(0.8)
+                        .padding(8).frame(maxWidth: .infinity)
+                        .background(.black.opacity(0.8))
+                }
+            }
+            .clipShape(.rect(cornerRadius: 10))
+            .onHover { hovering = $0 }
+            .accessibilityLabel(Text(verbatim: item.name))
     }
 }

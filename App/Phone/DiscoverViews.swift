@@ -8,6 +8,9 @@ import SwiftUI
 
 /// A page a NavigationStack can open.
 enum Page: Hashable {
+    #if os(iOS)
+    case library(LibraryView.Kind)
+    #endif
     case title(ChurnAPI.LibraryItem)
     case person(id: String, name: String)
     case learn
@@ -30,6 +33,9 @@ struct PageView: View {
 
     var body: some View {
         switch page {
+        #if os(iOS)
+        case let .library(kind): LibraryPage(kind: kind)
+        #endif
         case let .title(item):
             #if os(macOS)
             MacTitlePage(item: item)
@@ -153,8 +159,9 @@ struct TitleRow: View {
     /// The loved film behind a title, by its key.
     var because: [SearchResult.ID: String] = [:]
 
-    init(_ title: LocalizedStringKey, results: [SearchResult], because: [SearchResult.ID: String] = [:]) {
+    init(_ title: LocalizedStringKey, results: [SearchResult], subtitle: String? = nil, because: [SearchResult.ID: String] = [:]) {
         self.init(title: Text(title), results: results)
+        self.subtitle = subtitle
         self.because = because
     }
 
@@ -281,7 +288,8 @@ struct DiscoverPage: View {
                 StoriesShelf()
                 let rows = rowsAroundLearn(shelves.discover?.rows ?? [])
                 if let recommended = shelves.recommended {
-                    TitleRow("Recommended for You", results: recommended.results, because: recommended.lovedFilms)
+                    TitleRow("Recommended for You", results: recommended.results,
+                               subtitle: recommended.explanation(hiding: model.hidden), because: recommended.lovedFilms)
                 }
                 ForEach(rows.above) { row in
                     TitleRow(title: Text(verbatim: row.title), subtitle: row.subtitle, results: row.results)

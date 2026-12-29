@@ -41,6 +41,7 @@ struct MainView: View {
 
     private func pages(_ root: some View) -> some View {
         root
+            .navigationDestination(for: LibraryItem.Kind.self) { LibraryGrid(kind: $0) }
             .navigationDestination(for: LibraryItem.self) { TitleView(item: $0) }
             .navigationDestination(for: ShowRoute.self) { RequestedShowPage(route: $0) }
             .navigationDestination(for: Route.self) { route in

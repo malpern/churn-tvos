@@ -36,10 +36,14 @@ struct HomeView: View {
                     Shelf("Watch Later") { ForEach(saved) { TitleCard(result: $0) } }
                 }
                 if !model.movies.isEmpty {
-                    Shelf("Movies") { ForEach(model.movies) { PosterCard(item: $0) } }
+                    Shelf("Movies", count: model.movies.count, seeAll: { model.homePath.append(LibraryItem.Kind.movie) }) {
+                        ForEach(model.movies) { PosterCard(item: $0, artOnly: true) }
+                    }
                 }
                 if !model.shows.isEmpty {
-                    Shelf("Shows") { ForEach(model.shows) { PosterCard(item: $0) } }
+                    Shelf("Shows", count: model.shows.count, seeAll: { model.homePath.append(LibraryItem.Kind.series) }) {
+                        ForEach(model.shows) { PosterCard(item: $0, artOnly: true) }
+                    }
                 }
                 if model.library.isEmpty && model.libraryProblem == nil {
                     ProgressView().frame(maxWidth: .infinity)
@@ -60,6 +64,7 @@ struct Hero: View {
         VStack(alignment: .leading, spacing: 16) {
             Spacer(minLength: 280)
             Text(item.title).font(.system(size: 64, weight: .bold)).lineLimit(1)
+            if let time = item.timeLeft { Text(verbatim: time).font(.headline).foregroundStyle(Brand.peach) }
             if let episode = item.episodeTitle {
                 Text([Format.episode(item.seasonNumber, item.episodeNumber), episode].compactMap { $0 }.joined(separator: " · "))
                     .font(.title3)
@@ -72,6 +77,7 @@ struct Hero: View {
                 Label(item.positionTicks > 0 ? "Resume from \(Format.clock(Ticks.seconds(item.positionTicks)))" : "Play",
                       systemImage: "play.fill")
             }
+            .tint(Brand.peach)
             .focused($resumeFocused)
             .padding(.top, 8)
             .task {
@@ -127,22 +133,42 @@ struct Backdrop: View {
 /// A titled horizontal row, laid out as in Apple's media-catalog sample.
 struct Shelf<Content: View>: View {
     let title: Text
+    var count = 0
+    var seeAll: (() -> Void)?
+    var subtitle: String?
     @ViewBuilder let content: Content
 
     /// A title in the app's own words, which is translated.
-    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+    init(_ title: LocalizedStringKey, count: Int = 0, seeAll: (() -> Void)? = nil,
+         @ViewBuilder content: () -> Content) {
         self.init(title: Text(title), content: content)
+        self.count = count
+        self.seeAll = seeAll
     }
 
     /// A title as given, such as a season name from Churn.
-    init(title: Text, @ViewBuilder content: () -> Content) {
+    init(title: Text, subtitle: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
+        self.subtitle = subtitle
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            title.font(.title3).fontWeight(.semibold)
+            if let seeAll {
+                Button(action: seeAll) {
+                    HStack {
+                        title.font(.title3.bold())
+                        Image(systemName: "chevron.right").font(.caption.bold())
+                        Text(count.formatted()).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .accessibilityHint("See All")
+            } else {
+                title.font(.title3).fontWeight(.semibold)
+            }
+            if let subtitle { Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary) }
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 40) { content }
             }

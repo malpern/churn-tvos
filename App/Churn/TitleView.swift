@@ -58,7 +58,7 @@ struct MoviePage: View {
                     } label: {
                         Label("Resume from \(Format.clock(Ticks.seconds(resume.positionTicks)))", systemImage: "play.fill")
                     }
-                    .focused($playFocused)
+                    .tint(Brand.peach).focused($playFocused)
                     Button("Play from Beginning", systemImage: "arrow.counterclockwise") {
                         model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
                     }
@@ -66,7 +66,7 @@ struct MoviePage: View {
                     Button("Play", systemImage: "play.fill") {
                         model.play(PlayRequest(itemId: item.id, title: item.name, startSeconds: 0))
                     }
-                    .focused($playFocused)
+                    .tint(Brand.peach).focused($playFocused)
                 }
                 TrailerButton(trailer: trailer, title: TrailerOf(item), art: model.imageURL(item.id, .backdrop, width: 1920),
                               client: model.client)
@@ -134,7 +134,7 @@ struct ShowPage: View {
                             Label { Text(next.label) } icon: { Image(systemName: "play.fill") }
                         }
                         .accessibilityLabel(Text(next.spoken))
-                        .focused($playFocused)
+                        .tint(Brand.peach).focused($playFocused)
                     }
                     TrailerButton(trailer: trailer, title: TrailerOf(item), art: model.imageURL(item.id, .backdrop, width: 1920),
                                   client: model.client)

@@ -122,12 +122,14 @@ struct ShowResultCard: View {
 struct TitleShelf: View {
     @Environment(AppModel.self) private var model
     let title: Text
+    var subtitle: String?
     let results: [SearchResult]
     /// The loved film behind a title, by its key.
     var because: [SearchResult.ID: String] = [:]
 
-    init(_ title: LocalizedStringKey, results: [SearchResult], because: [SearchResult.ID: String] = [:]) {
+    init(_ title: LocalizedStringKey, results: [SearchResult], subtitle: String? = nil, because: [SearchResult.ID: String] = [:]) {
         self.init(title: Text(title), results: results)
+        self.subtitle = subtitle
         self.because = because
     }
 
@@ -139,7 +141,7 @@ struct TitleShelf: View {
     var body: some View {
         let shown = results.filter { !model.hidden.contains($0.key) }
         if !shown.isEmpty {
-            Shelf(title: title) { ForEach(shown) { TitleCard(result: $0, because: because[$0.id]) } }
+            Shelf(title: title, subtitle: subtitle) { ForEach(shown) { TitleCard(result: $0, because: because[$0.id]) } }
         }
     }
 }
@@ -181,7 +183,8 @@ struct DiscoverView: View {
                 let rows = rowsAroundLearn(shelves.discover?.rows ?? [])
                 if let problem = shelves.problem { Text(problem).foregroundStyle(.secondary) }
                 if let recommended = shelves.recommended {
-                    TitleShelf("Recommended for you", results: recommended.results, because: recommended.lovedFilms)
+                    TitleShelf("Recommended for you", results: recommended.results,
+                               subtitle: recommended.explanation(hiding: model.hidden), because: recommended.lovedFilms)
                 }
                 ForEach(rows.above) { row in
                     TitleShelf(title: Text(verbatim: row.title), results: row.results)

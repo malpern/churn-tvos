@@ -22,12 +22,12 @@ struct HomeView: View {
                         Shelf("Watch Later") { ForEach(saved) { SavedCard(title: $0) } }
                     }
                     if !model.movies.isEmpty {
-                        Shelf("Movies") {
+                        Shelf("Movies", library: .movies, count: model.movies.count) {
                             ForEach(model.movies) { ShelfPoster(item: $0) }
                         }
                     }
                     if !model.shows.isEmpty {
-                        Shelf("Shows") {
+                        Shelf("Shows", library: .shows, count: model.shows.count) {
                             ForEach(model.shows) { ShelfPoster(item: $0) }
                         }
                     }
@@ -66,16 +66,39 @@ struct HomeView: View {
 struct Shelf<Content: View>: View {
     @Environment(\.screenLayout) private var layout
     let title: LocalizedStringKey
+    let library: LibraryView.Kind?
+    let count: Int
     @ViewBuilder let content: Content
 
-    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+    init(_ title: LocalizedStringKey, library: LibraryView.Kind? = nil, count: Int = 0,
+         @ViewBuilder content: () -> Content) {
+        self.library = library
+        self.count = count
         self.title = title
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ShelfTitle(title).padding(.horizontal, layout.margin)
+            Group {
+                if let library {
+                    NavigationLink(value: Page.library(library)) {
+                        HStack(spacing: 8) {
+                            Text(title).font(.title3.bold())
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                            Text(count.formatted()).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityLabel(Text(title))
+                    .accessibilityValue(count == 1 ? Text("1 title") : Text("\(count) titles"))
+                    .accessibilityHint("See All")
+                } else {
+                    ShelfTitle(title)
+                }
+            }
+            .padding(.horizontal, layout.margin)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) { content }
                     .scrollTargetLayout()
@@ -93,11 +116,6 @@ struct ContinueCard: View {
     @Environment(\.screenLayout) private var layout
     let item: ContinueWatchingItem
 
-    private var episodeLine: String? {
-        guard let title = item.episodeTitle else { return nil }
-        return [Format.episode(item.seasonNumber, item.episodeNumber), title].compactMap { $0 }.joined(separator: " · ")
-    }
-
     var body: some View {
         Button {
             model.play(PlayRequest(itemId: item.id, title: item.episodeTitle ?? item.title))
@@ -109,6 +127,7 @@ struct ContinueCard: View {
                     .overlay(alignment: .bottom) {
                         if item.positionTicks > 0, item.upNext != true {
                             ProgressView(value: min(item.playedPercentage, 100), total: 100)
+                                .accessibilityHidden(item.timeLeft != nil)
                                 .tint(.white)
                                 .padding(10)
                         }
@@ -120,7 +139,7 @@ struct ContinueCard: View {
                             .glassEffect(.regular, in: .circle)
                     }
                 Text(verbatim: item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(verbatim: episodeLine ?? (item.upNext == true ? "" : remaining))
+                Text(verbatim: item.resumeDetail)
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(width: layout.continueCardWidth, alignment: .leading)
@@ -128,6 +147,8 @@ struct ContinueCard: View {
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: item.spokenResumeTitle))
+        .accessibilityValue(item.spokenResumeProgress)
         .accessibilityHint(Text(item.positionTicks > 0 ? "Resumes playing" : "Plays"))
         // Touch and hold: start over, or save it for later, without opening the page.
         .contextMenu {
@@ -150,12 +171,6 @@ struct ContinueCard: View {
                 }
             }
         }
-    }
-
-    private var remaining: String {
-        guard let runtime = item.runtimeTicks, runtime > item.positionTicks else { return "" }
-        let minutes = Int(Ticks.seconds(runtime - item.positionTicks) / 60)
-        return String(localized: "\(Format.duration(minutes: max(minutes, 1))) left")
     }
 }
 
@@ -182,32 +197,33 @@ struct Still: View {
     }
 }
 
-/// Something saved for later: a library poster once it's here, and until then
-/// the card search shows, which opens the page that gets it.
+/// Keep one captioned layout across Watch Later even as titles arrive.
 struct SavedCard: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.screenLayout) private var layout
     let title: SearchResult
 
     var body: some View {
-        if let item = model.library.item(for: title) {
-            ShelfPoster(item: item)
-        } else {
-            // One line, as beside it: the row is as tall as its first poster,
-            // and a taller card would shrink to fit.
-            NavigationLink(value: StoryTitleRow.page(for: title, in: model.library)) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Poster(url: model.image(title.imageUrl), title: title.title, symbol: title.kind == .movie ? "film" : "tv")
-                        .overlay { PosterBadge(status: model.status(of: title)) }
-                    Text(verbatim: title.title).font(.footnote).lineLimit(1)
-                }
-                .frame(width: layout.shelfPosterWidth, alignment: .leading)
+        let item = model.library.item(for: title)
+        let name = item?.name ?? title.title
+        let url = item.flatMap { model.image($0.id, width: 360) } ?? model.image(title.imageUrl)
+        NavigationLink(value: StoryTitleRow.page(for: title, in: model.library)) {
+            VStack(alignment: .leading, spacing: 6) {
+                Poster(url: url, title: name, symbol: title.kind == .movie ? "film" : "tv")
+                    .overlay {
+                        if item == nil { PosterBadge(status: model.status(of: title)) }
+                    }
+                Text(verbatim: name).font(.footnote).lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .hoverEffect(.highlight)
-            .contextMenu { DiscoveryMenu(result: title) }
-            .accessibilityElement(children: .combine)
+            .frame(width: layout.shelfPosterWidth, alignment: .leading)
         }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .contextMenu {
+            if let item { LibraryMenuItems(item: item) }
+            else { DiscoveryMenu(result: title) }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -219,16 +235,14 @@ struct ShelfPoster: View {
 
     var body: some View {
         NavigationLink(value: Page.title(item)) {
-            VStack(alignment: .leading, spacing: 6) {
-                Poster(url: model.image(item.id, width: 300), title: item.name,
-                       symbol: item.type == .movie ? "film" : "tv")
-                Text(verbatim: item.name).font(.footnote).lineLimit(1)
-            }
-            .frame(width: layout.shelfPosterWidth, alignment: .leading)
+            ShelfArtwork(item: item, url: model.image(item.id, width: 360))
+                .frame(width: layout.isLarge ? layout.shelfPosterWidth : min(146, max(120, layout.width * 0.34)))
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
+        .accessibilityLabel(Text(verbatim: item.name))
         .libraryContextMenu(item)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(Text(verbatim: item.year.map(String.init) ?? ""))
     }
 }

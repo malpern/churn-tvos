@@ -91,6 +91,9 @@ final class DemoServer: HTTPTransport {
         var entry: [String: Any] = ["id": id, "name": title.title, "type": title.kind == "movie" ? "Movie" : "Series",
                                     "year": title.year, "overview": title.overview, "rating": title.rating,
                                     "runtimeMinutes": title.runtime]
+        entry["genres"] = title.genres
+        entry["addedAt"] = id == "j1" ? "2026-01-01T10:00:00.000Z" : "2026-02-01T10:00:00.000Z"
+        if id != "j2" { entry["addedBy"] = ["id": "demo", "name": "Sam"] }
         entry["officialRating"] = title.certificate
         entry[title.kind == "movie" ? "tmdbId" : "tvdbId"] = title.id
         // The Bear on TMDB, as Churn would say.

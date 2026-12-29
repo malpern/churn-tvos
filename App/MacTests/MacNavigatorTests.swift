@@ -32,6 +32,19 @@ import Testing
         #expect(nav.focusFind == 1)
     }
 
+    @Test func seeAllOpensTheGridEvenIfTheSidebarRemembersADetailPage() {
+        let nav = MacNavigator()
+        nav.show(.movies)
+        nav.open(movie)
+        nav.show(.home)
+        nav.show(.movies)
+        #expect(nav.paths[.movies] == [.title(movie)])
+        nav.show(.home)
+        nav.show(.movies, fromRoot: true)
+        #expect(nav.current == .movies)
+        #expect(nav.path(for: .movies).wrappedValue.isEmpty)
+    }
+
     @Test func openingAddsToTheSectionShowing() {
         let nav = MacNavigator()
         nav.show(.movies)
