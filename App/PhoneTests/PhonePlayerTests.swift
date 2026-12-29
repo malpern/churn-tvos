@@ -769,6 +769,27 @@ private final class WaitingForStop: HTTPTransport {
         #expect(await reopened.syncPosition(pending, client: client))
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
         #expect(reopened.playableURL("j1") == nil)
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.moveItem(at: rig.folder.appending(path: "saved"), to: path)
+        let restored = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        #expect(restored.title("j1") == nil)
+        #expect(await restored.syncPosition(pending, client: client))
+        #expect(rig.server.requests.count == 1)
+    }
+
+    @Test func expiredStreamCallbacksCannotOvertakeTheNextStream() async throws {
+        let rig = try LibraryRig()
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let report = PlaybackReport(positionTicks: 42, playSessionId: "stream", mediaSourceId: nil, isPaused: true, playbackMethod: "direct")
+        let key = library.beginViewing("j1", stream: true)
+        await library.reportStream("j1", viewing: key, kind: .stop, report: report, client: client)
+        await library.reportStream("j1", viewing: key, kind: .progress, report: report, client: client)
+        let next = library.beginViewing("j1", stream: true)
+        await library.reportStream("j1", viewing: next, kind: .start, report: report, client: client)
+        await library.reportStream("j1", viewing: key, kind: .progress, report: report, client: client)
+        #expect(rig.server.requests == ["POST playback/items/j1/stop", "POST playback/items/j1/start"])
     }
 
     @Test func pairedPlaybackCanReplaceLocalOnlyPosition() async throws {

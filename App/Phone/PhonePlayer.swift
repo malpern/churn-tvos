@@ -370,7 +370,7 @@ final class ItemSession {
                     self?.replaySaveFailed()
                 }
             } else {
-                await offline.reportStream(itemId, kind: kind, report: report, client: client)
+                await offline.reportStream(itemId, viewing: viewing, kind: kind, report: report, client: client)
             }
         }
         return Source(item: stream.playerItem(),
@@ -459,8 +459,8 @@ final class ItemSession {
                     ended(nil)
                     return
                 }
-                offline.beginViewing(request.itemId, key: viewing, stream: streamingDownloadedItem)
             }
+            offline.beginViewing(request.itemId, key: viewing, stream: savedTitle == nil)
             offline.finishedOpening(request.itemId, key: viewing)
             await reporter?.start(position: position, now: now)
         } catch {

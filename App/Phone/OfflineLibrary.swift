@@ -90,6 +90,17 @@ final class OfflineLibrary {
         self.deleteItem = deleteItem ?? { try FileManager.default.removeItem(at: $0) }
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
+        // Video deletion may have freed space just before the shelf write
+        // failed. Never resubmit that completion on launch. A locked file
+        // must not be mistaken for a missing one.
+        for title in shelf.unsent where title.finishedViewing != nil && title.isReady {
+            guard let url = fileURL(title.path) else { continue }
+            do { _ = try FileManager.default.attributesOfItem(atPath: url.path) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                _ = try? shelf.remove(title.id)
+                removeDownloadDetails(title.id)
+            } catch { continue }
+        }
         events.library = self
         if let name {
             let id = Bundle.main.bundleIdentifier ?? "churn"
@@ -585,11 +596,17 @@ final class OfflineLibrary {
         matches(title, viewing: viewing) || (viewings[title.id] == viewing && streaming.contains(title.id))
     }
 
-    func reportStream(_ id: String, kind: PlaybackReport.Kind, report: PlaybackReport, client: ChurnClient) async {
+    func reportStream(_ id: String, viewing: UUID, kind: PlaybackReport.Kind, report: PlaybackReport, client: ChurnClient) async {
         // A preceding commentary stop can still be in flight after the file is gone.
+        guard viewings[id] == viewing, activePlayback.contains(id) else { return }
+        if kind == .stop { activePlayback.remove(id) }
+        defer {
+            if kind == .stop, viewings[id] == viewing { retireViewing(id) }
+        }
         let generation = downloadGeneration
         _ = await ordered(id) { [self] in
             guard generation == downloadGeneration else { return false }
+            guard kind == .stop || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
             return (try? await client.report(itemId: id, kind, report)) != nil
         }
     }
