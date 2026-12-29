@@ -8,7 +8,7 @@ import Testing
         [
           {"id":"b","type":"Movie","name":"Béta","year":2004,"rating":9,"genres":["Family","Drama"],
            "addedBy":{"id":"me","name":"Sam"},"addedAt":"2026-11-22T00:46:36.389Z"},
-          {"id":"a","type":"Movie","name":"Alpha","year":1998,"rating":7,"genres":["Drama"],
+          {"id":"a","type":"Movie","name":"Alpha","year":1998,"rating":10,"genres":["Drama"],
            "addedBy":{"id":"other","name":"Sam"},"addedAt":"2026-12-06T19:13:15Z"},
           {"id":"c","type":"Movie","name":"Classic"}
         ]
@@ -21,7 +21,7 @@ import Testing
         browse.order = .year
         #expect(ids() == ["b", "a", "c"])
         browse.order = .rating
-        #expect(ids() == ["b", "a", "c"])
+        #expect(ids() == ["a", "b", "c"])
         browse.order = .recent
         #expect(ids() == ["a", "b", "c"])
         browse.mine = true
@@ -42,13 +42,15 @@ import Testing
         [
           {"id":"a","type":"Movie","name":"Alpha"},
           {"id":"b","type":"Movie","name":"Beta","addedAt":"unknown"},
-          {"id":"c","type":"Movie","name":"Charlie","addedAt":"2026-12-06T19:13:15Z"},
-          {"id":"d","type":"Movie","name":"Delta","addedAt":"2026-12-06T19:13:15.389Z"}
+          {"id":"c","type":"Movie","name":"Charlie","rating":9,"addedAt":"2026-12-06T19:13:15Z"},
+          {"id":"d","type":"Movie","name":"Delta","rating":9,"addedAt":"2026-12-06T19:13:15.389Z"}
         ]
         """.utf8))
         var browse = LibraryBrowse()
         browse.order = .recent
         #expect(browse.results(in: items, userID: nil).map(\.id) == ["d", "c", "a", "b"])
+        browse.order = .rating
+        #expect(browse.results(in: items.reversed(), userID: nil).map(\.id) == ["c", "d", "a", "b"])
     }
 
     @Test func cachedSignInPreservesFiltersButChangingAccountsClearsThem() {

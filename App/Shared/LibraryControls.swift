@@ -36,36 +36,46 @@ struct LibraryControls: View {
     private var filtered: Bool { browse.genre != nil || browse.mine || !browse.query.isEmpty }
 
     var body: some View {
-        HStack {
-            Text(count == 1 ? "1 title" : "\(count) titles").foregroundStyle(.secondary)
-            Spacer()
-            #if os(tvOS)
-            Button("Search & Filter", systemImage: filtered ? "line.3.horizontal.decrease.circle.fill" : "magnifyingglass") {
-                editing = true
-            }
-            .sheet(isPresented: $editing) {
-                NavigationStack {
-                    Form {
-                        TextField("Search Library", text: $browse.query)
-                        options
-                        Button("Done") { editing = false }
-                    }
-                    .navigationTitle("Search & Filter")
-                }
-            }
-            #else
-            #if os(macOS)
-            TextField("Search Library", text: $browse.query)
-                .textFieldStyle(.roundedBorder).frame(maxWidth: 220)
-            #endif
-            Menu {
-                options
-            } label: {
-                Label("Sort & Filter", systemImage: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-            }
-            .fixedSize()
-            #endif
+        #if os(iOS)
+        ViewThatFits(in: .horizontal) {
+            HStack { controls(stacked: false) }
+            VStack(alignment: .leading) { controls(stacked: true) }
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        #else
+        HStack { controls(stacked: false) }
+        #endif
+    }
+
+    @ViewBuilder private func controls(stacked: Bool) -> some View {
+        Text(count == 1 ? "1 title" : "\(count) titles").foregroundStyle(.secondary)
+        if !stacked { Spacer() }
+        #if os(tvOS)
+        Button("Search & Filter", systemImage: filtered ? "line.3.horizontal.decrease.circle.fill" : "magnifyingglass") {
+            editing = true
+        }
+        .sheet(isPresented: $editing) {
+            NavigationStack {
+                Form {
+                    TextField("Search Library", text: $browse.query)
+                    options
+                    Button("Done") { editing = false }
+                }
+                .navigationTitle("Search & Filter")
+            }
+        }
+        #else
+        #if os(macOS)
+        TextField("Search Library", text: $browse.query)
+            .textFieldStyle(.roundedBorder).frame(maxWidth: 220)
+        #endif
+        Menu {
+            options
+        } label: {
+            Label("Sort & Filter", systemImage: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+        }
+        .fixedSize(horizontal: !stacked, vertical: true)
+        #endif
     }
 
     @ViewBuilder private var options: some View {
