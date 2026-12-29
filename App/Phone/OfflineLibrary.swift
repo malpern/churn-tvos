@@ -281,11 +281,11 @@ final class OfflineLibrary {
     /// Asks Churn for the stream at download quality and saves it.
     func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, automaticWiFi: Bool = false,
                   stillRequested: () -> Bool = { true }, didStart: () -> Void = {}) async {
-        if case .downloading = shelf.title(itemId)?.state { return }
-        guard !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
+        let previous = shelf.title(itemId)
+        if case .downloading = previous?.state { return }
+        guard !removing.contains(itemId), previous?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
-        let retryingWiFi = shelf.title(itemId)?.automaticWiFi == true
-        let requiresWiFi = automaticWiFi || retryingWiFi
+        let requiresWiFi = automaticWiFi || previous?.automaticWiFi == true
         let client = requiresWiFi ? client.wifiOnly : client
         let attempt = UUID()
         preparing[itemId] = attempt
@@ -295,7 +295,7 @@ final class OfflineLibrary {
         automaticProblems.remove(itemId)
         problems[itemId] = nil
         do {
-            if let previous = shelf.title(itemId) {
+            if let previous {
                 try deleteVideo(previous)
                 try shelf.update(itemId) {
                     $0.path = nil
@@ -338,7 +338,7 @@ final class OfflineLibrary {
             if requiresWiFi, let startAutomaticTransfer {
                 do { try startAutomaticTransfer(url, wifiOnly) }
                 catch {
-                    if !retryingWiFi { _ = try shelf.remove(itemId) }
+                    if previous == nil { _ = try shelf.remove(itemId) }
                     throw error
                 }
                 didStart()
@@ -361,7 +361,7 @@ final class OfflineLibrary {
                     task.resume()
                     didStart()
                 } else if requiresWiFi || fileSession != nil || hlsSession != nil {
-                    if !retryingWiFi { _ = try shelf.remove(itemId) }
+                    if previous == nil { _ = try shelf.remove(itemId) }
                     throw URLError(.cannotCreateFile)
                 }
             }

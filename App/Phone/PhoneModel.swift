@@ -718,7 +718,7 @@ final class PhoneModel {
                 if loadLibrary { await removalTask?.value }
                 return
             } catch {
-                guard loadLibrary else { personId = nil; return }
+                guard opening == signOuts, loadLibrary else { return }
                 // Offline: keep local copies, but revalidate before account writes.
                 offlineLaunch = true
                 reachable = false
@@ -1707,8 +1707,10 @@ final class PhoneModel {
             guard current == signOuts else { return false }
             guard try accept(result,client) else { return false }
             offlineLaunch = false
-            if foreground { needsForegroundValidation = false }
-            activateServices(client)
+            if foreground {
+                needsForegroundValidation = false
+                activateServices(client)
+            } else if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
             return true
         } catch let error as ChurnError where error.isUnauthorized {
             guard current == signOuts else { return false }

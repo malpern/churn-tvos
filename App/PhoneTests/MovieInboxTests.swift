@@ -111,20 +111,20 @@ private struct Signal: Sendable {
 }
 
 extension OfflineLibraryTests {
-    @Test func failedRetryPreservesWiFiOnlyUntilRemoval() async {
+    @Test(arguments:[true,false]) func failedRetryPreservesWiFiOnlyUntilRemoval(auto:Bool) async {
         var starts = [Bool]()
         let shelf = OfflineLibrary(directory: folder, sessions: nil, artwork: churn, startAutomaticTransfer: { _, wifi in
             starts.append(wifi)
-            if starts.count == 2 { throw URLError(.cannotCreateFile) }
+            if starts.count == (auto ? 2:1) { throw URLError(.cannotCreateFile) }
         })
         churn.answer(video, Fixture.playback())
         await shelf.allowCellular(true, client: client)
-        await shelf.download("j1", seriesId: nil, client: client, automaticWiFi:true)
+        await shelf.download("j1", seriesId: nil, client: client, automaticWiFi:auto)
         shelf.finished("j1", error: URLError(.networkConnectionLost))
-        await shelf.download("j1", seriesId:nil, client:client)
+        await shelf.download("j1", seriesId:nil, client:client,automaticWiFi:!auto)
         #expect(shelf.title("j1")?.automaticWiFi == true)
         await shelf.download("j1", seriesId:nil, client:client)
-        #expect(starts == [true,true,true])
+        #expect(starts == (auto ? [true,true,true]:[true,true]))
     }
 
     @Test func unrecoverablePostersCannotStarveLaterTitles() async {
@@ -1011,6 +1011,8 @@ private struct TimingOutArtwork: HTTPTransport {
         let rig = await PhoneRig.restored()
         #expect(rig.push.registered == 0)
         #expect(rig.cookies.all.isEmpty)
+        await rig.background(8)
+        #expect(!rig.nearby.running && rig.push.registered == 0)
         await rig.activate()
         #expect(rig.push.registered > 0)
         #expect(!rig.cookies.all.isEmpty)
