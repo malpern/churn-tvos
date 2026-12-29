@@ -97,10 +97,9 @@ struct PhoneApp: App {
     private func refreshInBackground() async {
         // On a cold launch the window may not exist. Restore before
         // evaluating wantsPhoneChecks and before any library network work.
+        // Reserve a retry before even the first network call on a cold launch.
+        ReadyNotifications.shared.scheduleCheck(waiting: true)
         await model.restoreBackgroundSession()
-        // Reserve the next opportunity first. Ready-to-watch alerts take
-        // priority over starting new transfers in the remaining time.
-        if wantsPhoneChecks { ReadyNotifications.shared.scheduleCheck(waiting: true) }
         let waiting = await model.checkBackgroundArrivals()
         if !wantsPhoneChecks {
             ReadyNotifications.shared.scheduleCheck(waiting: waiting)

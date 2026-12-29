@@ -124,11 +124,12 @@ private struct SavedDownloadsView: View {
             }
             if !model.movieInbox.isEmpty {
                 Section("From Mac") {
-                    ForEach(model.movieInbox) { request in
+                    ForEach(Array(model.movieInbox.enumerated()), id: \.element.id) { index, request in
                         let movie = model.movies.first { $0.id == request.itemId }
+                        let label = movie?.name ?? String(localized: "Movie \(index + 1) · Waiting for Library")
                         HStack {
                             VStack(alignment: .leading) {
-                                Text(verbatim: movie?.name ?? String(localized: "Waiting for Library"))
+                                Text(verbatim: label)
                                 if let issue = offline.problems[request.itemId] {
                                     Text(verbatim: issue).foregroundStyle(.secondary).font(.caption)
                                 } else {
@@ -142,13 +143,13 @@ private struct SavedDownloadsView: View {
                                     offline.retryQueuedDownload(request.itemId)
                                     Task { await model.checkQueuedDownloads() }
                                 }
-                                .accessibilityLabel("Retry, \(movie?.name ?? request.itemId)")
+                                .accessibilityLabel("Retry, \(label)")
                             }
                             Button("Cancel", systemImage: "xmark.circle") {
                                 Task { await model.dismissTransfer(request) }
                             }
                             .labelStyle(.iconOnly)
-                            .accessibilityLabel("Cancel, \(movie?.name ?? request.itemId)")
+                            .accessibilityLabel("Cancel, \(label)")
                         }
                         .buttonStyle(.borderless)
                         .disabled(model.startingMovie == request.id)

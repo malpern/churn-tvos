@@ -7,6 +7,26 @@ import Testing
 @MainActor @Suite struct MovieInboxTests {
     let inbox = "POST iphone-downloads/inbox"
 
+    @Test func receivingWhileOfflinePreservesManualDownloadError() async throws {
+        let rig = await PhoneRig.ready()
+        let client = try #require(rig.model.client)
+        rig.churn.answer("GET playback/items/j1", status: 503, [:] as [String: String])
+        await rig.model.offline.download("j1", seriesId: nil, client: client)
+        try #require(rig.model.offline.problems["j1"] != nil)
+        rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "j1"]]])
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.problems["j1"] != nil)
+    }
+
+    @Test func shortBackgroundChecksGiveEachQueueAnIndependentTurn() async {
+        let model = await PhoneRig.ready().model
+        for expected in [1, 2, 3, 1] {
+            #expect(model.backgroundOrder([1, 2, 3], queue: "episodes", background: true).first == expected)
+            #expect(model.backgroundOrder([1, 2, 3], queue: "movies", background: true).first == expected)
+            #expect(model.backgroundOrder([1, 2, 3], queue: "movies", background: false).first == 1)
+        }
+    }
+
     @Test func onlyMoviesOnWiFiAndCellularSettingCannotRestartThem() async throws {
         let rig = await PhoneRig.ready()
         let model = rig.model

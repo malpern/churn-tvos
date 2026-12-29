@@ -653,11 +653,21 @@ final class PhoneModel {
         episodeSaves.removeAll { $0.id == id }
     }
 
+    // Keep a separate starting position for each queue across short iOS
+    // refreshes, including cold launches. Never reorder the visible list.
+    func backgroundOrder<Element>(_ entries: [Element], queue: String, background: Bool) -> [Element] {
+        guard background, !demo, entries.count > 1 else { return entries }
+        let key = receiptKey + "." + queue + ".offset"
+        let start = defaults.integer(forKey: key) % entries.count
+        defaults.set((start + 1) % entries.count, forKey: key)
+        return Array(entries[start...] + entries[..<start])
+    }
+
     private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
         guard downloadWiFi else { return }
         var details: [String: ShowDetail] = [:]
         var checked = Set<String>()
-        for request in episodeSaves {
+        for request in backgroundOrder(episodeSaves, queue: "episodes", background: deadline != nil) {
             guard session == signOuts, downloadWiFi, !Task.isCancelled else { return }
             // A request from search may predate the show's first library entry.
             // A title is only a lookup hint. Require the same server show ID.
@@ -713,33 +723,42 @@ final class PhoneModel {
         defer { checkingInbox = false }
         await offline.waitForTransfers()
         guard deadline.map({ ContinuousClock.now < $0 }) ?? true, session == signOuts, !Task.isCancelled else { return }
-        let refreshed = await refreshInbox(client, session: session)
-        guard deadline.map({ ContinuousClock.now < $0 }) ?? true, session == signOuts, !Task.isCancelled else { return }
-        // The Mac or another device may have added a new title since launch.
-        // Refresh once per batch only if we cannot resolve a queued selection.
-        if downloadWiFi {
-            let missingMovie = movieInbox.contains { request in !movies.contains { $0.id == request.itemId } }
-            // Until we know the library ID, a same-name cached show is
-            // insufficient evidence that the intended series was imported.
-            let missingShow = episodeSaves.contains { $0.seriesId == nil || $0.needsLookup == true }
-            if missingMovie || missingShow {
-                let original = library
-                if let items = try? await client.library().items, session == signOuts, library == original {
-                    library = items
-                }
+        // A slow inbox must not prevent episode saves, or vice versa.
+        async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
+        if downloadWiFi, !episodeSaves.isEmpty {
+            if episodeSaves.contains(where: { $0.seriesId == nil || $0.needsLookup == true }) {
+                await refreshQueuedLibrary(client, session: session)
             }
+            await startEpisodeSaves(client, session: session, deadline: deadline)
         }
-        guard deadline.map({ ContinuousClock.now < $0 }) ?? true, session == signOuts, !Task.isCancelled else { return }
-        await startEpisodeSaves(client, session: session, deadline: deadline)
-        guard refreshed else { return }
-        for entry in movieInbox {
+        await movies
+    }
+
+    private func refreshQueuedLibrary(_ client: ChurnClient, session: Int) async {
+        let original = library
+        if let items = try? await client.library().items, session == signOuts, library == original {
+            library = items
+        }
+    }
+
+    private var freshMovieRequests = Set<String>()
+
+    private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
+        guard session == signOuts, !Task.isCancelled, await refreshInbox(client, session: session),
+              session == signOuts, !Task.isCancelled else { return }
+        if downloadWiFi, movieInbox.contains(where: { request in !movies.contains { $0.id == request.itemId } }) {
+            await refreshQueuedLibrary(client, session: session)
+        }
+        guard session == signOuts else { return }
+        for entry in backgroundOrder(movieInbox, queue: "movies", background: deadline != nil) {
             guard deadline.map({ ContinuousClock.now < $0 }) ?? true, session == signOuts, !Task.isCancelled else { return }
             guard movieInbox.contains(where: { $0.id == entry.id }) else { continue }
             let id = entry.itemId
             if !offline.hasTransferOrCopy(id) {
                 guard offline.title(id)?.removalRequested != true else { continue }
-                guard downloadWiFi, movies.contains(where: { $0.id == id }),
-                      offline.problems[id] == nil, offline.storagePrompt == nil else { continue }
+                guard downloadWiFi, movies.contains(where: { $0.id == id }), offline.storagePrompt == nil else { continue }
+                if freshMovieRequests.remove(entry.id) != nil { offline.retryQueuedDownload(id) }
+                guard offline.problems[id] == nil else { continue }
                 startingMovie = entry.id
                 defer { startingMovie = nil }
                 await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true, stillRequested: { session == signOuts && downloadWiFi }) {
@@ -766,8 +785,9 @@ final class PhoneModel {
             downloadPhoneCode = String(entries.phoneId.prefix(8))
             let incoming = entries.requests.filter { !pending.contains($0.id) }
             for request in incoming where !movieInbox.contains(where: { $0.id == request.id }) {
-                offline.retryQueuedDownload(request.itemId)
+                freshMovieRequests.insert(request.id)
             }
+            freshMovieRequests.formIntersection(incoming.map(\.id))
             movieInbox = incoming
             return true
         } catch let error as ChurnError where error.isUnauthorized {
@@ -798,6 +818,7 @@ final class PhoneModel {
         #if os(iOS)
         episodeSaves = []
         downloadPhoneCode = nil
+        freshMovieRequests.removeAll()
         movieInbox = []
         pendingReceipts = []
         #endif
