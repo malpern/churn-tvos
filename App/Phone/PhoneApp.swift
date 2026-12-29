@@ -96,7 +96,7 @@ struct PhoneApp: App {
     @MainActor
     private func refreshInBackground() async {
         let deadline = ContinuousClock.now.advanced(by: .seconds(8))
-        ReadyNotifications.shared.scheduleCheck(waiting: true)
+        ReadyNotifications.shared.scheduleCheck(waiting: model.hasPhoneRegistration)
         guard UIDevice.current.userInterfaceIdiom == .phone, !UnitTests.running, !model.demoMode else {
             await model.restoreBackgroundSession()
             let waiting = await model.checkBackgroundArrivals()

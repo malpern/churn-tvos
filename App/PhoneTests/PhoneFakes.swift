@@ -35,7 +35,8 @@ final class FakeSpotlight: LibraryIndexing {
     private(set) var updates: [[String]] = []
     private(set) var removals = 0
 
-    func update(_ library: [ChurnAPI.LibraryItem]) async { updates.append(library.map(\.id)) }
+    var didUpdate: (() -> Void)?
+    func update(_ library: [ChurnAPI.LibraryItem]) async { updates.append(library.map(\.id)); didUpdate?() }
     func removeAll() async { removals += 1 }
 }
 

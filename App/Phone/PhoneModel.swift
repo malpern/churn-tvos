@@ -614,7 +614,9 @@ final class PhoneModel {
     }
 
     private func finishFirstLook() {
-        guard !libraryLoaded else { return }
+        // A background restore may read the library but never consumes
+        // foreground actions. Offline copies stay available while we wait.
+        guard !libraryLoaded, !needsForegroundValidation else { return }
         libraryLoaded = true
         let waiting = whenReady
         whenReady = []
@@ -833,8 +835,8 @@ final class PhoneModel {
 
     private func refreshQueuedLibrary(_ client: ChurnClient, session: Int) async {
         let original = library
-        if let items = try? await client.wifiOnly.library().items, session == signOuts, library == original, !Task.isCancelled {
-            library = items
+        if let response = try? await client.wifiOnly.library(), response.state == .ok, session == signOuts, library == original, !Task.isCancelled {
+            library = response.items
         }
     }
 
@@ -1040,8 +1042,9 @@ final class PhoneModel {
             await spotlight?.update(items)
             guard generation == signOuts else { return }
         }
-        if let items = await resumeItems {
-            guard generation == signOuts else { return }
+        let resumed = await resumeItems
+        guard generation == signOuts else { return }
+        if let items = resumed {
             continueWatching = items
             continueWatchingKnown = true
         }
@@ -1052,6 +1055,7 @@ final class PhoneModel {
             user = session.user
             downloadsOn = session.downloads ?? true
         }
+        guard generation == signOuts else { return }
         await findHouseTVs(client)
         guard generation == signOuts else { return }
         await ratings.load(client)
@@ -1127,6 +1131,10 @@ final class PhoneModel {
     /// was launched for this, then looks once. Returns whether anything is
     /// still on its way.
     #if os(iOS)
+    var hasPhoneRegistration: Bool {
+        !demo && !defaults.bool(forKey: "offlineCleanupRequired") && (phase == .ready || store.load()?.current != nil)
+    }
+
     func preparePhoneRefresh(until deadline: ContinuousClock.Instant, path: @escaping @MainActor @Sendable () async -> Bool) async {
         guard inTime(deadline), !restoringSession, !defaults.bool(forKey: "offlineCleanupRequired") else { return }
         // An interrupted sign-out must finish in the foreground. Never
@@ -1197,7 +1205,6 @@ final class PhoneModel {
         }
         await refresh()
         guard current == signOuts, !Task.isCancelled else { return false }
-        finishFirstLook()
         // Before the system suspends the app again.
         await widgetsSaved()
         return activeCount > 0

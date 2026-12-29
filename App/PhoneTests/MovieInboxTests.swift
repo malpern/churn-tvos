@@ -491,6 +491,36 @@ private final class PausedArtwork: HTTPTransport {
         #expect(rig.churn.requested("GET library"))
     }
 
+    @Test(.timeLimit(.minutes(1))) func signedOutDuringFailedResumeStopsAllLookups() async {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.restoreBackgroundSession()
+        rig.churn.answer("GET auth/session", ["authenticated":false])
+        let indexed = AsyncStream<Void>.makeStream()
+        rig.spotlight.didUpdate = { indexed.continuation.finish() }
+        let suspended = rig.churn.suspend("GET library/resume")
+        let refresh = Task { await rig.model.refresh() }
+        for await _ in suspended { break }
+        for await _ in indexed.stream {}
+        await Task.yield()
+        rig.model.signOut()
+        refresh.cancel()
+        await refresh.value
+        #expect(!rig.churn.requested("GET apple-tvs"))
+        #expect(rig.model.movies.isEmpty)
+    }
+
+    @Test func coldBackgroundRefreshCannotRunActionsForARevokedSession() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.answer("GET auth/session", status:401, [:] as [String:String])
+        var ran = false
+        rig.model.onceReady { ran = true }
+        _ = await rig.model.checkInBackground()
+        #expect(!ran)
+        await rig.model.becameActive()
+        #expect(!ran)
+        #expect(rig.model.phase != .ready)
+    }
+
     @Test func foregroundFinishesInterruptedFirstLook() async {
         let rig = PhoneRig(signedIn: household())
         await rig.model.restoreBackgroundSession()
