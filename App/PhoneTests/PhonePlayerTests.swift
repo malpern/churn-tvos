@@ -559,7 +559,7 @@ import UIKit
             await library.sendStream(title, wasReplay: false, kind: kind, report: title.stopReport, client: client,
                                      generation: library.playbackGeneration)
         }
-        #expect(transport.pairingOnly == Array(repeating: true, count: 6))
+        #expect(transport.pairingOnly == Array(repeating: true, count: 12))
     }
 
     @Test func upgradeRecoversAnUnsentPositionForTheExistingPairing() async throws {
@@ -933,6 +933,62 @@ import UIKit
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         reopened.selectViewer(client: lee, person: "lee", transport: rig.server)
         #expect(reopened.pendingPositions.isEmpty)
+    }
+
+    @Test func replacementAfterInterruptedCleanupDoesNotInheritSupersededProgress() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        rig.offline.played("j1", positionTicks: 10, sent: false)
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.add(title)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        let sam = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        rig.server.answer("GET playback/items/j1", Fixture.playback("j1"))
+        await reopened.download("j1", seriesId: "show", client: sam)
+        #expect(reopened.pendingPositions.map(\.positionTicks) == [80])
+        for position in reopened.pendingPositions { _ = await reopened.retryPosition(position, client: sam) }
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 80)
+    }
+
+    @Test func mismatchedSessionCannotReceiveLiveReports() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        rig.server.answer("GET auth/session", ["authenticated": true, "user": ["id": "lee", "name": "Lee", "isAdmin": false]])
+        let title = try #require(rig.offline.title("j1"))
+        await rig.offline.sendPlayback(title, kind: .progress, report: title.stopReport, client: client,
+                                       generation: rig.offline.playbackGeneration)
+        await rig.offline.sendStream(title, wasReplay: false, kind: .start, report: title.stopReport,
+                                     client: client, generation: rig.offline.playbackGeneration)
+        #expect(!rig.server.requests.contains { $0.hasPrefix("POST playback/") })
+        #expect(rig.offline.title("j1")?.unsent == true)
+    }
+
+    @Test(arguments: [false, true])
+    func manualAndStorageRemovalSaveOtherViewerProgress(makeRoom: Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.update("j1") { $0.bytes = 5_000_000_000 }
+        let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server, availableBytes: { 0 })
+        library.selectSam(rig.server)
+        library.played("j1", positionTicks: 50, sent: false)
+        let lee = ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server)
+        library.selectViewer(client: lee, person: "lee", transport: rig.server)
+        if makeRoom {
+            rig.server.answer("GET playback/items/j3", Fixture.playback("j3"))
+            await library.download("j3", seriesId: nil, client: lee)
+            let prompt = try #require(library.storagePrompt)
+            await library.makeRoom(prompt, client: lee, protecting: nil)
+        } else {
+            await library.remove("j1")
+        }
+        #expect(library.title("j1") == nil)
+        library.selectSam(rig.server)
+        #expect(library.pendingPositions.map(\.positionTicks) == [50])
     }
 
     @Test func failedShelfWriteDoesNotExposeAnotherViewersPosition() throws {

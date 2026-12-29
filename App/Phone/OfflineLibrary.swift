@@ -484,7 +484,13 @@ final class OfflineLibrary {
             title.downloadID = attempt
             let wifiOnly = !allowsCellular
             title.wifiOnly = wifiOnly
-            if let previous = shelf.title(itemId) { title.inheritPositions(from: previous) }
+            if var previous = shelf.title(itemId) {
+                if stops.contains(where: { $0.isReady && $0.matchesDownload(previous) }) {
+                    previous.unsent = false
+                    title.positionTicks = 0
+                }
+                title.inheritPositions(from: previous)
+            }
             var replacement = shelf
             try replacement.add(title)
             shelf = replacement
@@ -636,8 +642,18 @@ final class OfflineLibrary {
     }
 
     private func deleteDownload(_ id: String) throws {
-        guard let title = shelf.title(id) else { return }
-        try deleteVideo(title)
+        guard let original = shelf.title(id) else { return }
+        var title = original
+        if completionOwner != nil {
+            try preserveOtherViewers(&title)
+            if title.unsent, title.positionOwner == completionOwner, pendingPositions.contains(original) {
+                title.path = nil
+                title.bytes = nil
+                title.state = .downloading(progress: 0)
+                try appendStop(title)
+            }
+        }
+        try deleteVideo(original)
         try shelf.remove(id)
         removeDownloadDetails(id)
     }
@@ -823,6 +839,14 @@ final class OfflineLibrary {
         return viewer.client == client ? viewer.client : nil
     }
 
+    private func liveViewerMatches(_ client: ChurnClient, generation: UUID) async -> Bool {
+        guard let viewer else { return generation == playbackGeneration }
+        guard generation == playbackGeneration, viewer.client == client, client.token != nil,
+              let session = try? await viewer.client.session(), session.authenticated,
+              session.user?.id == viewer.person else { return false }
+        return generation == playbackGeneration
+    }
+
     func sendStream(_ replay: OfflineTitle, wasReplay: Bool, kind: PlaybackReport.Kind, report: PlaybackReport,
                     client: ChurnClient, generation: UUID) async {
         guard let client = activeClient(client, generation: generation) else { return }
@@ -848,6 +872,17 @@ final class OfflineLibrary {
         }
         _ = await ordered(replay.id) { [self] in
             guard await drain(replay.id, client: client), !completed(replay) else { return false }
+            guard await liveViewerMatches(client, generation: generation) else {
+                if kind == .stop, generation == playbackGeneration {
+                    var pending = replay
+                    pending.positionOwner = completionOwner
+                    pending.positionTicks = report.positionTicks
+                    pending.unsent = true
+                    try? appendStop(pending)
+                }
+                return false
+            }
+            guard !completed(replay) else { return false }
             let sent = (try? await client.report(itemId: replay.id, kind, report)) != nil
             if sent, kind == .stop, generation == playbackGeneration, let saved = shelf.title(replay.id),
                saved.positionOwner == completionOwner, saved.unsent, saved.positionTicks == report.positionTicks {
@@ -873,7 +908,7 @@ final class OfflineLibrary {
                     return false
                 }
                 // The replay can finish while the previous viewing is being sent.
-                if await drain(title.id, client: client), generation == playbackGeneration, !completed(title) {
+                if await drain(title.id, client: client), !completed(title), await liveViewerMatches(client, generation: generation), !completed(title) {
                     sent = (try? await client.report(itemId: title.id, kind, report)) != nil
                 }
             }
