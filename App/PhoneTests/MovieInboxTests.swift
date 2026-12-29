@@ -484,6 +484,8 @@ extension OfflineLibraryTests {
 
     @Test func knownEpisodeDoesNotWaitForMissingSeries() async throws {
         let rig = try await request()
+        rig.useWiFi()
+        await rig.poll()
         let known = try #require(rig.model.episodeSaves.first)
         let pending = PhoneModel.EpisodeSave(id: UUID(), show: 10, seriesId: nil, tvdbId: nil, name: "Other", season: 1, number: 1)
         rig.defaults.set(try JSONEncoder().encode([pending, known]), forKey: "episodeSaves.\(StubChurn.baseURL.absoluteString).sam")
@@ -495,7 +497,7 @@ extension OfflineLibraryTests {
         rig.useWiFi()
         let task = Task { await rig.poll() }
         for await _ in started { break }
-        for await _ in rig.transferStarted.stream { break }
+        _ = await eventually { rig.shelf.hasTransferOrCopy("ep") }
         let saved = rig.shelf.hasTransferOrCopy("ep")
         task.cancel()
         await task.value
@@ -801,6 +803,7 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.destination == .onItsWay)
         #expect(rig.model.playing?.itemId == "j1")
         #expect(rig.model.playing?.startSeconds == nil)
+        rig.model.open(.play(itemId:"j2"))
         rig.churn.offline = false
         await rig.model.refresh()
         #expect(rig.model.playing?.itemId == "j1")

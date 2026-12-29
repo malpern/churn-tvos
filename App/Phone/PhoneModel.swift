@@ -814,7 +814,7 @@ final class PhoneModel {
         libraryLoaded = true
         let waiting = whenReady
         whenReady = []
-        for item in waiting {
+        for item in waiting where !item.playback || playing == nil {
             if library.isEmpty && item.local() { continue }
             item.action()
         }
@@ -830,7 +830,7 @@ final class PhoneModel {
             }
             if triedForeground && local() { return }
         }
-        whenReady.append((playback, local, action))
+        if !playback || playing == nil { whenReady.append((playback, local, action)) }
     }
 
     func playSaved(_ id: String, at seconds: Double? = nil) -> Bool {
@@ -960,11 +960,9 @@ final class PhoneModel {
             guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
             // A request from search may predate the show's first library entry.
             // A title is only a lookup hint. Require the same server show ID.
-            var candidates = request.needsLookup == true ? [] : (request.seriesId.map { [$0] } ?? [])
-            if request.seriesId == nil || request.needsLookup == true {
-                candidates += shows.filter { $0.id != request.seriesId && request.matchesShow($0) }.map(\.id)
-                if let stale = request.seriesId { candidates.append(stale) }
-            }
+            let candidates = lookup
+                ? shows.filter { $0.id != request.seriesId && request.matchesShow($0) }.map(\.id)
+                : request.seriesId.map { [$0] } ?? []
             for series in candidates {
                 if let deadline, ContinuousClock.now >= deadline { return }
                 if checked.insert(series).inserted {
@@ -977,18 +975,12 @@ final class PhoneModel {
                     cancelSave(request.id)
                     break
                 }
-                guard let episode, episode.playable,
-                      let id = episode.jellyfinId else {
-                    // The old series can survive a reimport without the episode.
-                    if series == request.seriesId && request.needsLookup != true {
-                        episodeSaves[index].needsLookup = true
-                    }
+                guard let episode, episode.playable, let id = episode.jellyfinId else {
+                    if !lookup { episodeSaves[index].needsLookup = true }
                     continue
                 }
-                if request.seriesId != series || request.needsLookup == true {
-                    episodeSaves[index].seriesId = series
-                    episodeSaves[index].needsLookup = nil
-                }
+                episodeSaves[index].needsLookup = nil
+                if lookup { episodeSaves[index].seriesId = series }
                 if episodeSaves[index].itemID != id {
                     if let old = episodeSaves[index].itemID {
                         offline.clearAutomaticProblem(old)
@@ -1067,11 +1059,13 @@ final class PhoneModel {
         let wifiClient = client.wifiOnly
         async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
         async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline, waitUntil: waitUntil)
-        let known = episodeSaves.filter { $0.seriesId != nil && $0.needsLookup != true }
-        let unknown = episodeSaves.filter { $0.seriesId == nil || $0.needsLookup == true }
+        let known = episodeSaves.filter { $0.seriesId != nil }
+        let unknown = episodeSaves.filter { $0.seriesId == nil }
         async let resolving: Void = startEpisodeSaves(wifiClient, session: session, deadline: deadline,
                                                      requests: unknown, lookup: true)
         await startEpisodeSaves(wifiClient, session: session, deadline: deadline, requests: known, lookup: false)
+        let missing = known.filter { r in r.needsLookup == true && episodeSaves.contains { $0.id == r.id && $0.needsLookup == true } }
+        await startEpisodeSaves(wifiClient,session:session,deadline:deadline,requests:missing,lookup:true)
         await resolving
         await movies
         await extras
