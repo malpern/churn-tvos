@@ -785,14 +785,16 @@ final class OfflineLibrary {
         }
     }
 
-    func resumeExtras(_ client: ChurnClient, allowed: () -> Bool) async {
+    func resumeExtras(_ client: ChurnClient, now: Date = .now, allowed: () -> Bool) async {
         let pending = shelf.titles.filter {
             ($0.pendingArtwork == true || $0.pendingCaptions == true) &&
-                ($0.retryExtrasAfter ?? .distantPast) <= .now && hasTransferOrCopy($0.id) && preparing[$0.id] == nil
+                ($0.retryExtrasAfter ?? .distantPast) <= now && hasTransferOrCopy($0.id) && preparing[$0.id] == nil
+        }.sorted {
+            ($0.retryExtrasAfter ?? .distantPast) < ($1.retryExtrasAfter ?? .distantPast)
         }
         for title in pending.prefix(3) {
             guard allowed(), matchesSavedTransfer(title) else { return }
-            try? shelf.update(title.id) { $0.retryExtrasAfter = Date.now.addingTimeInterval(3600) }
+            try? shelf.update(title.id) { $0.retryExtrasAfter = now.addingTimeInterval(3600) }
             if title.pendingCaptions == true,
                let item = try? await client.playback(itemId: title.id, quality: Self.quality),
                item.id == title.id, allowed(), matchesSavedTransfer(title) {

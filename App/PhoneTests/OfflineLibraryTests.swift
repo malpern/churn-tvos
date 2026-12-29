@@ -50,6 +50,20 @@ import Testing
         #expect(starts == [true,true,true])
     }
 
+    @Test func unrecoverablePostersCannotStarveLaterTitles() async {
+        let shelf = OfflineLibrary(directory: folder, sessions: nil, artwork: churn, startAutomaticTransfer: { _,_ in })
+        for id in ["j1", "j2", "j3", "j4"] {
+            churn.answer("GET playback/items/" + id, Fixture.playback(id))
+            await shelf.download(id, seriesId:nil, client:client, automaticWiFi:true)
+        }
+        let now = Date(timeIntervalSince1970: 1800000000)
+        await shelf.resumeExtras(client, now:now) { true }
+        #expect(shelf.shelf.titles.filter { $0.retryExtrasAfter != nil }.count == 3)
+        let reopened = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
+        await reopened.resumeExtras(client, now:now.addingTimeInterval(7200)) { true }
+        #expect(reopened.shelf.titles.filter { $0.retryExtrasAfter != nil }.count == 4)
+    }
+
     @Test func aDownloadIsListedAsItStarts() async {
         await started()
         #expect(library.title("j1")?.name == "Arrival")
