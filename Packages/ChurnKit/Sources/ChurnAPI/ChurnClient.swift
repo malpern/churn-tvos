@@ -244,7 +244,9 @@ public struct ChurnClient: Sendable, Equatable {
     }
 
     public func report(itemId: String, _ kind: PlaybackReport.Kind, _ report: PlaybackReport) async throws {
-        let req = try request(url("playback/items/\(itemId)/\(kind.rawValue)"), method: "POST", body: report)
+        var req = try request(url("playback/items/\(itemId)/\(kind.rawValue)"), method: "POST", body: report)
+        // A shared session cookie would take precedence over the selected pairing.
+        if token != nil { req.httpShouldHandleCookies = false }
         let (data, response) = try await transport.send(req)
         try Self.check(response, data)
     }

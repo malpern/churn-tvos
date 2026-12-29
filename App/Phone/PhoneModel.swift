@@ -204,7 +204,7 @@ final class PhoneModel {
         }
         if let saved = store.load(), let person = saved.current {
             personId = person.userId
-            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true, existingSingleViewer: saved.people.count == 1)
+            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true)
             return
         }
         // The Mac's first run explains itself before anything is looked up.
@@ -479,23 +479,11 @@ final class PhoneModel {
         try Task.checkCancellation()
         let baseURL = client.baseURL
         let signedIn = client.signedIn(with: approved.token)
-        var user: AuthUser?
-        let pairing = ChurnClient(baseURL: baseURL, token: approved.token, transport: PlaybackTransport(base: transport))
-        for attempt in 0..<3 {
-            if attempt > 0 { try await Task.sleep(for: .milliseconds(250)) }
-            let session = try await pairing.session()
-            guard session.authenticated else { throw ChurnError.pairingDenied }
-            if let person = session.user {
-                if let expected = approved.user, expected.id != person.id { throw ChurnError.pairingDenied }
-                user = person
-                break
-            }
-        }
-        try Task.checkCancellation()
-        guard let user, !user.id.isEmpty else { throw ChurnError.pairingExpired }
+        var user = approved.user
+        if user == nil { user = try await signedIn.session().user }
         var household = Household(baseURL: baseURL)
-        let userId = user.id
-        household.add(PairedPerson(userId: userId, name: user.name, token: approved.token))
+        let userId = user?.id ?? UUID().uuidString
+        household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
         personId = userId
         if !demo { try store.save(household) }
         // This Mac's own Churn is "localhost" only here, never to the person's
@@ -506,30 +494,8 @@ final class PhoneModel {
         await open(signedIn, checking: false)
     }
 
-    // Older builds saved a generated UUID and an empty name if approval
-    // lacked a user. Only the same stored pairing can resolve that placeholder.
-    private func restorePlaybackIdentity(_ client: ChurnClient) async {
-        guard let saved = store.load(), saved.people.count == 1, let old = saved.current,
-              saved.baseURL == client.baseURL, old.token == client.token, old.userId == personId,
-              old.name.isEmpty, UUID(uuidString: old.userId)?.uuidString == old.userId else { return }
-        let generation = signOuts
-        let verified = ChurnClient(baseURL: client.baseURL, token: old.token, transport: PlaybackTransport(base: transport))
-        guard let session = try? await verified.session(), session.authenticated,
-              let person = session.user, !person.id.isEmpty, generation == signOuts,
-              store.load() == saved, personId == old.userId else { return }
-        var replacement = PairedPerson(userId: person.id, name: person.name, token: old.token)
-        replacement.previousPlaybackID = old.previousPlaybackID ?? old.userId
-        var household = Household(baseURL: client.baseURL)
-        household.add(replacement)
-        do { try store.save(household) } catch { return }
-        personId = person.id
-        user = person
-        offline.selectViewer(client: client, person: person.id, transport: transport, existingSingleViewer: true,
-                             previousPlaybackID: replacement.previousPlaybackID)
-    }
-
     /// - Parameter checking: ask Churn whether the saved token still works.
-    private func open(_ client: ChurnClient, checking: Bool, existingSingleViewer: Bool = false) async {
+    private func open(_ client: ChurnClient, checking: Bool) async {
         if checking {
             do {
                 let session = try await client.session()
@@ -544,16 +510,6 @@ final class PhoneModel {
             } catch {
                 // Offline: keep the sign-in and show what there is.
             }
-        }
-        if existingSingleViewer {
-            let generation = signOuts
-            await restorePlaybackIdentity(client)
-            guard generation == signOuts else { return }
-        }
-        if let personId {
-            offline.selectViewer(client: client, person: personId, transport: transport,
-                                 existingSingleViewer: existingSingleViewer,
-                                 previousPlaybackID: existingSingleViewer ? store.load()?.current?.previousPlaybackID : nil)
         }
         self.client = client
         // Churn updates the Live Activity by push between the app's own looks.
@@ -662,8 +618,6 @@ final class PhoneModel {
 
     func refresh() async {
         guard let client else { return }
-        await restorePlaybackIdentity(client)
-        guard self.client == client else { return }
         // First, where anything watched offline stopped, so Continue
         // Watching (here and on the TV) includes it.
         await sendOfflinePositions(client)
@@ -758,7 +712,7 @@ final class PhoneModel {
         if phase == .launching {
             guard !demo, let saved = store.load(), let person = saved.current else { return false }
             personId = person.userId
-            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false, existingSingleViewer: saved.people.count == 1)
+            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false)
         }
         guard let client, phase == .ready else { return false }
         if let latest = try? await client.downloads() {
@@ -1082,11 +1036,8 @@ final class PhoneModel {
     // MARK: Watching
 
     private func sendOfflinePositions(_ client: ChurnClient) async {
-        var blocked = Set<String>()
-        for title in offline.pendingPositions {
-            guard self.client == client else { return }
-            guard !blocked.contains(title.id) else { continue }
-            if await !offline.retryPosition(title, client: client) { blocked.insert(title.id) }
+        for title in offline.shelf.unsent {
+            guard await offline.syncPosition(title, client: client) else { return }
         }
     }
 

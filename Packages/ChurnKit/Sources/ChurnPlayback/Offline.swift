@@ -41,50 +41,8 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     public var positionTicks: Int
     /// The position hasn't reached Churn yet: watched offline.
     public var unsent: Bool
-    /// Server and viewer that recorded the position. Older downloads
-    /// have no verified owner until the next viewing.
-    public var positionOwner: String?
-    public var positionID: UUID?
-
-    public struct ViewerPosition: Codable, Sendable, Hashable {
-        public let positionID: UUID?
-        public let ticks: Int
-        public let unsent: Bool
-    }
-    private var otherPositions: [String: ViewerPosition]?
-
-    /// Replacing the file does not start a new viewing.
-    public mutating func inheritPositions(from previous: OfflineTitle) {
-        guard previous.id == id else { return }
-        otherPositions = previous.otherPositions
-        if previous.unsent {
-            positionOwner = previous.positionOwner
-            positionID = previous.positionID
-            positionTicks = previous.positionTicks
-            unsent = true
-        }
-    }
-
-    /// Separate viewers' unsent reports before removing shared media.
-    public mutating func takeOtherPositions() -> [String: ViewerPosition] {
-        defer { otherPositions = nil }
-        return otherPositions ?? [:]
-    }
-
-    /// The video is shared. Each viewer resumes independently.
-    public mutating func useViewer(_ owner: String?) {
-        guard positionOwner != owner else { return }
-        var others = otherPositions ?? [:]
-        if let positionOwner {
-            others[positionOwner] = ViewerPosition(positionID: positionID, ticks: positionTicks, unsent: unsent)
-        }
-        let local = owner.flatMap { others.removeValue(forKey: $0) }
-        positionOwner = owner
-        positionID = local?.positionID
-        positionTicks = local?.ticks ?? 0
-        unsent = local?.unsent ?? false
-        otherPositions = others
-    }
+    /// Only this pairing can acknowledge a finished iPhone episode and remove it.
+    public var removeAfterSyncFor: Data?
 
     public init(item: PlaybackItem, seriesId: String?, addedAt: Date) {
         id = item.id
@@ -153,20 +111,6 @@ public struct OfflineShelf: Sendable {
 
     /// Titles whose offline position hasn't reached Churn.
     public var unsent: [OfflineTitle] { titles.filter(\.unsent) }
-
-    /// Switch every in-memory row before attempting one atomic write. Readers
-    /// must see the selected viewer even when the disk is temporarily full.
-    public mutating func selectViewer(_ owner: String, migrate: Bool) throws {
-        for index in titles.indices where titles[index].positionOwner != owner {
-            if titles[index].positionOwner == nil, migrate {
-                titles[index].positionOwner = owner
-                if titles[index].unsent { titles[index].positionID = UUID() }
-            } else {
-                titles[index].useViewer(owner)
-            }
-        }
-        try save()
-    }
 
     public mutating func add(_ title: OfflineTitle) throws {
         titles.removeAll { $0.id == title.id }

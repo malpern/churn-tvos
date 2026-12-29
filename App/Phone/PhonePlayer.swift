@@ -238,7 +238,6 @@ final class ItemSession {
     let request: PlayRequest
     private let client: ChurnClient?
     private let offline: OfflineLibrary
-    private let generation: UUID
     private let churnPosition: Int?
     private let tmdbId: Int?
     private let coordinate: @MainActor (AVPlayer, PlayRequest) -> Void
@@ -248,6 +247,7 @@ final class ItemSession {
 
     private var player: AVPlayer?
     private var savedTitle: OfflineTitle?
+    private var viewing = UUID()
     private var next: NextEpisode?
     private var segments: Segments?
     /// Once closed: what to ask this person about, if they watched most of it.
@@ -278,7 +278,6 @@ final class ItemSession {
         self.request = request
         self.client = client
         self.offline = offline
-        self.generation = offline.playbackGeneration
         self.churnPosition = churnPosition
         self.tmdbId = tmdbId
         self.coordinate = coordinate
@@ -305,17 +304,16 @@ final class ItemSession {
         let id = request.itemId
         guard let url = offline.playableURL(id), let title = offline.title(id) else { return nil }
         savedTitle = title
-        let (client, offline, generation) = (client, offline, generation)
-        let online = offline.onlineForPlayback
+        let (client, offline, viewing) = (client, offline, viewing)
         let reporter = PlaybackReporter(playSessionId: title.playSessionId, mediaSourceId: title.mediaSourceId,
                                         playbackMethod: title.playbackMethod.rawValue) { kind, report in
-            await offline.sendPlayback(title, kind: kind, report: report, client: online() ? client : nil, generation: generation)
+            await offline.reportPlayback(title, viewing: viewing, kind: kind, report: report,
+                                         client: NetworkWatch.shared.isOnline ? client : nil)
         }
         return Source(item: AVPlayerItem(asset: AVURLAsset(url: url)),
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
                                               episode: title.episodeNumber, overview: title.overview),
-                      positionTicks: OfflineStart.positionTicks(local: title,
-                                                              churn: offline.pendingReplayPosition(id) ?? churnPosition),
+                      positionTicks: OfflineStart.positionTicks(local: title, churn: churnPosition),
                       runtimeTicks: title.runtimeTicks, next: offline.next(after: id),
                       segments: title.segments, reporter: reporter,
                       ask: { RatingQuestion.after(title, position: $0) },
@@ -324,24 +322,17 @@ final class ItemSession {
 
     private func streamed() async throws -> Source {
         guard let client else { throw ChurnError.http(status: 0, code: "offline", message: String(localized: "Churn can't be reached, and this isn't downloaded.")) }
-        let (offline, generation) = (offline, generation)
-        guard generation == offline.playbackGeneration else { throw CancellationError() }
-        let previousSeek = offline.title(request.itemId)?.positionID
-        let local = await offline.prepareStream(request.itemId, client: client)
-        guard !closed, generation == offline.playbackGeneration else { throw CancellationError() }
         let stream = try await ChurnStream.open(request.itemId, quality: NetworkWatch.shared.quality,
                                                 audio: request.audio, client: client)
         let item = stream.item
-        var source = OfflineTitle(item: item, seriesId: nil, addedAt: .now)
-        source.positionID = previousSeek
-        let replay = source
+        let itemId = item.id
         let reporter = PlaybackReporter(item: item) { kind, report in
-            await offline.sendStream(replay, kind: kind, report: report, client: client, generation: generation)
+            try await client.report(itemId: itemId, kind, report)
         }
         return Source(item: stream.playerItem(),
                       metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,
                                               episode: item.episodeNumber, overview: item.overview),
-                      positionTicks: local ?? item.positionTicks, runtimeTicks: item.runtimeTicks,
+                      positionTicks: item.positionTicks, runtimeTicks: item.runtimeTicks,
                       next: item.nextEpisode, segments: item.segments, reporter: reporter,
                       ask: { RatingQuestion.after(item, position: $0) },
                       tracks: item.subtitles, loadCaptions: { try await client.subtitles($0) })
@@ -360,6 +351,8 @@ final class ItemSession {
         let time = BackgroundTime()
         defer { time.end() }
         do {
+            guard !closed else { return }
+            viewing = offline.beginViewing(request.itemId)
             let source: Source
             // A download may hold only the film's own sound.
             let wantsCommentary = request.audio != nil && client != nil && NetworkWatch.shared.isOnline
@@ -462,12 +455,11 @@ final class ItemSession {
 
     private func reachedEnd() {
         guard !closed else { return }
-        let ticks = Ticks.ticks(max(0, position))
-        close()
-        if generation == offline.playbackGeneration, UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let next,
+        if UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let client, let next,
            next.id != savedTitle.id, offline.playableURL(next.id) != nil {
-            offline.finishEpisode(savedTitle, positionTicks: ticks)
+            offline.finishEpisode(savedTitle, viewing: viewing, ticks: Ticks.ticks(max(0, position)), client: client)
         }
+        close()
         ended(next)
     }
 

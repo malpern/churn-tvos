@@ -16,23 +16,6 @@ import Testing
         #expect(rig.cookies.all.first?.value == "token-sam")
     }
 
-    @Test func verifiedSessionRepairsAnOldPlaceholderAfterOfflineLaunch() async throws {
-        let placeholder = UUID().uuidString
-        let rig = PhoneRig(signedIn: household([(placeholder, "")], current: placeholder))
-        rig.churn.offline = true
-        await rig.model.start()
-        rig.churn.offline = false
-        rig.churn.answer("GET playback/items/j1", Fixture.playback("j1"))
-        rig.churn.answer("POST playback/items/j1/stop", [:] as [String: Any])
-        let client = try #require(rig.model.client)
-        await rig.model.offline.download("j1", seriesId: nil, client: client)
-        rig.model.offline.played("j1", positionTicks: 500, sent: false)
-        await rig.model.refresh()
-        #expect(rig.store.saved?.current?.userId == "sam")
-        #expect(rig.churn.requested("POST playback/items/j1/stop"))
-        #expect(rig.model.offline.pendingPositions.isEmpty)
-    }
-
     @Test func aRevokedSignInAsksToSignInAgain() async {
         let rig = PhoneRig(signedIn: household())
         rig.churn.answer("GET auth/session", status: 401, ["error": ["code": "unauthorized", "message": "No."]])
@@ -191,26 +174,6 @@ import Testing
         #expect(await eventually { rig.model.phase == .ready })
         #expect(rig.model.user?.id == "sam")
         #expect(rig.churn.requested("GET auth/session"))
-    }
-
-    @Test func approvalWaitsForTheActualViewerBeforeSaving() async throws {
-        let rig = rigAtSignIn()
-        rig.churn.answer("GET tv/pair/ABC123", ["status": "approved", "token": "new-token"])
-        rig.churn.answerOnce("GET auth/session", ["authenticated": true])
-        rig.model.signIn(presenting: FakeApprovalPage())
-        try #require(await eventually { rig.model.phase == .ready })
-        #expect(rig.churn.requests.filter { $0 == "GET auth/session" }.count >= 2)
-        #expect(rig.store.saved?.current?.userId == "sam")
-    }
-
-    @Test func aMismatchedApprovalIsNotSaved() async throws {
-        let rig = rigAtSignIn()
-        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
-        rig.churn.answer("GET auth/session", ["authenticated": true, "user": ["id": "lee", "name": "Lee", "isAdmin": false]])
-        rig.model.signIn(presenting: FakeApprovalPage())
-        try #require(await eventually { rig.model.phase == .ready || rig.model.message != nil })
-        #expect(rig.store.saved == nil)
-        #expect(rig.model.client == nil)
     }
 
     @Test func aRefusalSaysSoAndStaysOnSignIn() async {
