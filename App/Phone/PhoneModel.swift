@@ -1040,13 +1040,8 @@ final class PhoneModel {
         var blocked = Set<String>()
         for title in offline.pendingPositions {
             guard self.client == client else { return }
-            guard !blocked.contains(title.id), offline.pendingPositions.contains(title) else { continue }
-            if offline.isCompletion(title) {
-                if await !offline.deliverCompletion(for: title.id, client: client) { blocked.insert(title.id) }
-                continue
-            }
-            guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { continue }
-            offline.acknowledge(title)
+            guard !blocked.contains(title.id) else { continue }
+            if await !offline.retryPosition(title, client: client) { blocked.insert(title.id) }
         }
     }
 

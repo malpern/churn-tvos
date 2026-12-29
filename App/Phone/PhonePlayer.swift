@@ -333,14 +333,7 @@ final class ItemSession {
         let itemId = item.id
         let replay = OfflineTitle(item: item, seriesId: nil, addedAt: .now)
         let reporter = PlaybackReporter(item: item) { kind, report in
-            if kind == .stop, try await offline.queueReplayStop(replay, positionTicks: report.positionTicks, generation: generation) {
-                _ = await offline.deliverCompletion(for: itemId, client: client)
-                return
-            }
-            guard await offline.playbackGeneration == generation,
-                  await offline.deliverCompletion(for: itemId, client: client),
-                  await offline.playbackGeneration == generation else { return }
-            try await client.report(itemId: itemId, kind, report)
+            await offline.sendStream(replay, kind: kind, report: report, client: client, generation: generation)
         }
         return Source(item: stream.playerItem(),
                       metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,

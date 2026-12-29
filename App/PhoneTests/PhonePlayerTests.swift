@@ -210,6 +210,50 @@ import UIKit
         #expect(reopened.pendingPositions.map(\.positionTicks) == [80, 10])
     }
 
+    @Test func aDelayedRefreshCannotOvertakeTheCompletion() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        let transport = DelayedStop(server: rig.server)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let model = PhoneModel(services: PhoneServices(transport: transport, store: MemoryPairingStore(household()),
+                                                       defaults: freshDefaults(), cookies: MemoryCookieJar(),
+                                                       notices: FakeNotices(), activity: FakeActivity(),
+                                                       offline: rig.offline, spotlight: nil))
+        await model.start()
+        rig.offline.played("j1", positionTicks: 10, sent: false)
+        let refresh = Task { await model.refresh() }
+        defer { transport.release() }
+        try #require(await eventually { transport.waiting != nil })
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        let final = Task { await rig.offline.deliverCompletion(for: "j1", client: client) }
+        try await Task.sleep(for: .milliseconds(150))
+        transport.release()
+        await refresh.value
+        #expect(await final.value)
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 80)
+    }
+
+    @Test func damagedHistoryDoesNotSilenceUnrelatedStreamsAndRefreshRetriesLoading() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(first, positionTicks: 80)
+        await rig.offline.remove("j2")
+        let files = try FileManager.default.contentsOfDirectory(at: rig.folder.appending(path: "finished"),
+                                                                 includingPropertiesForKeys: nil)
+        let file = try #require(files.first)
+        let history = try Data(contentsOf: file)
+        try Data("invalid".utf8).write(to: file)
+        rig.offline = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        rig.offline.selectSam(rig.server)
+        let session = try await rig.play("j2")
+        await session.close()?.value
+        #expect(rig.server.requested("POST playback/items/j2/stop"))
+        try history.write(to: file)
+        #expect(rig.offline.pendingPositions.map(\.id) == ["j1"])
+    }
+
     @Test func unreadableHistoryKeepsTheVideoUntilTheQueueCanBeLoaded() throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
@@ -537,6 +581,26 @@ private final class Rig {
         player.stop()
         window.isHidden = true
         try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+@MainActor
+private final class DelayedStop: HTTPTransport {
+    let server: StubChurn
+    var waiting: CheckedContinuation<Void, Never>?
+    init(server: StubChurn) { self.server = server }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if request.url?.path.hasSuffix("/j1/stop") == true, let body = request.httpBody,
+           (try JSONSerialization.jsonObject(with: body) as? [String: Any])?["positionTicks"] as? Int == 10 {
+            await withCheckedContinuation { waiting = $0 }
+        }
+        return try await server.send(request)
+    }
+
+    func release() {
+        waiting?.resume()
+        waiting = nil
     }
 }
 
