@@ -442,7 +442,8 @@ final class OfflineLibrary {
         guard let title = shelf.title(id) else { return }
         try deleteVideo(title)
         try shelf.remove(id)
-        retireViewing(id)
+        if !streaming.contains(id) { retireViewing(id) }
+        acknowledged[id] = nil
         removeDownloadDetails(id)
     }
 
@@ -456,6 +457,8 @@ final class OfflineLibrary {
     func removeAll() async {
         storagePrompt = nil
         downloadGeneration += 1
+        acknowledged.removeAll()
+        streaming.removeAll()
         owners.removeAll()
         viewings.removeAll()
         activePlayback.removeAll()
@@ -482,17 +485,24 @@ final class OfflineLibrary {
     #if os(iOS)
     @ObservationIgnored var onlineForPlayback: @Sendable () -> Bool = { NetworkWatch.shared.isOnline }
     #endif
+    @ObservationIgnored private var streaming: Set<String> = []
+    @ObservationIgnored private var acknowledged: [String: OfflineTitle] = [:]
     @ObservationIgnored private var opening: [String: UUID] = [:]
 
     func openingDownload(_ id: String, key: UUID) { opening[id] = key }
 
     func finishedOpening(_ id: String, key: UUID) {
-        if opening[id] == key { opening[id] = nil }
+        guard opening[id] == key else { return }
+        opening[id] = nil
+        if let accepted = acknowledged.removeValue(forKey: id), !activePlayback.contains(id) {
+            applyAcknowledgement(accepted)
+        }
     }
 
     @discardableResult
-    func beginViewing(_ id: String, key: UUID = UUID()) -> UUID {
+    func beginViewing(_ id: String, key: UUID = UUID(), stream: Bool = false) -> UUID {
         retireViewing(id)
+        if stream { streaming.insert(id) }
         viewings[id] = key
         owners[key] = selectedPairing
         activePlayback.insert(id)
@@ -500,6 +510,7 @@ final class OfflineLibrary {
     }
 
     private func retireViewing(_ id: String) {
+        streaming.remove(id)
         if let old = viewings.removeValue(forKey: id) { owners[old] = nil }
         activePlayback.remove(id)
     }
@@ -537,10 +548,16 @@ final class OfflineLibrary {
         return sent
     }
 
+    private func canReport(_ title: OfflineTitle, viewing: UUID) -> Bool {
+        // Commentary is a separate stream. Its session outlives the saved
+        // file, but only the original download can receive local writes.
+        matches(title, viewing: viewing) || (viewings[title.id] == viewing && streaming.contains(title.id))
+    }
+
     func reportPlayback(_ title: OfflineTitle, viewing: UUID, kind: PlaybackReport.Kind,
                         report: PlaybackReport, client: ChurnClient?, online: Bool = true,
                         replayFailed: @MainActor () -> Void = {}) async {
-        guard matches(title, viewing: viewing) else { return }
+        guard canReport(title, viewing: viewing) else { return }
         defer {
             if kind == .stop, viewings[title.id] == viewing { retireViewing(title.id) }
         }
@@ -594,7 +611,7 @@ final class OfflineLibrary {
         }
         guard online, let client, let owner = pairing(client), owner == owners[viewing] else { return }
         _ = await ordered(title.id) { [self] in
-            guard matches(title, viewing: viewing),
+            guard canReport(title, viewing: viewing),
                   shelf.title(title.id)?.finishedViewing != viewing else { return true }
             guard (try? await client.report(itemId: title.id, kind, report)) != nil else { return false }
             if matches(title, viewing: viewing), let current = shelf.title(title.id),
@@ -619,13 +636,21 @@ final class OfflineLibrary {
         // while an older one could return after the next launch.
         do { try shelf.save() } catch { return false }
         guard (try? await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)) != nil else { return false }
-        guard shelf.title(title.id) == title, opening[title.id] == nil, !activePlayback.contains(title.id) else { return true }
+        if opening[title.id] != nil {
+            acknowledged[title.id] = title
+        } else if !activePlayback.contains(title.id) {
+            applyAcknowledgement(title)
+        }
+        return true
+    }
+
+    private func applyAcknowledgement(_ title: OfflineTitle) {
+        guard shelf.title(title.id) == title else { return }
         if title.finishedViewing != nil && title.positionPairing != nil && title.isEpisode && title.isReady {
             completeRemoval(title.id)
         } else {
             played(title.id, positionTicks: title.positionTicks, sent: true)
         }
-        return true
     }
 
     /// Where playback stopped on this iPhone, and whether Churn has it yet.

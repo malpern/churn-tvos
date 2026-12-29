@@ -449,7 +449,7 @@ final class ItemSession {
                     }
                     guard !closed else { return }
                 }
-                offline.beginViewing(request.itemId, key: viewing)
+                offline.beginViewing(request.itemId, key: viewing, stream: streamingDownloadedItem)
             }
             offline.finishedOpening(request.itemId, key: viewing)
             await reporter?.start(position: position, now: now)

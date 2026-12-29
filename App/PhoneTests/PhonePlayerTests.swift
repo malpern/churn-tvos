@@ -83,6 +83,19 @@ import UIKit
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func removingSavedCopyDoesNotStopCommentaryReports() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        try await rig.run {
+            let session = try await rig.play(PlayRequest(itemId: "j1", title: "Show", audio: 1))
+            try #require(await eventually { rig.server.requested("POST playback/items/j1/start") })
+            await rig.offline.remove("j1")
+            await session.close()?.value
+            #expect(rig.server.requested("POST playback/items/j1/stop"))
+            #expect(rig.offline.title("j1") == nil)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func completedCommentaryReplayIgnoresOldServerSeek() async throws {
         let rig = try Rig(savedEpisodes: true, duration: 100)
         try await rig.run {
@@ -436,13 +449,34 @@ private final class WaitingForStop: HTTPTransport {
         #expect(body["playbackMethod"] as? String == "transcode")
     }
 
-    @Test func queuedProgressCannotReachServerAfterReplacingTheDownload() async throws {
+    @Test func failedReopenAppliesPendingAcknowledgementOnlyOnce() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        let stop = try #require(library.shelf.unsent.first)
+        let sync = Task { await library.syncPosition(stop, client: client) }
+        try #require(await eventually { transport.waiting != nil })
+        let opening = UUID()
+        library.openingDownload(first.id, key: opening)
+        transport.waiting?.resume()
+        #expect(await sync.value)
+        #expect(library.playableURL(first.id) != nil)
+        library.finishedOpening(first.id, key: opening)
+        #expect(library.title(first.id) == nil)
+        #expect(library.shelf.unsent.isEmpty)
+    }
+
+    @Test func queuedProgressCannotReachServerAfterRemovingTheDownload() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = rig.offline
         let first = try #require(library.title("j1"))
-        var stale = first
-        stale.downloadID = UUID()
+        var progress = first
+        progress.positionTicks = 12
         let transport = WaitingForStop(rig.server)
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
         let key = library.beginViewing(first.id)
@@ -452,10 +486,13 @@ private final class WaitingForStop: HTTPTransport {
         try #require(await eventually { transport.waiting != nil })
         let normal = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
         let oldReport = Task {
-            await library.reportPlayback(stale, viewing: key, kind: .progress, report: stale.stopReport, client: normal)
+            await library.reportPlayback(first, viewing: key, kind: .progress, report: progress.stopReport, client: normal)
         }
-        await Task.yield()
+        defer { transport.waiting?.resume() }
+        try #require(await eventually { library.title(first.id)?.positionTicks == 12 })
+        await library.remove(first.id)
         transport.waiting?.resume()
+        transport.waiting = nil
         await start.value
         await oldReport.value
         #expect(!rig.server.requested("POST playback/items/j1/progress"))
