@@ -67,14 +67,13 @@ import UIKit
             let stop = try #require(library.shelf.unsent.first)
             let sync = Task { await library.syncPosition(stop, client: client) }
             try #require(await eventually { transport.waiting != nil })
-            defer { transport.waiting?.resume() }
+            defer { transport.release() }
             _ = try await rig.play(PlayRequest(itemId: "j1", title: "Show", audio: 1))
             try #require(await eventually {
                 library.title("j1")?.finishedViewing == nil && library.title("j1")?.positionID != stop.positionID
             })
             #expect(!rig.server.requested("POST playback/items/j1/start"))
-            transport.waiting?.resume()
-            transport.waiting = nil
+            transport.release()
             #expect(await sync.value)
             #expect(await eventually { rig.server.requested("POST playback/items/j1/start") })
             #expect(library.playableURL("j1") != nil)
@@ -382,17 +381,28 @@ private struct PairingReportCheck: HTTPTransport {
 @MainActor
 private final class WaitingForStop: HTTPTransport {
     let server: StubChurn
-    var waiting: CheckedContinuation<Void, Never>?
+    private(set) var waiting: CheckedContinuation<Void, Never>?
+    private var blocked = false
+
+    func release() {
+        waiting?.resume()
+        waiting = nil
+    }
     init(_ server: StubChurn) { self.server = server }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard !blocked else {
+            Issue.record("Unexpected additional request to the delayed transport")
+            throw URLError(.badServerResponse)
+        }
+        blocked = true
         await withCheckedContinuation { waiting = $0 }
         return try await server.send(request)
     }
 }
 
 @MainActor
-@Suite struct CompletionHistoryTests {
+@Suite(.timeLimit(.minutes(1))) struct CompletionHistoryTests {
     @Test func pausingBeforeTheFirstFrameDoesNotTimeOutTheReplay() {
         let start = ContinuousClock.now
         var replay = ItemSession.ReplayStart(previous: 0, started: start)
@@ -462,12 +472,60 @@ private final class WaitingForStop: HTTPTransport {
         try #require(await eventually { transport.waiting != nil })
         let opening = UUID()
         library.openingDownload(first.id, key: opening)
-        transport.waiting?.resume()
+        transport.release()
         #expect(await sync.value)
         #expect(library.playableURL(first.id) != nil)
         library.finishedOpening(first.id, key: opening)
         #expect(library.title(first.id) == nil)
         #expect(library.shelf.unsent.isEmpty)
+    }
+
+    @Test func queuedStreamStopPrecedesTheNextViewing() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let slow = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let normal = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let key = library.beginViewing(first.id, stream: true)
+        let progress = Task {
+            await library.reportPlayback(first, viewing: key, kind: .progress, report: first.stopReport, client: slow)
+        }
+        try #require(await eventually { transport.waiting != nil })
+        let last = PlaybackReport(positionTicks: 42, playSessionId: "old", mediaSourceId: nil,
+                                  isPaused: true, playbackMethod: "direct")
+        let closing = Task { await library.reportPlayback(first, viewing: key, kind: .stop, report: last, client: normal) }
+        try #require(await eventually { library.title("j1")?.positionTicks == 42 })
+        let replay = library.beginViewing(first.id)
+        let starting = Task {
+            await library.reportPlayback(first, viewing: replay, kind: .start, report: first.stopReport, client: normal)
+        }
+        try #require(await eventually { library.title("j1")?.positionTicks == 0 })
+        transport.release()
+        await progress.value
+        await closing.value
+        await starting.value
+        #expect(rig.server.requests.suffix(2) == ["POST playback/items/j1/stop", "POST playback/items/j1/start"])
+        #expect(library.title("j1")?.positionTicks == 0)
+    }
+
+    @Test func commentaryCanReportWithUnwritableStorageAndNoEarlierPendingStop() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let first = try #require(library.title("j1"))
+        let path = rig.folder.appending(path: "offline.json")
+        try FileManager.default.moveItem(at: path, to: rig.folder.appending(path: "backup"))
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        let key = library.beginViewing(first.id, stream: true)
+        for kind in [PlaybackReport.Kind.start, .progress, .stop] {
+            await library.reportPlayback(first, viewing: key, kind: kind, report: first.stopReport, client: client)
+        }
+        #expect(rig.server.requests.count == 3)
+        #expect(rig.server.requests.last == "POST playback/items/j1/stop")
     }
 
     @Test func queuedProgressCannotReachServerAfterRemovingTheDownload() async throws {
@@ -488,11 +546,10 @@ private final class WaitingForStop: HTTPTransport {
         let oldReport = Task {
             await library.reportPlayback(first, viewing: key, kind: .progress, report: progress.stopReport, client: normal)
         }
-        defer { transport.waiting?.resume() }
+        defer { transport.release() }
         try #require(await eventually { library.title(first.id)?.positionTicks == 12 })
         await library.remove(first.id)
-        transport.waiting?.resume()
-        transport.waiting = nil
+        transport.release()
         await start.value
         await oldReport.value
         #expect(!rig.server.requested("POST playback/items/j1/progress"))
@@ -544,12 +601,11 @@ private final class WaitingForStop: HTTPTransport {
             await library.reportPlayback(first, viewing: key, kind: .progress, report: first.stopReport, client: client)
         }
         try #require(await eventually { transport.waiting != nil })
-        defer { transport.waiting?.resume() }
+        defer { transport.release() }
         let pending = try #require(library.shelf.unsent.first)
         let sync = Task { await library.syncPosition(pending, client: refresh) }
         await Task.yield()
-        transport.waiting?.resume()
-        transport.waiting = nil
+        transport.release()
         await progress.value
         #expect(await sync.value)
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
@@ -608,7 +664,7 @@ private final class WaitingForStop: HTTPTransport {
         end.positionTicks = 42
         let stop = Task { await library.reportPlayback(first, viewing: key, kind: .stop, report: end.stopReport, client: nil) }
         #expect(await eventually(.seconds(1)) { OfflineShelf(directory: rig.folder).title("j1")?.positionTicks == 42 })
-        transport.waiting?.resume()
+        transport.release()
         await start.value
         await stop.value
         let pending = try #require(library.shelf.unsent.first)
@@ -658,7 +714,7 @@ private final class WaitingForStop: HTTPTransport {
         let sync = Task { await library.syncPosition(stop, client: client) }
         try #require(await eventually { transport.waiting != nil })
         library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
-        transport.waiting?.resume()
+        transport.release()
         #expect(await sync.value)
         #expect(library.title("j1")?.unsent == true)
         #expect(library.playableURL("j1") != nil)

@@ -516,7 +516,11 @@ final class OfflineLibrary {
     }
 
     private func matches(_ title: OfflineTitle, viewing: UUID) -> Bool {
-        guard viewings[title.id] == viewing, let copy = shelf.title(title.id) else { return false }
+        viewings[title.id] == viewing && sameCopy(title)
+    }
+
+    private func sameCopy(_ title: OfflineTitle) -> Bool {
+        guard let copy = shelf.title(title.id) else { return false }
         return copy.isReady && copy.downloadID == title.downloadID &&
             copy.addedAt == title.addedAt && copy.path == title.path
     }
@@ -601,18 +605,28 @@ final class OfflineLibrary {
                 if replay {
                     retireViewing(title.id)
                     replayFailed()
-                } else {
-                    // OfflineShelf.update changes the copy before its atomic write.
-                    // Retain that newer position for the next refresh.
-                    shelf = updated
+                    return
                 }
-                return
+                // Commentary can continue online unless a previously saved
+                // stop could overwrite its newer position after a relaunch.
+                let safeToStream = streaming.contains(title.id) && shelf.title(title.id)?.unsent == false
+                shelf = updated
+                guard safeToStream else { return }
             }
         }
         guard online, let client, let owner = pairing(client), owner == owners[viewing] else { return }
+        let streamStop = kind == .stop && streaming.contains(title.id)
+        let generation = downloadGeneration
         _ = await ordered(title.id) { [self] in
-            guard canReport(title, viewing: viewing),
-                  shelf.title(title.id)?.finishedViewing != viewing else { return true }
+            // A replay can supersede the viewing while its terminal request
+            // waits. Close that session in order, without changing the replay.
+            guard generation == downloadGeneration else { return false }
+            if kind == .stop {
+                guard streamStop || sameCopy(title) else { return true }
+            } else {
+                guard canReport(title, viewing: viewing),
+                      shelf.title(title.id)?.finishedViewing != viewing else { return true }
+            }
             guard (try? await client.report(itemId: title.id, kind, report)) != nil else { return false }
             if matches(title, viewing: viewing), let current = shelf.title(title.id),
                current.positionID == position, current.finishedViewing == nil {
