@@ -152,7 +152,7 @@ final class PhoneModel {
     @ObservationIgnored private var libraryLoaded = false
     /// Counts sign-outs, so a first look that ends after one doesn't mark the
     /// next sign-in's library loaded.
-    @ObservationIgnored private(set) var signOuts = 0
+    private(set) var signOuts = 0
     /// Who is signed in, from the saved sign-in, so On Its Way loads and
     /// saves even when Churn can't be asked (offline, or a background launch).
     @ObservationIgnored private var personId: String?
@@ -1490,23 +1490,27 @@ final class PhoneModel {
                 }
             }
             guard !Task.isCancelled else { return }
-            let delivery = Task { () -> Set<String> in
-                guard generation == signOuts, !Task.isCancelled else { return [] }
-                prune()
-                let ready = pending.filter {
-                    pendingNotices[$0.key]?.claimed == true && pendingNotices[$0.key]?.arrival.requestedAt == $0.requestedAt
+            // A visible title can interrupt the batch. Resume only outstanding grants.
+            while !Task.isCancelled {
+                let delivery = Task { () -> Set<String> in
+                    guard generation == signOuts, !Task.isCancelled else { return [] }
+                    prune()
+                    let ready = pending.filter {
+                        pendingNotices[$0.key]?.claimed == true && pendingNotices[$0.key]?.arrival.requestedAt == $0.requestedAt
+                    }
+                    guard !ready.isEmpty else { return [] }
+                    return await notices.post(ready) { self.image($0) }
                 }
-                guard !ready.isEmpty else { return [] }
-                return await notices.post(ready) { self.image($0) }
-            }
-            noticeDelivery = delivery
-            let delivered = await withTaskCancellationHandler { await delivery.value } onCancel: { delivery.cancel() }
-            guard generation == signOuts else { return }
-            noticeDelivery = nil
-            for arrival in pending where delivered.contains(arrival.key) {
-                if pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt {
-                    pendingNotices[arrival.key] = nil
+                noticeDelivery = delivery
+                let delivered = await withTaskCancellationHandler { await delivery.value } onCancel: { delivery.cancel() }
+                guard generation == signOuts else { return }
+                noticeDelivery = nil
+                for arrival in pending where delivered.contains(arrival.key) {
+                    if pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt {
+                        pendingNotices[arrival.key] = nil
+                    }
                 }
+                if !delivery.isCancelled { break }
             }
         }
     }
@@ -1772,14 +1776,17 @@ final class PhoneModel {
     /// Asks Churn whether a device is waiting to be signed in, and offers the
     /// first one this person hasn't answered. An older Churn says nothing.
     func checkWaitingDevices() async {
-        guard phase == .ready, !signingInDevice, let client, !demo else { return }
+        guard phase == .ready, !offlineLaunch, !needsForegroundValidation, !signingInDevice, let client, !demo else { return }
         guard !asksElsewhere() else { return waitingDevice = nil }
         let generation = signOuts
-        guard let waiting = try? await client.waitingDevices(), generation == signOuts else { return }
+        var currentSession: Bool {
+            generation == signOuts && !needsForegroundValidation && !offlineLaunch && phase == .ready && !signingInDevice
+        }
+        guard let waiting = try? await client.waitingDevices(), currentSession else { return }
         for device in waiting where ownCodes.remove(device.code) != nil {
             answeredDevices.insert(device.code)
             try? await client.denyDevice(device)
-            guard generation == signOuts else { return }
+            guard currentSession else { return }
         }
         let unanswered = waiting.filter { !answeredDevices.contains($0.code) }
         // One already offered stays put while it waits; otherwise a TV in
@@ -1796,9 +1803,9 @@ final class PhoneModel {
                 catch ChurnError.http(status: 403...404, _, _) {}
                 // Otherwise on the next look: without the choice it would
                 // quietly be signed in as whoever runs Churn.
-                catch { if generation == signOuts { waitingDevice = nil }; return }
+                catch { if currentSession { waitingDevice = nil }; return }
             }
-            guard generation == signOuts else { return }
+            guard currentSession else { return }
             household = others
         }
         guard phase == .ready, !signingInDevice, deviceProblem == nil, next.map({ !answeredDevices.contains($0.code) }) ?? true else { return }
@@ -1896,8 +1903,12 @@ final class PhoneModel {
 
     func refreshDownloads() async {
         let generation = signOuts
+        if offlineLaunch || needsForegroundValidation {
+            guard await validateRestoredSession(), generation == signOuts else { return }
+        }
         await checkWaitingDevices()
-        guard generation == signOuts, let client, let latest = try? await client.downloads(), generation == signOuts else { return }
+        guard generation == signOuts, let client, let latest = try? await client.downloads(),
+              generation == signOuts, !offlineLaunch, !needsForegroundValidation else { return }
         let now = Date.now
         let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
                                             at: now, lastCheck: lastLibraryCheck)
@@ -2068,14 +2079,29 @@ final class PhoneModel {
     }
 
     /// Saves a movie or episode on this iPhone.
-    func download(_ itemId: String, seriesId: String?) {
-        guard let client else { return }
-        Task { await offline.download(itemId, seriesId: seriesId, client: client, protecting: playing?.itemId) }
+    @discardableResult func download(_ itemId: String, seriesId: String?) -> Task<Void,Never>? {
+        guard let client else { return nil }
+        return manualTransfer(client) {
+            await self.offline.download(itemId, seriesId: seriesId, client: client, protecting: self.playing?.itemId)
+        }
     }
 
     func makeRoom(for prompt: OfflineStoragePrompt) {
         guard let client else { return }
-        Task { await offline.makeRoom(prompt, client: client, protecting: playing?.itemId) }
+        _ = manualTransfer(client) {
+            await self.offline.makeRoom(prompt, client: client, protecting: self.playing?.itemId)
+        }
+    }
+
+    private func manualTransfer(_ client: ChurnClient, run: @escaping @MainActor () async -> Void) -> Task<Void,Never> {
+        let session = signOuts
+        return Task {
+            guard session == signOuts, phase == .ready, self.client == client else { return }
+            if needsForegroundValidation || offlineLaunch {
+                guard await validateRestoredSession(), session == signOuts, self.client == client else { return }
+            }
+            await run()
+        }
     }
 
     // MARK: Playing on an Apple TV

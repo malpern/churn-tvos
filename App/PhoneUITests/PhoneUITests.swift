@@ -36,8 +36,8 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(local.waitForExistence(timeout: 10))
         if !local.isSelected { local.tap() }
         XCTAssertTrue(app.staticTexts["Waiting for Wi-Fi"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Arrival"].exists)
-        app.buttons["Cancel, Arrival"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Arrival (2016)"].exists)
+        app.buttons["Cancel, Arrival (2016)"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["No Downloads"].waitForExistence(timeout: 10))
     }
 
@@ -539,7 +539,7 @@ final class PhoneUITests: XCTestCase {
         let local = app.segmentedControls.firstMatch.buttons["On This iPhone"]
         XCTAssertTrue(local.waitForExistence(timeout: 10))
         if !local.isSelected { local.tap() }
-        let cancel = app.buttons["Cancel iPhone Download, South Park, season 28, episode 1"].firstMatch
+        let cancel = app.buttons["Cancel iPhone Download, The Bear, season 3, episode 1"].firstMatch
         guard cancel.waitForExistence(timeout: 5) else { return XCTFail("No pending episode") }
         attach(app, "waiting")
         cancel.tap()

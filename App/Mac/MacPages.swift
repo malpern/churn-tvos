@@ -247,7 +247,7 @@ struct MacPosterTile: View {
                 openWindow(id: "title", value: item.id)
             }
         }
-        .sheet(isPresented: $sending) { SendMovies(selected: [item.id]) }
+        .sheet(isPresented: $sending) { SendMovies(session: model.signOuts, selected: [item.id]) }
         .accessibilityElement(children: .combine)
     }
 }
@@ -288,7 +288,7 @@ struct MacLibraryPage: View {
                     .help("Download to iPhone")
             }
         }
-        .sheet(isPresented: $sending) { SendMovies(selected: []) }
+        .sheet(isPresented: $sending) { SendMovies(session: model.signOuts, selected: []) }
         .onChange(of: model.user?.id) { previous, _ in browse.accountChanged(from: previous) }
     }
 }

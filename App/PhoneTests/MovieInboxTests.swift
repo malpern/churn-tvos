@@ -1093,7 +1093,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(rig.model.destination != nil)
 	}
 
-	@Test(arguments:["deny","revoked","retry"]) func mixedClaims(mode:String) async throws {
+	@Test(arguments:["deny","revoked","retry","seen"]) func mixedClaims(mode:String) async throws {
 		let rig = pairedPhone()
 		var list = ArrivalList()
 		list.add(try decode(Fixture.dune), at:.now)
@@ -1105,6 +1105,18 @@ private struct TimingOutArtwork: HTTPTransport {
 		await rig.checkAlerts()
 		func bothArrived() {
 			rig.churn.answer(catalog,["state":"ok","items":[Fixture.duneInLibrary,["id":"j7","name":"Severance","type":"Series","tvdbId":371980]]])
+		}
+		if mode == "seen" {
+			bothArrived()
+			await rig.checkAlerts()
+			rig.notices.deliveryFailed = false
+			rig.notices.prepare = {
+				rig.notices.prepare = nil
+				if let first = rig.model.arrivals.unseenReady.first { rig.model.saw(first) }
+			}
+			await rig.checkAlerts()
+			#expect(rig.notices.allPosted.count == 1)
+			return
 		}
 		if mode == "revoked" {
 			await rig.activate()
@@ -1317,6 +1329,26 @@ private struct TimingOutArtwork: HTTPTransport {
 		await rig.refresh()
 		#expect(rig.model.playing?.itemId == "e1")
 		#expect(rig.model.playCount == 1)
+	}
+
+	@Test func offlinePollRequiresValidation() async {
+		let rig = pairedPhone()
+		rig.churn.offline = true
+		await rig.start()
+		rig.churn.offline = false
+		rig.churn.lose(auth)
+		let before = rig.churn.requests
+		await rig.model.refreshDownloads()
+		#expect(Array(rig.churn.requests.dropFirst(before.count)) == [auth])
+	}
+
+	@Test func queuedTapCannotOutliveSignOut() async {
+		let rig = await readyPhone()
+		rig.offerPlayback()
+		let tap = rig.model.download("j1",seriesId:nil)
+		rig.model.signOut()
+		await tap?.value
+		#expect(!rig.churn.requested(video))
 	}
 
 	@Test func delayedStopCannotReplaceANewerPosition() async throws {
