@@ -730,7 +730,7 @@ final class PhoneModel {
 				guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
 				if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
 				if !demo, let personId {
-					let account = client.baseURL.absoluteString + "." + personId
+					let account = Self.scope(client.baseURL.absoluteString,personId)
 					discardQueue(account)
 				}
 				signOut()
@@ -885,7 +885,7 @@ final class PhoneModel {
 	}
 
 	private var receiptKey: String {
-		"phoneMovieReceipts.\(client?.baseURL.absoluteString ?? "").\(personId ?? "")"
+		accountKey("phoneMovieReceipts") ?? "unpaired"
 	}
 
 	struct EpisodeSave: Codable, Identifiable {
@@ -945,6 +945,35 @@ final class PhoneModel {
 		}
 	}
 
+	func retryEpisode(_ r:EpisodeSave) async {
+		let key="episode."+r.id.uuidString, session=signOuts
+		func current()->Bool {
+			!Task.isCancelled && phase == .ready && signOuts==session && canDownload && failedRequests[key] != nil &&
+				episodeSaves.contains { $0.id==r.id && $0.itemID==nil && $0.expires > .now }
+		}
+		guard current(),let client,startingEpisodes.insert(r.id).inserted else { return }
+		defer { startingEpisodes.remove(r.id) }
+		if needsForegroundValidation || offlineLaunch {
+			guard await validateRestoredSession(),current() else { return }
+		}
+		do {
+			let detail=try await client.show(sonarrId:r.show)
+			guard current(),let ep=detail.episodes.first(where:{ r.matches($0,showID:detail.sonarrId) }) else { return }
+			if !ep.playable && ep.imported != true && (ep.download == nil || ep.download?.status=="failed") {
+				var list=try await client.refreshShowReleases(sonarrId:r.show,season:r.season,episode:r.number)
+				for _ in 0..<12 where list.state == .searching {
+					try await wait(.seconds(2))
+					guard current() else { return }
+					list=try await client.showReleases(sonarrId:r.show,season:r.season,episode:r.number)
+				}
+				if list.state == .searching { throw ShowFetchError.stillSearching }
+				guard current(),let release=list.bestEpisode(screen4K:display4K) else { return }
+				try await client.grabShowRelease(sonarrId:r.show,season:r.season,episode:r.number,release:release)
+			}
+			if current() { failedRequests[key]=nil }
+		} catch { if current() { failedRequests[key]=error.localizedDescription } }
+	}
+
 	func cancelSave(_ id: UUID) {
 		if let item = episodeSaves.first(where: { $0.id == id })?.itemID {
 			offline.clearAutomaticProblem(item)
@@ -992,8 +1021,15 @@ final class PhoneModel {
 				guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }),
 					  episodeSaves[index].seriesId == request.seriesId,
 					  !lookup || request.seriesId == nil || episodeSaves[index].needsLookup == true else { break }
+				let key="episode."+request.id.uuidString
+				guard !startingEpisodes.contains(request.id) else { break }
 				let episode = details[series]?.episodes.first { request.matches($0, showID: details[series]?.sonarrId) }
-				if let status = episode?.download?.status, ["failed","cancelled","canceled"].contains(status) {
+				if episode?.download?.status == "failed" {
+					episodeSaves[index].itemID=nil
+					failedRequests[key]=String(localized:"Churn couldn’t get this episode. Retry the shared download.")
+					break
+				}
+				if let status = episode?.download?.status, ["cancelled","canceled"].contains(status) {
 					cancelSave(request.id)
 					break
 				}
@@ -1012,7 +1048,6 @@ final class PhoneModel {
 					episodeSaves[index].itemID = id
 				}
 				if !offline.hasTransferOrCopy(id) {
-					let key = "episode." + request.id.uuidString
 					guard failedRequests[key] == nil, offline.problems[id] == nil, offline.storagePrompt == nil,
 						  offline.title(id)?.removalRequested != true else { break }
 					func current() -> Bool {
@@ -1297,7 +1332,7 @@ final class PhoneModel {
 	private func endSession(keepDownloads: Bool) {
 		#if os(iOS)
 		if !demo, !keepDownloads, let client, let personId {
-			defaults.set(client.baseURL.absoluteString+"."+personId,forKey:"cleanupAccount")
+			defaults.set(Self.scope(client.baseURL.absoluteString,personId),forKey:"cleanupAccount")
 		}
 		#endif
 		if !demo { defaults.set(true,forKey:"locallySignedOut") }
@@ -1478,9 +1513,11 @@ final class PhoneModel {
 		else if let data = try? JSONEncoder().encode(items) { defaults.set(data,forKey:key) }
 	}
 
+	static func scope(_ server:String,_ user:String)->String { Data(server.utf8).base64EncodedString()+"."+Data(user.utf8).base64EncodedString() }
+
 	private func accountKey(_ name:String) -> String? {
 		guard !demo, let client, let personId else { return nil }
-		return name + "." + client.baseURL.absoluteString + "." + personId
+		return name + "." + Self.scope(client.baseURL.absoluteString,personId)
 	}
 
 	private struct PendingNotice: Codable {
