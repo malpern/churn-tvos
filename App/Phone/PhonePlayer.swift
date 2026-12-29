@@ -320,6 +320,12 @@ final class ItemSession {
         var savedCaptions: String?
     }
 
+    private func replaySaveFailed() {
+        guard !closed else { return }
+        close()
+        failed(String(localized: "Churn couldn’t save your new position. Check the available storage and try again."))
+    }
+
     private func saved() -> Source? {
         let id = request.itemId
         guard let url = offline.playableURL(id), let title = offline.title(id) else { return nil }
@@ -327,9 +333,9 @@ final class ItemSession {
         let online = offline.onlineForPlayback
         let (client, offline, viewing) = (client, offline, viewing)
         let reporter = PlaybackReporter(playSessionId: title.playSessionId, mediaSourceId: title.mediaSourceId,
-                                        playbackMethod: title.playbackMethod.rawValue) { kind, report in
+                                        playbackMethod: title.playbackMethod.rawValue) { [weak self] kind, report in
             await offline.reportPlayback(title, viewing: viewing, kind: kind, report: report,
-                                         client: client, online: online())
+                                         client: client, online: online()) { self?.replaySaveFailed() }
         }
         return Source(item: AVPlayerItem(asset: AVURLAsset(url: url)),
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
@@ -350,9 +356,11 @@ final class ItemSession {
         let (offline, viewing) = (offline, viewing)
         let download = offline.title(itemId)
         streamingDownloadedItem = download?.isReady == true
-        let reporter = PlaybackReporter(item: item) { kind, report in
+        let reporter = PlaybackReporter(item: item) { [weak self] kind, report in
             if let download, download.isReady {
-                await offline.reportPlayback(download, viewing: viewing, kind: kind, report: report, client: client)
+                await offline.reportPlayback(download, viewing: viewing, kind: kind, report: report, client: client) {
+                    self?.replaySaveFailed()
+                }
             } else {
                 try await client.report(itemId: itemId, kind, report)
             }

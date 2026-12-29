@@ -537,7 +537,8 @@ final class OfflineLibrary {
     }
 
     func reportPlayback(_ title: OfflineTitle, viewing: UUID, kind: PlaybackReport.Kind,
-                        report: PlaybackReport, client: ChurnClient?, online: Bool = true) async {
+                        report: PlaybackReport, client: ChurnClient?, online: Bool = true,
+                        replayFailed: @MainActor () -> Void = {}) async {
         guard viewings[title.id] == viewing else { return }
         defer {
             if kind == .stop, viewings[title.id] == viewing { retireViewing(title.id) }
@@ -563,15 +564,27 @@ final class OfflineLibrary {
         if matches(title, viewing: viewing) {
             // Empty data marks an unknown pairing, distinct from legacy shelf rows.
             let owner = owners[viewing] ?? Data()
-            try? shelf.update(title.id) {
-                $0.finishedViewing = nil
-                $0.positionTicks = report.positionTicks
-                $0.positionPairing = owner
-                $0.positionID = position
-                $0.pendingStop = PlaybackReport(positionTicks: report.positionTicks, playSessionId: report.playSessionId,
-                                                mediaSourceId: report.mediaSourceId, isPaused: true,
-                                                playbackMethod: report.playbackMethod)
-                $0.unsent = true
+            var updated = shelf
+            do {
+                try updated.update(title.id) {
+                    $0.finishedViewing = nil
+                    $0.positionTicks = report.positionTicks
+                    $0.positionPairing = owner
+                    $0.positionID = position
+                    $0.pendingStop = PlaybackReport(positionTicks: report.positionTicks, playSessionId: report.playSessionId,
+                                                    mediaSourceId: report.mediaSourceId, isPaused: true,
+                                                    playbackMethod: report.playbackMethod)
+                    $0.unsent = true
+                }
+                shelf = updated
+            } catch {
+                // The persisted completion still permits removal. Do not let
+                // the replay continue or publish a start that cannot survive relaunch.
+                if replay {
+                    retireViewing(title.id)
+                    replayFailed()
+                    return
+                }
             }
         }
         guard online, let client, let owner = pairing(client), owner == owners[viewing] else { return }
