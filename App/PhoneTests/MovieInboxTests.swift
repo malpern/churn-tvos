@@ -802,6 +802,30 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.shouldScheduleRefresh)
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [true,false]) func pendingNotificationRespectsAccountAndScheduling(signOut: Bool) async throws {
+        let rig = PhoneRig(signedIn: household())
+        var list = ArrivalList()
+        list.add(try decode(Fixture.dune), at: .now)
+        rig.defaults.set(try JSONEncoder().encode(list), forKey:"arrivals.sam")
+        await rig.model.restoreBackgroundSession()
+        rig.churn.answer("GET library", ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]])
+        let gate = AsyncStream<Void>.makeStream()
+        let started = AsyncStream<Void>.makeStream()
+        rig.notices.denied = !signOut
+        rig.notices.prepare = {
+            started.continuation.finish()
+            for await _ in gate.stream {}
+        }
+        let refresh = Task { _ = await rig.model.checkBackgroundArrivals() }
+        for await _ in started.stream {}
+        if signOut { rig.model.signOut() }
+        gate.continuation.finish()
+        await refresh.value
+        #expect(rig.notices.allPosted.isEmpty)
+        #expect(rig.model.activeCount == 0)
+        #expect(rig.model.hasArrivalWork == !signOut)
+    }
+
     @Test(.timeLimit(.minutes(1))) func cancelledClaimSurvivesRelaunchExactlyOnce() async throws {
         let defaults = freshDefaults()
         let rig = PhoneRig(signedIn: household(), defaults: defaults)

@@ -22,6 +22,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// The arrival a tapped notice asked to open.
     var opened: String?
 
+    @ObservationIgnored private var generation = 0
     private var center: UNUserNotificationCenter { .current() }
 
     /// Asks once, the first time it matters.
@@ -32,20 +33,25 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     func post(_ arrivals: [Arrival], image: (String?) -> URL?) async -> Set<String> {
         guard !arrivals.isEmpty, !Task.isCancelled else { return [] }
+        let current = generation
         let status = await center.notificationSettings().authorizationStatus
-        guard !Task.isCancelled else { return [] }
+        guard !Task.isCancelled, current == generation else { return [] }
         guard status == .authorized else { return Set(arrivals.map(\.key)) }
         var delivered = Set<String>()
         for arrival in arrivals {
-            if Task.isCancelled { break }
+            if Task.isCancelled || generation != current { break }
             let notice = ReadyNotice(arrival)
             let content = Self.content(notice)
             if let url = image(notice.imageUrl), let poster = await Self.poster(url, id: notice.id) {
                 content.attachments = [poster]
             }
-            if Task.isCancelled { break }
+            if Task.isCancelled || generation != current { break }
             do {
                 try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
+                if generation != current {
+                    center.removeDeliveredNotifications(withIdentifiers: [notice.id])
+                    break
+                }
                 delivered.insert(arrival.key)
             } catch { continue }
         }
@@ -65,6 +71,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     /// Clears notices already seen in On Its Way, or after signing out.
     func clear() {
+        generation += 1
         center.getDeliveredNotifications { delivered in
             let ids = delivered.map(\.request)
                 .filter { ReadyNotice.key(id: $0.identifier, userInfo: $0.content.userInfo) != nil }

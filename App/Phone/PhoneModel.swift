@@ -1065,6 +1065,8 @@ final class PhoneModel {
 
     func signOut() {
         wakeSessionWaiters()
+        noticeDelivery?.cancel()
+        noticeDelivery = nil
         pendingNotices = [:]
         postingNotices = false
         needsDownloadCleanup = false
@@ -1230,6 +1232,7 @@ final class PhoneModel {
             else if let data = try? JSONEncoder().encode(pendingNotices) { defaults.set(data, forKey: noticeKey) }
         }
     }
+    @ObservationIgnored private var noticeDelivery: Task<Set<String>, Never>?
     private var postingNotices = false
 
     private func deliverNotices(_ client: ChurnClient, generation: Int) async {
@@ -1252,8 +1255,14 @@ final class PhoneModel {
         }
         guard !Task.isCancelled else { return }
         let ready = pending.filter { pendingNotices[$0.key]?.claimed == true }
-        let delivered = await notices.post(ready) { image($0) }
+        let delivery = Task { () -> Set<String> in
+            guard generation == signOuts, !Task.isCancelled else { return [] }
+            return await notices.post(ready) { self.image($0) }
+        }
+        noticeDelivery = delivery
+        let delivered = await withTaskCancellationHandler { await delivery.value } onCancel: { delivery.cancel() }
         guard generation == signOuts else { return }
+        noticeDelivery = nil
         for key in delivered { pendingNotices[key] = nil }
     }
 
@@ -1304,8 +1313,10 @@ final class PhoneModel {
     /// was launched for this, then looks once. Returns whether anything is
     /// still on its way.
     #if os(iOS)
+    var hasArrivalWork: Bool { activeCount > 0 || !pendingNotices.isEmpty }
+
     var shouldScheduleRefresh: Bool {
-        activeCount > 0 || !pendingNotices.isEmpty || hasPhoneRegistration || (phase == .launching && !demo && !defaults.bool(forKey: "offlineCleanupRequired"))
+        hasArrivalWork || hasPhoneRegistration || (phase == .launching && !demo && !defaults.bool(forKey: "offlineCleanupRequired"))
     }
 
     /// Keep an existing scheduling request until a complete check says it is safe to stop.

@@ -85,7 +85,7 @@ struct PhoneApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             // Closed with something on its way: look now and then for it.
-            if phase == .background, model.phase != .launching { ReadyNotifications.shared.scheduleCheck(waiting: model.activeCount > 0 || wantsPhoneChecks) }
+            if phase == .background, model.phase != .launching { ReadyNotifications.shared.scheduleCheck(waiting: model.hasArrivalWork || wantsPhoneChecks) }
             if phase == .active { Task { await model.becameActive() } }
         }
         .backgroundTask(.appRefresh(ReadyNotifications.refreshTask)) {
