@@ -44,8 +44,10 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     /// Server and viewer that recorded the position. Older downloads
     /// have no verified owner until the next viewing.
     public var positionOwner: String?
+    public var positionID: UUID?
 
     public struct ViewerPosition: Codable, Sendable, Hashable {
+        public let positionID: UUID?
         public let ticks: Int
         public let unsent: Bool
     }
@@ -57,6 +59,7 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
         otherPositions = previous.otherPositions
         if previous.unsent {
             positionOwner = previous.positionOwner
+            positionID = previous.positionID
             positionTicks = previous.positionTicks
             unsent = true
         }
@@ -73,10 +76,11 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
         guard positionOwner != owner else { return }
         var others = otherPositions ?? [:]
         if let positionOwner {
-            others[positionOwner] = ViewerPosition(ticks: positionTicks, unsent: unsent)
+            others[positionOwner] = ViewerPosition(positionID: positionID, ticks: positionTicks, unsent: unsent)
         }
         let local = owner.flatMap { others.removeValue(forKey: $0) }
         positionOwner = owner
+        positionID = local?.positionID
         positionTicks = local?.ticks ?? 0
         unsent = local?.unsent ?? false
         otherPositions = others
@@ -156,6 +160,7 @@ public struct OfflineShelf: Sendable {
         for index in titles.indices where titles[index].positionOwner != owner {
             if titles[index].positionOwner == nil, migrate {
                 titles[index].positionOwner = owner
+                if titles[index].unsent { titles[index].positionID = UUID() }
             } else {
                 titles[index].useViewer(owner)
             }

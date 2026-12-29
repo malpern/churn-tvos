@@ -105,7 +105,7 @@ final class OfflineLibrary {
             nextSequence = max(nextSequence, index + 1)
             guard let data = try? Data(contentsOf: url),
                   let stop = try? JSONDecoder().decode(OfflineTitle.self, from: data),
-                  itemKey(stop.id) == parts[2] else {
+                  stop.positionOwner == owner, itemKey(stop.id) == parts[2] else {
                 unreadableItems.insert(String(parts[2]))
                 continue
             }
@@ -402,11 +402,19 @@ final class OfflineLibrary {
         shelf.titles.count { if case .downloading = $0.state { true } else { false } }
     }
 
+    private var markers: URL { directory.appending(path: "finished-copies") }
+
+    private func marker(_ title: OfflineTitle) -> URL {
+        let copy = title.downloadID?.uuidString ?? String(title.addedAt.timeIntervalSinceReferenceDate.bitPattern)
+        return markers.appending(path: itemKey([completionOwner ?? "", title.id, copy].joined(separator: "/")))
+    }
+
     /// The saved video, if it's ready to play.
     func playableURL(_ id: String) -> URL? {
         // A crash after recording completion may leave the old ready row on disk.
         // Replays use the stream until that copy is removed or replaced.
-        guard let title = shelf.title(id), title.isReady, title.removalRequested != true, loadStops(for: id),
+        guard let title = shelf.title(id), title.isReady, title.removalRequested != true,
+              loadStops(for: id) || !FileManager.default.fileExists(atPath: marker(title).path),
               !stops.contains(where: { $0.isReady && $0.matchesDownload(title) }), let url = fileURL(title.path),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
@@ -662,6 +670,7 @@ final class OfflineLibrary {
         historyScanned = false
         try? deleteItem(historyDirectory)
         try? deleteItem(recoveryDirectory)
+        try? deleteItem(markers)
         for title in shelf.titles { await remove(title.id) }
     }
 
@@ -669,7 +678,7 @@ final class OfflineLibrary {
         _ = loadStops()
         return stops + shelf.unsent.filter { title in
             completionOwner != nil && title.positionOwner == completionOwner &&
-                !stops.contains(where: { $0.matchesDownload(title) && ($0.isReady || $0.positionTicks == title.positionTicks) })
+                !stops.contains(where: { $0.isReady ? $0.matchesDownload(title) : $0.matchesPosition(title) })
         }
     }
 
@@ -682,6 +691,7 @@ final class OfflineLibrary {
             report.unsent = true
             report.positionOwner = owner
             report.positionTicks = position.ticks
+            report.positionID = position.positionID
             // This is a resume report, never a request to remove a download.
             report.state = .downloading(progress: 0)
             try writeStop(report, otherViewer: owner)
@@ -699,8 +709,13 @@ final class OfflineLibrary {
         // Don't discard the only record of an offline viewing if storage is full.
         do {
             try preserveOtherViewers(&title)
+            try FileManager.default.createDirectory(at: markers, withIntermediateDirectories: true)
+            try Data().write(to: marker(title), options: .atomic)
             try appendStop(title)
-        } catch { return }
+        } catch {
+            try? FileManager.default.removeItem(at: marker(title))
+            return
+        }
         completedDownloads.insert(DownloadKey(title))
         // Don't leave a second, older position behind if the file can't be deleted.
         try? shelf.played(title.id, positionTicks: positionTicks, sent: true)
@@ -815,6 +830,7 @@ final class OfflineLibrary {
         // request currently in flight can then deliver this stop too.
         if kind == .stop, !loadStops(for: replay.id) || wasReplay || firstStop(replay.id) != nil {
             var stop = replay
+            stop.positionOwner = completionOwner
             stop.positionTicks = report.positionTicks
             stop.unsent = true
             do {
@@ -892,8 +908,8 @@ final class OfflineLibrary {
                     catch { return }
                 }
             }
-            if !title.isReady, let current = shelf.title(title.id), current.matchesDownload(title),
-               current.unsent, current.positionOwner == completionOwner, current.positionTicks == title.positionTicks {
+            if !title.isReady, let current = shelf.title(title.id), current.matchesPosition(title),
+               current.unsent, current.positionOwner == completionOwner {
                 do { try shelf.played(title.id, positionTicks: title.positionTicks, sent: true) }
                 catch { return }
             }
@@ -907,6 +923,7 @@ final class OfflineLibrary {
                     try FileManager.default.removeItem(at: file)
                 }
             } catch { return }
+            if title.isReady { try? FileManager.default.removeItem(at: marker(title)) }
             stopFiles.remove(at: index)
             stops.remove(at: index)
         } else if shelf.title(title.id) == title {
@@ -919,6 +936,7 @@ final class OfflineLibrary {
         let owner = completionOwner
         try? shelf.update(id) {
             $0.useViewer(owner)
+            $0.positionID = UUID()
             $0.positionTicks = positionTicks
             $0.unsent = !sent
             $0.positionOwner = owner
@@ -1246,6 +1264,12 @@ private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSession
 }
 
 private extension OfflineTitle {
+    func matchesPosition(_ other: OfflineTitle) -> Bool {
+        guard id == other.id, positionOwner == other.positionOwner else { return false }
+        if let positionID { return positionID == other.positionID }
+        return matchesDownload(other) && positionTicks == other.positionTicks
+    }
+
     func matchesDownload(_ other: OfflineTitle) -> Bool {
         id == other.id && downloadID == other.downloadID && addedAt == other.addedAt
     }

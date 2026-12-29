@@ -254,6 +254,19 @@ import UIKit
         #expect(rig.server.requested("POST playback/items/j2/stop"))
     }
 
+    @Test func offlinePlaybackOfAnUnrelatedEpisodeSurvivesAHistoryOutage() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(first, positionTicks: 80)
+        try rig.blockCompletionWrites()
+        rig.offline = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        rig.offline.selectSam(rig.server)
+        try #require(rig.offline.playableURL("j2") != nil)
+        let session = try await rig.play(PlayRequest(itemId: "j2", title: "Episode"), disconnected: true)
+        #expect(session.position > 0)
+    }
+
     @Test func initialDirectoryFailurePreservesOrderWhenAccessReturns() async throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
@@ -265,7 +278,7 @@ import UIKit
         let second = try #require(rig.offline.title("j2"))
         rig.offline.finishEpisode(second, positionTicks: 70)
         #expect(rig.offline.title("j2")?.isReady == true)
-        #expect(rig.offline.playableURL("j2") == nil)
+        #expect(rig.offline.playableURL("j2") != nil)
         rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
         let session = try await rig.play()
         let directory = rig.folder.appending(path: "finished")
@@ -871,6 +884,55 @@ import UIKit
         }
         for position in rig.offline.pendingPositions { _ = await rig.offline.retryPosition(position, client: client) }
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 70)
+    }
+
+    @Test(arguments: [false, true])
+    func newerStreamedPositionSurvivesReplacementOrRecoveredWrites(replace: Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let file = try #require(rig.offline.playableURL("j1"))
+        try FileManager.default.removeItem(at: file)
+        rig.offline.played("j1", positionTicks: 10, sent: false)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let folders = ["finished", "pending-playback"].map { rig.folder.appending(path: $0) }
+        if !replace { for url in folders { try Data().write(to: url) } }
+        rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
+        _ = await rig.offline.prepareStream("j1", client: client)
+        if !replace { for url in folders { try FileManager.default.removeItem(at: url) } }
+        var replay = try #require(rig.offline.title("j1"))
+        replay.downloadID = nil
+        replay.state = .downloading(progress: 0)
+        replay.positionTicks = 70
+        await rig.offline.sendStream(replay, wasReplay: true, kind: .stop, report: replay.stopReport,
+                                     client: client, generation: rig.offline.playbackGeneration)
+        if replace {
+            rig.server.answer("GET playback/items/j1", Fixture.playback("j1"))
+            await rig.offline.download("j1", seriesId: "show", client: client)
+        }
+        rig.server.answer("POST playback/items/j1/stop", [:] as [String: Any])
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        for item in reopened.pendingPositions { _ = await reopened.retryPosition(item, client: client) }
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 70)
+        #expect(reopened.pendingPositions.isEmpty)
+    }
+
+    @Test func aRecordRenamedForAnotherViewerIsNotAccepted() throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        let folder = rig.folder.appending(path: "finished")
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        let file = try #require(files.first)
+        let lee = ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server)
+        rig.offline.selectViewer(client: lee, person: "lee", transport: rig.server)
+        var parts = file.lastPathComponent.components(separatedBy: "-")
+        parts[0] = try #require(rig.offline.title("j2")?.positionOwner)
+        try FileManager.default.moveItem(at: file, to: folder.appending(path: parts.joined(separator: "-")))
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectViewer(client: lee, person: "lee", transport: rig.server)
+        #expect(reopened.pendingPositions.isEmpty)
     }
 
     @Test func failedShelfWriteDoesNotExposeAnotherViewersPosition() throws {
