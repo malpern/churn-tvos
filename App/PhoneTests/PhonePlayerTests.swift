@@ -106,6 +106,26 @@ import UIKit
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func cookiePlaybackDoesNotChangePairedDownloads() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        let paired = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        rig.offline.finishEpisode(first, viewing: rig.offline.beginViewing(first.id), ticks: 42, client: paired)
+        let pending = rig.offline.title(first.id)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", audio: 1), client: client,
+                                  offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
+        let controller = AVPlayerViewController()
+        defer { session.close() }
+        await session.start(in: controller)
+        await session.close()?.value
+        #expect(rig.server.requested("POST playback/items/j1/start"))
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+        #expect(rig.offline.title(first.id) == pending)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func removingSavedCopyDoesNotStopCommentaryReports() async throws {
         let rig = try Rig(savedEpisodes: true)
         try await rig.run {
@@ -753,6 +773,38 @@ private final class WaitingForStop: HTTPTransport {
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
         #expect(await reopened.syncPosition(pending, client: client))
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
+    }
+
+    @Test func missingVideoAloneDoesNotAcknowledgeACompletion() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        rig.offline.finishEpisode(first, viewing: rig.offline.beginViewing(first.id), ticks: 42, client: client)
+        try FileManager.default.removeItem(at: #require(rig.offline.playableURL(first.id)))
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let stop = try #require(reopened.shelf.unsent.first)
+        #expect(await reopened.syncPosition(stop, client: client))
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+    }
+
+    @Test func unwritablePositionDoesNotBlockAnotherCompletion() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let second = try #require(library.title("j2"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        library.finishEpisode(second, viewing: library.beginViewing(second.id), ticks: 42, client: client)
+        let path = rig.folder.appending(path: "offline.json")
+        try FileManager.default.moveItem(at: path, to: rig.folder.appending(path: "saved"))
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        library.played("j1", positionTicks: 3, sent: false)
+        let model = PhoneModel(services: PhoneServices(transport: rig.server, store: MemoryPairingStore(household()),
+                               defaults: freshDefaults(), cookies: MemoryCookieJar(), notices: FakeNotices(),
+                               activity: FakeActivity(), offline: library, spotlight: nil))
+        await model.start()
+        #expect(rig.server.requested("POST playback/items/j2/stop"))
+        #expect(library.title("j2") == nil)
     }
 
     @Test func savedCompletionCanSyncWhenStorageIsFull() async throws {

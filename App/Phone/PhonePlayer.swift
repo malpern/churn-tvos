@@ -362,7 +362,8 @@ final class ItemSession {
         let item = stream.item
         let itemId = item.id
         let (offline, viewing) = (offline, viewing)
-        let download = offline.title(itemId)
+        // Cookie-only streams have no paired authority over saved positions.
+        let download = client.token?.isEmpty == false ? offline.title(itemId) : nil
         streamingDownloadedItem = download?.isReady == true
         let reporter = PlaybackReporter(item: item) { [weak self] kind, report in
             if let download, download.isReady {

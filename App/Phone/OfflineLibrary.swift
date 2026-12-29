@@ -90,16 +90,12 @@ final class OfflineLibrary {
         self.deleteItem = deleteItem ?? { try FileManager.default.removeItem(at: $0) }
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
-        // Video deletion may have freed space just before the shelf write
-        // failed. Never resubmit that completion on launch. A locked file
-        // must not be mistaken for a missing one.
-        for title in shelf.unsent where title.finishedViewing != nil && title.isReady {
-            guard let url = fileURL(title.path) else { continue }
-            do { _ = try FileManager.default.attributesOfItem(atPath: url.path) }
-            catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-                _ = try? shelf.remove(title.id)
-                removeDownloadDetails(title.id)
-            } catch { continue }
+        // Only a server acknowledgement permits recovery of an interrupted
+        // deletion. A missing or evicted video by itself says nothing about sync.
+        for title in shelf.unsent where title.isReady {
+            if let receipt = receipt(for: title), FileManager.default.fileExists(atPath: receipt.path) {
+                applyAcknowledgement(title)
+            }
         }
         events.library = self
         if let name {
@@ -703,6 +699,11 @@ final class OfflineLibrary {
         // Refresh converts an unsent position to a stop only after playback closes.
         guard !activePlayback.contains(title.id), title.unsent, shelf.title(title.id) == title else { return true }
         if let owner = title.positionPairing, owner != pairing(client) { return true }
+        if let receipt = receipt(for: title), FileManager.default.fileExists(atPath: receipt.path) {
+            if opening[title.id] == nil { applyAcknowledgement(title) }
+            else { acknowledged[title.id] = title }
+            return true
+        }
         if opening[title.id] != nil {
             deferredSync[title.id] = (title, client, generation)
             return true
@@ -722,10 +723,21 @@ final class OfflineLibrary {
         return true
     }
 
+    private func receipt(for title: OfflineTitle) -> URL? {
+        title.finishedViewing.map { directory.appending(path: "ack-" + $0.uuidString) }
+    }
+
     private func applyAcknowledgement(_ title: OfflineTitle) {
         guard shelf.title(title.id) == title else { return }
-        if title.finishedViewing != nil && title.positionPairing != nil && title.isEpisode && title.isReady {
+        if let receipt = receipt(for: title), title.positionPairing != nil && title.isEpisode && title.isReady {
+            // An atomic shelf write can fail even after the video is gone.
+            // Keep the receipt until the removal itself has reached disk.
+            if !FileManager.default.fileExists(atPath: receipt.path) {
+                do { try Data().write(to: receipt, options: .atomic) }
+                catch { return }
+            }
             completeRemoval(title.id)
+            if !shelf.persistedUnsent.contains(title) { try? FileManager.default.removeItem(at: receipt) }
         } else {
             played(title.id, positionTicks: title.positionTicks, sent: true)
         }
