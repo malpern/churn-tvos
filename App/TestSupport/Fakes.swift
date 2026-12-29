@@ -19,6 +19,7 @@ final class StubChurn: HTTPTransport {
         var bodies: [String: Data] = [:]
         var cookieFree = Set<String>()
         var restricted = Set<String>()
+        var releases: [String: AsyncStream<Void>] = [:]
         var suspended: [String: AsyncStream<Void>.Continuation] = [:]
         var offline = false
         var unreachable: Set<String> = []
@@ -90,7 +91,8 @@ final class StubChurn: HTTPTransport {
 
     func restricted(_ route: String) -> Bool { state.withLock { $0.restricted.contains(route) } }
 
-    func suspend(_ route: String) -> AsyncStream<Void> {
+    func suspend(_ route: String, until release: AsyncStream<Void>? = nil) -> AsyncStream<Void> {
+        state.withLock { $0.releases[route] = release }
         let pair = AsyncStream<Void>.makeStream()
         state.withLock { $0.suspended[route] = pair.continuation }
         return pair.stream
@@ -119,7 +121,8 @@ final class StubChurn: HTTPTransport {
             gate.finish()
             let hold = AsyncStream<Void>.makeStream()
             defer { hold.continuation.finish() }
-            for await _ in hold.stream { break }
+            let wait = state.withLock { $0.releases.removeValue(forKey: route) } ?? hold.stream
+            for await _ in wait { break }
             try Task.checkCancellation()
         }
         if offline { throw URLError(.notConnectedToInternet) }

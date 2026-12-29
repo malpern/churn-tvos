@@ -367,6 +367,7 @@ final class OfflineLibrary {
             await saveArtwork(title, client: client)
         } catch {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
+            if automaticWiFi && !stillRequested() { return }
             if automaticWiFi && (Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled) { return }
             if automaticWiFi, let network = error as? URLError,
                [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,

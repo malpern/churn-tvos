@@ -635,7 +635,6 @@ final class PhoneModel {
     private(set) var downloadPhoneCode: String?
     private(set) var movieInbox: [MovieTransfer] = []
     private(set) var checkingInbox = false
-    private(set) var startingMovies = Set<String>()
     var demoMode: Bool { demo }
     var downloadWiFi = false
     private var demoReceipts: [String] = []
@@ -886,10 +885,10 @@ final class PhoneModel {
                 guard failedRequests[entry.id] == nil else { continue }
                 if freshMovieRequests.remove(entry.id) != nil { offline.clearAutomaticProblem(id) }
                 guard offline.problems[id] == nil else { continue }
-                startingMovies.insert(entry.id)
-                defer { startingMovies.remove(entry.id) }
                 let wifiClient = client.wifiOnly
-                await offline.download(id, seriesId: nil, client: wifiClient, protecting: playing?.itemId, automaticWiFi: true, stillRequested: { inTime(deadline) && session == signOuts && downloadWiFi }) {
+                await offline.download(id, seriesId: nil, client: wifiClient, protecting: playing?.itemId, automaticWiFi: true, stillRequested: {
+                    inTime(deadline) && session == signOuts && downloadWiFi && movieInbox.contains { $0.id == entry.id }
+                }) {
                     if session == signOuts { acknowledge(entry) }
                 }
                 if session == signOuts, movieInbox.contains(where: { $0.id == entry.id }), let issue = offline.problems[id] {
@@ -941,7 +940,7 @@ final class PhoneModel {
     }
 
     func dismissTransfer(_ entry: MovieTransfer) async {
-        guard !startingMovies.contains(entry.id), movieInbox.contains(where: { $0.id == entry.id }) else { return }
+        guard movieInbox.contains(where: { $0.id == entry.id }) else { return }
         offline.clearAutomaticProblem(entry.itemId)
         acknowledge(entry)
         await checkQueuedDownloads()
@@ -1025,7 +1024,9 @@ final class PhoneModel {
 
     // MARK: The library and On its way
 
-    func refresh() async {
+    func refresh() async { await refreshLibrary(foreground: true) }
+
+    private func refreshLibrary(foreground: Bool) async {
         guard let client else { return }
         let generation = signOuts
         // First, where anything watched offline stopped, so Continue
@@ -1051,7 +1052,7 @@ final class PhoneModel {
         }
         // Just signed in, or opened offline or in the background: learn who is
         // signed in, and whether this Churn downloads, once it answers.
-        if needsForegroundValidation, foregroundOpening != nil, response?.state == .ok {
+        if needsForegroundValidation, foreground, response?.state == .ok {
             await validateRestoredSession()
         } else if user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
             guard generation == signOuts else { return }
@@ -1085,6 +1086,9 @@ final class PhoneModel {
             guard generation == signOuts else { return }
         }
         await updateActivity()
+        if foreground, generation == signOuts, response?.state == .ok, !Task.isCancelled {
+            finishFirstLook()
+        }
     }
 
     /// The Lock Screen and Dynamic Island's On Its Way.
@@ -1162,15 +1166,9 @@ final class PhoneModel {
 
     func phoneRefresh(until deadline: ContinuousClock.Instant) async {
         guard phase == .ready, inTime(deadline) else { return }
-        // Idle phones just check their inbox. Only established arrivals
-        // justify the broader library and widget work in the background.
-        guard activeCount > 0 else {
-            await checkQueuedDownloads(until: deadline)
-            return
-        }
         // Only the new queue work has a short deadline. Let the existing
         // notification claim and delivery finish on their own lifecycle.
-        async let alerts = checkBackgroundArrivals()
+        async let alerts = checkBackgroundArrivals(skipIdleLibrary: true)
         await checkQueuedDownloads(until: deadline)
         _ = await alerts
     }
@@ -1197,7 +1195,7 @@ final class PhoneModel {
         await opening.value
     }
 
-    func checkBackgroundArrivals() async -> Bool {
+    func checkBackgroundArrivals(skipIdleLibrary: Bool = false) async -> Bool {
         guard let client, phase == .ready else { return false }
         let current = signOuts
         let latest = try? await client.downloads()
@@ -1208,7 +1206,8 @@ final class PhoneModel {
             downloads = latest
             downloadsKnown = true
         }
-        await refresh()
+        if skipIdleLibrary, activeCount == 0, downloads.items.isEmpty { return false }
+        await refreshLibrary(foreground: false)
         guard current == signOuts, !Task.isCancelled else { return false }
         // Before the system suspends the app again.
         await widgetsSaved()

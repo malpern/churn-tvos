@@ -544,6 +544,45 @@ private final class PausedArtwork: HTTPTransport {
         #expect(rig.model.shouldScheduleRefresh)
     }
 
+    @Test func manualRefreshAfterOfflineActivationReleasesLinks() async {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.restoreBackgroundSession()
+        var count = 0
+        rig.model.onceReady { count += 1 }
+        rig.churn.offline = true
+        await rig.model.becameActive()
+        #expect(count == 0)
+        rig.churn.offline = false
+        await rig.model.refresh()
+        #expect(count == 1)
+    }
+
+    @Test func idleRefreshDiscoversARequestFromAnotherDevice() async {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.restoreBackgroundSession()
+        rig.churn.answer("GET activity", ["items":[Fixture.downloading()]])
+        await rig.model.phoneRefresh(until: .now.advanced(by: .seconds(10)))
+        #expect(rig.model.activeCount == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancelledMovieCannotStartAfterPreparation() async throws {
+        let rig = await PhoneRig.ready()
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, ["phoneId":"p", "requests":[["id":"one","itemId":"j1"]]])
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let suspended = rig.churn.suspend("GET playback/items/j1", until: gate.stream)
+        let poll = Task { await rig.model.checkQueuedDownloads() }
+        for await _ in suspended { break }
+        let request = try #require(rig.model.movieInbox.first)
+        await rig.model.dismissTransfer(request)
+        #expect(rig.model.movieInbox.isEmpty)
+        gate.continuation.finish()
+        await poll.value
+        #expect(!rig.model.offline.hasTransferOrCopy("j1"))
+    }
+
     @Test func foregroundFinishesInterruptedFirstLook() async {
         let rig = PhoneRig(signedIn: household())
         await rig.model.restoreBackgroundSession()
@@ -554,13 +593,13 @@ private final class PausedArtwork: HTTPTransport {
         #expect(rig.churn.requested("GET library"))
     }
 
-    @Test func idlePhoneOnlyChecksInboxOnCellular() async {
+    @Test func idlePhoneChecksInboxAndActivityWithoutLoadingLibrary() async {
         let rig = PhoneRig(signedIn: household())
         await rig.model.restoreBackgroundSession()
         await rig.model.phoneRefresh(until: .now.advanced(by: .seconds(10)))
         #expect(rig.churn.requested(inbox))
         #expect(!rig.churn.requested("GET library"))
-        #expect(!rig.churn.requested("GET activity"))
+        #expect(rig.churn.requested("GET activity"))
     }
 
     @Test func coldBackgroundLaunchChecksInboxWithoutAWindow() async {

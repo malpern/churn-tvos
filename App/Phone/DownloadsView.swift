@@ -130,14 +130,14 @@ private struct SavedDownloadsView: View {
                     ForEach(Array(model.movieInbox.enumerated()), id: \.element.id) { index, request in
                         let movie = model.movies.first { $0.id == request.itemId }
                         let title = movie.map { item in item.name + (item.year.map { " (\($0))" } ?? "") }
-                        let label = title ?? String(localized: "Movie \(index + 1) · Waiting for Library")
+                        let label = title ?? String(localized: "Movie \(index + 1)")
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(verbatim: label)
                                 if let issue = model.failedRequests[request.id] ?? offline.problems[request.itemId] {
                                     Text(verbatim: issue).foregroundStyle(.secondary).font(.caption)
                                 } else {
-                                    Text(model.downloadWiFi ? "Queued" : "Waiting for Wi-Fi")
+                                    Text(movie == nil ? "Waiting for Library" : (model.downloadWiFi ? "Queued" : "Waiting for Wi-Fi"))
                                         .foregroundStyle(.secondary).font(.caption)
                                 }
                             }
@@ -156,7 +156,6 @@ private struct SavedDownloadsView: View {
                             .accessibilityLabel("Cancel, \(label)")
                         }
                         .buttonStyle(.borderless)
-                        .disabled(model.startingMovies.contains(request.id))
                     }
                 }
             }
