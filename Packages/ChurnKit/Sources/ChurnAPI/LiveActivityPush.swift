@@ -66,27 +66,21 @@ extension ChurnClient {
         let ready = true
     }
 
-    private struct ReadyClaim: Codable {
-        let keys: [String]
-        var claimIds: [UUID]?
-    }
+    private struct ReadyClaim: Codable { let keys: [String] }
 
     /// Which of these arrivals this device should announce. Churn also pushes
     /// "Ready to watch." itself, so it is asked first and nobody hears twice.
     /// All of them when Churn can't say (an older server, or out of reach):
     /// twice is better than never.
-    public func claimReady(_ keys: [String]) async -> Set<String> {
-        (try? await confirmReady(keys)) ?? Set(keys)
-    }
-
-    /// Callers that can persist a pending claim retry transient failures.
-    public func confirmReady(_ keys: [String], claimIds: [UUID]? = nil) async throws -> Set<String> {
-        guard !keys.isEmpty else { return [] }
-        let req = try request(url("ready-alerts/claim"), method: "POST", body: ReadyClaim(keys: keys, claimIds: claimIds))
-        let (data,response) = try await transport.send(req)
-        if response.statusCode == 404 || response.statusCode == 501 { return Set(keys) }
-        try Self.check(response,data)
-        return Set(try JSONDecoder().decode(ReadyClaim.self,from:data).keys)
+    /// A nil result means this device is no longer allowed to announce titles.
+    public func claimReady(_ keys: [String]) async -> Set<String>? {
+        guard !keys.isEmpty,
+              let req = try? request(url("ready-alerts/claim"), method: "POST", body: ReadyClaim(keys: keys)),
+              let (data, response) = try? await transport.send(req) else { return Set(keys) }
+        if response.statusCode == 401 || response.statusCode == 403 { return nil }
+        guard response.statusCode == 200,
+              let claim = try? JSONDecoder().decode(ReadyClaim.self, from: data) else { return Set(keys) }
+        return Set(claim.keys)
     }
 
     /// Asks Churn to alert this device when a TV starts signing in (iPhone

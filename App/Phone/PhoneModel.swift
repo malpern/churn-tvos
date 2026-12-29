@@ -246,6 +246,7 @@ final class PhoneModel {
     func removePreviousDownloads() async {
         guard needsDownloadDecision else { return }
         needsDownloadDecision = false
+        resetForegroundActions()
         // Optional removal must never authorize a later sign-out cleanup.
         await beginDownloadRemoval().value
         guard phase == .launching else { return }
@@ -698,6 +699,7 @@ final class PhoneModel {
         }
         guard opening == signOuts else { return }
         if !demo, let personId { defaults.set([client.baseURL.absoluteString,personId],forKey:"offlineOwner") }
+        waitingForUnlock = false
         self.client = client
         loadArrivals()
         if let noticeKey, let data = defaults.data(forKey: noticeKey),
@@ -1413,7 +1415,6 @@ final class PhoneModel {
     private struct PendingNotice: Codable {
         let arrival: Arrival
         var claimed = false
-        var claimID: UUID? = UUID()
     }
     private var noticeKey: String? {
         guard !demo, let client, let personId else { return nil }
@@ -1444,19 +1445,19 @@ final class PhoneModel {
         let pending = pendingNotices.values.map(\.arrival)
         let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.prefix(200).map(\.key)
         if !keys.isEmpty {
-            // Persist before sending. A lost reply must retry with the same
-            // device/title claim even if the app or server has restarted.
-            for key in keys where pendingNotices[key]?.claimID == nil {
-                pendingNotices[key]?.claimID = UUID()
-            }
-            let ids = keys.compactMap { pendingNotices[$0]?.claimID }
-            let mine = demo ? Set(keys) : try? await client.confirmReady(keys, claimIds: ids)
+            // Use the existing server contract and local fallback when unreachable.
+            let mine = demo ? Set(keys) : await client.claimReady(keys)
             guard generation == signOuts else { return }
+            guard let mine else {
+                pendingNotices = [:]
+                needsForegroundValidation = true
+                return
+            }
+            guard !Task.isCancelled else { return }
             prune()
             for arrival in pending where keys.contains(arrival.key) {
                 let key = arrival.key
                 guard pendingNotices[key]?.arrival.requestedAt == arrival.requestedAt else { continue }
-                guard let mine else { continue }
                 if mine.contains(key) { pendingNotices[key]?.claimed = true }
                 else { pendingNotices[key] = nil }
             }
@@ -1641,7 +1642,9 @@ final class PhoneModel {
         guard let client, phase == .ready else { return false }
         let current = signOuts
         let latest = try? await client.downloads()
-        guard current == signOuts, !Task.isCancelled else { return false }
+        // Hold the snapshot until its owner is known.
+        guard current == signOuts, !Task.isCancelled,
+              await validateRestoredSession(foreground:false), current == signOuts, !Task.isCancelled else { return false }
         #if os(iOS)
         lastActivitySucceeded = latest != nil
         #endif
@@ -1653,7 +1656,6 @@ final class PhoneModel {
         }
         if skipIdleLibrary, pendingNotices.isEmpty, activeCount == 0, downloads.items.isEmpty,
            Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge {
-            await validateRestoredSession(foreground:false)
             return false
         }
         await refreshLibrary(foreground: false)

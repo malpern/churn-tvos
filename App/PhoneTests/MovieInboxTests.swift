@@ -845,7 +845,7 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.destination != nil)
     }
 
-    @Test func claimedAlertIsIndependentOfNewClaimFailure() async throws {
+    @Test func unreachableServerUsesLocalAlertFallback() async throws {
         let rig = PhoneRig(signedIn:household())
         var list = ArrivalList()
         list.add(try decode(Fixture.dune), at:.now)
@@ -859,7 +859,8 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.churn.answer("GET library",["state":"ok","items":[Fixture.duneInLibrary,["id":"j7","name":"Severance","type":"Series","tvdbId":371980]]])
         rig.churn.answer("POST ready-alerts/claim",status:503,[:] as [String:String])
         _ = await rig.model.checkBackgroundArrivals()
-        #expect(rig.notices.allPosted.map(\.key) == [Fixture.duneKey])
+        #expect(rig.notices.allPosted.count == 2)
+        #expect(rig.notices.allPosted.contains { $0.key == Fixture.duneKey })
     }
 
     private var ownerInvite: Invitation {
@@ -903,8 +904,12 @@ private struct TimingOutArtwork: HTTPTransport {
     @Test(arguments:[true,false]) func missingRestoredUserWaitsForIdentity(background:Bool) async {
         let rig = PhoneRig(signedIn:household())
         rig.churn.answer("GET auth/session",["authenticated":true])
-        if background { await rig.model.restoreBackgroundSession() }
-        else { await rig.model.start() }
+        if background {
+            await rig.model.restoreBackgroundSession()
+            rig.churn.answer("GET activity", ["items":[Fixture.downloading()]])
+            _ = await rig.model.checkBackgroundArrivals()
+            #expect(rig.model.downloads.items.isEmpty)
+        } else { await rig.model.start() }
         await rig.model.refresh()
         #expect(!rig.churn.requested("GET library"))
         #expect(rig.store.deletes == 0)
@@ -938,7 +943,7 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(runs == 1)
     }
 
-    @Test func lockedPhoneRestoresAfterUnlock() async {
+    @Test(arguments:[true,false]) func lockedPhoneRestoresAfterUnlock(background: Bool) async {
         let rig = PhoneRig(signedIn: household())
         rig.store.pairingTemporarilyUnavailable = true
         await rig.model.start()
@@ -946,7 +951,9 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.shouldScheduleRefresh)
         #expect(rig.model.client == nil)
         rig.store.pairingTemporarilyUnavailable = false
+        if background { await rig.model.restoreBackgroundSession() }
         await rig.model.becameActive()
+        #expect(!rig.model.waitingForUnlock)
         #expect(rig.model.phase == .ready)
         #expect(rig.store.deletes == 0)
     }
@@ -962,10 +969,19 @@ private struct TimingOutArtwork: HTTPTransport {
         try #require(await eventually { rig.model.phase == .ready || rig.model.phase == .launching })
         try #require(rig.model.needsDownloadDecision)
         #expect(rig.store.saved == nil)
+        var played = false
+        rig.model.onceReady { played = true }
         if remove { await rig.model.removePreviousDownloads() }
         else { rig.model.keepPreviousDownloads() }
         #expect((rig.model.offline.title("j1") == nil) == remove)
         #expect(rig.model.phase == .address)
+        if remove {
+            rig.churn.answer("POST tv/pair/ABC123/use-invite",[:] as [String:Any])
+            rig.model.accept(ownerInvite)
+            try #require(await eventually { rig.model.phase == .ready })
+            await rig.model.refresh()
+            #expect(!played)
+        }
     }
 
     @Test func scheduledRefreshSurvivesUnavailablePairingStore() async {
@@ -1188,7 +1204,7 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.hasArrivalWork == !signOut)
     }
 
-    @Test(.timeLimit(.minutes(1))) func viewingArrivalsDuringClaimSuppressesTheAlert() async throws {
+    @Test(.timeLimit(.minutes(1)),arguments:[200,401,403]) func viewedOrRevokedClaimSuppressesTheAlert(status:Int) async throws {
         let rig = PhoneRig(signedIn:household())
         var list = ArrivalList()
         list.add(try decode(Fixture.dune), at: .now)
@@ -1196,10 +1212,11 @@ private struct TimingOutArtwork: HTTPTransport {
         await rig.model.restoreBackgroundSession()
         rig.churn.answer("GET library", ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]])
         let gate = AsyncStream<Void>.makeStream()
+        rig.churn.answer("POST ready-alerts/claim",status:status,["keys":[Fixture.duneKey]])
         let started = rig.churn.suspend("POST ready-alerts/claim",until:gate.stream)
         let task = Task { _ = await rig.model.checkBackgroundArrivals() }
         for await _ in started { break }
-        rig.model.didOpenArrivals()
+        if status == 200 { rig.model.didOpenArrivals() }
         gate.continuation.finish()
         await task.value
         await rig.model.refresh()
@@ -1216,31 +1233,6 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.model.signOut()
         for await _ in started { break }
         #expect(!rig.churn.requested("POST auth/logout"))
-    }
-
-    @Test func lostClaimReplyReusesTheSameIdentifier() async throws {
-        let defaults = freshDefaults()
-        var list = ArrivalList()
-        list.add(try decode(Fixture.dune), at: .now)
-        defaults.set(try JSONEncoder().encode(list), forKey: "arrivals.sam")
-        let response = ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]] as [String:Any]
-        let route = "POST ready-alerts/claim"
-        let first = PhoneRig(signedIn:household(),defaults:defaults)
-        first.churn.answer("GET library",response)
-        first.churn.answer(route,status:503,[:] as [String:String])
-        await first.model.restoreBackgroundSession()
-        _ = await first.model.checkBackgroundArrivals()
-        try #require(first.churn.requested(route))
-        #expect(first.notices.allPosted.isEmpty)
-        let ids = try #require(first.churn.body(of:route)?["claimIds"] as? [String])
-        #expect(ids.count == 1)
-        let next = PhoneRig(signedIn:household(),defaults:defaults)
-        next.churn.answer("GET library",response)
-        next.churn.answer(route,["keys":[Fixture.duneKey]])
-        await next.model.start()
-        #expect(next.churn.body(of:route)?["claimIds"] as? [String] == ids)
-        await next.model.refresh()
-        #expect(next.notices.allPosted.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1)),arguments:[true,false]) func cancelledClaimSurvivesRelaunchExactlyOnce(denied:Bool) async throws {
