@@ -391,24 +391,3 @@ public struct ChurnClient: Sendable, Equatable {
         }
     }
 }
-
-/// Also constrain side files and automatic playback lookups on redirects
-/// and when the interface changes after the path monitor's last update.
-public struct WiFiTransport: HTTPTransport {
-    public init(base: any HTTPTransport) { self.base = base }
-    let base: any HTTPTransport
-    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        var request = request
-        request.allowsCellularAccess = false
-        request.allowsExpensiveNetworkAccess = false
-        request.allowsConstrainedNetworkAccess = false
-        return try await base.send(request)
-    }
-}
-
-extension ChurnClient {
-    public var wifiOnly: ChurnClient {
-        if transport is WiFiTransport { return self }
-        return ChurnClient(baseURL: baseURL, token: token, transport: WiFiTransport(base: transport))
-    }
-}

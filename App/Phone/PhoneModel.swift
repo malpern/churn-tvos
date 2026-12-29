@@ -31,7 +31,14 @@ final class PhoneModel {
         case ready
     }
 
-    var phase: Phase = .launching
+    var phase: Phase = .launching {
+        didSet {
+            if phase == .address {
+                pairingTask?.cancel()
+                pairingTask = nil
+            }
+        }
+    }
     var address: String
     var message: String?
     struct PhoneConfirmation: Identifiable {
@@ -130,7 +137,10 @@ final class PhoneModel {
     static let libraryMaxAge: TimeInterval = 300
     /// Back in front after this long: look again.
     static let reloadOnReturnAfter: TimeInterval = 30
-    @ObservationIgnored private var pairingTask: Task<Void, Never>?
+    @ObservationIgnored private var pairingAttempt = UUID()
+    @ObservationIgnored private var pairingTask: Task<Void, Never>? {
+        didSet { pairingAttempt = UUID() }
+    }
     /// A link is signing this device in. It works once, so nothing that was
     /// already looking for Churn may start over and waste it.
     @ObservationIgnored private var usingInvite: (id: UUID, invitation: Invitation)?
@@ -544,14 +554,19 @@ final class PhoneModel {
         home.stop()
         checkingHome?.cancel()
         pairingTask?.cancel()
+        pairingTask = nil
+        let attempt = pairingAttempt
         usingInvite = nil
         let client = ChurnClient(baseURL: server, transport: transport)
         do {
             let start = try await startPairing(client)
             await letIn(start.code)
-            try await finishSigningIn(client, try await client.waitForApproval(start, sleep: wait))
+            let approval = try await client.waitForApproval(start, sleep: wait)
+            guard pairingAttempt == attempt else { return false }
+            try await finishSigningIn(client, approval)
             return true
         } catch {
+            guard pairingAttempt == attempt, !Task.isCancelled else { return false }
             message = error.localizedDescription
             phase = .signIn(server)
             return false
@@ -611,7 +626,13 @@ final class PhoneModel {
         let baseURL = client.baseURL
         let signedIn = client.signedIn(with: approved.token)
         var user = approved.user
-        if user == nil { user = try await signedIn.session().user }
+        if user == nil {
+            let attempt = pairingAttempt
+            let identity = try await signedIn.session()
+            try Task.checkCancellation()
+            guard attempt == pairingAttempt else { throw CancellationError() }
+            user = identity.authenticated ? identity.user : nil
+        }
         var household = Household(baseURL: baseURL)
         guard let userId = user?.id, !userId.isEmpty else {
             throw ChurnError.http(status: 502, code: nil, message: String(localized:"Churn couldn’t confirm the account. Please sign in again."))
@@ -1077,9 +1098,8 @@ final class PhoneModel {
                session == signOuts, library == original, !Task.isCancelled {
                 library = response.items
                 pass.succeeded = true
-                if foreground && triedForeground {
-                    reachable = true
-                    finishFirstLook(loaded: true)
+                if foreground && triedForeground && !libraryLoaded {
+                    await refreshLibrary(foreground: true)
                 }
             }
             let waiting = pass.waiting ?? []
@@ -1262,6 +1282,8 @@ final class PhoneModel {
 
     private func endSession(keepDownloads: Bool) {
         if !demo { defaults.set(true,forKey:"locallySignedOut") }
+        pairingTask?.cancel()
+        pairingTask = nil
         waitingForUnlock = false
         needsDownloadDecision = false
         wakeSessionWaiters()
@@ -1704,7 +1726,7 @@ final class PhoneModel {
     @discardableResult
     private func validateRestoredSession(foreground: Bool = true) async -> Bool {
         guard let client else { return false }
-        if foreground && !needsForegroundValidation && !offlineLaunch { return true }
+
         let current = signOuts
         do {
             let result = try await client.session()

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public struct DownloadPhone: Decodable, Identifiable, Sendable {
     public let id: String
@@ -41,5 +44,26 @@ public extension ChurnClient {
         struct Receipt: Encodable { let received: [String] }
         return try await send(request(url("iphone-downloads/inbox"), method: "POST",
                                       body: Receipt(received: received)), as: PhoneInbox.self)
+    }
+}
+
+/// Also constrain side files and automatic playback lookups on redirects
+/// and when the interface changes after the path monitor's last update.
+public struct WiFiTransport: HTTPTransport {
+    public init(base: any HTTPTransport) { self.base = base }
+    let base: any HTTPTransport
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        var request = request
+        request.allowsCellularAccess = false
+        request.allowsExpensiveNetworkAccess = false
+        request.allowsConstrainedNetworkAccess = false
+        return try await base.send(request)
+    }
+}
+
+extension ChurnClient {
+    public var wifiOnly: ChurnClient {
+        if transport is WiFiTransport { return self }
+        return ChurnClient(baseURL: baseURL, token: token, transport: WiFiTransport(base: transport))
     }
 }
