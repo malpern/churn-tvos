@@ -621,6 +621,37 @@ private final class PausedArtwork: HTTPTransport {
         #expect(!rig.churn.requested(inbox))
     }
 
+    @Test(.timeLimit(.minutes(1))) func revokedForegroundPairingForgetsQueuedActions() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.answer("GET auth/session", status:401, [:] as [String:String])
+        var ran = false
+        rig.model.onceReady { ran = true }
+        await rig.model.start()
+        let ready = AsyncStream<Void>.makeStream()
+        rig.model.onceReady { ready.continuation.finish() }
+        var person = StubChurn.sam
+        person["id"] = "other"
+        rig.churn.answer("GET auth/session", ["authenticated":true,"user":person])
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("GET tv/pair/ABC123", ["status":"approved","token":"next","user":person])
+        rig.model.signIn(presenting: FakeApprovalPage())
+        for await _ in ready.stream {}
+        #expect(rig.store.saved?.current?.userId == "other")
+        #expect(!ran)
+    }
+
+    @Test func consecutiveColdChecksSkipRecentLibraryOnCellular() async {
+        let defaults = freshDefaults()
+        let first = PhoneRig(signedIn: household(), defaults: defaults)
+        await first.model.phoneRefresh(until: .now.advanced(by:.seconds(8))) { false }
+        #expect(first.churn.requested("GET library"))
+        let next = PhoneRig(signedIn: household(), defaults: defaults)
+        await next.model.phoneRefresh(until: .now.advanced(by:.seconds(8))) { false }
+        #expect(next.churn.requested(inbox))
+        #expect(next.churn.requested("GET activity"))
+        #expect(!next.churn.requested("GET library"))
+    }
+
     @Test func foregroundFinishesInterruptedFirstLook() async {
         let rig = PhoneRig(signedIn: household())
         await rig.model.restoreBackgroundSession()

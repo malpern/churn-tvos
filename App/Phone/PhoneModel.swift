@@ -559,6 +559,7 @@ final class PhoneModel {
                 store.delete()
                 self.client = nil
                 self.personId = nil
+                resetForegroundActions()
                 signOuts += 1
                 #if os(iOS)
                 await offline.removeAll()
@@ -596,6 +597,10 @@ final class PhoneModel {
         if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
         loadArrivals()
         #if os(iOS)
+        if !demo, !loadLibrary, let saved = defaults.object(forKey: receiptKey + ".lastCheck") as? Date,
+           saved <= .now {
+            lastLibraryCheck = saved
+        }
         restoreEpisodeSaves()
         if !demo { failedRequests = defaults.dictionary(forKey: receiptKey + ".failed") as? [String: String] ?? [:] }
         #endif
@@ -960,6 +965,13 @@ final class PhoneModel {
     }
     #endif
 
+    private func resetForegroundActions() {
+        whenReady = []
+        libraryLoaded = false
+        destination = nil
+        lastLibraryCheck = .distantPast
+    }
+
     func signOut() {
         needsDownloadCleanup = false
         message = nil
@@ -1027,9 +1039,7 @@ final class PhoneModel {
         requested = nil
         downloadsKnown = false
         personId = nil
-        destination = nil
-        whenReady = []
-        libraryLoaded = false
+        resetForegroundActions()
         signOuts += 1
         continueWatchingKnown = false
         phase = demo ? .signIn(Demo.baseURL) : .address
@@ -1082,7 +1092,12 @@ final class PhoneModel {
         let requests = try? await client.requested()
         guard generation == signOuts else { return }
         if let requests { requested = requests }
-        lastLibraryCheck = .now
+        if response?.state == .ok, requests != nil {
+            lastLibraryCheck = .now
+            #if os(iOS)
+            if !demo { defaults.set(lastLibraryCheck, forKey: receiptKey + ".lastCheck") }
+            #endif
+        }
         syncWithChurn(refreshedLibrary: response?.state == .ok && requests != nil)
         // Until Churn's downloads are known, a title still downloading would
         // look arrived; wait for them.

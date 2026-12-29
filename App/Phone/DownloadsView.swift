@@ -100,9 +100,10 @@ private struct SavedDownloadsView: View {
                                 if let issue {
                                     Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
                                 } else {
-                                    Text(!model.downloadWiFi ? "Waiting for Wi-Fi" :
+                                    let state: LocalizedStringKey = !model.downloadWiFi ? "Waiting for Wi-Fi" :
                                         request.itemID == nil ? "Waiting for Library" :
-                                        model.startingEpisodes.contains(request.id) ? "Preparing" : "Queued")
+                                        model.startingEpisodes.contains(request.id) ? "Preparing" : "Queued"
+                                    Text(state)
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                             }
@@ -137,7 +138,8 @@ private struct SavedDownloadsView: View {
                                 if let issue = model.failedRequests[request.id] ?? offline.problems[request.itemId] {
                                     Text(verbatim: issue).foregroundStyle(.secondary).font(.caption)
                                 } else {
-                                    Text(movie == nil ? "Waiting for Library" : (model.downloadWiFi ? "Queued" : "Waiting for Wi-Fi"))
+                                    let state: LocalizedStringKey = movie == nil ? "Waiting for Library" : (model.downloadWiFi ? "Queued" : "Waiting for Wi-Fi")
+                                    Text(state)
                                         .foregroundStyle(.secondary).font(.caption)
                                 }
                             }
