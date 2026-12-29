@@ -69,3 +69,13 @@ extension ChurnClient {
 	}
 }
 #endif
+
+extension EpisodeDownload {
+	public init(from decoder:Decoder) throws {
+		struct Transfer:Decodable {
+			let status:String, failed:Bool?, progress:Double, timeLeft:String?
+		}
+		let t=try Transfer(from:decoder)
+		self.init(status:t.failed==true ? "failed":t.status,progress:t.progress,timeLeft:t.timeLeft)
+	}
+}

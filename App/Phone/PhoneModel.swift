@@ -679,7 +679,7 @@ final class PhoneModel {
 	#if os(iOS)
 	private func finishCleanup(_ opening: Int) async -> Bool {
 		if !demo, let account = defaults.string(forKey:"cleanupAccount") {
-			defaults.set(true,forKey:"locallySignedOut")
+			if !defaults.bool(forKey:"offlineCleanupRequired") { defaults.set(true,forKey:"locallySignedOut") }
 			defaults.set(true,forKey:"offlineCleanupRequired")
 			discardQueue(account)
 		}
@@ -964,7 +964,11 @@ final class PhoneModel {
 		}
 		do {
 			let detail=try await client.show(sonarrId:r.show)
-			guard current(),let ep=detail.episodes.first(where:{ r.matches($0,showID:detail.sonarrId) }) else { return }
+			guard current() else { return }
+			guard let ep=detail.episodes.first(where:{ r.matches($0,showID:detail.sonarrId) }) else {
+				failedRequests[key]=String(localized:"Episode unavailable. Check the show in Search.")
+				return
+			}
 			if !ep.playable && ep.imported != true && (ep.download == nil || ep.download?.status=="failed") {
 				var list=try await client.refreshShowReleases(sonarrId:r.show,season:r.season,episode:r.number)
 				for _ in 0..<12 where list.state == .searching {
@@ -973,7 +977,11 @@ final class PhoneModel {
 					list=try await client.showReleases(sonarrId:r.show,season:r.season,episode:r.number)
 				}
 				if list.state == .searching { throw ShowFetchError.stillSearching }
-				guard current(),let release=list.bestEpisode(screen4K:display4K) else { return }
+				guard current() else { return }
+				guard let release=list.bestEpisode(screen4K:display4K) else {
+					failedRequests[key]=String(localized:"No matching download. Retry later.")
+					return
+				}
 				try await client.grabShowRelease(sonarrId:r.show,season:r.season,episode:r.number,release:release)
 			}
 			if current() { failedRequests[key]=nil }

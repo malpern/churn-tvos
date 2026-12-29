@@ -68,7 +68,8 @@ final class FakeOwnerCheck {
 /// A phone model with fakes for everything outside it, and the fakes, so a
 /// test can look at what the model did.
 @MainActor
-struct PhoneRig {
+@dynamicMemberLookup struct PhoneRig {
+	subscript<Value>(dynamicMember key: KeyPath<PhoneModel, Value>) -> Value { model[keyPath:key] }
     let churn = StubChurn()
     let store: MemoryPairingStore
     let defaults: UserDefaults
