@@ -325,6 +325,7 @@ final class ItemSession {
         guard let client else { throw ChurnError.http(status: 0, code: "offline", message: String(localized: "Churn can't be reached, and this isn't downloaded.")) }
         let (offline, generation) = (offline, generation)
         guard generation == offline.playbackGeneration else { throw CancellationError() }
+        let local = offline.pendingReplayPosition(request.itemId)
         _ = await offline.deliverCompletion(for: request.itemId, client: client)
         guard !closed, generation == offline.playbackGeneration else { throw CancellationError() }
         let stream = try await ChurnStream.open(request.itemId, quality: NetworkWatch.shared.quality,
@@ -332,12 +333,12 @@ final class ItemSession {
         let item = stream.item
         let replay = OfflineTitle(item: item, seriesId: nil, addedAt: .now)
         let reporter = PlaybackReporter(item: item) { kind, report in
-            await offline.sendStream(replay, kind: kind, report: report, client: client, generation: generation)
+            await offline.sendStream(replay, wasReplay: local != nil, kind: kind, report: report, client: client, generation: generation)
         }
         return Source(item: stream.playerItem(),
                       metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,
                                               episode: item.episodeNumber, overview: item.overview),
-                      positionTicks: item.positionTicks, runtimeTicks: item.runtimeTicks,
+                      positionTicks: local ?? item.positionTicks, runtimeTicks: item.runtimeTicks,
                       next: item.nextEpisode, segments: item.segments, reporter: reporter,
                       ask: { RatingQuestion.after(item, position: $0) },
                       tracks: item.subtitles, loadCaptions: { try await client.subtitles($0) })

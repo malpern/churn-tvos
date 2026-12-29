@@ -688,11 +688,19 @@ final class OfflineLibrary {
         return generation == playbackGeneration
     }
 
-    func sendStream(_ replay: OfflineTitle, kind: PlaybackReport.Kind, report: PlaybackReport,
+    func pendingReplayPosition(_ id: String) -> Int? {
+        _ = loadStops(for: id)
+        guard let latest = stops.last(where: { $0.id == id }) else { return nil }
+        // Download completions start a fresh viewing. Streamed stops carry the
+        // newer replay position, even when the server is still behind.
+        return latest.isReady ? 0 : latest.positionTicks
+    }
+
+    func sendStream(_ replay: OfflineTitle, wasReplay: Bool, kind: PlaybackReport.Kind, report: PlaybackReport,
                     client: ChurnClient, generation: UUID) async {
         guard generation == playbackGeneration else { return }
         _ = await ordered(replay.id) { [self] in
-            if kind == .stop, !loadStops(for: replay.id) || firstStop(replay.id) != nil {
+            if kind == .stop, !loadStops(for: replay.id) || wasReplay || firstStop(replay.id) != nil {
                 var stop = replay
                 stop.positionTicks = report.positionTicks
                 stop.unsent = true
