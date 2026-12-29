@@ -1602,10 +1602,10 @@ final class PhoneModel {
 	}
 
 	func phoneRefresh(until deadline: ContinuousClock.Instant,
+					  path: @escaping @MainActor @Sendable () async -> Bool = { false },
 					  alertTimeout: @escaping @Sendable (ContinuousClock.Instant) async -> Void = { end in
 						  try? await Task.sleep(until:end,clock:.continuous)
-					  },
-					  path: @escaping @MainActor @Sendable () async -> Bool = { false }) async {
+					  }) async {
 		guard !Task.isCancelled, !defaults.bool(forKey: "offlineCleanupRequired") else { return }
 		let generation = signOuts
 		if phase != .ready {
