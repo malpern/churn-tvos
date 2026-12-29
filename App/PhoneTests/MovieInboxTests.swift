@@ -803,6 +803,60 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.spotlight.updates.isEmpty)
     }
 
+    @Test func requiresIdentityBeforeRegisteringServices() async {
+        let rig = PhoneRig(signedIn:household())
+        await rig.model.restoreBackgroundSession()
+        #expect(rig.push.registered == 0)
+        #expect(rig.cookies.all.isEmpty)
+        await rig.model.becameActive()
+        #expect(rig.push.registered > 0)
+        #expect(!rig.cookies.all.isEmpty)
+    }
+
+    @Test func missingIdentityCannotPersistAProvisionalAccount() async throws {
+        let rig = PhoneRig()
+        rig.model.phase = .signIn(StubChurn.baseURL)
+        rig.churn.answer("POST tv/pair/start",Fixture.pairing())
+        rig.churn.answer("GET tv/pair/ABC123",["status":"approved","token":"t"])
+        rig.churn.answer("GET auth/session",["authenticated":true])
+        rig.model.signIn(presenting:FakeApprovalPage())
+        try #require(await eventually { rig.model.phase == .ready || rig.model.message != nil })
+        #expect(rig.store.saved == nil)
+        rig.churn.answer("GET auth/session",["authenticated":true,"user":StubChurn.sam])
+        rig.model.signIn(presenting:FakeApprovalPage())
+        #expect(await eventually { rig.store.saved?.current?.userId == "sam" })
+    }
+
+    @Test func coldOfflineLinksWaitForReconnection() async {
+        let rig = PhoneRig(signedIn:household())
+        rig.churn.offline = true
+        rig.model.open(.play(itemId:"j1"))
+        rig.model.open(.title(itemId:"j3"))
+        await rig.model.start()
+        #expect(rig.model.playing == nil)
+        rig.churn.offline = false
+        await rig.model.becameActive()
+        #expect(rig.model.playing?.itemId == "j1")
+        #expect(rig.model.destination != nil)
+    }
+
+    @Test func claimedAlertIsIndependentOfNewClaimFailure() async throws {
+        let rig = PhoneRig(signedIn:household())
+        var list = ArrivalList()
+        list.add(try decode(Fixture.dune), at:.now)
+        list.add(try decode(Fixture.severance), at:.now)
+        rig.defaults.set(try JSONEncoder().encode(list),forKey:"arrivals.sam")
+        await rig.model.restoreBackgroundSession()
+        rig.notices.deliveryFailed = true
+        rig.churn.answer("GET library",["state":"ok","items":[Fixture.duneInLibrary]])
+        _ = await rig.model.checkBackgroundArrivals()
+        rig.notices.deliveryFailed = false
+        rig.churn.answer("GET library",["state":"ok","items":[Fixture.duneInLibrary,["id":"j7","name":"Severance","type":"Series","tvdbId":371980]]])
+        rig.churn.answer("POST ready-alerts/claim",status:503,[:] as [String:String])
+        _ = await rig.model.checkBackgroundArrivals()
+        #expect(rig.notices.allPosted.map(\.key) == [Fixture.duneKey])
+    }
+
     @Test func lockedPhoneRestoresAfterUnlock() async {
         let rig = PhoneRig(signedIn: household())
         rig.store.pairingTemporarilyUnavailable = true
