@@ -33,6 +33,7 @@ final class DemoServer: HTTPTransport {
     private struct State {
         /// Radarr ids of movies got, with when their download started.
         var started: [Int: Date] = [:]
+        var pendingMovie = ProcessInfo.processInfo.environment["CHURN_DEMO_INBOX"] == "1"
         var downloadQuality = "automatic"
         var nextId = 100
         var added: [String: Int] = [:]
@@ -132,6 +133,17 @@ final class DemoServer: HTTPTransport {
         case (_, "meta"):
             json = ["api": ["versions": [1], "current": 1], "features": ["device-pairing", "playback-client-tvos"]]
         // CHURN_DEMO_HOUSE_TV=1: a made-up TV that Churn can open its app on.
+        case ("GET", "iphone-downloads"):
+            json = ["phones": [["id": "demo", "name": "iPhone"]]]
+        case ("POST", "iphone-downloads"):
+            json = [:] as [String: Any]
+        case ("POST", "iphone-downloads/inbox"):
+            let accepted = (body["received"] as? [String])?.contains("demo") == true
+            let queued = state.withLock { s in
+                if accepted { s.pendingMovie = false }
+                return s.pendingMovie
+            }
+            json = ["phoneId": "demo", "requests": queued ? [["id": "demo", "itemId": "j1"]] : []]
         case (_, "apple-tvs"):
             json = ["tvs": PlayOnTV.demoHouseTV ? [["id": "media_player.bedroom", "name": "Bedroom"]] : []]
         case let ("POST", p) where p.hasPrefix("apple-tvs/"):

@@ -35,6 +35,7 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     public var downloadID: UUID?
     /// Downloads only on Wi-Fi, waiting for it when there's none.
     public var wifiOnly: Bool?
+    public var fromMac: Bool?
     /// Keep tracking a cancelled transfer until its final callback releases its file.
     public var removalRequested: Bool?
     /// Where playback stopped on this device.

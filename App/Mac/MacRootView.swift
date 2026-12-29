@@ -228,6 +228,17 @@ struct MacMainView: View {
         }
         .searchable(text: $navigator.query, placement: .toolbar, prompt: Text("Movies, shows and people"))
         .searchFocused($searchFocused)
+        .overlay(alignment: .bottom) {
+            if let text = model.phoneConfirmation {
+                Label(text, systemImage: "checkmark.circle.fill")
+                    .padding().background(.regularMaterial, in: Capsule()).padding()
+                    .allowsHitTesting(false)
+                    .task(id: text) {
+                        try? await Task.sleep(for: .seconds(3))
+                        if !Task.isCancelled, model.phoneConfirmation == text { model.phoneConfirmation = nil }
+                    }
+            }
+        }
         // ⌘F: ready to type, even with the toolbar hidden.
         .onChange(of: navigator.focusFind) {
             NSApp.keyWindow?.toolbar?.isVisible = true

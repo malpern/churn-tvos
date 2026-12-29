@@ -156,7 +156,7 @@ final class OfflineLibrary {
         allowsCellular = allowed
         defaults?.set(allowed, forKey: Self.cellularKey)
         guard allowed, let client else { return }
-        for title in shelf.titles where isWaitingForWiFi(title) {
+        for title in shelf.titles where title.fromMac != true && isWaitingForWiFi(title) {
             await remove(title.id, thenDownloadWith: client)
         }
     }
@@ -249,13 +249,20 @@ final class OfflineLibrary {
                            episodeNumber: next.episodeNumber ?? 0)
     }
 
+    func hasTransferOrCopy(_ id: String) -> Bool {
+        guard let title = shelf.title(id), title.removalRequested != true else { return false }
+        if case .downloading = title.state { return true }
+        return playableURL(id) != nil
+    }
+
     // MARK: Downloading
 
     /// Asks Churn for the stream at download quality and saves it.
-    func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil) async {
+    func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, fromMac: Bool = false) async {
         if case .downloading = shelf.title(itemId)?.state { return }
         guard !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
+        let requiresWiFi = fromMac || shelf.title(itemId)?.fromMac == true
         let attempt = UUID()
         preparing[itemId] = attempt
         defer { if preparing[itemId] == attempt { preparing[itemId] = nil } }
@@ -276,6 +283,10 @@ final class OfflineLibrary {
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)
             if let prompt = storageWarning(for: request, protecting: playingID) {
+                if fromMac {
+                    problems[itemId] = String(localized: "Free up space, then try again.")
+                    return
+                }
                 if let current = storagePrompt {
                     if current.request.itemID != itemId {
                         recordFailure(itemId, message: prompt.failureMessage)
@@ -287,7 +298,8 @@ final class OfflineLibrary {
             }
             var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
             title.downloadID = attempt
-            let wifiOnly = !allowsCellular
+            title.fromMac = requiresWiFi
+            let wifiOnly = requiresWiFi || !allowsCellular
             title.wifiOnly = wifiOnly
             try shelf.add(title)
             let description = Self.taskDescription(for: title)
@@ -322,6 +334,8 @@ final class OfflineLibrary {
             try? shelf.update(id) { $0.state = .failed(message) }
         }
     }
+
+    func retryQueuedMovie(_ id: String) { problems[id] = nil }
 
     func dismissStoragePrompt() { storagePrompt = nil }
 

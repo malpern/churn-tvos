@@ -28,6 +28,19 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["churn.demo.invalid"].exists, app.debugDescription)
     }
 
+    func testMovieFromMacWaitsForWiFiAndCanBeCancelled() throws {
+        try XCTSkipIf(isPad, "Only an iPhone accepts a queue from the Mac.")
+        let app = signedIn(.portrait, ["CHURN_DEMO_INBOX": "1"])
+        openTab("Downloads", in: app)
+        let local = app.segmentedControls.firstMatch.buttons["On This iPhone"]
+        XCTAssertTrue(local.waitForExistence(timeout: 10))
+        if !local.isSelected { local.tap() }
+        XCTAssertTrue(app.staticTexts["Waiting for Wi-Fi"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Arrival"].exists)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["No Downloads"].waitForExistence(timeout: 10))
+    }
+
     func testBrowseFromHome() {
         let app = signedIn()
         let movies = app.buttons["Movies"].firstMatch

@@ -34,6 +34,7 @@ final class PhoneModel {
     var phase: Phase = .launching
     var address: String
     var message: String?
+    var phoneConfirmation: String?
 
     private(set) var client: ChurnClient?
     private(set) var user: AuthUser?
@@ -557,7 +558,66 @@ final class PhoneModel {
         if phase == .ready, libraryLoaded { action() } else { whenReady.append(action) }
     }
 
+    #if os(iOS)
+    // A matching movie must come from this user's library, never a URL or
+    // stream supplied by the sending Mac.
+    private(set) var downloadPhoneCode: String?
+    private(set) var movieInbox: [MovieTransfer] = []
+    private(set) var checkingInbox = false
+    var demoMode: Bool { demo }
+    var downloadWiFi = false
+    private let receiptKey = "phoneMovieReceipts"
+
+    func checkMovieInbox() async {
+        guard phase == .ready, let client, !checkingInbox else { return }
+        let session = signOuts
+        checkingInbox = true
+        defer { checkingInbox = false }
+        let receipts = defaults.stringArray(forKey: receiptKey) ?? []
+        guard let entries = try? await client.phoneInbox(received: receipts), session == signOuts else { return }
+        defaults.removeObject(forKey: receiptKey)
+        downloadPhoneCode = String(entries.phoneId.prefix(4))
+        movieInbox = entries.requests.filter { !receipts.contains($0.id) }
+        for entry in movieInbox {
+            guard session == signOuts, !Task.isCancelled else { return }
+            let id = entry.itemId
+            if !offline.hasTransferOrCopy(id) {
+                guard offline.title(id)?.removalRequested != true else { continue }
+                guard downloadWiFi, movies.contains(where: { $0.id == id }),
+                      offline.problems[id] == nil, offline.storagePrompt == nil else { continue }
+                await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, fromMac: true)
+            }
+            guard session == signOuts else { return }
+            if offline.hasTransferOrCopy(id) { acknowledge(entry) }
+        }
+        let accepted = defaults.stringArray(forKey: receiptKey) ?? []
+        if !accepted.isEmpty, let remaining = try? await client.phoneInbox(received: accepted), session == signOuts {
+            defaults.removeObject(forKey: receiptKey)
+            movieInbox = remaining.requests.filter { !accepted.contains($0.id) }
+        }
+    }
+
+    private func acknowledge(_ entry: MovieTransfer) {
+        var ids = defaults.stringArray(forKey: receiptKey) ?? []
+        ids.append(entry.id)
+        defaults.set(ids, forKey: receiptKey)
+        movieInbox.removeAll { $0.id == entry.id }
+    }
+
+    func dismissTransfer(_ entry: MovieTransfer) async {
+        guard !checkingInbox, movieInbox.contains(where: { $0.id == entry.id }) else { return }
+        acknowledge(entry)
+        await checkMovieInbox()
+    }
+    #endif
+
     func signOut() {
+        phoneConfirmation = nil
+        #if os(iOS)
+        downloadPhoneCode = nil
+        movieInbox = []
+        defaults.removeObject(forKey: receiptKey)
+        #endif
         // Churn stops pushing to this device's Live Activity; asked before
         // the sign-in is cleared below.
         if let client {

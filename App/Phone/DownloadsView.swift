@@ -89,6 +89,37 @@ private struct SavedDownloadsView: View {
 
     var body: some View {
         List {
+            if !model.movieInbox.isEmpty {
+                Section("From Mac") {
+                    ForEach(model.movieInbox) { request in
+                        let movie = model.movies.first { $0.id == request.itemId }
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: movie?.name ?? String(localized: "Waiting for Library"))
+                                if let issue = offline.problems[request.itemId] {
+                                    Text(verbatim: issue).foregroundStyle(.secondary).font(.caption)
+                                } else {
+                                    Text(model.downloadWiFi ? "Queued" : "Waiting for Wi-Fi")
+                                        .foregroundStyle(.secondary).font(.caption)
+                                }
+                            }
+                            Spacer()
+                            if offline.problems[request.itemId] != nil {
+                                Button("Retry") {
+                                    offline.retryQueuedMovie(request.itemId)
+                                    Task { await model.checkMovieInbox() }
+                                }
+                            }
+                            Button("Cancel", systemImage: "xmark.circle") {
+                                Task { await model.dismissTransfer(request) }
+                            }
+                            .labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(model.checkingInbox)
+                    }
+                }
+            }
             if !offline.shelf.movies.isEmpty {
                 Section {
                     ForEach(offline.shelf.movies) { SavedRow(title: $0) }
@@ -116,7 +147,7 @@ private struct SavedDownloadsView: View {
         // On a large screen, rows as wide as you'd read, not the whole screen.
         .frame(maxWidth: layout.readableWidth ?? .infinity)
         .overlay {
-            if offline.shelf.titles.isEmpty {
+            if offline.shelf.titles.isEmpty && model.movieInbox.isEmpty {
                 ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
                                        description: Text("Download movies and episodes to watch them without a connection."))
             }

@@ -43,6 +43,9 @@ struct PhoneSettings: View {
                     DownloadQualitySection(client: client)
                 }
                 Section {
+                    if let code = model.downloadPhoneCode {
+                        LabeledContent("Download from Mac", value: "iPhone · \(code)")
+                    }
                     Toggle("Download over Cellular", isOn: Binding(
                         get: { model.offline.allowsCellular },
                         set: { allowed in Task { await model.offline.allowCellular(allowed, client: model.client) } }
@@ -50,6 +53,9 @@ struct PhoneSettings: View {
                 } header: {
                     Text("Downloads")
                 } footer: {
+                    if model.downloadPhoneCode != nil {
+                        Text("On your Mac, right-click a movie and choose Download to iPhone. Movies sent from Mac always wait for Wi-Fi.")
+                    }
                     Text("An hour of video is about 2.3 GB. When this is off, downloads you start wait for Wi-Fi, and don't use a personal hotspot.")
                 }
 

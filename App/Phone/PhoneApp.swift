@@ -16,6 +16,15 @@ struct PhoneApp: App {
         AppDependencyManager.shared.add(dependency: model)
     }
 
+    private var wantsPhoneChecks: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && model.phase == .ready && !UnitTests.running && !model.demoMode
+    }
+
+    private static func permitsDownloads(_ path: NWPath) -> Bool {
+        path.status == .satisfied && path.usesInterfaceType(.wifi)
+            && !path.isExpensive && !path.isConstrained && !path.usesInterfaceType(.cellular)
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -40,8 +49,22 @@ struct PhoneApp: App {
                 outcome.map { $0.succeeded ? .success : .error }
             }
             .task { if !UnitTests.running { await model.start() } }
+            .task(id: model.phase == .ready && scenePhase == .active) {
+                guard !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone,
+                      model.phase == .ready, scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    await model.checkMovieInbox()
+                    try? await Task.sleep(for: .seconds(30))
+                }
+            }
+            .onChange(of: model.downloadWiFi) { _, wifi in
+                if wifi, !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone {
+                    Task { await model.checkMovieInbox() }
+                }
+            }
             .task {
                 for await path in NWPathMonitor() {
+                    model.downloadWiFi = !model.demoMode && Self.permitsDownloads(path)
                     model.offline.onCellular = path.status == .satisfied
                         && (path.isExpensive || path.usesInterfaceType(.cellular))
                 }
@@ -62,13 +85,26 @@ struct PhoneApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             // Closed with something on its way: look now and then for it.
-            if phase == .background { ReadyNotifications.shared.scheduleCheck(waiting: model.activeCount > 0) }
+            if phase == .background { ReadyNotifications.shared.scheduleCheck(waiting: model.activeCount > 0 || wantsPhoneChecks) }
             if phase == .active { Task { await model.becameActive() } }
         }
         .backgroundTask(.appRefresh(ReadyNotifications.refreshTask)) {
-            let waiting = await model.checkInBackground()
-            await ReadyNotifications.shared.scheduleCheck(waiting: waiting)
+            await refreshInBackground()
         }
+    }
+
+    @MainActor
+    private func refreshInBackground() async {
+        let waiting = await model.checkInBackground()
+        if wantsPhoneChecks {
+            // On a background launch the window's path monitor may not exist.
+            for await path in NWPathMonitor() {
+                model.downloadWiFi = !model.demoMode && Self.permitsDownloads(path)
+                break
+            }
+            await model.checkMovieInbox()
+        }
+        ReadyNotifications.shared.scheduleCheck(waiting: waiting || wantsPhoneChecks)
     }
 }
 
@@ -114,7 +150,7 @@ struct PhoneTabs: View {
                 }
                 .screenLayout()
             }
-            .badge(model.activeCount + model.offline.downloadingCount)
+            .badge(model.activeCount + model.offline.downloadingCount + model.movieInbox.count)
             // Not the old Downloads tab's ID: hiding that one mustn't hide the queue.
             .customizationID("allDownloads")
             Tab(value: .search, role: .search) {
@@ -218,7 +254,7 @@ struct PhoneTabs: View {
     private func choose(_ chosen: PhoneTab) {
         if chosen == .downloads, tab != .downloads {
             downloadSection = downloadSection.opening(queueIsEmpty: model.arrivals.items.isEmpty,
-                                                      deviceIsEmpty: model.offline.shelf.titles.isEmpty,
+                                                      deviceIsEmpty: model.offline.shelf.titles.isEmpty && model.movieInbox.isEmpty,
                                                       reachable: model.reachable)
         }
         tab = chosen
