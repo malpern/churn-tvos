@@ -259,7 +259,20 @@ final class PhoneModel {
     @ObservationIgnored private var backgroundOpening: Task<Void, Never>?
     @ObservationIgnored private var foregroundOpening: Task<Void, Never>?
     private var needsForegroundValidation = false
+    private var offlineLaunch = false
     private var removalTask: Task<Void, Never>?
+
+    private var locallySignedOut: Bool { !demo && defaults.bool(forKey:"locallySignedOut") }
+
+    private func forgetPairing() {
+        if !demo { defaults.set(true,forKey:"locallySignedOut") }
+        store.delete()
+        if !demo {
+            do {
+                if try store.lookupPairing() == nil { defaults.removeObject(forKey:"locallySignedOut") }
+            } catch { /* Do not restore until an explicit new pairing. */ }
+        }
+    }
 
     func start() async {
         let generation = signOuts
@@ -273,12 +286,12 @@ final class PhoneModel {
         restoringSession = true
         defer { restoringSession = false }
         if demo {
-            store.delete()
+            forgetPairing()
             phase = .signIn(Demo.baseURL)
             return
         }
         let pairing: Household?
-        do { pairing = try store.lookupPairing() }
+        do { pairing = locallySignedOut ? nil : try store.lookupPairing() }
         catch PairingAccessError.locked { waitingForUnlock = true; return }
         catch {
             waitingForUnlock = false
@@ -342,7 +355,7 @@ final class PhoneModel {
     func accept(_ invitation: Invitation) {
         guard !demo else { return }
         let pairing: Household?
-        do { pairing = try store.lookupPairing() }
+        do { pairing = locallySignedOut ? nil : try store.lookupPairing() }
         catch PairingAccessError.locked {
             deviceProblem = String(localized:"Unlock your device and open the link again.")
             return
@@ -600,7 +613,10 @@ final class PhoneModel {
         #if os(iOS)
         if !canUseDownloads(baseURL,userId,restoring:false) { return }
         #endif
-        if !demo { try store.save(household) }
+        if !demo {
+            try store.save(household)
+            defaults.removeObject(forKey:"locallySignedOut")
+        }
         personId = userId
         // This Mac's own Churn is "localhost" only here, never to the person's
         // other devices, which share the address through iCloud.
@@ -634,6 +650,7 @@ final class PhoneModel {
             defaults.removeObject(forKey: "offlineCleanupRequired")
         }
         #endif
+        offlineLaunch = false
         needsForegroundValidation = !loadLibrary
         if checking {
             do {
@@ -657,7 +674,7 @@ final class PhoneModel {
                 if let personId {
                     defaults.removeObject(forKey: "pendingReady.\(client.baseURL.absoluteString).\(personId)")
                 }
-                store.delete()
+                forgetPairing()
                 self.client = nil
                 self.personId = nil
                 resetForegroundActions()
@@ -670,7 +687,9 @@ final class PhoneModel {
                 phase = .signIn(client.baseURL)
                 return
             } catch {
-                // Offline: keep the sign-in and show what there is.
+                // Offline: keep local copies, but revalidate before account writes.
+                offlineLaunch = true
+                reachable = false
             }
         }
         guard opening == signOuts else { return }
@@ -976,6 +995,7 @@ final class PhoneModel {
     }
 
     private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?, waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
+        if needsForegroundValidation || offlineLaunch, !(await validateRestoredSession(foreground:false)) { return }
         await offline.waitForTransfers()
         guard inTime(deadline), session == signOuts else { return }
         // A slow inbox must not prevent episode saves, or vice versa.
@@ -1259,7 +1279,7 @@ final class PhoneModel {
         defaults.removeObject(forKey: "usedPlayOnTV")
         needsForegroundValidation = false
         beginDownloadRemoval()
-        store.delete()
+        forgetPairing()
         if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil
         user = nil
@@ -1291,6 +1311,9 @@ final class PhoneModel {
     private func refreshLibrary(foreground: Bool) async {
         guard let client else { return }
         let generation = signOuts
+        if !foreground || needsForegroundValidation || offlineLaunch {
+            guard await validateRestoredSession(foreground:foreground), generation == signOuts else { return }
+        }
         // First, where anything watched offline stopped, so Continue
         // Watching (here and on the TV) includes it.
         await sendOfflinePositions(client)
@@ -1314,11 +1337,7 @@ final class PhoneModel {
         }
         // Just signed in, or opened offline or in the background: learn who is
         // signed in, and whether this Churn downloads, once it answers.
-        if !foreground {
-            await validateRestoredSession(foreground: false)
-        } else if needsForegroundValidation, response?.state == .ok {
-            await validateRestoredSession()
-        } else if user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
+        if foreground, user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
             guard generation == signOuts else { return }
             guard session.user == nil || session.user?.id == personId else { signOut(); return }
             user = session.user
@@ -1367,6 +1386,7 @@ final class PhoneModel {
     private struct PendingNotice: Codable {
         let arrival: Arrival
         var claimed = false
+        var claimID: UUID? = UUID()
     }
     private var noticeKey: String? {
         guard !demo, let client, let personId else { return nil }
@@ -1395,9 +1415,16 @@ final class PhoneModel {
         }
         prune()
         let pending = pendingNotices.values.map(\.arrival)
-        let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.map(\.key)
+        let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.prefix(200).map(\.key)
         if !keys.isEmpty {
-            guard let mine = demo ? Set(keys) : try? await client.confirmReady(keys) else { return }
+            // Persist before sending. A lost reply must retry with the same
+            // device/title claim even if the app or server has restarted.
+            for key in keys where pendingNotices[key]?.claimID == nil {
+                pendingNotices[key]?.claimID = UUID()
+            }
+            let ids = keys.compactMap { pendingNotices[$0]?.claimID }
+            guard ids.count == keys.count,
+                  let mine = demo ? Set(keys) : try? await client.confirmReady(keys, claimIds: ids) else { return }
             guard generation == signOuts else { return }
             prune()
             for arrival in pending where keys.contains(arrival.key) {
@@ -1480,7 +1507,7 @@ final class PhoneModel {
 
     var shouldScheduleRefresh: Bool {
         if hasArrivalWork { return true }
-        guard !demo, !defaults.bool(forKey:"offlineCleanupRequired") else { return false }
+        guard !demo, !locallySignedOut, !defaults.bool(forKey:"offlineCleanupRequired") else { return false }
         if phase == .ready { return true }
         do { return try store.lookupPairing()?.current != nil }
         catch PairingAccessError.locked { return phase == .launching }
@@ -1501,7 +1528,7 @@ final class PhoneModel {
     @ObservationIgnored private var lastActivitySucceeded = false
 
     var hasPhoneRegistration: Bool {
-        !demo && !defaults.bool(forKey: "offlineCleanupRequired") && (phase == .ready || store.load()?.current != nil)
+        !demo && !locallySignedOut && !defaults.bool(forKey: "offlineCleanupRequired") && (phase == .ready || store.load()?.current != nil)
     }
 
     func phoneRefresh(until deadline: ContinuousClock.Instant,
@@ -1570,7 +1597,7 @@ final class PhoneModel {
     func restoreBackgroundSession() async {
         if let backgroundOpening { return await backgroundOpening.value }
         guard phase == .launching, !restoringSession, !needsDownloadCleanup, !needsDownloadDecision,
-              !demo, let saved = store.load(), let person = saved.current else { return }
+              !demo, !locallySignedOut, let saved = store.load(), let person = saved.current else { return }
         restoringSession = true
         let generation = signOuts
         let opening = Task {
@@ -1621,23 +1648,28 @@ final class PhoneModel {
         for await _ in finished.stream {}
     }
 
-    private func validateRestoredSession(foreground: Bool = true) async {
-        guard needsForegroundValidation || !foreground, let client else { return }
+    @discardableResult
+    private func validateRestoredSession(foreground: Bool = true) async -> Bool {
+        guard let client else { return false }
+        if foreground && !needsForegroundValidation && !offlineLaunch { return true }
         let current = signOuts
         do {
             let result = try await client.session()
-            guard current == signOuts else { return }
+            guard current == signOuts else { return false }
             guard result.authenticated, result.user == nil || result.user?.id == personId else { throw ChurnError.http(status: 401, code: nil, message: nil) }
             user = result.user
             downloadsOn = result.downloads ?? true
+            offlineLaunch = false
             if foreground { needsForegroundValidation = false }
+            return true
         } catch let error as ChurnError where error.isUnauthorized {
-            guard current == signOuts else { return }
+            guard current == signOuts else { return false }
             signOut()
             if foreground { await removalTask?.value }
         } catch {
             // Keep local copies accessible offline. Validate again on return.
         }
+        return false
     }
 
     /// The app came back to the front: reload if it has been a while, so
@@ -1758,7 +1790,7 @@ final class PhoneModel {
     /// may have been launched in the background for this, before it has
     /// opened anyone's library, so the saved sign-in is used directly.
     func answerFromAlert(_ device: WaitingDevice, allow: Bool) async {
-        guard !demo else { return }
+        guard !demo, !locallySignedOut else { return }
         let client = client ?? store.load().flatMap { saved in
             saved.current.map { ChurnClient(baseURL: saved.baseURL, token: $0.token, transport: transport) }
         }

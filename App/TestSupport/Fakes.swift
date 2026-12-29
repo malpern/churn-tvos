@@ -137,6 +137,7 @@ final class MemoryPairingStore: PairingStore {
     private(set) var deletes = 0
     var pairingTemporarilyUnavailable = false
     var failsToSave = false
+    var failsToDelete = false
 
     init(_ household: Household? = nil) { saved = household }
 
@@ -161,6 +162,7 @@ final class MemoryPairingStore: PairingStore {
     }
 
     func delete() {
+        if failsToDelete { return }
         saved = nil
         deletes += 1
     }

@@ -536,7 +536,7 @@ private struct TimingOutArtwork: HTTPTransport {
     @Test(.timeLimit(.minutes(1))) func signedOutDuringFailedResumeStopsAllLookups() async {
         let rig = PhoneRig(signedIn: household())
         await rig.model.restoreBackgroundSession()
-        rig.churn.answer("GET auth/session", ["authenticated":false])
+        // A revoked pairing now stops before indexing. Sign out during resume after a valid lookup.
         let indexed = AsyncStream<Void>.makeStream()
         rig.spotlight.didUpdate = { indexed.continuation.finish() }
         let suspended = rig.churn.suspend("GET library/resume")
@@ -770,6 +770,37 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.model.phase = .launching
         await rig.model.start()
         #expect(rig.model.needsDownloadDecision)
+    }
+
+    @Test func offlineLogoutSurvivesFailedKeychainDelete() async {
+        let rig = PhoneRig(signedIn:household())
+        await rig.model.start()
+        rig.churn.offline = true
+        rig.store.failsToDelete = true
+        rig.model.signOut()
+        let next = PhoneRig(signedIn:rig.store.saved,defaults:rig.defaults)
+        next.store.failsToDelete = true
+        next.churn.offline = true
+        await next.model.restoreBackgroundSession()
+        #expect(next.model.client == nil)
+        await next.model.start()
+        #expect(next.model.phase != .ready)
+        #expect(!next.model.hasPhoneRegistration)
+    }
+
+    @Test func mismatchCannotSendPositionsOrIndexLibrary() async throws {
+        let rig = PhoneRig(signedIn:household())
+        await rig.model.restoreBackgroundSession()
+        let client = try #require(rig.model.client)
+        rig.churn.answer("GET playback/items/j1",Fixture.playback())
+        await rig.model.offline.download("j1",seriesId:nil,client:client)
+        rig.model.offline.played("j1",positionTicks:500,sent:false)
+        var person = StubChurn.sam
+        person["id"] = "other"
+        rig.churn.answer("GET auth/session",["authenticated":true,"user":person])
+        _ = await rig.model.checkBackgroundArrivals()
+        #expect(!rig.churn.requested("POST playback/items/j1/stop"))
+        #expect(rig.spotlight.updates.isEmpty)
     }
 
     @Test func lockedPhoneRestoresAfterUnlock() async {
@@ -1052,6 +1083,31 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.model.signOut()
         for await _ in started { break }
         #expect(!rig.churn.requested("POST auth/logout"))
+    }
+
+    @Test func lostClaimReplyReusesTheSameIdentifier() async throws {
+        let defaults = freshDefaults()
+        var list = ArrivalList()
+        list.add(try decode(Fixture.dune), at: .now)
+        defaults.set(try JSONEncoder().encode(list), forKey: "arrivals.sam")
+        let response = ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]] as [String:Any]
+        let route = "POST ready-alerts/claim"
+        let first = PhoneRig(signedIn:household(),defaults:defaults)
+        first.churn.answer("GET library",response)
+        first.churn.answer(route,status:503,[:] as [String:String])
+        await first.model.restoreBackgroundSession()
+        _ = await first.model.checkBackgroundArrivals()
+        try #require(first.churn.requested(route))
+        #expect(first.notices.allPosted.isEmpty)
+        let ids = try #require(first.churn.body(of:route)?["claimIds"] as? [String])
+        #expect(ids.count == 1)
+        let next = PhoneRig(signedIn:household(),defaults:defaults)
+        next.churn.answer("GET library",response)
+        next.churn.answer(route,["keys":[Fixture.duneKey]])
+        await next.model.start()
+        #expect(next.churn.body(of:route)?["claimIds"] as? [String] == ids)
+        await next.model.refresh()
+        #expect(next.notices.allPosted.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1)),arguments:[true,false]) func cancelledClaimSurvivesRelaunchExactlyOnce(denied:Bool) async throws {

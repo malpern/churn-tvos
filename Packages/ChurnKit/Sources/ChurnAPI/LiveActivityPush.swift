@@ -66,7 +66,10 @@ extension ChurnClient {
         let ready = true
     }
 
-    private struct ReadyClaim: Codable { let keys: [String] }
+    private struct ReadyClaim: Codable {
+        let keys: [String]
+        var claimIds: [UUID]?
+    }
 
     /// Which of these arrivals this device should announce. Churn also pushes
     /// "Ready to watch." itself, so it is asked first and nobody hears twice.
@@ -77,9 +80,9 @@ extension ChurnClient {
     }
 
     /// Callers that can persist a pending claim retry transient failures.
-    public func confirmReady(_ keys: [String]) async throws -> Set<String> {
+    public func confirmReady(_ keys: [String], claimIds: [UUID]? = nil) async throws -> Set<String> {
         guard !keys.isEmpty else { return [] }
-        let req = try request(url("ready-alerts/claim"), method: "POST", body: ReadyClaim(keys: keys))
+        let req = try request(url("ready-alerts/claim"), method: "POST", body: ReadyClaim(keys: keys, claimIds: claimIds))
         let (data,response) = try await transport.send(req)
         if response.statusCode == 404 || response.statusCode == 501 { return Set(keys) }
         try Self.check(response,data)
