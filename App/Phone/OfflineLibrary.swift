@@ -115,6 +115,7 @@ final class OfflineLibrary {
                 try FileManager.default.createDirectory(at: historyDirectory, withIntermediateDirectories: true)
                 for url in waiting {
                     let suffix = url.lastPathComponent.split(separator: "-").suffix(2).joined(separator: "-")
+                    guard nextSequence <= Int.max / 2 else { return false }
                     let sequence = String(format: "%020lld", Int64(nextSequence))
                     try FileManager.default.moveItem(at: url, to: historyDirectory.appending(path: "\(owner)-\(sequence)-\(suffix)"))
                     nextSequence += 1
@@ -154,14 +155,30 @@ final class OfflineLibrary {
                 guard let order = Int(parts[1]), (0...Int.max / 2).contains(order) else { return nil }
                 return order
             }
+            guard (orders.max() ?? -1) < Int.max / 2 else { throw CocoaError(.fileWriteOutOfSpace) }
             let order = String(format: "%020lld", Int64((orders.max() ?? -1) + 1))
-            let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            let nonce: String
+            if otherViewer != nil {
+                // A crash can leave the original row and the preserved stop.
+                // Identify that exact position across both stages of recovery.
+                nonce = itemKey([owner, title.id, String(title.addedAt.timeIntervalSinceReferenceDate.bitPattern),
+                                 String(title.positionTicks), title.downloadID?.uuidString ?? ""].joined(separator: "/"))
+                for folder in [recoveryDirectory, historyDirectory] {
+                    let names: [String]
+                    do { names = try FileManager.default.contentsOfDirectory(atPath: folder.path) }
+                    catch let error as CocoaError where error.code == .fileReadNoSuchFile { continue }
+                    if names.contains(where: { $0.hasPrefix(owner + "-") && $0.hasSuffix("-" + nonce) }) { return }
+                }
+            } else {
+                nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            }
             let file = recoveryDirectory.appending(path: "\(owner)-\(order)-\(itemKey(title.id))-\(nonce)")
             try JSONEncoder().encode(title).write(to: file, options: .atomic)
             needsStopReload = true
             return
         }
         try FileManager.default.createDirectory(at: historyDirectory, withIntermediateDirectories: true)
+        guard nextSequence <= Int.max / 2 else { throw CocoaError(.fileWriteOutOfSpace) }
         let sequence = String(format: "%020lld", Int64(nextSequence))
         let file = historyDirectory.appending(path: "\(owner)-\(sequence)-\(itemKey(title.id))-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))")
         try JSONEncoder().encode(title).write(to: file, options: .atomic)
@@ -656,7 +673,7 @@ final class OfflineLibrary {
             report.positionTicks = position.ticks
             // This is a resume report, never a request to remove a download.
             report.state = .downloading(progress: 0)
-            report.downloadID = UUID()
+            report.downloadID = nil
             try writeStop(report, otherViewer: owner)
         }
     }
@@ -764,9 +781,15 @@ final class OfflineLibrary {
         return local
     }
 
+    private func activeClient(_ client: ChurnClient, generation: UUID) -> ChurnClient? {
+        guard generation == playbackGeneration else { return nil }
+        guard let viewer else { return client }
+        return viewer.client == client ? viewer.client : nil
+    }
+
     func sendStream(_ replay: OfflineTitle, wasReplay: Bool, kind: PlaybackReport.Kind, report: PlaybackReport,
                     client: ChurnClient, generation: UUID) async {
-        guard generation == playbackGeneration else { return }
+        guard let client = activeClient(client, generation: generation) else { return }
         // Persist a replay stop before waiting for older network calls. The
         // request currently in flight can then deliver this stop too.
         if kind == .stop, !loadStops(for: replay.id) || wasReplay || firstStop(replay.id) != nil {
@@ -798,6 +821,7 @@ final class OfflineLibrary {
         _ = await ordered(title.id) { [self] in
             var sent = false
             if let client {
+                guard let client = activeClient(client, generation: generation) else { return false }
                 if completed(title) {
                     if kind == .stop { return await drain(title.id, client: client) }
                     return false
@@ -828,7 +852,7 @@ final class OfflineLibrary {
         if firstStop(title.id) == title {
             // A crash can interrupt removal after the stop was persisted.
             // Never remove a replacement, even when it has the same item ID.
-            if var current = shelf.title(title.id), current.matchesDownload(title) {
+            if title.isReady, var current = shelf.title(title.id), current.matchesDownload(title) {
                 if current.isReady {
                     do { try preserveOtherViewers(&current) } catch { return }
                     completeRemoval(title.id)
@@ -1194,7 +1218,7 @@ private extension OfflineTitle {
 
 /// Validate and report a deferred completion with the same pairing, even if
 /// the shared media cookie belongs to a different sign-in.
-private struct PlaybackTransport: HTTPTransport {
+struct PlaybackTransport: HTTPTransport {
     let base: any HTTPTransport
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {

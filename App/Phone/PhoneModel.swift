@@ -479,11 +479,23 @@ final class PhoneModel {
         try Task.checkCancellation()
         let baseURL = client.baseURL
         let signedIn = client.signedIn(with: approved.token)
-        var user = approved.user
-        if user == nil { user = try await signedIn.session().user }
+        var user: AuthUser?
+        let pairing = ChurnClient(baseURL: baseURL, token: approved.token, transport: PlaybackTransport(base: transport))
+        for attempt in 0..<3 {
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(250)) }
+            let session = try await pairing.session()
+            guard session.authenticated else { throw ChurnError.pairingDenied }
+            if let person = session.user {
+                if let expected = approved.user, expected.id != person.id { throw ChurnError.pairingDenied }
+                user = person
+                break
+            }
+        }
+        try Task.checkCancellation()
+        guard let user, !user.id.isEmpty else { throw ChurnError.pairingExpired }
         var household = Household(baseURL: baseURL)
-        let userId = user?.id ?? UUID().uuidString
-        household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
+        let userId = user.id
+        household.add(PairedPerson(userId: userId, name: user.name, token: approved.token))
         personId = userId
         if !demo { try store.save(household) }
         // This Mac's own Churn is "localhost" only here, never to the person's

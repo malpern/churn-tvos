@@ -176,6 +176,27 @@ import Testing
         #expect(rig.churn.requested("GET auth/session"))
     }
 
+    @Test func approvalWaitsForTheActualViewerBeforeSaving() async throws {
+        let rig = rigAtSignIn()
+        rig.churn.answer("GET tv/pair/ABC123", ["status": "approved", "token": "new-token"])
+        rig.churn.answer("GET auth/session", ["authenticated": true])
+        rig.model.signIn(presenting: FakeApprovalPage())
+        try #require(await eventually { rig.churn.requested("GET auth/session") })
+        rig.churn.answer("GET auth/session", ["authenticated": true, "user": StubChurn.sam])
+        try #require(await eventually { rig.model.phase == .ready })
+        #expect(rig.store.saved?.current?.userId == "sam")
+    }
+
+    @Test func aMismatchedApprovalIsNotSaved() async throws {
+        let rig = rigAtSignIn()
+        rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+        rig.churn.answer("GET auth/session", ["authenticated": true, "user": ["id": "lee", "name": "Lee", "isAdmin": false]])
+        rig.model.signIn(presenting: FakeApprovalPage())
+        try #require(await eventually { rig.model.phase == .ready || rig.model.message != nil })
+        #expect(rig.store.saved == nil)
+        #expect(rig.model.client == nil)
+    }
+
     @Test func aRefusalSaysSoAndStaysOnSignIn() async {
         let rig = rigAtSignIn()
         rig.churn.answer("GET tv/pair/ABC123", ["status": "denied"])

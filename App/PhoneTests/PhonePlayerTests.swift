@@ -479,6 +479,41 @@ import UIKit
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 20)
     }
 
+    @Test func interruptedCleanupPreservesTheOtherStopOnlyOnce() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        rig.offline.played("j1", positionTicks: 20, sent: false)
+        let lee = ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server)
+        rig.offline.selectViewer(client: lee, person: "lee", transport: rig.server)
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.add(title)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        rig.server.answer("GET auth/session", ["authenticated": true, "user": ["id": "lee", "name": "Lee", "isAdmin": false]])
+        reopened.selectViewer(client: lee, person: "lee", transport: rig.server)
+        #expect(await reopened.deliverCompletion(for: "j1", client: lee))
+        reopened.selectSam(rig.server)
+        #expect(reopened.pendingPositions.map(\.positionTicks) == [20])
+    }
+
+    @Test func livePlaybackUsesOnlyTheSelectedPairing() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = DelayedStop(server: rig.server)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: transport)
+        library.selectViewer(client: client, person: "sam", transport: transport)
+        let title = try #require(library.title("j1"))
+        for kind in [PlaybackReport.Kind.start, .progress, .stop] {
+            await library.sendPlayback(title, kind: kind, report: title.stopReport, client: client,
+                                       generation: library.playbackGeneration)
+            await library.sendStream(title, wasReplay: false, kind: kind, report: title.stopReport, client: client,
+                                     generation: library.playbackGeneration)
+        }
+        #expect(transport.pairingOnly == Array(repeating: true, count: 6))
+    }
+
     @Test func upgradeRecoversAnUnsentPositionForTheExistingPairing() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -991,7 +1026,7 @@ private final class DelayedStop: HTTPTransport {
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if delayMetadata, request.url?.path.hasSuffix("/items/j1") == true { await withCheckedContinuation { waiting = $0 } }
-        if request.url?.path.hasSuffix("/j1/stop") == true || request.url?.path.hasSuffix("/auth/session") == true {
+        if request.url?.path.contains("/items/j1/") == true || request.url?.path.hasSuffix("/auth/session") == true {
             pairingOnly.append(!request.httpShouldHandleCookies && request.value(forHTTPHeaderField: "Authorization") == "Bearer token-sam")
         }
         if request.url?.path.hasSuffix("/j1/stop") == true, let body = request.httpBody,
