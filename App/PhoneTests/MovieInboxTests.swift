@@ -784,6 +784,14 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(await rig.model.checkScheduledArrivals())
         rig.churn.answer("GET activity", ["items":[] as [Any]])
         #expect(!(await rig.model.checkScheduledArrivals()))
+        let gate = signalPair()
+        rig.churn.lose("GET auth/session")
+        let started = rig.churn.suspend("GET auth/session",until:gate.stream)
+        let task = Task { await rig.model.checkScheduledArrivals() }
+        for await _ in started { break }
+        await rig.model.refresh()
+        gate.continuation.finish()
+        #expect(await task.value)
     }
 
     @Test func signedOutStopsScheduledChecks() async {
@@ -1432,7 +1440,7 @@ private struct TimingOutArtwork: HTTPTransport {
         let response = ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]] as [String:Any]
         rig.churn.answer("GET library", response)
         rig.churn.answer("POST ready-alerts/claim", status:granted ? 200 : 503, ["keys":[Fixture.duneKey]])
-        let started = rig.churn.suspend("POST ready-alerts/claim",completed:granted)
+        let started = rig.churn.suspend("POST ready-alerts/claim",completed:granted || denied)
         let task = Task { await rig.model.phoneRefresh(until:.now + .seconds(90)) }
         for await _ in started { break }
         task.cancel()

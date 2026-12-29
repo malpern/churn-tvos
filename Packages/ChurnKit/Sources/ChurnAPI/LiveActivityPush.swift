@@ -83,7 +83,7 @@ extension ChurnClient {
               let (data, response) = try? await transport.send(req) else { try Task.checkCancellation(); return Set(keys) }
         if response.statusCode == 401 || response.statusCode == 403 { return nil }
         guard response.statusCode == 200,
-              let claim = try? JSONDecoder().decode(ReadyClaim.self, from: data) else { return Set(keys) }
+              let claim = try? JSONDecoder().decode(ReadyClaim.self, from: data) else { try Task.checkCancellation(); return Set(keys) }
         return Set(claim.keys)
     }
 

@@ -1367,7 +1367,7 @@ final class PhoneModel {
 
     func refresh() async { await refreshLibrary(foreground: true) }
 
-    private func refreshLibrary(foreground: Bool) async {
+    private func refreshLibrary(foreground: Bool, completed: () -> Void = {}) async {
         guard let client else { return }
         let generation = signOuts
         if !foreground || needsForegroundValidation || offlineLaunch {
@@ -1415,6 +1415,7 @@ final class PhoneModel {
         if let requests { requested = requests }
         if response?.state == .ok, requests != nil {
             lastLibraryCheck = .now
+            completed()
             #if os(iOS)
             if !demo { defaults.set(lastLibraryCheck, forKey: receiptKey + ".lastCheck") }
             #endif
@@ -1584,13 +1585,12 @@ final class PhoneModel {
         let generation = signOuts
         await restoreBackgroundSession()
         guard phase == .ready, signOuts == generation else { return shouldScheduleRefresh }
-        let previous = lastLibraryCheck
-        let waiting = await checkBackgroundArrivals()
+        var complete = false
+        let waiting = await checkBackgroundArrivals { complete = true }
         guard signOuts == generation else { return shouldScheduleRefresh }
-        return waiting || !pendingNotices.isEmpty || Task.isCancelled || !lastActivitySucceeded || lastLibraryCheck == previous
+        return waiting || !pendingNotices.isEmpty || Task.isCancelled || !complete
     }
 
-    @ObservationIgnored private var lastActivitySucceeded = false
 
     var hasPhoneRegistration: Bool {
         !demo && !locallySignedOut && !defaults.bool(forKey: "offlineCleanupRequired") && (phase == .ready || store.load()?.current != nil)
@@ -1676,16 +1676,13 @@ final class PhoneModel {
         await opening.value
     }
 
-    func checkBackgroundArrivals(skipIdleLibrary: Bool = false) async -> Bool {
+    func checkBackgroundArrivals(skipIdleLibrary: Bool = false, completed: () -> Void = {}) async -> Bool {
         guard let client, phase == .ready else { return false }
         let current = signOuts
         let latest = try? await client.downloads()
         // Hold the snapshot until its owner is known.
         guard current == signOuts, !Task.isCancelled,
               await validateRestoredSession(foreground:false), current == signOuts, !Task.isCancelled else { return false }
-        #if os(iOS)
-        lastActivitySucceeded = latest != nil
-        #endif
         if let latest {
             _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
                                           at: .now, lastCheck: lastLibraryCheck)
@@ -1696,7 +1693,7 @@ final class PhoneModel {
            Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge {
             return false
         }
-        await refreshLibrary(foreground: false)
+        await refreshLibrary(foreground: false) { if latest != nil { completed() } }
         guard current == signOuts, !Task.isCancelled else { return false }
         // Before the system suspends the app again.
         await widgetsSaved()
