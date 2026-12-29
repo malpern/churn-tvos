@@ -825,389 +825,390 @@ final class PhoneModel {
                 if !library.isEmpty || !local() { action() }
                 return
             }
+            if playback && playing != nil { return }
             if triedForeground && local() { return }
         }
         if !playback || playing == nil { whenReady.append((playback, local, action)) }
     }
 
-    func playSaved(_ id: String, at seconds: Double? = nil) -> Bool {
-        #if os(iOS)
-        guard phase == .ready, !needsDownloadCleanup, offline.playableURL(id) != nil,
-              let title = offline.title(id) else { return false }
-        play(PlayRequest(itemId: id, title: title.name, startSeconds: seconds))
-        return true
-        #else
-        return false
-        #endif
-    }
+	func playSaved(_ id: String, at seconds: Double? = nil) -> Bool {
+		#if os(iOS)
+		guard phase == .ready, !needsDownloadCleanup, offline.playableURL(id) != nil,
+			  let title = offline.title(id) else { return false }
+		play(PlayRequest(itemId: id, title: title.name, startSeconds: seconds))
+		return true
+		#else
+		return false
+		#endif
+	}
 
-    #if os(iOS)
-    // A matching movie must come from this user's library, never a URL or
-    // stream supplied by the sending Mac.
-    private(set) var downloadPhoneCode: String?
-    private(set) var movieInbox: [MovieTransfer] = [] {
-        didSet { persist(movieInbox, accountKey("phoneMovieReceipts").map { $0 + ".inbox" }) }
-    }
-    @ObservationIgnored private var queueTask: Task<Void, Never>?
-    var checkingInbox: Bool { queueTask != nil }
-    var demoMode: Bool { demo }
-    @ObservationIgnored private var pathVersion = 0
-    var downloadWiFi = false { didSet { pathVersion &+= 1 } }
-    private var demoReceipts: [String] = []
-    private var pendingReceipts: [String] {
-        get { demo ? demoReceipts : defaults.stringArray(forKey: receiptKey) ?? [] }
-        set {
-            if demo { demoReceipts = newValue }
-            else if newValue.isEmpty { defaults.removeObject(forKey: receiptKey) }
-            else { defaults.set(newValue, forKey: receiptKey) }
-        }
-    }
+	#if os(iOS)
+	// A matching movie must come from this user's library, never a URL or
+	// stream supplied by the sending Mac.
+	private(set) var downloadPhoneCode: String?
+	private(set) var movieInbox: [MovieTransfer] = [] {
+		didSet { persist(movieInbox, accountKey("phoneMovieReceipts").map { $0 + ".inbox" }) }
+	}
+	@ObservationIgnored private var queueTask: Task<Void, Never>?
+	var checkingInbox: Bool { queueTask != nil }
+	var demoMode: Bool { demo }
+	@ObservationIgnored private var pathVersion = 0
+	var downloadWiFi = false { didSet { pathVersion &+= 1 } }
+	private var demoReceipts: [String] = []
+	private var pendingReceipts: [String] {
+		get { demo ? demoReceipts : defaults.stringArray(forKey: receiptKey) ?? [] }
+		set {
+			if demo { demoReceipts = newValue }
+			else if newValue.isEmpty { defaults.removeObject(forKey: receiptKey) }
+			else { defaults.set(newValue, forKey: receiptKey) }
+		}
+	}
 
-    private var receiptKey: String {
-        "phoneMovieReceipts.\(client?.baseURL.absoluteString ?? "").\(personId ?? "")"
-    }
+	private var receiptKey: String {
+		"phoneMovieReceipts.\(client?.baseURL.absoluteString ?? "").\(personId ?? "")"
+	}
 
-    struct EpisodeSave: Codable, Identifiable {
-        let id: UUID
-        let show: Int
-        var seriesId: String?
-        var needsLookup: Bool?
-        let tvdbId: Int?
-        let name: String
-        let season: Int
-        let number: Int
-        var itemID: String?
-        var expires = Date.now.addingTimeInterval(14 * 86400)
+	struct EpisodeSave: Codable, Identifiable {
+		let id: UUID
+		let show: Int
+		var seriesId: String?
+		var needsLookup: Bool?
+		let tvdbId: Int?
+		let name: String
+		let season: Int
+		let number: Int
+		var itemID: String?
+		var expires = Date.now.addingTimeInterval(14 * 86400)
 
-        func matchesShow(_ item: ChurnAPI.LibraryItem) -> Bool {
-            if let tvdbId, let known = item.tvdbId { return known == tvdbId }
-            return item.name.localizedCaseInsensitiveCompare(name) == .orderedSame
-        }
+		func matchesShow(_ item: ChurnAPI.LibraryItem) -> Bool {
+			if let tvdbId, let known = item.tvdbId { return known == tvdbId }
+			return item.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+		}
 
-        func matches(_ episode: ShowEpisode, showID: Int?) -> Bool {
-            show == showID && season == episode.seasonNumber && number == episode.episodeNumber
-        }
-    }
+		func matches(_ episode: ShowEpisode, showID: Int?) -> Bool {
+			show == showID && season == episode.seasonNumber && number == episode.episodeNumber
+		}
+	}
 
-    private var episodeKey: String? { accountKey("episodeSaves") }
+	private var episodeKey: String? { accountKey("episodeSaves") }
 
-    private(set) var episodeSaves: [EpisodeSave] = [] {
-        didSet { persist(episodeSaves, episodeKey) }
-    }
-    private(set) var startingEpisodes = Set<UUID>()
+	private(set) var episodeSaves: [EpisodeSave] = [] {
+		didSet { persist(episodeSaves, episodeKey) }
+	}
+	private(set) var startingEpisodes = Set<UUID>()
 
-    func restoreEpisodeSaves() {
-        let data = episodeKey.flatMap { defaults.data(forKey: $0) }
-        episodeSaves = data.flatMap { try? JSONDecoder().decode([EpisodeSave].self, from: $0) } ?? []
-    }
+	func restoreEpisodeSaves() {
+		let data = episodeKey.flatMap { defaults.data(forKey: $0) }
+		episodeSaves = data.flatMap { try? JSONDecoder().decode([EpisodeSave].self, from: $0) } ?? []
+	}
 
-    func getAndSave(_ episode: ShowEpisode, getting: ShowGetting, seriesId: String?) async {
-        guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
-        let session = signOuts
-        let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { shows.first { $0.id == seriesId }?.tvdbId }
-        await getting.getEpisode(episode) {
-            guard session == signOuts, !episodeSaves.contains(where: { $0.matches(episode, showID: show) }) else { return }
-            episodeSaves.append(EpisodeSave(id: UUID(), show: show, seriesId: seriesId, tvdbId: tvdbId, name: name,
-                                            season: episode.seasonNumber, number: episode.episodeNumber))
-        }
-    }
+	func getAndSave(_ episode: ShowEpisode, getting: ShowGetting, seriesId: String?) async {
+		guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
+		let session = signOuts
+		let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { shows.first { $0.id == seriesId }?.tvdbId }
+		await getting.getEpisode(episode) {
+			guard session == signOuts, !episodeSaves.contains(where: { $0.matches(episode, showID: show) }) else { return }
+			episodeSaves.append(EpisodeSave(id: UUID(), show: show, seriesId: seriesId, tvdbId: tvdbId, name: name,
+											season: episode.seasonNumber, number: episode.episodeNumber))
+		}
+	}
 
-    func cancelSave(_ id: UUID) {
-        if let item = episodeSaves.first(where: { $0.id == id })?.itemID {
-            offline.clearAutomaticProblem(item)
-        }
-        failedRequests["episode." + id.uuidString] = nil
-        episodeSaves.removeAll { $0.id == id }
-    }
+	func cancelSave(_ id: UUID) {
+		if let item = episodeSaves.first(where: { $0.id == id })?.itemID {
+			offline.clearAutomaticProblem(item)
+		}
+		failedRequests["episode." + id.uuidString] = nil
+		episodeSaves.removeAll { $0.id == id }
+	}
 
-    // Keep a separate starting position for each queue across short iOS
-    // refreshes, including cold launches. Never reorder the visible list.
-    func backgroundOrder<Element>(_ entries: [Element], queue: String, background: Bool) -> [Element] {
-        guard background, !demo, entries.count > 1 else { return entries }
-        let key = receiptKey + "." + queue + ".offset"
-        let start = defaults.integer(forKey: key) % entries.count
-        defaults.set((start + 1) % entries.count, forKey: key)
-        return Array(entries[start...] + entries[..<start])
-    }
+	// Keep a separate starting position for each queue across short iOS
+	// refreshes, including cold launches. Never reorder the visible list.
+	func backgroundOrder<Element>(_ entries: [Element], queue: String, background: Bool) -> [Element] {
+		guard background, !demo, entries.count > 1 else { return entries }
+		let key = receiptKey + "." + queue + ".offset"
+		let start = defaults.integer(forKey: key) % entries.count
+		defaults.set((start + 1) % entries.count, forKey: key)
+		return Array(entries[start...] + entries[..<start])
+	}
 
-    private func inTime(_ deadline: ContinuousClock.Instant?) -> Bool {
-        !Task.isCancelled && (deadline.map { ContinuousClock.now < $0 } ?? true)
-    }
+	private func inTime(_ deadline: ContinuousClock.Instant?) -> Bool {
+		!Task.isCancelled && (deadline.map { ContinuousClock.now < $0 } ?? true)
+	}
 
-    private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
-                                   requests: [EpisodeSave], lookup: Bool) async {
-        guard !requests.isEmpty, downloadWiFi, session == signOuts, inTime(deadline) else { return }
-        if lookup { await refreshQueuedLibrary(client, session: session, ids: requests.map { $0.id.uuidString }) }
-        guard session == signOuts, inTime(deadline) else { return }
-        var details: [String: ShowDetail] = [:]
-        var checked = Set<String>(), missing = Set<String>()
-        for request in backgroundOrder(requests, queue: lookup ? "lookup" : "episodes", background: deadline != nil) {
-            guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
-            // A request from search may predate the show's first library entry.
-            // A title is only a lookup hint. Require the same server show ID.
-            let candidates = lookup
-                ? shows.filter { $0.id != request.seriesId && request.matchesShow($0) }.map(\.id)
-                : request.seriesId.map { [$0] } ?? []
-            for series in candidates {
-                if let deadline, ContinuousClock.now >= deadline { return }
-                if checked.insert(series).inserted {
-                    do { details[series] = try await client.show(jellyfinId: series) }
-                    catch ChurnError.http(404,_,_) { missing.insert(series) }
-                    catch {}
-                }
-                guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
-                guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { break }
-                let episode = details[series]?.episodes.first { request.matches($0, showID: details[series]?.sonarrId) }
-                if let status = episode?.download?.status, ["failed","cancelled","canceled"].contains(status) {
-                    cancelSave(request.id)
-                    break
-                }
-                guard let episode, episode.playable, let id = episode.jellyfinId else {
-                    if !lookup { episodeSaves[index].needsLookup = details[series] != nil || missing.contains(series) }
-                    continue
-                }
-                episodeSaves[index].needsLookup = nil
-                if lookup { episodeSaves[index].seriesId = series }
-                if episodeSaves[index].itemID != id {
-                    if let old = episodeSaves[index].itemID {
-                        offline.clearAutomaticProblem(old)
-                        failedRequests["episode." + request.id.uuidString] = nil
-                    }
-                    offline.clearAutomaticProblem(id)
-                    episodeSaves[index].itemID = id
-                }
-                if !offline.hasTransferOrCopy(id) {
-                    let key = "episode." + request.id.uuidString
-                    guard failedRequests[key] == nil, offline.problems[id] == nil, offline.storagePrompt == nil,
-                          offline.title(id)?.removalRequested != true else { break }
-                    startingEpisodes.insert(request.id)
-                    await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId,
-                                           automaticWiFi: true, stillRequested: {
-                        inTime(deadline) && session == signOuts && downloadWiFi && episodeSaves.contains { $0.id == request.id && $0.expires > .now }
-                    }) {
-                        if session == signOuts { cancelSave(request.id) }
-                    }
-                    if session == signOuts, episodeSaves.contains(where: { $0.id == request.id }), let issue = offline.problems[id] {
-                        failedRequests[key] = issue
-                    }
-                    startingEpisodes.remove(request.id)
-                } else {
-                    cancelSave(request.id)
-                }
-                break
-            }
-        }
-    }
+	private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
+								   requests: [EpisodeSave], lookup: Bool) async {
+		guard !requests.isEmpty, downloadWiFi, session == signOuts, inTime(deadline) else { return }
+		if lookup { await refreshQueuedLibrary(client, session: session, ids: requests.map { $0.id.uuidString }) }
+		guard session == signOuts, inTime(deadline) else { return }
+		var details: [String: ShowDetail] = [:]
+		var checked = Set<String>(), missing = Set<String>()
+		for request in backgroundOrder(requests, queue: lookup ? "lookup" : "episodes", background: deadline != nil) {
+			guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
+			// A request from search may predate the show's first library entry.
+			// A title is only a lookup hint. Require the same server show ID.
+			let candidates = lookup
+				? shows.filter { $0.id != request.seriesId && request.matchesShow($0) }.map(\.id)
+				: request.seriesId.map { [$0] } ?? []
+			for series in candidates {
+				if let deadline, ContinuousClock.now >= deadline { return }
+				if checked.insert(series).inserted {
+					do { details[series] = try await client.show(jellyfinId: series) }
+					catch ChurnError.http(404,_,_) { missing.insert(series) }
+					catch {}
+				}
+				guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
+				guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }),
+					  episodeSaves[index].seriesId == request.seriesId,
+					  !lookup || request.seriesId == nil || episodeSaves[index].needsLookup == true else { break }
+				let episode = details[series]?.episodes.first { request.matches($0, showID: details[series]?.sonarrId) }
+				if let status = episode?.download?.status, ["failed","cancelled","canceled"].contains(status) {
+					cancelSave(request.id)
+					break
+				}
+				guard let episode, episode.playable, let id = episode.jellyfinId else {
+					if !lookup && (details[series] != nil || missing.contains(series)) { episodeSaves[index].needsLookup = true }
+					continue
+				}
+				episodeSaves[index].needsLookup = nil
+				if lookup { episodeSaves[index].seriesId = series }
+				if episodeSaves[index].itemID != id {
+					if let old = episodeSaves[index].itemID {
+						offline.clearAutomaticProblem(old)
+						failedRequests["episode." + request.id.uuidString] = nil
+					}
+					offline.clearAutomaticProblem(id)
+					episodeSaves[index].itemID = id
+				}
+				if !offline.hasTransferOrCopy(id) {
+					let key = "episode." + request.id.uuidString
+					guard failedRequests[key] == nil, offline.problems[id] == nil, offline.storagePrompt == nil,
+						  offline.title(id)?.removalRequested != true else { break }
+					startingEpisodes.insert(request.id)
+					await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId,
+										   automaticWiFi: true, stillRequested: {
+						inTime(deadline) && session == signOuts && downloadWiFi && episodeSaves.contains { $0.id == request.id && $0.expires > .now }
+					}) {
+						if session == signOuts { cancelSave(request.id) }
+					}
+					if session == signOuts, episodeSaves.contains(where: { $0.id == request.id }), let issue = offline.problems[id] {
+						failedRequests[key] = issue
+					}
+					startingEpisodes.remove(request.id)
+				} else {
+					cancelSave(request.id)
+				}
+				break
+			}
+		}
+	}
 
-    func checkQueuedDownloads(until deadline: ContinuousClock.Instant? = nil,
-                              waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void = { instant in
-                                  try? await Task.sleep(until: instant, clock: .continuous)
-                              }) async {
-        guard phase == .ready, let client, !checkingInbox, inTime(deadline) else { return }
-        let session = signOuts
-        lookup = QueueLookup()
-        let task = Task {
-            guard session == self.signOuts, self.inTime(deadline) else { return }
-            await self.runQueue(client, session: session, deadline: deadline, waitUntil: waitUntil)
-        }
-        queueTask = task
-        defer { if session == signOuts { queueTask = nil } }
-        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-    }
+	func checkQueuedDownloads(until deadline: ContinuousClock.Instant? = nil,
+							  waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void = { instant in
+								  try? await Task.sleep(until: instant, clock: .continuous)
+							  }) async {
+		guard phase == .ready, let client, !checkingInbox, inTime(deadline) else { return }
+		let session = signOuts
+		lookup = QueueLookup()
+		let task = Task {
+			guard session == self.signOuts, self.inTime(deadline) else { return }
+			await self.runQueue(client, session: session, deadline: deadline, waitUntil: waitUntil)
+		}
+		queueTask = task
+		defer { if session == signOuts { queueTask = nil } }
+		await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+	}
 
-    private func runQueue(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
-                          waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
-        guard let deadline else {
-            await processQueues(client, session: session, deadline: nil)
-            return
-        }
-        guard ContinuousClock.now < deadline else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.processQueues(client, session: session, deadline: deadline) }
-            group.addTask { await waitUntil(deadline) }
-            await group.next()
-            group.cancelAll()
-        }
-    }
+	private func runQueue(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
+						  waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
+		guard let deadline else {
+			await processQueues(client, session: session, deadline: nil)
+			return
+		}
+		guard ContinuousClock.now < deadline else { return }
+		await withTaskGroup(of: Void.self) { group in
+			group.addTask { await self.processQueues(client, session: session, deadline: deadline) }
+			group.addTask { await waitUntil(deadline) }
+			await group.next()
+			group.cancelAll()
+		}
+	}
 
-    private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
-        let foreground = deadline == nil && triedForeground
-        guard await validateRestoredSession(foreground:foreground), session == signOuts else { return }
-        if foreground {
-            if !libraryLoaded {
-                await refresh()
-                guard session == signOuts, !Task.isCancelled else { return }
-            }
-        }
-        for entry in episodeSaves where entry.expires <= .now { cancelSave(entry.id) }
-        await offline.waitForTransfers()
-        guard inTime(deadline), session == signOuts else { return }
-        // A slow inbox must not prevent episode saves, or vice versa.
-        let wifiClient = client.wifiOnly
-        async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
-        async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
-        let known = episodeSaves.filter { $0.seriesId != nil }
-        let unknown = episodeSaves.filter { $0.seriesId == nil }
-        async let resolving: Void = startEpisodeSaves(wifiClient, session: session, deadline: deadline,
-                                                     requests: unknown, lookup: true)
-        await startEpisodeSaves(wifiClient, session: session, deadline: deadline, requests: known, lookup: false)
-        let missing = known.filter { r in r.needsLookup == true && episodeSaves.contains { $0.id == r.id && $0.needsLookup == true } }
-        await startEpisodeSaves(wifiClient,session:session,deadline:deadline,requests:missing,lookup:true)
-        await resolving
-        await movies
-        await extras
-    }
+	private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
+		let foreground = deadline == nil && triedForeground
+		guard await validateRestoredSession(foreground:foreground), session == signOuts else { return }
+		if foreground {
+			if !libraryLoaded {
+				await refresh()
+				guard session == signOuts, !Task.isCancelled else { return }
+			}
+		}
+		for entry in episodeSaves where entry.expires <= .now { cancelSave(entry.id) }
+		await offline.waitForTransfers()
+		guard inTime(deadline), session == signOuts else { return }
+		// A slow inbox must not prevent episode saves, or vice versa.
+		let wifiClient = client.wifiOnly
+		async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
+		async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
+		let known = episodeSaves.filter { $0.seriesId != nil }
+		let unknown = episodeSaves.filter { $0.seriesId == nil || $0.needsLookup == true }
+		async let resolving: Void = startEpisodeSaves(wifiClient, session: session, deadline: deadline,
+													 requests: unknown, lookup: true)
+		await startEpisodeSaves(wifiClient, session: session, deadline: deadline, requests: known, lookup: false)
+		await resolving
+		await movies
+		await extras
+	}
 
-    private func resumeExtras(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
-        await offline.resumeExtras(client) {
-            inTime(deadline) && downloadWiFi && session == signOuts
-        }
-    }
+	private func resumeExtras(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
+		await offline.resumeExtras(client) {
+			inTime(deadline) && downloadWiFi && session == signOuts
+		}
+	}
 
-    @MainActor private final class QueueLookup {
-        var succeeded = false
-        var checked = false
-        var waiting: [CheckedContinuation<Void, Never>]?
-    }
-    @ObservationIgnored private var lookup = QueueLookup()
-    // Throttle only within the session that actually holds the library.
-    @ObservationIgnored private var recentLookups: [String: Date] = [:]
+	@MainActor private final class QueueLookup {
+		var succeeded = false
+		var checked = false
+		var waiting: [CheckedContinuation<Void, Never>]?
+	}
+	@ObservationIgnored private var lookup = QueueLookup()
+	// Throttle only within the session that actually holds the library.
+	@ObservationIgnored private var recentLookups: [String: Date] = [:]
 
-    private func refreshQueuedLibrary(_ client: ChurnClient, session: Int, ids: [String]) async {
-        guard session == signOuts, !Task.isCancelled else { return }
-        let pass = lookup
-        let now = Date.now
-        recentLookups = recentLookups.filter { (0..<Self.libraryMaxAge).contains(now.timeIntervalSince($0.value)) }
-        guard ids.contains(where: { recentLookups[$0] == nil }) else { return }
-        if pass.waiting != nil {
-            await withCheckedContinuation { pass.waiting?.append($0) }
-        } else if !pass.checked {
-            pass.checked = true
-            pass.waiting = []
-            let original = library
-            if let response = try? await client.wifiOnly.library(), response.state == .ok,
-               session == signOuts, library == original, !Task.isCancelled {
-                library = response.items
-                pass.succeeded = true
-            }
-            let waiting = pass.waiting ?? []
-            pass.waiting = nil
-            for waiter in waiting { waiter.resume() }
-        }
-        guard pass.succeeded, session == signOuts, !Task.isCancelled, !demo else { return }
-        for id in ids { recentLookups[id] = Date.now }
-    }
+	private func refreshQueuedLibrary(_ client: ChurnClient, session: Int, ids: [String]) async {
+		guard session == signOuts, !Task.isCancelled else { return }
+		let pass = lookup
+		let now = Date.now
+		recentLookups = recentLookups.filter { (0..<Self.libraryMaxAge).contains(now.timeIntervalSince($0.value)) }
+		guard ids.contains(where: { recentLookups[$0] == nil }) else { return }
+		if pass.waiting != nil {
+			await withCheckedContinuation { pass.waiting?.append($0) }
+		} else if !pass.checked {
+			pass.checked = true
+			pass.waiting = []
+			let original = library
+			if let response = try? await client.wifiOnly.library(), response.state == .ok,
+			   session == signOuts, library == original, !Task.isCancelled {
+				library = response.items
+				pass.succeeded = true
+			}
+			let waiting = pass.waiting ?? []
+			pass.waiting = nil
+			for waiter in waiting { waiter.resume() }
+		}
+		guard pass.succeeded, session == signOuts, !Task.isCancelled, !demo else { return }
+		for id in ids { recentLookups[id] = Date.now }
+	}
 
-    private(set) var failedRequests: [String: String] = [:] {
-        didSet {
-            guard !demo, client != nil, personId != nil else { return }
-            if failedRequests.isEmpty { defaults.removeObject(forKey: receiptKey + ".failed") }
-            else { defaults.set(failedRequests, forKey: receiptKey + ".failed") }
-        }
-    }
+	private(set) var failedRequests: [String: String] = [:] {
+		didSet {
+			guard !demo, client != nil, personId != nil else { return }
+			if failedRequests.isEmpty { defaults.removeObject(forKey: receiptKey + ".failed") }
+			else { defaults.set(failedRequests, forKey: receiptKey + ".failed") }
+		}
+	}
 
-    func retryRequest(_ key: String, item: String) {
-        failedRequests[key] = nil
-        offline.retryQueuedDownload(item)
-    }
+	func retryRequest(_ key: String, item: String) {
+		failedRequests[key] = nil
+		offline.retryQueuedDownload(item)
+	}
 
-    private var freshMovieRequests = Set<String>()
+	private var freshMovieRequests = Set<String>()
 
-    private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
-        guard session == signOuts, inTime(deadline) else { return }
-        guard await refreshInbox(client,session:session), session == signOuts, inTime(deadline) else { return }
-        let available = Set(movies.map(\.id))
-        let known = movieInbox.filter { available.contains($0.itemId) }
-        let unknown = movieInbox.filter { !available.contains($0.itemId) }
-        async let resolving: Void = startMovies(client, session: session, deadline: deadline, entries: unknown, lookup: true)
-        await startMovies(client, session: session, deadline: deadline, entries: known, lookup: false)
-        await resolving
-        guard session == signOuts else { return }
-        if inTime(deadline), !pendingReceipts.isEmpty {
-            _ = await refreshInbox(client, session: session)
-        }
-    }
+	private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
+		guard session == signOuts, inTime(deadline) else { return }
+		guard await refreshInbox(client,session:session), session == signOuts, inTime(deadline) else { return }
+		let available = Set(movies.map(\.id))
+		let known = movieInbox.filter { available.contains($0.itemId) }
+		let unknown = movieInbox.filter { !available.contains($0.itemId) }
+		async let resolving: Void = startMovies(client, session: session, deadline: deadline, entries: unknown, lookup: true)
+		await startMovies(client, session: session, deadline: deadline, entries: known, lookup: false)
+		await resolving
+		guard session == signOuts else { return }
+		if inTime(deadline), !pendingReceipts.isEmpty {
+			_ = await refreshInbox(client, session: session)
+		}
+	}
 
-    private func startMovies(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
-                             entries: [MovieTransfer], lookup: Bool) async {
-        guard !entries.isEmpty, session == signOuts, inTime(deadline) else { return }
-        if lookup && downloadWiFi { await refreshQueuedLibrary(client, session: session, ids: entries.map(\.id)) }
-        guard session == signOuts, inTime(deadline) else { return }
-        for entry in backgroundOrder(entries, queue: lookup ? "movieLookup" : "movies", background: deadline != nil) {
-            guard inTime(deadline), session == signOuts else { return }
-            guard movieInbox.contains(where: { $0.id == entry.id }) else { continue }
-            let id = entry.itemId
-            if !offline.hasTransferOrCopy(id) {
-                guard offline.title(id)?.removalRequested != true else { continue }
-                guard downloadWiFi, movies.contains(where: { $0.id == id }), offline.storagePrompt == nil else { continue }
-                guard failedRequests[entry.id] == nil else { continue }
-                if freshMovieRequests.remove(entry.id) != nil { offline.clearAutomaticProblem(id) }
-                guard offline.problems[id] == nil else { continue }
-                let wifiClient = client.wifiOnly
-                await offline.download(id, seriesId: nil, client: wifiClient, protecting: playing?.itemId, automaticWiFi: true, stillRequested: {
-                    inTime(deadline) && session == signOuts && downloadWiFi && movies.contains { $0.id == id } && movieInbox.contains { $0.id == entry.id }
-                }) {
-                    if session == signOuts { acknowledge(entry) }
-                }
-                if session == signOuts, movieInbox.contains(where: { $0.id == entry.id }), let issue = offline.problems[id] {
-                    failedRequests[entry.id] = issue
-                }
-            } else {
-                acknowledge(entry)
-            }
-        }
-    }
+	private func startMovies(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
+							 entries: [MovieTransfer], lookup: Bool) async {
+		guard !entries.isEmpty, session == signOuts, inTime(deadline) else { return }
+		if lookup && downloadWiFi { await refreshQueuedLibrary(client, session: session, ids: entries.map(\.id)) }
+		guard session == signOuts, inTime(deadline) else { return }
+		for entry in backgroundOrder(entries, queue: lookup ? "movieLookup" : "movies", background: deadline != nil) {
+			guard inTime(deadline), session == signOuts else { return }
+			guard movieInbox.contains(where: { $0.id == entry.id }) else { continue }
+			let id = entry.itemId
+			if !offline.hasTransferOrCopy(id) {
+				guard offline.title(id)?.removalRequested != true else { continue }
+				guard downloadWiFi, movies.contains(where: { $0.id == id }), offline.storagePrompt == nil else { continue }
+				guard failedRequests[entry.id] == nil else { continue }
+				if freshMovieRequests.remove(entry.id) != nil { offline.clearAutomaticProblem(id) }
+				guard offline.problems[id] == nil else { continue }
+				let wifiClient = client.wifiOnly
+				await offline.download(id, seriesId: nil, client: wifiClient, protecting: playing?.itemId, automaticWiFi: true, stillRequested: {
+					inTime(deadline) && session == signOuts && downloadWiFi && movies.contains { $0.id == id } && movieInbox.contains { $0.id == entry.id }
+				}) {
+					if session == signOuts { acknowledge(entry) }
+				}
+				if session == signOuts, movieInbox.contains(where: { $0.id == entry.id }), let issue = offline.problems[id] {
+					failedRequests[entry.id] = issue
+				}
+			} else {
+				acknowledge(entry)
+			}
+		}
+	}
 
-    func refreshInbox(_ client: ChurnClient, session: Int) async -> Bool {
-        guard session == signOuts, !Task.isCancelled else { return false }
-        let receipts = Array(pendingReceipts.prefix(50))
-        do {
-            let entries = try await client.phoneInbox(received: receipts)
-            guard session == signOuts else { return false }
-            // Cancellations made during the request still need their own receipt.
-            let pending = pendingReceipts
-            let outstanding = Set(entries.requests.map(\.id))
-            pendingReceipts = pending.filter { !receipts.contains($0) || outstanding.contains($0) }
-            downloadPhoneCode = String(entries.phoneId.prefix(8))
-            let incoming = entries.requests.filter { !pending.contains($0.id) }
-            for request in incoming where !movieInbox.contains(where: { $0.id == request.id }) {
-                freshMovieRequests.insert(request.id)
-            }
-            freshMovieRequests.formIntersection(incoming.map(\.id))
-            // The server returns the entire outstanding queue for this phone
-            // after receipts and expiry. An absent request is no longer active.
-            let active = Set(incoming.map(\.id))
-            let items = Set(incoming.map(\.itemId))
-            for retired in movieInbox where !items.contains(retired.itemId) {
-                offline.clearAutomaticProblem(retired.itemId)
-            }
-            let remaining = failedRequests.filter { $0.key.hasPrefix("episode.") || active.contains($0.key) }
-            if remaining.count != failedRequests.count { failedRequests = remaining }
-            movieInbox = incoming
-            return true
-        } catch let error as ChurnError where error.isUnauthorized {
-            if session == signOuts { signOut() }
-        } catch {
-            // Preserve receipts until the server is reachable again.
-        }
-        return false
-    }
+	func refreshInbox(_ client: ChurnClient, session: Int) async -> Bool {
+		guard session == signOuts, !Task.isCancelled else { return false }
+		let receipts = Array(pendingReceipts.prefix(50))
+		do {
+			let entries = try await client.phoneInbox(received: receipts)
+			guard session == signOuts else { return false }
+			// Cancellations made during the request still need their own receipt.
+			let pending = pendingReceipts
+			let outstanding = Set(entries.requests.map(\.id))
+			pendingReceipts = pending.filter { !receipts.contains($0) || outstanding.contains($0) }
+			downloadPhoneCode = String(entries.phoneId.prefix(8))
+			let incoming = entries.requests.filter { !pending.contains($0.id) }
+			for request in incoming where !movieInbox.contains(where: { $0.id == request.id }) {
+				freshMovieRequests.insert(request.id)
+			}
+			freshMovieRequests.formIntersection(incoming.map(\.id))
+			// The server returns the entire outstanding queue for this phone
+			// after receipts and expiry. An absent request is no longer active.
+			let active = Set(incoming.map(\.id))
+			let items = Set(incoming.map(\.itemId))
+			for retired in movieInbox where !items.contains(retired.itemId) {
+				offline.clearAutomaticProblem(retired.itemId)
+			}
+			let remaining = failedRequests.filter { $0.key.hasPrefix("episode.") || active.contains($0.key) }
+			if remaining.count != failedRequests.count { failedRequests = remaining }
+			movieInbox = incoming
+			return true
+		} catch let error as ChurnError where error.isUnauthorized {
+			if session == signOuts { signOut() }
+		} catch {
+			// Preserve receipts until the server is reachable again.
+		}
+		return false
+	}
 
-    private func acknowledge(_ entry: MovieTransfer) {
-        failedRequests[entry.id] = nil
-        var ids = pendingReceipts
-        ids.append(entry.id)
-        pendingReceipts = ids
-        movieInbox.removeAll { $0.id == entry.id }
-    }
+	private func acknowledge(_ entry: MovieTransfer) {
+		failedRequests[entry.id] = nil
+		var ids = pendingReceipts
+		ids.append(entry.id)
+		pendingReceipts = ids
+		movieInbox.removeAll { $0.id == entry.id }
+	}
 
-    func dismissTransfer(_ entry: MovieTransfer) async {
-        guard movieInbox.contains(where: { $0.id == entry.id }) else { return }
-        offline.clearAutomaticProblem(entry.itemId)
-        acknowledge(entry)
-        await checkQueuedDownloads()
-    }
-    #endif
+	func dismissTransfer(_ entry: MovieTransfer) async {
+		guard movieInbox.contains(where: { $0.id == entry.id }) else { return }
+		offline.clearAutomaticProblem(entry.itemId)
+		acknowledge(entry)
+		await checkQueuedDownloads()
+	}
+	#endif
 
     private func resetForegroundActions() {
         whenReady = []

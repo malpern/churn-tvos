@@ -19,6 +19,7 @@ private extension AsyncStream where Element == Void {
 private let auth = "GET auth/session"
 private let catalog = "GET library"
 private let claim = "POST ready-alerts/claim"
+private let episodeVideo = "GET playback/items/ep"
 private let video = "GET playback/items/j1"
 private let activityRoute = "GET activity"
 private struct Signal: Sendable {
@@ -39,6 +40,7 @@ private struct Signal: Sendable {
 }
 
 @MainActor private extension PhoneRig {
+	var hasMovie:Bool { shelf.hasTransferOrCopy("j1") }
 	var shelf: OfflineLibrary { model.offline }
 	func requireCleanup() { defaults.set(true,forKey:"offlineCleanupRequired") }
 	func useWiFi() { model.downloadWiFi = true }
@@ -53,20 +55,20 @@ private struct Signal: Sendable {
 
 	func offerPlayback() { churn.answer(video, Fixture.playback()) }
 
-	func seedVideo(_ base: URL = StubChurn.baseURL) async {
+	func seedVideo(_ base: URL = StubChurn.baseURL, id:String = "j1") async {
 		let client = ChurnClient(baseURL: base, token: "old", transport: churn)
-		offerPlayback()
-		await model.offline.download("j1", seriesId: nil, client: client)
+		churn.answer("GET playback/items/"+id,Fixture.playback(id))
+		await shelf.download(id, seriesId:nil, client:client)
 	}
 
-	func saveMovie() async throws {
-		await seedVideo()
+	func saveMovie(_ id:String = "j1") async throws {
+		await seedVideo(id:id)
 		let source = folder.appending(path: UUID().uuidString + ".mp4")
 		try Data([1]).write(to:source)
-		shelf.fileArrived("j1", at:source, response:HTTPURLResponse(url:StubChurn.baseURL,statusCode:200,httpVersion:nil,headerFields:nil))
-		shelf.finished("j1",error:nil)
-		try #require(shelf.playableURL("j1") != nil)
-		shelf.played("j1", positionTicks: 120000000, sent: false)
+		shelf.fileArrived(id, at:source, response:HTTPURLResponse(url:StubChurn.baseURL,statusCode:200,httpVersion:nil,headerFields:nil))
+		shelf.finished(id,error:nil)
+		try #require(shelf.playableURL(id) != nil)
+		shelf.played(id, positionTicks: 120000000, sent: false)
 	}
 
 	static func restored() async -> PhoneRig {
@@ -227,7 +229,7 @@ extension OfflineLibraryTests {
 		#expect(rig.shelf.problems["j1"] == nil)
 		#expect(rig.model.failedRequests.isEmpty)
 		await rig.poll()
-		#expect(rig.shelf.hasTransferOrCopy("j1"))
+		#expect(rig.hasMovie)
 	}
 
 	@Test func offlineCancellationSurvivesFailedLogout() async throws {
@@ -349,11 +351,11 @@ extension OfflineLibraryTests {
 		rig.offerPlayback()
 		rig.useWiFi()
 		await rig.poll()
-		#expect(!rig.shelf.hasTransferOrCopy("j1"))
+		#expect(!rig.hasMovie)
 		rig.churn.answer(inbox,["phoneId":"p","requests":[]] as [String:Any])
 		await rig.poll()
 		#expect(rig.model.movieInbox.isEmpty)
-		#expect(!rig.shelf.hasTransferOrCopy("j1"))
+		#expect(!rig.hasMovie)
 	}
 
 	@Test func oldLogoutCannotUseTheNextPersonsCookie() async throws {
@@ -385,12 +387,12 @@ extension OfflineLibraryTests {
 		let client = ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: rig.churn)
 		rig.offerPlayback()
 		await rig.shelf.download("j1", seriesId: nil, client: client)
-		try #require(rig.shelf.hasTransferOrCopy("j1"))
+		try #require(rig.hasMovie)
 		rig.revoke()
 		await rig.start()
 		#expect(rig.widgets.load() == .empty)
 		#expect(rig.notices.clears > 0)
-		#expect(!rig.shelf.hasTransferOrCopy("j1"))
+		#expect(!rig.hasMovie)
 	}
 
 	@Test func sendsTheSelectedMoviesToOnePhone() async throws {
@@ -465,9 +467,9 @@ extension OfflineLibraryTests {
 			await rig.poll()
 		}
 		rig.churn.answer(library,show(ready:true))
-		rig.churn.answer("GET playback/items/ep",Fixture.playback("ep"))
+		rig.churn.answer(episodeVideo,Fixture.playback("ep"))
 		await rig.model.checkQueuedDownloads(until:.now + .seconds(20))
-		#expect(!rig.churn.requested("GET playback/items/ep"))
+		#expect(!rig.churn.requested(episodeVideo))
 		#expect(rig.model.episodeSaves.isEmpty)
 	}
 
@@ -487,7 +489,7 @@ extension OfflineLibraryTests {
 		rig.churn.answer(library, show(ready: true))
 		rig.churn.answer(auth, ["authenticated":false])
 		await rig.poll()
-		#expect(!rig.churn.requested("GET playback/items/ep"))
+		#expect(!rig.churn.requested(episodeVideo))
 		#expect(rig.store.saved == nil)
 	}
 
@@ -497,7 +499,7 @@ extension OfflineLibraryTests {
 		let pending = try #require(model.episodeSaves.first)
 		model.restoreEpisodeSaves()
 		#expect(model.episodeSaves.first?.id == pending.id)
-		rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
+		rig.churn.answer(episodeVideo, Fixture.playback("ep"))
 		rig.churn.answer(library, show(ready: true))
 		await model.checkQueuedDownloads()
 		model.downloadWiFi = true
@@ -505,7 +507,7 @@ extension OfflineLibraryTests {
 			rig.churn.answer(library, detail)
 			await model.checkQueuedDownloads()
 		}
-		#expect(!rig.churn.requested("GET playback/items/ep"))
+		#expect(!rig.churn.requested(episodeVideo))
 		await model.offline.allowCellular(true, client: model.client)
 		rig.churn.answer(library, show(ready: true))
 		await model.checkQueuedDownloads()
@@ -514,7 +516,7 @@ extension OfflineLibraryTests {
 		#expect(model.episodeSaves.isEmpty)
 		model.restoreEpisodeSaves()
 		await model.checkQueuedDownloads()
-		#expect(rig.churn.requests.filter { $0 == "GET playback/items/ep" }.count == 1)
+		#expect(rig.churn.requests.filter { $0 == episodeVideo }.count == 1)
 	}
 
 	@Test(arguments:[true,false]) func renamedSeries(search:Bool) async throws {
@@ -523,7 +525,7 @@ extension OfflineLibraryTests {
 		if !search { await rig.poll() }
 		rig.churn.answer(catalog,["state":"ok","items":[["id":"other","name":"New","type":"Series","tvdbId":400001]]])
 		rig.churn.answer("GET library/shows/jellyfin/other",show(ready:true))
-		rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
+		rig.churn.answer(episodeVideo, Fixture.playback("ep"))
 		rig.useWiFi()
 		await rig.poll()
 		#expect(rig.shelf.hasTransferOrCopy("ep"))
@@ -539,10 +541,14 @@ extension OfflineLibraryTests {
 		rig.model.restoreEpisodeSaves()
 		try #require(rig.model.episodeSaves.count == 2)
 		rig.churn.answer(library, show(ready: true))
-		rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
-		let started = rig.churn.suspend(catalog)
+		rig.churn.answer(episodeVideo, Fixture.playback("ep"))
+		await expectSave(rig,stall:catalog)
+	}
+
+	private func expectSave(_ rig:PhoneRig,stall:String) async {
+		let started = rig.churn.suspend(stall)
 		rig.useWiFi()
-		let task = Task { await rig.poll() }
+		let task = Task { await rig.model.checkQueuedDownloads(until:.now + .seconds(60)) }
 		await started.wait()
 		_ = await eventually { rig.shelf.hasTransferOrCopy("ep") }
 		let saved = rig.shelf.hasTransferOrCopy("ep")
@@ -555,7 +561,7 @@ extension OfflineLibraryTests {
 		let rig = try await request()
 		rig.useWiFi()
 		rig.churn.answer(library, show(ready:true))
-		rig.churn.answer("GET playback/items/ep",status:503,[:] as [String:String])
+		rig.churn.answer(episodeVideo,status:503,[:] as [String:String])
 		if stale {
 			let client = try #require(rig.model.client)
 			await rig.shelf.download("ep",seriesId:"j3",client:client,automaticWiFi:true)
@@ -571,14 +577,15 @@ extension OfflineLibraryTests {
 		#expect(rig.shelf.hasTransferOrCopy(id))
 	}
 
-	@Test(arguments: ["same","other","gone"]) func followsReimportAfterSeriesIdentifierChanges(mode:String) async throws {
+	@Test(arguments: ["same","other","gone","slow"]) func followsReimportAfterSeriesIdentifierChanges(mode:String) async throws {
 		let rig = try await request()
 		rig.churn.answer(library,status:mode=="gone" ? 404 : 200, mode=="same" ? show() : show(8,ready:true))
 		rig.churn.answer(catalog, ["state": "ok", "items": [["id": "replacement", "type": "Series", "name": "Show"]]])
 		rig.churn.answer("GET library/shows/jellyfin/replacement", show(ready: true))
-		rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
+		rig.churn.answer(episodeVideo, Fixture.playback("ep"))
 		rig.useWiFi()
 		await rig.poll()
+		if mode=="slow" { return await expectSave(rig,stall:library) }
 		await rig.poll()
 		#expect(rig.shelf.hasTransferOrCopy("ep"))
 	}
@@ -586,7 +593,7 @@ extension OfflineLibraryTests {
 	@Test func deadlineDuringPlaybackLookupKeepsTheQueue() async throws {
 		let rig = try await request()
 		rig.churn.answer(library, show(ready: true))
-		let playback = "GET playback/items/ep"
+		let playback = episodeVideo
 		rig.churn.answer(playback, Fixture.playback("ep"))
 		let started = rig.churn.suspend(playback)
 		rig.useWiFi()
@@ -604,7 +611,7 @@ extension OfflineLibraryTests {
 		rig.churn.answer(library, show(ready: true))
 		rig.useWiFi()
 		await rig.model.checkQueuedDownloads(until: .now + .seconds(-1))
-		#expect(!rig.churn.requested("GET playback/items/ep"))
+		#expect(!rig.churn.requested(episodeVideo))
 		#expect(rig.model.episodeSaves.count == 1)
 	}
 
@@ -889,6 +896,9 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(rig.model.destination == .onItsWay)
 		#expect(rig.model.playing?.itemId == "j1")
 		#expect(rig.model.playing?.startSeconds == nil)
+		rig.churn.offline = false
+		try await rig.saveMovie("j2")
+		rig.churn.offline = true
 		rig.model.open(.play(itemId:"j2"))
 		rig.churn.offline = false
 		await rig.refresh()
@@ -1342,6 +1352,21 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(Array(rig.churn.requests.dropFirst(before.count)) == [auth])
 	}
 
+	@Test func simultaneousSaves() async {
+		let rig = await readyPhone()
+		let gate = Signal()
+		rig.offerPlayback()
+		rig.churn.answer("GET playback/items/j2",Fixture.playback("j2"))
+		let start = rig.churn.suspend(video,until:gate.stream)
+		let first = rig.model.download("j1",seriesId:nil)
+		await start.wait()
+		await rig.model.download("j2",seriesId:nil)?.value
+		gate.finish()
+		await first?.value
+		#expect(rig.hasMovie && rig.shelf.hasTransferOrCopy("j2"))
+		#expect(rig.shelf.problems.isEmpty)
+	}
+
 	@Test func queuedTapCannotOutliveSignOut() async {
 		let rig = await readyPhone()
 		rig.offerPlayback()
@@ -1404,7 +1429,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		}
 		gate.finish()
 		await poll.value
-		#expect(!rig.shelf.hasTransferOrCopy("j1"))
+		#expect(!rig.hasMovie)
 	}
 
 	@Test func idleRefreshFindsCompletedRemoteRequest() async {
@@ -1429,11 +1454,11 @@ private struct TimingOutArtwork: HTTPTransport {
 			#expect(instant == deadline)
 			if instant == deadline { await started.wait() }
 		}
-		#expect(!rig.shelf.hasTransferOrCopy("j1"))
+		#expect(!rig.hasMovie)
 		rig.churn.answer(inbox,["phoneId":"p","requests":[]] as [String:Any])
 		await rig.poll()
 		#expect(rig.model.movieInbox.isEmpty)
-		#expect(!rig.shelf.hasTransferOrCopy("j1"))
+		#expect(!rig.hasMovie)
 	}
 
 	@Test func manualLookupCannotFinishWhileSignOutWaits() async throws {
@@ -1819,7 +1844,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		rig.offerPlayback()
 		let client = try #require(rig.model.client)
 		await rig.shelf.download("j1", seriesId: "j3", client: client, automaticWiFi: true, stillRequested: { false })
-		#expect(!rig.shelf.hasTransferOrCopy("j1"))
+		#expect(!rig.hasMovie)
 	}
 
 	@Test func revocationWhileOpenSignsOut() async throws {
@@ -1843,7 +1868,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		rig.offerPlayback()
 		rig.offerMovie(id:"two")
 		await rig.poll()
-		#expect(rig.shelf.hasTransferOrCopy("j1"))
+		#expect(rig.hasMovie)
 	}
 
 	@Test func knownMovieStartsWhileMissingLibraryEntryWaits() async {
@@ -1854,7 +1879,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let task = Task { await rig.poll() }
 		await started.wait()
 		for await _ in rig.transferStarted.stream { break }
-		let saved = rig.shelf.hasTransferOrCopy("j1")
+		let saved = rig.hasMovie
 		task.cancel()
 		await task.value
 		#expect(saved)

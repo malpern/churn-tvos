@@ -95,11 +95,18 @@ import Testing
     @Test func gettingAMovieInTheDemoStartsADownload() async throws {
         let (model, _) = demoRig()
         await model.start()
-        model.signIn(presenting: FakeApprovalPage())
-        #expect(await eventually(.seconds(10)) { model.phase == .ready })
-        let results = try await model.client!.search("dune").results
+        try #require(await model.signInHere(Demo.baseURL) { _ in })
+        let client = try #require(model.client)
+        let results = try await client.search("dune").results
         let dune = try #require(results.first { $0.title == "Dune" })
-        await model.get(dune)
+        let movies = try await client.search("oppenheimer").results
+        let other = try #require(movies.first { $0.title == "Oppenheimer" })
+        let first = Task { await model.get(dune) }
+        await model.get(other)
+        await first.value
+        let second = try #require(model.arrivals[other.key])
+        #expect(second.started == true)
+        #expect(second.arrId != model.arrivals[dune.key]?.arrId)
         let arrival = try #require(model.arrivals[dune.key])
         #expect(arrival.started == true)
         guard case .downloading = model.status(of: arrival) else {

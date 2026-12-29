@@ -50,7 +50,8 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
             if Task.isCancelled || generation != current { break }
             do {
                 try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
-                if generation != current {
+                if Task.isCancelled || generation != current {
+                    center.removePendingNotificationRequests(withIdentifiers: [notice.id])
                     center.removeDeliveredNotifications(withIdentifiers: [notice.id])
                     break
                 }
