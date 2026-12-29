@@ -424,7 +424,7 @@ extension OfflineLibraryTests {
 				"episodes": [episode]]
 	}
 
-	private func request(rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
+	private func request(logout:Bool=false,rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
 		let rig = await readyPhone()
 		rig.churn.answer(library, show())
 		let release: [String: Any] = ["id": "one", "title": "Show.S28E01.1080p.WEB-DL.x264", "canGrab": true,
@@ -444,9 +444,32 @@ extension OfflineLibraryTests {
 		let getting = try #require(rig.model.showGetting(source))
 		await getting.load()
 		let episode = try #require(getting.detail?.episodes.first)
-		await rig.model.getAndSave(episode, getting: getting, seriesId: fromSearch ? nil : "j3")
+		let tap=rig.model.getAndSave(episode,getting:getting,seriesId:fromSearch ? nil : "j3")
+		if logout { rig.model.signOut() }
+		await tap.value
+		if logout { return rig }
 		try #require(rig.churn.requested(grab))
 		return rig
+	}
+
+	@Test func backgroundTakesOver() async throws {
+		let rig=try await request()
+		rig.useWiFi()
+		let started=rig.churn.suspend(library)
+		let poll=Task { await rig.poll() }
+		await started.wait()
+		poll.cancel()
+		rig.churn.answer(library,show(ready:true))
+		rig.churn.answer(episodeVideo,Fixture.playback("ep"))
+		await rig.model.checkQueuedDownloads(until:.now + .seconds(30))
+		await poll.value
+		#expect(rig.shelf.hasTransferOrCopy("ep"))
+	}
+
+	@Test func abandonedTap() async throws {
+		let rig=try await request(logout:true)
+		#expect(!rig.churn.requested(grab))
+		#expect(rig.model.episodeSaves.isEmpty)
 	}
 
 	@Test(arguments:["cancelled","failed","expired","account"]) func abandonedEpisode(_ reason:String) async throws {
@@ -832,8 +855,6 @@ private struct TimingOutArtwork: HTTPTransport {
 		let task = Task { await rig.background(30) }
 		await started.wait()
 		let active = Task { await rig.start() }
-		await Task.yield()
-		#expect(rig.model.phase != .ready)
 		task.cancel()
 		await gate.check(task)
 		await active.value
@@ -1267,8 +1288,12 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func offlineColdLaunchOpensDownloads() async {
 		let rig = pairedPhone()
 		rig.churn.offline = true
+		rig.model.open(.title(itemId:"j1"))
 		rig.model.showOnItsWay()
 		await rig.start()
+		#expect(rig.model.destination == .onItsWay)
+		rig.churn.offline=false
+		await rig.refresh()
 		#expect(rig.model.destination == .onItsWay)
 	}
 

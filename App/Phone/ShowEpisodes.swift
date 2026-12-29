@@ -133,34 +133,32 @@ struct EpisodeRow: View {
     let getting: ShowGetting
     @State private var confirmingCancel = false
 
-    private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
-    private var pending: PhoneModel.EpisodeSave? {
-        model.episodeSaves.first { $0.matches(episode, showID: getting.sonarrId) }
-    }
+	private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+	private var pending: PhoneModel.EpisodeSave? {
+		model.episodeSaves.first { $0.matches(episode, showID: getting.sonarrId) }
+	}
 
-    private func get() {
-        Task {
-            if phone { await model.getAndSave(episode, getting: getting, seriesId: seriesId) }
-            else { await getting.getEpisode(episode) }
-        }
-    }
+	private func get() {
+		if phone { model.getAndSave(episode, getting:getting, seriesId:seriesId) }
+		else { Task { await getting.getEpisode(episode) } }
+	}
 
     private var playable: String? { episode.playable ? episode.jellyfinId : nil }
 
     var body: some View {
         HStack(alignment: .center, spacing: 4) {
-            VStack(alignment: .leading, spacing: 4) {
-                play
-                if let pending {
-                    let failed = model.failedRequests["episode." + pending.id.uuidString] != nil ||
-                        pending.itemID.flatMap { model.offline.problems[$0] } != nil
-                    Text(failed ? "Couldn’t save to iPhone. Retry in Downloads." : "Queued for iPhone")
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .padding(.leading, layout.episodeStillWidth + 12)
-                        .accessibilityAction(named: "Cancel iPhone Download") { model.cancelSave(pending.id) }
-                }
-            }
-            if pending == nil, let id = playable, let seriesId {
+			VStack(alignment: .leading, spacing: 4) {
+				play
+				if let pending {
+					let failed = model.failedRequests["episode." + pending.id.uuidString] != nil ||
+						pending.itemID.flatMap { model.offline.problems[$0] } != nil
+					Text(failed ? "Couldn’t save to iPhone. Retry in Downloads." : "Queued for iPhone")
+						.font(.footnote).foregroundStyle(.secondary)
+						.padding(.leading, layout.episodeStillWidth + 12)
+						.accessibilityAction(named: "Cancel iPhone Download") { model.cancelSave(pending.id) }
+				}
+			}
+			if pending == nil, let id = playable, let seriesId {
                 DownloadButton(itemId: id, seriesId: seriesId, compact: true)
             }
             action
@@ -182,14 +180,14 @@ struct EpisodeRow: View {
         }
         .sensoryFeedback(.warning, trigger: confirmingCancel) { _, asking in asking }
         .confirmationDialog(Text("Stop downloading this episode?"), isPresented: $confirmingCancel, titleVisibility: .visible) {
-            Button("Stop Download", role: .destructive) {
-                let id = pending?.id
-                Task {
-                    await getting.cancel(episode) {
-                        if let id { model.cancelSave(id) }
-                    }
-                }
-            }
+			Button("Stop Download", role: .destructive) {
+				let id = pending?.id
+				Task {
+					await getting.cancel(episode) {
+						if let id { model.cancelSave(id) }
+					}
+				}
+			}
         }
     }
 

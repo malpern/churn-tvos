@@ -811,6 +811,7 @@ final class PhoneModel {
             whenReady = []
             for item in waiting where !item.playback || playing == nil {
                 if !item.local() { whenReady.append(item) }
+                else if !item.playback { whenReady.removeAll { !$0.playback } }
             }
             return
         }
@@ -832,7 +833,10 @@ final class PhoneModel {
 				return
 			}
 			if playback && playing != nil { return }
-			if triedForeground && local() { return }
+			if triedForeground && local() {
+				if !playback { whenReady.removeAll { !$0.playback } }
+				return
+			}
 		}
 		if !playback || playing == nil { whenReady.append((playback, local, action)) }
 	}
@@ -913,14 +917,17 @@ final class PhoneModel {
 		for entry in episodeSaves where entry.expires <= .now { cancelSave(entry.id) }
 	}
 
-	func getAndSave(_ episode: ShowEpisode, getting: ShowGetting, seriesId: String?) async {
-		guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
-		let session = signOuts
-		let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { shows.first { $0.id == seriesId }?.tvdbId }
-		await getting.getEpisode(episode) {
-			guard session == signOuts, !episodeSaves.contains(where: { $0.matches(episode, showID: show) }) else { return }
-			episodeSaves.append(EpisodeSave(id: UUID(), show: show, seriesId: seriesId, tvdbId: tvdbId, name: name,
-											season: episode.seasonNumber, number: episode.episodeNumber))
+	@discardableResult func getAndSave(_ episode: ShowEpisode, getting: ShowGetting, seriesId: String?) -> Task<Void,Never> {
+		let session=signOuts
+		return Task {
+			guard session == signOuts, phase == .ready, getting.uses(client) else { return }
+			guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
+			let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { shows.first { $0.id == seriesId }?.tvdbId }
+			await getting.getEpisode(episode) {
+				guard session == signOuts, getting.uses(client), !episodeSaves.contains(where: { $0.matches(episode, showID: show) }) else { return }
+				episodeSaves.append(EpisodeSave(id: UUID(), show: show, seriesId: seriesId, tvdbId: tvdbId, name: name,
+												season: episode.seasonNumber, number: episode.episodeNumber))
+			}
 		}
 	}
 
@@ -1022,7 +1029,8 @@ final class PhoneModel {
 							  waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void = { instant in
 								  try? await Task.sleep(until: instant, clock: .continuous)
 							  }) async {
-		guard phase == .ready, let client, !checkingInbox, inTime(deadline) else { return }
+		if let old=queueTask,old.isCancelled,deadline == nil { await old.value }
+		guard phase == .ready, let client, queueTask?.isCancelled != false, inTime(deadline) else { return }
 		let session = signOuts
 		lookup = QueueLookup()
 		let task = Task {
@@ -1030,7 +1038,7 @@ final class PhoneModel {
 			await self.runQueue(client, session: session, deadline: deadline, waitUntil: waitUntil)
 		}
 		queueTask = task
-		defer { if session == signOuts { queueTask = nil } }
+		defer { if queueTask == task { queueTask = nil } }
 		await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
 	}
 

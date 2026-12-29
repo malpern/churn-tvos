@@ -89,77 +89,77 @@ private struct SavedDownloadsView: View {
 
     var body: some View {
         List {
-            if !model.episodeSaves.isEmpty {
-                Section("Episodes") {
-                    ForEach(model.episodeSaves) { request in
-                        let key = "episode." + request.id.uuidString
-                        let issue = model.failedRequests[key] ?? request.itemID.flatMap { offline.problems[$0] }
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(verbatim: "\(request.name) · S\(request.season) E\(request.number)")
-                                if let issue {
-                                    Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
-                                } else {
-                                    let state: LocalizedStringKey = !model.downloadWiFi ? "Waiting for Wi-Fi" :
-                                        request.itemID == nil ? "Waiting for Library" :
-                                        model.startingEpisodes.contains(request.id) ? "Preparing" : "Queued"
-                                    Text(state)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            if issue != nil, let id = request.itemID {
-                                Button("Retry") {
-                                    model.retryRequest(key, item: id)
-                                    Task { await model.checkQueuedDownloads() }
-                                }
-                                .accessibilityLabel("Retry, \(request.name), season \(request.season), episode \(request.number)")
-                            }
-                            Button("Cancel iPhone Download", systemImage: "xmark.circle") {
-                                model.cancelSave(request.id)
-                            }
-                            .labelStyle(.iconOnly)
-                            .accessibilityLabel("Cancel iPhone Download, \(request.name), season \(request.season), episode \(request.number)")
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-            }
-            if !model.movieInbox.isEmpty {
-                Section("From Mac") {
-                    ForEach(Array(model.movieInbox.enumerated()), id: \.element.id) { index, request in
-                        let movie = model.movies.first { $0.id == request.itemId }
-                        let title = movie.map { item in item.name + (item.year.map { " (\($0))" } ?? "") }
-                        let label = title ?? String(localized: "Movie \(index + 1)")
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(verbatim: label)
-                                if let issue = model.failedRequests[request.id] ?? offline.problems[request.itemId] {
-                                    Text(verbatim: issue).foregroundStyle(.secondary).font(.caption)
-                                } else {
-                                    let state: LocalizedStringKey = movie == nil ? "Waiting for Library" : (model.downloadWiFi ? "Queued" : "Waiting for Wi-Fi")
-                                    Text(state)
-                                        .foregroundStyle(.secondary).font(.caption)
-                                }
-                            }
-                            Spacer()
-                            if model.failedRequests[request.id] != nil || offline.problems[request.itemId] != nil {
-                                Button("Retry") {
-                                    model.retryRequest(request.id, item: request.itemId)
-                                    Task { await model.checkQueuedDownloads() }
-                                }
-                                .accessibilityLabel("Retry, \(label)")
-                            }
-                            Button("Cancel", systemImage: "xmark.circle") {
-                                Task { await model.dismissTransfer(request) }
-                            }
-                            .labelStyle(.iconOnly)
-                            .accessibilityLabel("Cancel, \(label)")
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-            }
+			if !model.episodeSaves.isEmpty {
+				Section("Episodes") {
+					ForEach(model.episodeSaves) { request in
+						let key = "episode." + request.id.uuidString
+						let issue = model.failedRequests[key] ?? request.itemID.flatMap { offline.problems[$0] }
+						HStack {
+							VStack(alignment: .leading) {
+								Text(verbatim: "\(request.name) · S\(request.season) E\(request.number)")
+								if let issue {
+									Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
+								} else {
+									let state: LocalizedStringKey = !model.downloadWiFi ? "Waiting for Wi-Fi" :
+										request.itemID == nil ? "Waiting for Library" :
+										model.startingEpisodes.contains(request.id) ? "Preparing" : "Queued"
+									Text(state)
+										.font(.caption).foregroundStyle(.secondary)
+								}
+							}
+							Spacer()
+							if issue != nil, let id = request.itemID {
+								Button("Retry") {
+									model.retryRequest(key, item: id)
+									Task { await model.checkQueuedDownloads() }
+								}
+								.accessibilityLabel("Retry, \(request.name), season \(request.season), episode \(request.number)")
+							}
+							Button("Cancel iPhone Download", systemImage: "xmark.circle") {
+								model.cancelSave(request.id)
+							}
+							.labelStyle(.iconOnly)
+							.accessibilityLabel("Cancel iPhone Download, \(request.name), season \(request.season), episode \(request.number)")
+						}
+						.buttonStyle(.borderless)
+					}
+				}
+			}
+			if !model.movieInbox.isEmpty {
+				Section("From Mac") {
+					ForEach(Array(model.movieInbox.enumerated()), id: \.element.id) { index, request in
+						let movie = model.movies.first { $0.id == request.itemId }
+						let title = movie.map { item in item.name + (item.year.map { " (\($0))" } ?? "") }
+						let label = title ?? String(localized: "Movie \(index + 1)")
+						HStack {
+							VStack(alignment: .leading) {
+								Text(verbatim: label)
+								if let issue = model.failedRequests[request.id] ?? offline.problems[request.itemId] {
+									Text(verbatim: issue).foregroundStyle(.secondary).font(.caption)
+								} else {
+									let state: LocalizedStringKey = movie == nil ? "Waiting for Library" : (model.downloadWiFi ? "Queued" : "Waiting for Wi-Fi")
+									Text(state)
+										.foregroundStyle(.secondary).font(.caption)
+								}
+							}
+							Spacer()
+							if model.failedRequests[request.id] != nil || offline.problems[request.itemId] != nil {
+								Button("Retry") {
+									model.retryRequest(request.id, item: request.itemId)
+									Task { await model.checkQueuedDownloads() }
+								}
+								.accessibilityLabel("Retry, \(label)")
+							}
+							Button("Cancel", systemImage: "xmark.circle") {
+								Task { await model.dismissTransfer(request) }
+							}
+							.labelStyle(.iconOnly)
+							.accessibilityLabel("Cancel, \(label)")
+						}
+						.buttonStyle(.borderless)
+					}
+				}
+			}
             if !offline.shelf.movies.isEmpty {
                 Section {
                     ForEach(offline.shelf.movies) { SavedRow(title: $0) }

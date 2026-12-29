@@ -16,14 +16,14 @@ struct PhoneApp: App {
         AppDependencyManager.shared.add(dependency: model)
     }
 
-    private var wantsPhoneChecks: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && model.phase == .ready && !UnitTests.running && !model.demoMode
-    }
+	private var wantsPhoneChecks: Bool {
+		UIDevice.current.userInterfaceIdiom == .phone && model.phase == .ready && !UnitTests.running && !model.demoMode
+	}
 
-    private static func permitsDownloads(_ path: NWPath) -> Bool {
-        path.status == .satisfied && path.usesInterfaceType(.wifi)
-            && !path.isExpensive && !path.isConstrained && !path.usesInterfaceType(.cellular)
-    }
+	private static func permitsDownloads(_ path: NWPath) -> Bool {
+		path.status == .satisfied && path.usesInterfaceType(.wifi)
+			&& !path.isExpensive && !path.isConstrained && !path.usesInterfaceType(.cellular)
+	}
 
     var body: some Scene {
         WindowGroup {
@@ -49,22 +49,17 @@ struct PhoneApp: App {
                 outcome.map { $0.succeeded ? .success : .error }
             }
             .task { if !UnitTests.running { await model.start() } }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
-                if model.waitingForUnlock && !UnitTests.running { Task { await model.start() } }
-            }
-            .task(id: model.phase == .ready && scenePhase == .active) {
-                guard !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone,
-                      model.phase == .ready, scenePhase == .active else { return }
-                while !Task.isCancelled {
-                    await model.checkQueuedDownloads()
-                    try? await Task.sleep(for: .seconds(30))
-                }
-            }
-            .onChange(of: model.downloadWiFi) { _, wifi in
-                if wifi, scenePhase == .active, !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone {
-                    Task { await model.checkQueuedDownloads() }
-                }
-            }
+			.onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+				if model.waitingForUnlock && !UnitTests.running { Task { await model.start() } }
+			}
+			.task(id: [model.phase == .ready && scenePhase == .active, model.downloadWiFi]) {
+				guard !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone,
+					  model.phase == .ready, scenePhase == .active else { return }
+				while !Task.isCancelled {
+					await model.checkQueuedDownloads()
+					try? await Task.sleep(for: .seconds(30))
+				}
+			}
             .task {
                 for await path in NWPathMonitor() {
                     model.downloadWiFi = !model.demoMode && Self.permitsDownloads(path)
@@ -92,23 +87,23 @@ struct PhoneApp: App {
             if phase == .active { Task { await model.becameActive() } }
         }
         .backgroundTask(.appRefresh(ReadyNotifications.refreshTask)) {
-            await refreshInBackground()
-        }
-    }
+			await refreshInBackground()
+		}
+	}
 
-    @MainActor
-    private func refreshInBackground() async {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
-        ReadyNotifications.shared.scheduleCheck(waiting: model.shouldScheduleRefresh)
-        guard UIDevice.current.userInterfaceIdiom == .phone, !UnitTests.running, !model.demoMode else {
-            let waiting = await model.checkScheduledArrivals()
-            ReadyNotifications.shared.scheduleCheck(waiting: waiting)
-            return
-        }
-        defer { ReadyNotifications.shared.scheduleCheck(waiting: model.shouldScheduleRefresh) }
-        await model.phoneRefresh(until: deadline) {
-            for await path in NWPathMonitor() { return Self.permitsDownloads(path) }
-            return false
+	@MainActor
+	private func refreshInBackground() async {
+		let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+		ReadyNotifications.shared.scheduleCheck(waiting: model.shouldScheduleRefresh)
+		guard UIDevice.current.userInterfaceIdiom == .phone, !UnitTests.running, !model.demoMode else {
+			let waiting = await model.checkScheduledArrivals()
+			ReadyNotifications.shared.scheduleCheck(waiting: waiting)
+			return
+		}
+		defer { ReadyNotifications.shared.scheduleCheck(waiting: model.shouldScheduleRefresh) }
+		await model.phoneRefresh(until: deadline) {
+			for await path in NWPathMonitor() { return Self.permitsDownloads(path) }
+			return false
         }
     }
 }

@@ -264,6 +264,8 @@ final class ShowGetting {
         await finish()
     }
 
+    func uses(_ current: ChurnClient?) -> Bool { current == client }
+
     func getEpisode(_ episode: ShowEpisode, onStarted: () -> Void = {}) async {
         guard let sonarrId, !episodeWork.contains(episode.key) else { return }
         episodeWork.insert(episode.key)

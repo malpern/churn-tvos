@@ -31,15 +31,15 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
         _ = try? await center.requestAuthorization(options: [.alert, .sound])
     }
 
-    func post(_ arrivals: [Arrival], image: (String?) -> URL?) async -> Set<String> {
-        guard !arrivals.isEmpty, !Task.isCancelled else { return [] }
-        let current = generation
-        let status = await center.notificationSettings().authorizationStatus
-        guard !Task.isCancelled, current == generation else { return [] }
-        guard status == .authorized else { return Set(arrivals.map(\.key)) }
-        // One short artwork budget for the batch. Text delivery takes priority.
-        let artworkDeadline = ContinuousClock.now.advanced(by: .milliseconds(650))
-        var delivered = Set<String>()
+	func post(_ arrivals: [Arrival], image: (String?) -> URL?) async -> Set<String> {
+		guard !arrivals.isEmpty, !Task.isCancelled else { return [] }
+		let current = generation
+		let status = await center.notificationSettings().authorizationStatus
+		guard !Task.isCancelled, current == generation else { return [] }
+		guard status == .authorized else { return Set(arrivals.map(\.key)) }
+		// One short artwork budget for the batch. Text delivery takes priority.
+		let artworkDeadline = ContinuousClock.now.advanced(by: .milliseconds(650))
+		var delivered = Set<String>()
         for arrival in arrivals {
             if Task.isCancelled || generation != current { break }
             let notice = ReadyNotice(arrival)
@@ -47,16 +47,16 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
             if ContinuousClock.now < artworkDeadline, let url = image(notice.imageUrl), let poster = await Self.poster(url, id: notice.id, until: artworkDeadline) {
                 content.attachments = [poster]
             }
-            if Task.isCancelled || generation != current { break }
-            do {
-                try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
-                if Task.isCancelled || generation != current {
-                    center.removePendingNotificationRequests(withIdentifiers: [notice.id])
-                    center.removeDeliveredNotifications(withIdentifiers: [notice.id])
-                    break
-                }
-                delivered.insert(arrival.key)
-            } catch { continue }
+			if Task.isCancelled || generation != current { break }
+			do {
+				try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
+				if Task.isCancelled || generation != current {
+					center.removePendingNotificationRequests(withIdentifiers: [notice.id])
+					center.removeDeliveredNotifications(withIdentifiers: [notice.id])
+					break
+				}
+				delivered.insert(arrival.key)
+			} catch { continue }
         }
         return delivered
     }
@@ -84,25 +84,25 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// The poster, saved where the notification can take it (it moves the file).
-    static func posterBytes(load: @escaping @Sendable () async -> Data?,
-                            expire: @escaping @Sendable () async -> Void) async -> Data? {
-        await withTaskGroup(of: Data?.self) { group in
-            group.addTask { await load() }
-            group.addTask { await expire(); return nil }
-            defer { group.cancelAll() }
-            return await group.next() ?? nil
-        }
-    }
+	static func posterBytes(load: @escaping @Sendable () async -> Data?,
+							expire: @escaping @Sendable () async -> Void) async -> Data? {
+		await withTaskGroup(of: Data?.self) { group in
+			group.addTask { await load() }
+			group.addTask { await expire(); return nil }
+			defer { group.cancelAll() }
+			return await group.next() ?? nil
+		}
+	}
 
-    private static func poster(_ url: URL, id: String, until deadline: ContinuousClock.Instant) async -> UNNotificationAttachment? {
-        let bytes = await posterBytes {
-            guard let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return data
-        } expire: {
-            try? await Task.sleep(until:deadline, clock:.continuous)
-        }
-        guard let data = bytes, !Task.isCancelled, Self.isImage(data) else { return nil }
+	private static func poster(_ url: URL, id: String, until deadline: ContinuousClock.Instant) async -> UNNotificationAttachment? {
+		let bytes = await posterBytes {
+			guard let (data, response) = try? await URLSession.shared.data(from: url),
+				  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+			return data
+		} expire: {
+			try? await Task.sleep(until:deadline, clock:.continuous)
+		}
+		guard let data = bytes, !Task.isCancelled, Self.isImage(data) else { return nil }
         let file = FileManager.default.temporaryDirectory
             .appending(path: "\(id.replacingOccurrences(of: ":", with: "-"))-\(UUID().uuidString).jpg")
         guard (try? data.write(to: file)) != nil else { return nil }
