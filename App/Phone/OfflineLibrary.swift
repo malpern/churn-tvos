@@ -313,6 +313,10 @@ final class OfflineLibrary {
             var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
             title.downloadID = attempt
             title.automaticWiFi = requiresWiFi
+            if requiresWiFi {
+                title.pendingArtwork = true
+                title.pendingCaptions = CaptionPreference.best(item.subtitles) != nil
+            }
             let wifiOnly = requiresWiFi || !allowsCellular
             title.wifiOnly = wifiOnly
             try shelf.add(title)
@@ -348,9 +352,9 @@ final class OfflineLibrary {
                 }
             }
             if Task.isCancelled { return }
-            await saveArtwork(title, client: client)
-            if Task.isCancelled { return }
             await saveCaptions(item, for: title, client: client)
+            if Task.isCancelled || !matchesSavedTransfer(title) { return }
+            await saveArtwork(title, client: client)
         } catch {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
             if automaticWiFi && (Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled) { return }
@@ -743,7 +747,9 @@ final class OfflineLibrary {
               let text = try? await client.subtitles(track), matchesSavedTransfer(title) else { return }
         let destination = directory.appending(path: "captions/\(item.id).vtt")
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(text.utf8).write(to: destination, options: .atomic)
+        if (try? Data(text.utf8).write(to: destination, options: .atomic)) != nil, title.pendingCaptions == true {
+            try? shelf.update(item.id) { $0.pendingCaptions = nil }
+        }
     }
 
     private func saveArtwork(_ title: OfflineTitle, client: ChurnClient) async {
@@ -753,7 +759,28 @@ final class OfflineLibrary {
               response.statusCode == 200, matchesSavedTransfer(title) else { return }
         let destination = directory.appending(path: "art/\(id).jpg")
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: destination, options: .atomic)
+        if (try? data.write(to: destination, options: .atomic)) != nil, title.pendingArtwork == true {
+            try? shelf.update(id) { $0.pendingArtwork = nil }
+        }
+    }
+
+    func resumeExtras(_ client: ChurnClient, allowed: () -> Bool) async {
+        let pending = shelf.titles.filter {
+            ($0.pendingArtwork == true || $0.pendingCaptions == true) &&
+                ($0.retryExtrasAfter ?? .distantPast) <= .now && hasTransferOrCopy($0.id) && preparing[$0.id] == nil
+        }
+        for title in pending.prefix(3) {
+            guard allowed(), matchesSavedTransfer(title) else { return }
+            try? shelf.update(title.id) { $0.retryExtrasAfter = Date.now.addingTimeInterval(3600) }
+            if title.pendingCaptions == true,
+               let item = try? await client.playback(itemId: title.id, quality: Self.quality),
+               item.id == title.id, allowed(), matchesSavedTransfer(title) {
+                await saveCaptions(item, for: title, client: client)
+            }
+            if title.pendingArtwork == true, allowed(), matchesSavedTransfer(title) {
+                await saveArtwork(title, client: client)
+            }
+        }
     }
 
     private func matchesSavedTransfer(_ title: OfflineTitle) -> Bool {

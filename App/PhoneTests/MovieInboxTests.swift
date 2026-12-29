@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import ChurnAPI
 import ChurnPlayback
@@ -81,6 +82,46 @@ import Testing
         #expect(rig.model.movieInbox.isEmpty)
         #expect(rig.churn.body(of: inbox)?["received"] as? [String] == ["one"])
         #expect(!rig.churn.requested("GET playback/items/j1"))
+    }
+
+    @Test func failedMovieWaitsForRetryAcrossColdLaunch() async {
+        let rig = await PhoneRig.ready()
+        let response = ["phoneId": "phone", "requests": [["id": "one", "itemId": "j1"]]] as [String: Any]
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, response)
+        rig.churn.answer("GET playback/items/j1", status: 503, [:] as [String: String])
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.problems["j1"] != nil)
+        let next = PhoneRig(signedIn: household(), defaults: rig.defaults)
+        await next.model.start()
+        next.churn.answer(inbox, response)
+        next.churn.answer("GET playback/items/j1", Fixture.playback())
+        next.model.downloadWiFi = true
+        await next.model.checkQueuedDownloads()
+        #expect(!next.churn.requested("GET playback/items/j1"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancelledArtworkDoesNotLoseSubtitles() async throws {
+        let art = PausedArtwork()
+        let rig = PhoneRig(signedIn: household(), artwork: art)
+        await rig.model.start()
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, ["phoneId": "phone", "requests": [["id": "one", "itemId": "j1"]]])
+        var reply = Fixture.playback()
+        var item = try #require(reply["item"] as? [String: Any])
+        item["subtitles"] = [["index": 2, "title": "English", "language": "eng", "url": "/api/v1/playback/items/j1/subtitles/2"]]
+        reply["item"] = item
+        rig.churn.answer("GET playback/items/j1", reply)
+        rig.churn.answer("GET playback/items/j1/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+        let poll = Task { await rig.model.checkQueuedDownloads() }
+        for await _ in art.started.stream { break }
+        let transfer = try #require(rig.model.offline.title("j1")?.downloadID)
+        poll.cancel()
+        art.resume.continuation.finish()
+        await poll.value
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.title("j1")?.downloadID == transfer)
+        #expect(rig.model.offline.captions("j1")?.contains("Hello") == true)
     }
 
     @Test(.timeLimit(.minutes(1))) func cancellationDuringArtworkConsumesTheRequest() async throws {
@@ -350,3 +391,4 @@ private final class PausedArtwork: HTTPTransport {
         #expect(offline.problems["j1"] != nil)
     }
 }
+#endif

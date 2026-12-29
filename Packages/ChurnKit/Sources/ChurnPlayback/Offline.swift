@@ -36,6 +36,10 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     /// Downloads only on Wi-Fi, waiting for it when there's none.
     public var wifiOnly: Bool?
     public var automaticWiFi: Bool?
+    /// Side files can outlive the app refresh that started the video.
+    public var retryExtrasAfter: Date?
+    public var pendingArtwork: Bool?
+    public var pendingCaptions: Bool?
     /// Keep tracking a cancelled transfer until its final callback releases its file.
     public var removalRequested: Bool?
     /// Where playback stopped on this device.

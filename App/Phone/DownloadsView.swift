@@ -92,7 +92,8 @@ private struct SavedDownloadsView: View {
             if !model.episodeSaves.isEmpty {
                 Section("Episodes") {
                     ForEach(model.episodeSaves) { request in
-                        let issue = request.itemID.flatMap { offline.problems[$0] }
+                        let key = "episode." + request.id.uuidString
+                        let issue = model.failedRequests[key] ?? request.itemID.flatMap { offline.problems[$0] }
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(verbatim: "\(request.name) · S\(request.season) E\(request.number)")
@@ -106,7 +107,7 @@ private struct SavedDownloadsView: View {
                             Spacer()
                             if issue != nil, let id = request.itemID {
                                 Button("Retry") {
-                                    offline.retryQueuedDownload(id)
+                                    model.retryRequest(key, item: id)
                                     Task { await model.checkQueuedDownloads() }
                                 }
                                 .accessibilityLabel("Retry, \(request.name), season \(request.season), episode \(request.number)")
@@ -130,7 +131,7 @@ private struct SavedDownloadsView: View {
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(verbatim: label)
-                                if let issue = offline.problems[request.itemId] {
+                                if let issue = model.failedRequests[request.id] ?? offline.problems[request.itemId] {
                                     Text(verbatim: issue).foregroundStyle(.secondary).font(.caption)
                                 } else {
                                     Text(model.downloadWiFi ? "Queued" : "Waiting for Wi-Fi")
@@ -138,9 +139,9 @@ private struct SavedDownloadsView: View {
                                 }
                             }
                             Spacer()
-                            if offline.problems[request.itemId] != nil {
+                            if model.failedRequests[request.id] != nil || offline.problems[request.itemId] != nil {
                                 Button("Retry") {
-                                    offline.retryQueuedDownload(request.itemId)
+                                    model.retryRequest(request.id, item: request.itemId)
                                     Task { await model.checkQueuedDownloads() }
                                 }
                                 .accessibilityLabel("Retry, \(label)")

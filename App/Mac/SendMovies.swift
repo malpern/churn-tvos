@@ -28,6 +28,7 @@ struct SendMovies: View {
                     Button("Try Again") { Task { await load() } }
                 } else {
                     Picker("iPhone", selection: $destination) {
+                        if phones.count > 1 { Text("Choose an iPhone").tag("") }
                         ForEach(phones) { phone in
                             let duplicate = phones.filter { $0.name == phone.name }.count > 1
                             Text(verbatim: duplicate ? "\(phone.name) · \(phone.id.prefix(8))" : phone.name).tag(phone.id)
@@ -74,7 +75,7 @@ struct SendMovies: View {
         phones = nil
         do {
             let found = try await client.downloadPhones()
-            destination = found.first?.id ?? ""
+            destination = found.count == 1 ? found[0].id : ""
             phones = found
         } catch {
             phones = []

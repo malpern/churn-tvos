@@ -510,6 +510,7 @@ final class PhoneModel {
                 #if os(iOS)
                 if let personId {
                     defaults.removeObject(forKey: "episodeSaves.\(client.baseURL.absoluteString).\(personId)")
+                    defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).failed")
                     defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId)")
                 }
                 await offline.removeAll()
@@ -548,6 +549,7 @@ final class PhoneModel {
         loadArrivals()
         #if os(iOS)
         restoreEpisodeSaves()
+        if !demo { failedRequests = defaults.dictionary(forKey: receiptKey + ".failed") as? [String: String] ?? [:] }
         #endif
         phase = .ready
         if !demo {
@@ -649,6 +651,7 @@ final class PhoneModel {
         if let item = episodeSaves.first(where: { $0.id == id })?.itemID {
             offline.clearAutomaticProblem(item)
         }
+        failedRequests["episode." + id.uuidString] = nil
         episodeSaves.removeAll { $0.id == id }
     }
 
@@ -701,7 +704,8 @@ final class PhoneModel {
                     episodeSaves[index].itemID = id
                 }
                 if !offline.hasTransferOrCopy(id) {
-                    guard offline.problems[id] == nil, offline.storagePrompt == nil,
+                    let key = "episode." + request.id.uuidString
+                    guard failedRequests[key] == nil, offline.problems[id] == nil, offline.storagePrompt == nil,
                           offline.title(id)?.removalRequested != true else { break }
                     startingEpisode = request.id
                     await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId,
@@ -709,6 +713,9 @@ final class PhoneModel {
                         inTime(deadline) && session == signOuts && downloadWiFi && episodeSaves.contains { $0.id == request.id }
                     }) {
                         if session == signOuts { cancelSave(request.id) }
+                    }
+                    if session == signOuts, episodeSaves.contains(where: { $0.id == request.id }), let issue = offline.problems[id] {
+                        failedRequests[key] = issue
                     }
                     startingEpisode = nil
                 } else {
@@ -741,6 +748,7 @@ final class PhoneModel {
         await offline.waitForTransfers()
         guard inTime(deadline), session == signOuts else { return }
         // A slow inbox must not prevent episode saves, or vice versa.
+        async let extras: Void = resumeExtras(client, session: session, deadline: deadline)
         async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
         if downloadWiFi, !episodeSaves.isEmpty {
             if episodeSaves.contains(where: { $0.seriesId == nil || $0.needsLookup == true }) {
@@ -749,6 +757,13 @@ final class PhoneModel {
             await startEpisodeSaves(client, session: session, deadline: deadline)
         }
         await movies
+        await extras
+    }
+
+    private func resumeExtras(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
+        await offline.resumeExtras(client) {
+            inTime(deadline) && downloadWiFi && session == signOuts
+        }
     }
 
     private func refreshQueuedLibrary(_ client: ChurnClient, session: Int) async {
@@ -756,6 +771,19 @@ final class PhoneModel {
         if let items = try? await client.library().items, session == signOuts, library == original {
             library = items
         }
+    }
+
+    private(set) var failedRequests: [String: String] = [:] {
+        didSet {
+            guard !demo, client != nil, personId != nil else { return }
+            if failedRequests.isEmpty { defaults.removeObject(forKey: receiptKey + ".failed") }
+            else { defaults.set(failedRequests, forKey: receiptKey + ".failed") }
+        }
+    }
+
+    func retryRequest(_ key: String, item: String) {
+        failedRequests[key] = nil
+        offline.retryQueuedDownload(item)
     }
 
     private var freshMovieRequests = Set<String>()
@@ -774,12 +802,16 @@ final class PhoneModel {
             if !offline.hasTransferOrCopy(id) {
                 guard offline.title(id)?.removalRequested != true else { continue }
                 guard downloadWiFi, movies.contains(where: { $0.id == id }), offline.storagePrompt == nil else { continue }
+                guard failedRequests[entry.id] == nil else { continue }
                 if freshMovieRequests.remove(entry.id) != nil { offline.retryQueuedDownload(id) }
                 guard offline.problems[id] == nil else { continue }
                 startingMovie = entry.id
                 defer { startingMovie = nil }
                 await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true, stillRequested: { inTime(deadline) && session == signOuts && downloadWiFi }) {
                     if session == signOuts { acknowledge(entry) }
+                }
+                if session == signOuts, movieInbox.contains(where: { $0.id == entry.id }), let issue = offline.problems[id] {
+                    failedRequests[entry.id] = issue
                 }
             } else {
                 acknowledge(entry)
@@ -805,6 +837,8 @@ final class PhoneModel {
                 freshMovieRequests.insert(request.id)
             }
             freshMovieRequests.formIntersection(incoming.map(\.id))
+            let active = Set(incoming.map(\.id) + episodeSaves.map { "episode." + $0.id.uuidString })
+            for key in failedRequests.keys where !active.contains(key) { failedRequests[key] = nil }
             movieInbox = incoming
             return true
         } catch let error as ChurnError where error.isUnauthorized {
@@ -816,6 +850,7 @@ final class PhoneModel {
     }
 
     private func acknowledge(_ entry: MovieTransfer) {
+        failedRequests[entry.id] = nil
         var ids = pendingReceipts
         ids.append(entry.id)
         pendingReceipts = ids
@@ -834,6 +869,7 @@ final class PhoneModel {
         #if os(iOS)
         episodeSaves = []
         downloadPhoneCode = nil
+        failedRequests = [:]
         freshMovieRequests.removeAll()
         movieInbox = []
         pendingReceipts = []
