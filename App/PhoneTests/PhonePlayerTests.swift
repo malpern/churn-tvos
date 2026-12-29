@@ -577,6 +577,60 @@ import UIKit
         #expect(reopened.pendingPositions.map(\.id) == ["j1", "j2"])
     }
 
+    @Test func replayStopIsOnDiskBeforeEarlierDeliveryResumes() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = DelayedStop(server: rig.server)
+        let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: transport)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        library.selectViewer(client: client, person: "sam", transport: transport)
+        let first = try #require(library.title("j1"))
+        library.finishEpisode(first, positionTicks: 10)
+        let sending = Task { await library.deliverCompletion(for: "j1", client: client) }
+        defer { transport.release() }
+        try #require(await eventually { transport.waiting != nil })
+        let ticket = try #require(library.reportTicket("j1"))
+        var replay = first
+        replay.downloadID = nil
+        replay.state = .downloading(progress: 0)
+        replay.positionTicks = Ticks.ticks(40)
+        let final = Task {
+            await library.sendStream(replay, wasReplay: true, kind: .stop, report: replay.stopReport,
+                                     client: client, generation: library.playbackGeneration)
+        }
+        try #require(await eventually { library.reportTicket("j1") != ticket })
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect(reopened.pendingReplayPosition("j1") == Ticks.ticks(40))
+        let stopTicket = try #require(library.reportTicket("j1"))
+        let opening = Task { await library.prepareStream("j1", client: client) }
+        try #require(await eventually { library.reportTicket("j1") != stopTicket })
+        transport.release()
+        #expect(await opening.value == Ticks.ticks(40))
+        _ = await sending.value
+        await final.value
+        #expect(transport.positions == [10, Ticks.ticks(40)])
+    }
+
+    @Test func historyBecomingUnavailableAfterLaunchKeepsTheReplay() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        try rig.blockCompletionWrites()
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        var replay = title
+        replay.positionTicks = 20
+        await rig.offline.sendStream(replay, wasReplay: true, kind: .stop, report: replay.stopReport,
+                                     client: client, generation: rig.offline.playbackGeneration)
+        let directory = rig.folder.appending(path: "finished")
+        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.moveItem(at: rig.folder.appending(path: "leftover"), to: directory)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect(reopened.pendingPositions.map(\.positionTicks) == [80, 20])
+    }
+
     @Test func finishingWhileAnEarlierStopIsSendingSuppressesTheWaitingProgress() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }

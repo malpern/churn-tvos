@@ -123,6 +123,16 @@ final class OfflineLibrary {
     }
 
     private func appendStop(_ title: OfflineTitle) throws {
+        do { try writeStop(title) }
+        catch {
+            guard historyScanned else { throw error }
+            historyScanned = false
+            needsStopReload = true
+            try writeStop(title)
+        }
+    }
+
+    private func writeStop(_ title: OfflineTitle) throws {
         guard let owner = completionOwner else { throw CancellationError() }
         if !historyScanned {
             // No sequence can be assigned until the original folder is readable.
@@ -696,18 +706,35 @@ final class OfflineLibrary {
         return latest.isReady ? 0 : latest.positionTicks
     }
 
+    func prepareStream(_ id: String, client: ChurnClient) async -> Int? {
+        var local = pendingReplayPosition(id)
+        _ = await ordered(id) { [self] in
+            local = pendingReplayPosition(id) ?? local
+            return await drain(id, client: client)
+        }
+        return pendingReplayPosition(id) ?? local
+    }
+
     func sendStream(_ replay: OfflineTitle, wasReplay: Bool, kind: PlaybackReport.Kind, report: PlaybackReport,
                     client: ChurnClient, generation: UUID) async {
         guard generation == playbackGeneration else { return }
-        _ = await ordered(replay.id) { [self] in
-            if kind == .stop, !loadStops(for: replay.id) || wasReplay || firstStop(replay.id) != nil {
-                var stop = replay
-                stop.positionTicks = report.positionTicks
-                stop.unsent = true
-                do { try appendStop(stop) } catch { return false }
-                return await drain(replay.id, client: client)
+        // Persist a replay stop before waiting for older network calls. The
+        // request currently in flight can then deliver this stop too.
+        if kind == .stop, !loadStops(for: replay.id) || wasReplay || firstStop(replay.id) != nil {
+            var stop = replay
+            stop.positionTicks = report.positionTicks
+            stop.unsent = true
+            do {
+                try appendStop(stop)
+                completedDownloads.insert(DownloadKey(replay))
+                _ = await deliverCompletion(for: replay.id, client: client)
+                return
+            } catch {
+                // If neither folder is writable, still try the live report.
             }
-            guard await drain(replay.id, client: client) else { return false }
+        }
+        _ = await ordered(replay.id) { [self] in
+            guard await drain(replay.id, client: client), !completed(replay) else { return false }
             return (try? await client.report(itemId: replay.id, kind, report)) != nil
         }
     }

@@ -325,8 +325,7 @@ final class ItemSession {
         guard let client else { throw ChurnError.http(status: 0, code: "offline", message: String(localized: "Churn can't be reached, and this isn't downloaded.")) }
         let (offline, generation) = (offline, generation)
         guard generation == offline.playbackGeneration else { throw CancellationError() }
-        let local = offline.pendingReplayPosition(request.itemId)
-        _ = await offline.deliverCompletion(for: request.itemId, client: client)
+        let local = await offline.prepareStream(request.itemId, client: client)
         guard !closed, generation == offline.playbackGeneration else { throw CancellationError() }
         let stream = try await ChurnStream.open(request.itemId, quality: NetworkWatch.shared.quality,
                                                 audio: request.audio, client: client)
