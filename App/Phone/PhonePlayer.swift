@@ -392,7 +392,7 @@ final class ItemSession {
     }
     private var paused: Bool { player?.timeControlStatus == .paused }
 
-    func start(in controller: AVPlayerViewController) async {
+    func start(in controller: AVPlayerViewController, play: @MainActor (AVPlayer) -> Void = { $0.play() }) async {
         // An episode ending in the small window, or over AirPlay with the
         // iPhone locked, leaves nothing playing while the next one loads.
         let time = BackgroundTime()
@@ -412,6 +412,16 @@ final class ItemSession {
             // Picture between episodes.
             let player = controller.player ?? AVPlayer.forApp()
             player.replaceCurrentItem(with: playerItem)
+            var registered = false
+            defer {
+                // Sign-out can invalidate the opening during preparation, seek
+                // or the first frame. Leave a successor's item alone.
+                if !registered, !closed, !offline.isOpening(request.itemId, key: viewing),
+                   player.currentItem === playerItem {
+                    close()
+                    player.replaceCurrentItem(with: nil)
+                }
+            }
             next = source.next
             segments = source.segments
             ask = source.ask
@@ -440,7 +450,7 @@ final class ItemSession {
             self.captions = captions
             Task { await captions.start() }
             var replay = ReplayStart(previous: position)
-            player.play()
+            play(player)
             if savedTitle != nil || streamingDownloadedItem {
                 // Ready to play doesn't guarantee that the first frame decodes.
                 // Protect a pending completion until the replay actually moves.
@@ -464,6 +474,7 @@ final class ItemSession {
                 }
             }
             offline.beginViewing(request.itemId, key: viewing, stream: savedTitle == nil)
+            registered = true
             offline.finishedOpening(request.itemId, key: viewing)
             await reporter?.start(position: position, now: now)
         } catch {

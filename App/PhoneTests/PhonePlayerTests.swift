@@ -106,6 +106,26 @@ import UIKit
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func signingOutDuringReplayDetachesThePlayer() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        rig.offline.played("j1", positionTicks: 42, sent: false)
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: client,
+                                  offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
+        defer { session.close() }
+        let controller = AVPlayerViewController()
+        var removal: Task<Void, Never>?
+        await session.start(in: controller) { player in
+            player.play()
+            removal = Task { await rig.offline.removeAll() }
+        }
+        await removal?.value
+        #expect(controller.player?.currentItem == nil)
+        #expect(session.close() == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func signingOutWhileAStreamIsOpeningAbandonsPlayback() async throws {
         let rig = try LibraryRig()
         defer { rig.stop() }
@@ -1042,6 +1062,27 @@ private final class WaitingForStop: HTTPTransport {
         #expect(await !queued.value)
         #expect(rig.server.requests.count == 1)
         #expect(library.shelf.titles.isEmpty)
+    }
+
+    @Test func unavailableReceiptStorageDoesNotRepeatTheStop() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let first = try #require(library.title("j1"))
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
+        let pending = try #require(library.shelf.unsent.first)
+        let moved = rig.folder.appendingPathExtension("saved")
+        try FileManager.default.moveItem(at: rig.folder, to: moved)
+        defer { try? FileManager.default.removeItem(at: moved) }
+        try Data().write(to: rig.folder)
+        #expect(await library.syncPosition(pending, client: client))
+        #expect(await library.syncPosition(pending, client: client))
+        try FileManager.default.removeItem(at: rig.folder)
+        try FileManager.default.moveItem(at: moved, to: rig.folder)
+        #expect(await library.syncPosition(pending, client: client))
+        #expect(rig.server.requests.count == 1)
+        #expect(library.title("j1") == nil)
     }
 
     @Test func failedVideoDeletionRetriesWithoutSendingAnotherStop() async throws {

@@ -675,6 +675,7 @@ final class OfflineLibrary {
                 // the replay continue or publish a start that cannot survive relaunch.
                 if replay {
                     retireViewing(title.id)
+                    resolveDeferredWork(title.id)
                     replayFailed()
                     return
                 }
@@ -723,6 +724,10 @@ final class OfflineLibrary {
         // Refresh converts an unsent position to a stop only after playback closes.
         guard !activePlayback.contains(title.id), title.unsent, shelf.title(title.id) == title else { return true }
         if let owner = title.positionPairing, owner != pairing(client) { return true }
+        if acknowledged[title.id] == title {
+            resolveDeferredWork(title.id)
+            return true
+        }
         if let receipt = receipt(for: title), FileManager.default.fileExists(atPath: receipt.path) {
             if opening[title.id] == nil { applyAcknowledgement(title) }
             else { acknowledged[title.id] = title }
@@ -757,7 +762,11 @@ final class OfflineLibrary {
             // Keep the receipt until the removal itself has reached disk.
             if !FileManager.default.fileExists(atPath: receipt.path) {
                 do { try Data().write(to: receipt, options: .atomic) }
-                catch { return }
+                catch {
+                    // Retry the receipt locally while storage is unavailable.
+                    acknowledged[title.id] = title
+                    return
+                }
             }
             // Unlike manual removal, leave the completed copy and its receipt
             // intact on failure. A refresh or relaunch retries just the deletion.
