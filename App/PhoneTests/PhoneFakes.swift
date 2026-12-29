@@ -70,6 +70,7 @@ struct PhoneRig {
     let activity = FakeActivity()
     let spotlight = FakeSpotlight()
     let folder = freshFolder()
+    let transferStarted = AsyncStream<Void>.makeStream()
     /// The widgets' files, in a folder of this test's own.
     let widgets = TopShelfStore(folder: freshFolder())
     let widgetReloads = WidgetReloads()
@@ -95,8 +96,9 @@ struct PhoneRig {
         store = MemoryPairingStore(signedIn)
         if let savedAddress { defaults.set(savedAddress, forKey: "serverAddress") }
         let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: artwork ?? churn,
-                                     startAutomaticTransfer: { _, wifiOnly in
+                                     startAutomaticTransfer: { [transferStarted] _, wifiOnly in
                                          precondition(wifiOnly)
+                                         transferStarted.continuation.yield(())
                                      }, deleteItem: deleteItem, reconnecting: reconnecting)
         model = PhoneModel(services: PhoneServices(
             transport: churn, store: store, defaults: defaults, cloud: cloud, cookies: cookies, notices: notices,

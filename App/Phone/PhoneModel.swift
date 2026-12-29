@@ -199,7 +199,30 @@ final class PhoneModel {
 
     // MARK: Signing in
 
-    private var restoringSession = false
+    private var restoringSession = false {
+        didSet { if !restoringSession { wakeSessionWaiters() } }
+    }
+    @ObservationIgnored private var sessionWaiters: [UUID: AsyncStream<Void>.Continuation] = [:]
+
+    private func wakeSessionWaiters() {
+        for waiter in sessionWaiters.values { waiter.finish() }
+        sessionWaiters.removeAll()
+    }
+
+    /// Wait only for sign-in, never for the window's full library refresh.
+    /// Expiration cancels this waiter without cancelling the shared open.
+    private func joinRestoration(until deadline: ContinuousClock.Instant) async {
+        guard restoringSession, phase != .ready else { return }
+        let id = UUID()
+        let signal = AsyncStream<Void>.makeStream()
+        sessionWaiters[id] = signal.continuation
+        let expiry = Task {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            signal.continuation.finish()
+        }
+        defer { expiry.cancel(); sessionWaiters[id] = nil }
+        for await _ in signal.stream {}
+    }
     private(set) var needsDownloadCleanup = false
     @ObservationIgnored private var backgroundOpening: Task<Void, Never>?
     @ObservationIgnored private var foregroundOpening: Task<Void, Never>?
@@ -605,6 +628,7 @@ final class PhoneModel {
         if !demo { failedRequests = defaults.dictionary(forKey: receiptKey + ".failed") as? [String: String] ?? [:] }
         #endif
         phase = .ready
+        wakeSessionWaiters()
         if !demo {
             push.register()
             nearby.start()
@@ -1033,6 +1057,7 @@ final class PhoneModel {
     }
 
     func signOut() {
+        wakeSessionWaiters()
         needsDownloadCleanup = false
         message = nil
         foregroundOpening = nil
@@ -1255,12 +1280,17 @@ final class PhoneModel {
     func phoneRefresh(until deadline: ContinuousClock.Instant,
                       path: @escaping @MainActor @Sendable () async -> Bool = { false }) async {
         guard !Task.isCancelled, !defaults.bool(forKey: "offlineCleanupRequired") else { return }
-        if phase != .ready {
-            guard inTime(deadline), !restoringSession else { return }
-            await restoreBackgroundSession()
-        }
-        guard phase == .ready, !Task.isCancelled else { return }
         let generation = signOuts
+        if phase != .ready {
+            guard inTime(deadline) else { return }
+            if restoringSession {
+                await joinRestoration(until: deadline)
+                guard inTime(deadline) else { return }
+            } else {
+                await restoreBackgroundSession()
+            }
+        }
+        guard phase == .ready, generation == signOuts, !Task.isCancelled else { return }
         // A path timeout only defers phone transfers. Library arrivals have
         // their own notification lifecycle, including the server claim.
         async let alerts = checkBackgroundArrivals(skipIdleLibrary: true)

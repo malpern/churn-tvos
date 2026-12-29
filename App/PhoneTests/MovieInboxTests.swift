@@ -347,7 +347,8 @@ import Testing
         rig.model.downloadWiFi = true
         let task = Task { await rig.model.checkQueuedDownloads() }
         for await _ in started { break }
-        let saved = await eventually(.seconds(3)) { rig.model.offline.hasTransferOrCopy("ep") }
+        for await _ in rig.transferStarted.stream { break }
+        let saved = rig.model.offline.hasTransferOrCopy("ep")
         task.cancel()
         await task.value
         #expect(saved)
@@ -437,6 +438,12 @@ private final class PausedArtwork: HTTPTransport {
         started.continuation.yield(())
         for await _ in resume.stream { break }
         throw URLError(.cancelled)
+    }
+}
+
+private struct TimingOutArtwork: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        throw URLError(.timedOut)
     }
 }
 
@@ -559,6 +566,44 @@ private final class PausedArtwork: HTTPTransport {
         await rig.model.becameActive()
         #expect(rig.churn.requested("GET library"))
         #expect(count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func refreshJoinsForegroundValidation() async {
+        let rig = PhoneRig(signedIn: household())
+        let gate = AsyncStream<Void>.makeStream()
+        let started = rig.churn.suspend("GET auth/session", until: gate.stream)
+        let foreground = Task { await rig.model.start() }
+        for await _ in started { break }
+        let entered = AsyncStream<Void>.makeStream()
+        let refresh = Task {
+            entered.continuation.finish()
+            await rig.model.phoneRefresh(until:.now.advanced(by:.seconds(30))) { true }
+        }
+        for await _ in entered.stream {}
+        gate.continuation.finish()
+        await foreground.value
+        await refresh.value
+        #expect(rig.churn.requested(inbox))
+        #expect(rig.churn.requested("GET activity"))
+    }
+
+    @Test func artworkTimeoutDoesNotBlockLaterCaptions() async throws {
+        let rig = PhoneRig(signedIn: household(), artwork: TimingOutArtwork())
+        await rig.model.start()
+        let shelf = rig.model.offline
+        let client = try #require(rig.model.client?.wifiOnly)
+        for id in ["j1","j2"] {
+            var reply = Fixture.playback(id)
+            var item = try #require(reply["item"] as? [String: Any])
+            item["subtitles"] = [["index":2,"title":"English","language":"eng","url":"/api/v1/playback/items/"+id+"/subtitles/2"]]
+            reply["item"] = item
+            rig.churn.answer("GET playback/items/"+id, reply)
+            await shelf.download(id,seriesId:nil,client:client,automaticWiFi:true)
+        }
+        rig.churn.answer("GET playback/items/j2/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+        await shelf.resumeExtras(client) { true }
+        #expect(shelf.title("j1")?.retryExtrasAfter != nil)
+        #expect(shelf.captions("j2")?.contains("Hello") == true)
     }
 
     @Test func scheduledArrivalsStopOnlyAfterSuccessfulEmptyResult() async {
@@ -925,7 +970,8 @@ private final class PausedArtwork: HTTPTransport {
         let started = rig.churn.suspend("GET library")
         let task = Task { await rig.model.checkQueuedDownloads() }
         for await _ in started { break }
-        let saved = await eventually(.seconds(3)) { rig.model.offline.hasTransferOrCopy("j1") }
+        for await _ in rig.transferStarted.stream { break }
+        let saved = rig.model.offline.hasTransferOrCopy("j1")
         task.cancel()
         await task.value
         #expect(saved)

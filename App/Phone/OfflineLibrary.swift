@@ -796,6 +796,10 @@ final class OfflineLibrary {
         }.sorted {
             ($0.retryExtrasAfter ?? .distantPast) < ($1.retryExtrasAfter ?? .distantPast)
         }
+        func interrupted(_ error: URLError) -> Bool {
+            [.cancelled, .notConnectedToInternet, .networkConnectionLost,
+             .dataNotAllowed, .internationalRoamingOff].contains(error.code)
+        }
         for title in pending.prefix(3) {
             func eligible() -> Bool { !Task.isCancelled && allowed() && matchesSavedTransfer(title) }
             guard eligible() else { return }
@@ -806,14 +810,14 @@ final class OfflineLibrary {
                         try await saveCaptions(item, for: title, client: client)
                     }
                 } catch is CancellationError { return }
-                catch is URLError { return }
+                catch let error as URLError where interrupted(error) { return }
                 catch { /* A completed server error can wait. Try the artwork too. */ }
             }
             guard eligible() else { return }
             if title.pendingArtwork == true {
                 do { try await saveArtwork(title, client: client) }
                 catch is CancellationError { return }
-                catch is URLError { return }
+                catch let error as URLError where interrupted(error) { return }
                 catch { /* Retry unavailable artwork later. */ }
             }
             guard eligible(), let current = shelf.title(title.id) else { return }
