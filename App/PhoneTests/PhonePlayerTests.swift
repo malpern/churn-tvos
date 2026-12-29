@@ -345,6 +345,33 @@ import UIKit
         #expect(rig.server.requested("POST playback/items/j2/stop"))
     }
 
+    @Test func finishingWhileAnEarlierStopIsSendingSuppressesTheWaitingProgress() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(first, positionTicks: 10)
+        var replacement = first
+        replacement.downloadID = UUID()
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.add(replacement)
+        let transport = DelayedStop(server: rig.server)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let replay = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: transport)
+        replay.selectViewer(client: client, person: "sam", transport: transport)
+        let progress = Task {
+            await replay.sendPlayback(replacement, kind: .progress, report: replacement.stopReport,
+                                      client: client, generation: replay.playbackGeneration)
+        }
+        defer { transport.release() }
+        try #require(await eventually { transport.waiting != nil })
+        replay.finishEpisode(replacement, positionTicks: 80)
+        transport.release()
+        await progress.value
+        #expect(transport.positions == [10, 80])
+        #expect(!rig.server.requested("POST playback/items/j1/progress"))
+        #expect(transport.pairingOnly == [true, true, true, true])
+    }
+
     @Test func aDelayedReportCannotOvertakeTwoCompletedViewings() async throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
@@ -701,9 +728,13 @@ private final class DelayedStop: HTTPTransport {
     let server: StubChurn
     var waiting: CheckedContinuation<Void, Never>?
     var positions: [Int] = []
+    var pairingOnly: [Bool] = []
     init(server: StubChurn) { self.server = server }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if request.url?.path.hasSuffix("/j1/stop") == true || request.url?.path.hasSuffix("/auth/session") == true {
+            pairingOnly.append(!request.httpShouldHandleCookies && request.value(forHTTPHeaderField: "Authorization") == "Bearer token-sam")
+        }
         if request.url?.path.hasSuffix("/j1/stop") == true, let body = request.httpBody,
            (try JSONSerialization.jsonObject(with: body) as? [String: Any])?["positionTicks"] as? Int == 10 {
             await withCheckedContinuation { waiting = $0 }

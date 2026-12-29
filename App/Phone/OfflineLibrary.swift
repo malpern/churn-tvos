@@ -704,17 +704,22 @@ final class OfflineLibrary {
         }
     }
 
+    private func completed(_ title: OfflineTitle) -> Bool {
+        completedDownloads.contains(DownloadKey(title)) || stops.contains { $0.matchesDownload(title) }
+    }
+
     func sendPlayback(_ title: OfflineTitle, kind: PlaybackReport.Kind, report: PlaybackReport,
                       client: ChurnClient?, generation: UUID) async {
         guard generation == playbackGeneration else { return }
         _ = await ordered(title.id) { [self] in
             var sent = false
             if let client {
-                if completedDownloads.contains(DownloadKey(title)) || stops.contains(where: { $0.matchesDownload(title) }) {
+                if completed(title) {
                     if kind == .stop { return await drain(title.id, client: client) }
                     return false
                 }
-                if await drain(title.id, client: client), generation == playbackGeneration {
+                // The replay can finish while the previous viewing is being sent.
+                if await drain(title.id, client: client), generation == playbackGeneration, !completed(title) {
                     sent = (try? await client.report(itemId: title.id, kind, report)) != nil
                 }
             }
