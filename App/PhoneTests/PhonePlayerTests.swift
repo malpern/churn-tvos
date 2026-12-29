@@ -131,9 +131,15 @@ import UIKit
         #expect(rig.server.requested("POST playback/items/j2/stop"))
     }
 
-    @Test func streamedReplaySurvivesARejectedCompletion() async throws {
+    @Test(arguments: [false, true])
+    func streamedReplaySurvivesARejectedCompletion(failedRemoval: Bool) async throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
+        if failedRemoval {
+            rig.offline = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
+                                         deleteItem: { _ in throw CocoaError(.fileWriteNoPermission) })
+            rig.offline.selectSam(rig.server)
+        }
         let title = try #require(rig.offline.title("j1"))
         rig.offline.finishEpisode(title, positionTicks: Ticks.ticks(8))
         rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
@@ -204,6 +210,29 @@ import UIKit
         #expect(reopened.pendingPositions.map(\.positionTicks) == [80, 10])
     }
 
+    @Test func unreadableHistoryKeepsTheVideoUntilTheQueueCanBeLoaded() throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(first, positionTicks: 80)
+        let directory = rig.folder.appending(path: "finished")
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let file = try #require(files.first)
+        let history = try Data(contentsOf: file)
+        let damaged = Data("invalid".utf8)
+        try damaged.write(to: file)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        let second = try #require(reopened.title("j2"))
+        reopened.finishEpisode(second, positionTicks: 70)
+        #expect(reopened.playableURL("j2") != nil)
+        #expect(try Data(contentsOf: file) == damaged)
+        try history.write(to: file)
+        reopened.finishEpisode(second, positionTicks: 70)
+        #expect(reopened.playableURL("j2") == nil)
+        #expect(reopened.pendingPositions.map(\.id) == ["j1", "j2"])
+    }
+
     @Test func failedDeletionCannotResendAnOlderPosition() throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
@@ -213,8 +242,11 @@ import UIKit
         let title = try #require(library.title("j1"))
         library.played("j1", positionTicks: 10, sent: false)
         library.finishEpisode(title, positionTicks: 80)
+        // A failed removal is not a playable download. A replay uses the stream.
+        #expect(library.playableURL("j1") == nil)
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         reopened.selectSam(rig.server)
+        #expect(reopened.playableURL("j1") == nil)
         #expect(reopened.pendingPositions.map(\.positionTicks) == [80])
         reopened.acknowledge(try #require(reopened.pendingPositions.first))
         let synced = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
@@ -501,6 +533,7 @@ private final class Rig {
 
     func stop() {
         player.closed = {}
+        offline.invalidatePlayback()
         player.stop()
         window.isHidden = true
         try? FileManager.default.removeItem(at: folder)

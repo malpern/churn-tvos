@@ -21,6 +21,7 @@ final class OfflineLibrary {
     // Keep unsent stops separate from Downloads so they survive removing the video.
     private var stops: [OfflineTitle] = []
     @ObservationIgnored private var stopsFile: URL?
+    private var needsStopReload = false
     #if os(iOS)
     @ObservationIgnored var onlineForPlayback: @Sendable () -> Bool = { NetworkWatch.shared.isOnline }
     #endif
@@ -35,17 +36,31 @@ final class OfflineLibrary {
         let owner = SHA256.hash(data: Data((server.absoluteString + "\0" + person).utf8))
             .map { String(format: "%02x", $0) }.joined()
         guard completionOwner != owner || viewer?.client != client else { return }
-        playbackGeneration = UUID()
+        invalidatePlayback()
         viewer = (person, ChurnClient(baseURL: server, token: client.token, transport: PlaybackTransport(base: transport)))
         completionOwner = owner
         let file = directory.appending(path: "finished").appending(path: owner)
         stopsFile = file
-        stops = (try? JSONDecoder().decode([OfflineTitle].self, from: Data(contentsOf: file))) ?? []
+        stops = []
+        needsStopReload = true
+        _ = loadStops()
+    }
+
+    // An unreadable history is not an empty one. Retry before any append.
+    private func loadStops() -> Bool {
+        guard needsStopReload, let stopsFile else { return true }
+        do {
+            stops = try JSONDecoder().decode([OfflineTitle].self, from: Data(contentsOf: stopsFile))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            stops = []
+        } catch { return false }
+        needsStopReload = false
+        return true
     }
 
     // Keep memory and disk in the same order, including when storage is full.
     private func saveStops(_ updated: [OfflineTitle]) throws {
-        guard let stopsFile else { throw CancellationError() }
+        guard !needsStopReload, let stopsFile else { throw CancellationError() }
         try FileManager.default.createDirectory(at: stopsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(updated).write(to: stopsFile, options: .atomic)
         stops = updated
@@ -56,7 +71,7 @@ final class OfflineLibrary {
     }
 
     func queueReplayStop(_ replay: OfflineTitle, positionTicks: Int, generation: UUID) throws -> Bool {
-        guard generation == playbackGeneration, firstStop(replay.id) != nil else { return false }
+        guard generation == playbackGeneration, loadStops(), firstStop(replay.id) != nil else { return false }
         var stop = replay
         stop.positionTicks = positionTicks
         stop.unsent = true
@@ -269,7 +284,10 @@ final class OfflineLibrary {
 
     /// The saved video, if it's ready to play.
     func playableURL(_ id: String) -> URL? {
-        guard let title = shelf.title(id), title.isReady, title.removalRequested != true, let url = fileURL(title.path),
+        // A crash after recording completion may leave the old ready row on disk.
+        // Replays use the stream until that copy is removed or replaced.
+        guard let title = shelf.title(id), title.isReady, title.removalRequested != true,
+              !stops.contains(where: { $0.matchesDownload(title) }), let url = fileURL(title.path),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
@@ -496,15 +514,20 @@ final class OfflineLibrary {
         problems[id] = nil
     }
 
+    func invalidatePlayback() {
+        playbackGeneration = UUID()
+        for task in deliveries.values { task.cancel() }
+        deliveries.removeAll()
+    }
+
     /// Signing out takes the household's downloads with it.
     func removeAll() async {
         storagePrompt = nil
         downloadGeneration += 1
-        playbackGeneration = UUID()
+        invalidatePlayback()
         viewer = nil
         completionOwner = nil
-        for task in deliveries.values { task.cancel() }
-        deliveries.removeAll()
+        needsStopReload = false
         stopsFile = nil
         stops = []
         try? FileManager.default.removeItem(at: directory.appending(path: "finished"))
@@ -518,7 +541,7 @@ final class OfflineLibrary {
     }
 
     func finishEpisode(_ played: OfflineTitle, positionTicks: Int) {
-        guard completionOwner != nil, var title = shelf.title(played.id), title.isReady, title.isEpisode,
+        guard completionOwner != nil, loadStops(), var title = shelf.title(played.id), title.isReady, title.isEpisode,
               title.matchesDownload(played), title.path == played.path, positionTicks > 0 else { return }
         title.path = nil
         title.bytes = nil
@@ -536,6 +559,7 @@ final class OfflineLibrary {
     /// A refresh and a replay can both need the previous stop at the same time.
     func deliverCompletion(for id: String, client: ChurnClient) async -> Bool {
         let generation = playbackGeneration
+        guard loadStops() else { return false }
         while let stop = firstStop(id) {
             guard generation == playbackGeneration, await deliver(stop, client: client) else { return false }
         }
