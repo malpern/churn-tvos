@@ -1031,19 +1031,19 @@ final class PhoneModel {
     private func runQueue(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
                           waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
         guard let deadline else {
-            await processQueues(client, session: session, deadline: nil, waitUntil: waitUntil)
+            await processQueues(client, session: session, deadline: nil)
             return
         }
         guard ContinuousClock.now < deadline else { return }
         await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.processQueues(client, session: session, deadline: deadline, waitUntil: waitUntil) }
+            group.addTask { await self.processQueues(client, session: session, deadline: deadline) }
             group.addTask { await waitUntil(deadline) }
             await group.next()
             group.cancelAll()
         }
     }
 
-    private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?, waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
+    private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
         guard await validateRestoredSession(foreground:false), session == signOuts else { return }
         if deadline == nil && triedForeground {
             needsForegroundValidation = false
@@ -1058,7 +1058,7 @@ final class PhoneModel {
         // A slow inbox must not prevent episode saves, or vice versa.
         let wifiClient = client.wifiOnly
         async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
-        async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline, waitUntil: waitUntil)
+        async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
         let known = episodeSaves.filter { $0.seriesId != nil }
         let unknown = episodeSaves.filter { $0.seriesId == nil }
         async let resolving: Void = startEpisodeSaves(wifiClient, session: session, deadline: deadline,
@@ -1126,22 +1126,9 @@ final class PhoneModel {
 
     private var freshMovieRequests = Set<String>()
 
-    private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?, waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
+    private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
         guard session == signOuts, inTime(deadline) else { return }
-        let proceed: Bool
-        if let deadline, !movieInbox.isEmpty {
-            // Cached requests are for display only until the phone confirms them.
-            let limit = ContinuousClock.now + ContinuousClock.now.duration(to: deadline) / 4
-            proceed = await withTaskGroup(of: Bool.self) { group in
-                group.addTask { await self.refreshInbox(client, session: session) }
-                group.addTask { await waitUntil(limit); return false }
-                defer { group.cancelAll() }
-                return await group.next() ?? false
-            }
-        } else {
-            proceed = await refreshInbox(client, session: session)
-        }
-        guard proceed, session == signOuts, inTime(deadline) else { return }
+        guard await refreshInbox(client,session:session), session == signOuts, inTime(deadline) else { return }
         let available = Set(movies.map(\.id))
         let known = movieInbox.filter { available.contains($0.itemId) }
         let unknown = movieInbox.filter { !available.contains($0.itemId) }
@@ -1498,7 +1485,7 @@ final class PhoneModel {
                 catch { return }
                 guard generation == signOuts else { return }
                 guard let mine else {
-                    for key in keys { pendingNotices[key] = nil }
+                    pendingNotices = [:]
                     needsForegroundValidation = true
                     return
                 }

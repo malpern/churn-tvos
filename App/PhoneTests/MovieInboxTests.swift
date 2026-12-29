@@ -1005,7 +1005,7 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.destination != nil)
     }
 
-    @Test func unreachableServerUsesLocalAlertFallback() async throws {
+    @Test(arguments:[true,false]) func mixedClaims(denied:Bool) async throws {
         let rig = PhoneRig.paired()
         var list = ArrivalList()
         list.add(try decode(Fixture.dune), at:.now)
@@ -1015,6 +1015,13 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.notices.deliveryFailed = true
         rig.churn.answer("GET library",["state":"ok","items":[Fixture.duneInLibrary]])
         await rig.checkAlerts()
+        if denied {
+            rig.churn.answer("GET library",["state":"ok","items":[Fixture.duneInLibrary,["id":"j7","name":"Severance","type":"Series","tvdbId":371980]]])
+            rig.churn.answer("POST ready-alerts/claim",status:403,[:] as [String:String])
+            await rig.checkAlerts()
+            #expect(!rig.model.hasArrivalWork)
+            return
+        }
         rig.notices.deliveryFailed = false
         rig.churn.answer("GET library",["state":"ok","items":[Fixture.duneInLibrary,["id":"j7","name":"Severance","type":"Series","tvdbId":371980]]])
         rig.churn.answer("POST ready-alerts/claim",status:503,[:] as [String:String])
@@ -1272,11 +1279,9 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.offerPlayback()
         let started = rig.churn.suspend(inbox)
         let deadline = ContinuousClock.now + .seconds(120)
-        let outer = signalPair()
-        defer { outer.continuation.finish() }
         await rig.model.checkQueuedDownloads(until: deadline) { instant in
-            if instant == deadline { for await _ in outer.stream {} }
-            else { for await _ in started { break } }
+            #expect(instant == deadline)
+            if instant == deadline { for await _ in started { break } }
         }
         #expect(!rig.shelf.hasTransferOrCopy("j1"))
         rig.churn.answer(inbox,["phoneId":"p","requests":[]] as [String:Any])
