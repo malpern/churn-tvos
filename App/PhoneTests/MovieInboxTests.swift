@@ -366,7 +366,7 @@ private func signalPair() -> (stream: AsyncStream<Void>, continuation: AsyncStre
         rig.churn.answer(library, show(ready: true))
         await model.checkQueuedDownloads()
         model.downloadWiFi = true
-        for detail in [show(), show(8, ready: true), show(ready: true, number: 2)] {
+        for detail in [show(status:"warning"), show(), show(8, ready: true), show(ready: true, number: 2)] {
             rig.churn.answer(library, detail)
             await model.checkQueuedDownloads()
         }
@@ -1365,6 +1365,15 @@ private struct TimingOutArtwork: HTTPTransport {
         for await _ in push { break }
         let attempted = await eventually { rig.churn.requests.filter { $0 == "POST auth/logout" }.count == 2 }
         #expect(attempted)
+    }
+
+    @Test(arguments:[true,false]) func monitorWinsOverOlderProbe(_ wifi:Bool) async {
+        let rig = await PhoneRig.ready()
+        await rig.model.phoneRefresh(until:.now + .seconds(8)) {
+            rig.model.downloadWiFi = wifi
+            return !wifi
+        }
+        #expect(rig.model.downloadWiFi == wifi)
     }
 
     @Test func expiredPathBudgetStillDeliversArrival() async throws {

@@ -832,7 +832,8 @@ final class PhoneModel {
     @ObservationIgnored private var queueTask: Task<Void, Never>?
     var checkingInbox: Bool { queueTask != nil }
     var demoMode: Bool { demo }
-    var downloadWiFi = false
+    @ObservationIgnored private var pathVersion = 0
+    var downloadWiFi = false { didSet { pathVersion &+= 1 } }
     private var demoReceipts: [String] = []
     private var pendingReceipts: [String] {
         get { demo ? demoReceipts : defaults.stringArray(forKey: receiptKey) ?? [] }
@@ -945,7 +946,7 @@ final class PhoneModel {
                 guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
                 guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { break }
                 let episode = details[series]?.episodes.first { request.matches($0, showID: details[series]?.sonarrId) }
-                if let status = episode?.download?.status, ["failed","cancelled","canceled","warning"].contains(status) {
+                if let status = episode?.download?.status, ["failed","cancelled","canceled"].contains(status) {
                     cancelSave(request.id)
                     break
                 }
@@ -1617,6 +1618,7 @@ final class PhoneModel {
     private func prepareNetwork(until deadline: ContinuousClock.Instant,
                                 path: @escaping @MainActor @Sendable () async -> Bool) async {
         let generation = signOuts
+        let version = pathVersion
         let wifi = await withTaskGroup(of: Bool?.self) { group in
             group.addTask { await path() }
             group.addTask {
@@ -1627,7 +1629,7 @@ final class PhoneModel {
             return await group.next() ?? nil
         }
         guard inTime(deadline), generation == signOuts else { return }
-        downloadWiFi = wifi ?? false
+        if version == pathVersion { downloadWiFi = wifi ?? false }
     }
 
     #endif
