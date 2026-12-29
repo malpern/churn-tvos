@@ -17,6 +17,7 @@ final class StubChurn: HTTPTransport {
         var seen: [String] = []
         var queries: [String] = []
         var bodies: [String: Data] = [:]
+        var delays: [String: Duration] = [:]
         var offline = false
         var unreachable: Set<String> = []
         /// Answers to lose on the way back, by route.
@@ -83,6 +84,8 @@ final class StubChurn: HTTPTransport {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
+    func delay(_ route: String, by duration: Duration) { state.withLock { $0.delays[route] = duration } }
+
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
         let path = url.path.replacingOccurrences(of: "/api/v1/", with: "")
@@ -97,6 +100,7 @@ final class StubChurn: HTTPTransport {
             }
             return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""))
         }
+        if let delay = state.withLock({ $0.delays[route] }) { try await Task.sleep(for: delay) }
         if offline { throw URLError(.notConnectedToInternet) }
         let found = answer ?? Answer(status: 404, body: Data(#"{"error":{"code":"not_found","message":"Not here."}}"#.utf8))
         return (found.body, HTTPURLResponse(url: url, statusCode: found.status, httpVersion: nil, headerFields: nil)!)

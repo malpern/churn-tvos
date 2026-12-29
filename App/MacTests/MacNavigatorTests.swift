@@ -5,6 +5,13 @@ import Testing
 
 @MainActor
 @Suite struct MacNavigatorTests {
+    @Test func onlyTheSendingWindowPresentsConfirmation() {
+        let first = MacNavigator(), second = MacNavigator()
+        first.phoneConfirmation = .init(text: "Queued")
+        #expect([first, second].compactMap { $0.phoneConfirmation?.text } == ["Queued"])
+        #expect(second.phoneConfirmation == nil)
+    }
+
     private let movie = item(["id": "j1", "name": "Arrival", "type": "Movie"])
     private let show = item(["id": "j3", "name": "The Bear", "type": "Series"])
 

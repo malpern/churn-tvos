@@ -38,7 +38,6 @@ final class PhoneModel {
         let id = UUID()
         let text: String
     }
-    var phoneConfirmation: PhoneConfirmation?
 
     private(set) var client: ChurnClient?
     private(set) var user: AuthUser?
@@ -648,7 +647,7 @@ final class PhoneModel {
 
     func cancelSave(_ id: UUID) {
         if let item = episodeSaves.first(where: { $0.id == id })?.itemID {
-            offline.retryQueuedDownload(item)
+            offline.clearAutomaticProblem(item)
         }
         episodeSaves.removeAll { $0.id == id }
     }
@@ -663,12 +662,16 @@ final class PhoneModel {
         return Array(entries[start...] + entries[..<start])
     }
 
+    private func inTime(_ deadline: ContinuousClock.Instant?) -> Bool {
+        !Task.isCancelled && (deadline.map { ContinuousClock.now < $0 } ?? true)
+    }
+
     private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
         guard downloadWiFi else { return }
         var details: [String: ShowDetail] = [:]
         var checked = Set<String>()
         for request in backgroundOrder(episodeSaves, queue: "episodes", background: deadline != nil) {
-            guard session == signOuts, downloadWiFi, !Task.isCancelled else { return }
+            guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
             // A request from search may predate the show's first library entry.
             // A title is only a lookup hint. Require the same server show ID.
             var candidates = request.seriesId.map { [$0] } ?? []
@@ -680,7 +683,7 @@ final class PhoneModel {
                 if checked.insert(series).inserted {
                     details[series] = try? await client.show(jellyfinId: series)
                 }
-                guard session == signOuts, downloadWiFi, !Task.isCancelled else { return }
+                guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
                 guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { break }
                 guard let detail = details[series], detail.sonarrId == request.show else {
                     if series == request.seriesId && request.needsLookup != true {
@@ -703,7 +706,7 @@ final class PhoneModel {
                     startingEpisode = request.id
                     await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId,
                                            automaticWiFi: true, stillRequested: {
-                        session == signOuts && downloadWiFi && episodeSaves.contains { $0.id == request.id }
+                        inTime(deadline) && session == signOuts && downloadWiFi && episodeSaves.contains { $0.id == request.id }
                     }) {
                         if session == signOuts { cancelSave(request.id) }
                     }
@@ -721,8 +724,22 @@ final class PhoneModel {
         let session = signOuts
         checkingInbox = true
         defer { checkingInbox = false }
+        guard let deadline else {
+            await processQueues(client, session: session, deadline: nil)
+            return
+        }
+        guard ContinuousClock.now < deadline else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.processQueues(client, session: session, deadline: deadline) }
+            group.addTask { try? await Task.sleep(until: deadline, clock: .continuous) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
         await offline.waitForTransfers()
-        guard deadline.map({ ContinuousClock.now < $0 }) ?? true, session == signOuts, !Task.isCancelled else { return }
+        guard inTime(deadline), session == signOuts else { return }
         // A slow inbox must not prevent episode saves, or vice versa.
         async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
         if downloadWiFi, !episodeSaves.isEmpty {
@@ -744,14 +761,14 @@ final class PhoneModel {
     private var freshMovieRequests = Set<String>()
 
     private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
-        guard session == signOuts, !Task.isCancelled, await refreshInbox(client, session: session),
-              session == signOuts, !Task.isCancelled else { return }
+        guard session == signOuts, inTime(deadline), await refreshInbox(client, session: session),
+              session == signOuts, inTime(deadline) else { return }
         if downloadWiFi, movieInbox.contains(where: { request in !movies.contains { $0.id == request.itemId } }) {
             await refreshQueuedLibrary(client, session: session)
         }
         guard session == signOuts else { return }
         for entry in backgroundOrder(movieInbox, queue: "movies", background: deadline != nil) {
-            guard deadline.map({ ContinuousClock.now < $0 }) ?? true, session == signOuts, !Task.isCancelled else { return }
+            guard inTime(deadline), session == signOuts else { return }
             guard movieInbox.contains(where: { $0.id == entry.id }) else { continue }
             let id = entry.itemId
             if !offline.hasTransferOrCopy(id) {
@@ -761,7 +778,7 @@ final class PhoneModel {
                 guard offline.problems[id] == nil else { continue }
                 startingMovie = entry.id
                 defer { startingMovie = nil }
-                await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true, stillRequested: { session == signOuts && downloadWiFi }) {
+                await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true, stillRequested: { inTime(deadline) && session == signOuts && downloadWiFi }) {
                     if session == signOuts { acknowledge(entry) }
                 }
             } else {
@@ -769,7 +786,7 @@ final class PhoneModel {
             }
         }
         guard session == signOuts else { return }
-        if !pendingReceipts.isEmpty {
+        if inTime(deadline), !pendingReceipts.isEmpty {
             _ = await refreshInbox(client, session: session)
         }
     }
@@ -807,14 +824,13 @@ final class PhoneModel {
 
     func dismissTransfer(_ entry: MovieTransfer) async {
         guard startingMovie != entry.id, movieInbox.contains(where: { $0.id == entry.id }) else { return }
-        offline.retryQueuedDownload(entry.itemId)
+        offline.clearAutomaticProblem(entry.itemId)
         acknowledge(entry)
         await checkQueuedDownloads()
     }
     #endif
 
     func signOut() {
-        phoneConfirmation = nil
         #if os(iOS)
         episodeSaves = []
         downloadPhoneCode = nil

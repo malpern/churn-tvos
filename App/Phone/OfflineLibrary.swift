@@ -278,6 +278,7 @@ final class OfflineLibrary {
         defer { if preparing[itemId] == attempt { preparing[itemId] = nil } }
 
         let generation = downloadGeneration
+        automaticProblems.remove(itemId)
         problems[itemId] = nil
         do {
             if let previous = shelf.title(itemId) {
@@ -296,6 +297,7 @@ final class OfflineLibrary {
                                                        runtimeTicks: item.runtimeTicks)
             if let prompt = storageWarning(for: request, protecting: playingID) {
                 if automaticWiFi {
+                    automaticProblems.insert(itemId)
                     problems[itemId] = String(localized: "Free up space, then try again.")
                     return
                 }
@@ -345,13 +347,15 @@ final class OfflineLibrary {
                     throw URLError(.cannotCreateFile)
                 }
             }
+            if Task.isCancelled { return }
             await saveArtwork(title, client: client)
+            if Task.isCancelled { return }
             await saveCaptions(item, for: title, client: client)
         } catch {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
             if automaticWiFi && (Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled) { return }
             let message = OfflineStorage.failureMessage(error)
-            if automaticWiFi { problems[itemId] = message }
+            if automaticWiFi { automaticProblems.insert(itemId); problems[itemId] = message }
             recordFailure(itemId, message: message)
         }
     }
@@ -364,7 +368,14 @@ final class OfflineLibrary {
         }
     }
 
-    func retryQueuedDownload(_ id: String) { problems[id] = nil }
+    private var automaticProblems = Set<String>()
+    func clearAutomaticProblem(_ id: String) {
+        if automaticProblems.remove(id) != nil { problems[id] = nil }
+    }
+    func retryQueuedDownload(_ id: String) {
+        automaticProblems.remove(id)
+        problems[id] = nil
+    }
 
     func dismissStoragePrompt() { storagePrompt = nil }
 

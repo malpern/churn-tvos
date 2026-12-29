@@ -3,6 +3,7 @@ import SwiftUI
 
 /// A local selection in one window. Only the chosen phone receives the IDs.
 struct SendMovies: View {
+    @Environment(MacNavigator.self) private var navigator
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State var selected: Set<String>
@@ -95,7 +96,7 @@ struct SendMovies: View {
         do {
             try await client.queueMovies(ids, on: phone.id)
             guard session == model.signOuts else { return }
-            model.phoneConfirmation = .init(text: String(localized: "Queued for \(phone.name)"))
+            navigator.phoneConfirmation = .init(text: String(localized: "Queued for \(phone.name)"))
             dismiss()
         } catch {
             problem = error.localizedDescription

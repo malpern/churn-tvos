@@ -16,6 +16,8 @@ import Testing
         rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "j1"]]])
         await rig.model.checkQueuedDownloads()
         #expect(rig.model.offline.problems["j1"] != nil)
+        await rig.model.dismissTransfer(try #require(rig.model.movieInbox.first))
+        #expect(rig.model.offline.problems["j1"] != nil)
     }
 
     @Test func shortBackgroundChecksGiveEachQueueAnIndependentTurn() async {
@@ -206,6 +208,20 @@ import Testing
         await rig.model.checkQueuedDownloads()
         await rig.model.checkQueuedDownloads()
         #expect(rig.model.offline.hasTransferOrCopy("ep"))
+    }
+
+    @Test func deadlineDuringPlaybackLookupKeepsTheQueue() async throws {
+        let rig = try await request()
+        rig.churn.answer(library, show(ready: true))
+        let playback = "GET playback/items/ep"
+        rig.churn.answer(playback, Fixture.playback("ep"))
+        rig.churn.delay(playback, by: .seconds(2))
+        rig.model.downloadWiFi = true
+        await rig.model.checkQueuedDownloads(until: .now.advanced(by: .milliseconds(500)))
+        #expect(rig.churn.requested(playback))
+        #expect(!rig.model.offline.hasTransferOrCopy("ep"))
+        #expect(rig.model.episodeSaves.count == 1)
+        #expect(rig.model.offline.problems["ep"] == nil)
     }
 
     @Test func expiredBackgroundBudgetLeavesEpisodeForNextPass() async throws {
