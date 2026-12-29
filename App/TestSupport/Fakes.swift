@@ -18,7 +18,7 @@ final class StubChurn: HTTPTransport {
         var queries: [String] = []
         var bodies: [String: Data] = [:]
         var restricted = Set<String>()
-        var delays: [String: Duration] = [:]
+        var suspended: [String: AsyncStream<Void>.Continuation] = [:]
         var offline = false
         var unreachable: Set<String> = []
         /// Answers to lose on the way back, by route.
@@ -87,7 +87,11 @@ final class StubChurn: HTTPTransport {
 
     func restricted(_ route: String) -> Bool { state.withLock { $0.restricted.contains(route) } }
 
-    func delay(_ route: String, by duration: Duration) { state.withLock { $0.delays[route] = duration } }
+    func suspend(_ route: String) -> AsyncStream<Void> {
+        let pair = AsyncStream<Void>.makeStream()
+        state.withLock { $0.suspended[route] = pair.continuation }
+        return pair.stream
+    }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
@@ -97,7 +101,7 @@ final class StubChurn: HTTPTransport {
             s.seen.append(route)
             if !request.allowsCellularAccess && !request.allowsExpensiveNetworkAccess && !request.allowsConstrainedNetworkAccess {
                 s.restricted.insert(route)
-            }
+            } else { s.restricted.remove(route) }
             s.queries.append(url.query() ?? "")
             if let body = request.httpBody { s.bodies[route] = body }
             if let left = s.losing[route], left > 0 {
@@ -106,7 +110,11 @@ final class StubChurn: HTTPTransport {
             }
             return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""))
         }
-        if let delay = state.withLock({ $0.delays[route] }) { try await Task.sleep(for: delay) }
+        if let gate = state.withLock({ $0.suspended.removeValue(forKey: route) }) {
+            gate.yield(())
+            gate.finish()
+            try await Task.sleep(for: .seconds(60))
+        }
         if offline { throw URLError(.notConnectedToInternet) }
         let found = answer ?? Answer(status: 404, body: Data(#"{"error":{"code":"not_found","message":"Not here."}}"#.utf8))
         return (found.body, HTTPURLResponse(url: url, statusCode: found.status, httpVersion: nil, headerFields: nil)!)

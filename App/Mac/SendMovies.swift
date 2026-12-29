@@ -13,6 +13,14 @@ struct SendMovies: View {
     @State private var sending = false
     @State private var problem: String?
 
+    static func initialPhone(_ phones: [DownloadPhone]) -> String {
+        phones.count == 1 ? phones[0].id : ""
+    }
+
+    static func canSend(to destination: String, selected: Set<String>) -> Bool {
+        !destination.isEmpty && (1...50).contains(selected.count)
+    }
+
     private var movies: [ChurnAPI.LibraryItem] {
         model.movies.filter { search.isEmpty || $0.name.localizedStandardContains(search) }
     }
@@ -58,7 +66,7 @@ struct SendMovies: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Queue Downloads") { Task { await send() } }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(destination.isEmpty || selected.isEmpty || selected.count > 50)
+                    .disabled(!Self.canSend(to: destination, selected: selected))
             }
         }
         .padding(22).frame(width: 460, height: phones?.isEmpty == false ? 510 : 230)
@@ -75,7 +83,7 @@ struct SendMovies: View {
         phones = nil
         do {
             let found = try await client.downloadPhones()
-            destination = found.count == 1 ? found[0].id : ""
+            destination = Self.initialPhone(found)
             phones = found
         } catch {
             phones = []
@@ -84,7 +92,7 @@ struct SendMovies: View {
     }
 
     private func send() async {
-        guard !sending, let client = model.client, let phone = phones?.first(where: { $0.id == destination }) else { return }
+        guard !sending, Self.canSend(to: destination, selected: selected), let client = model.client, let phone = phones?.first(where: { $0.id == destination }) else { return }
         let ids = model.movies.map(\.id).filter(selected.contains)
         guard ids.count == selected.count else {
             selected = Set(ids)

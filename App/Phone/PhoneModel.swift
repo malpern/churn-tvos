@@ -736,7 +736,10 @@ final class PhoneModel {
         }
     }
 
-    func checkQueuedDownloads(until deadline: ContinuousClock.Instant? = nil) async {
+    func checkQueuedDownloads(until deadline: ContinuousClock.Instant? = nil,
+                              waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void = { instant in
+                                  try? await Task.sleep(until: instant, clock: .continuous)
+                              }) async {
         guard phase == .ready, let client, !checkingInbox else { return }
         let session = signOuts
         checkingInbox = true
@@ -748,7 +751,7 @@ final class PhoneModel {
         guard ContinuousClock.now < deadline else { return }
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.processQueues(client, session: session, deadline: deadline) }
-            group.addTask { try? await Task.sleep(until: deadline, clock: .continuous) }
+            group.addTask { await waitUntil(deadline) }
             await group.next()
             group.cancelAll()
         }
@@ -779,7 +782,7 @@ final class PhoneModel {
 
     private func refreshQueuedLibrary(_ client: ChurnClient, session: Int) async {
         let original = library
-        if let items = try? await client.library().items, session == signOuts, library == original {
+        if let items = try? await client.wifiOnly.library().items, session == signOuts, library == original, !Task.isCancelled {
             library = items
         }
     }
@@ -814,7 +817,7 @@ final class PhoneModel {
                 guard offline.title(id)?.removalRequested != true else { continue }
                 guard downloadWiFi, movies.contains(where: { $0.id == id }), offline.storagePrompt == nil else { continue }
                 guard failedRequests[entry.id] == nil else { continue }
-                if freshMovieRequests.remove(entry.id) != nil { offline.retryQueuedDownload(id) }
+                if freshMovieRequests.remove(entry.id) != nil { offline.clearAutomaticProblem(id) }
                 guard offline.problems[id] == nil else { continue }
                 startingMovie = entry.id
                 defer { startingMovie = nil }
@@ -1076,7 +1079,7 @@ final class PhoneModel {
             downloadsKnown = true
         }
         await refresh()
-        guard current == signOuts else { return false }
+        guard current == signOuts, !Task.isCancelled else { return false }
         finishFirstLook()
         // Before the system suspends the app again.
         await widgetsSaved()
@@ -1092,8 +1095,10 @@ final class PhoneModel {
         guard phase == .ready else { return }
         if !demo && needsPushRegistration { push.register() }
         await checkWaitingDevices()
-        guard Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
+        guard phase == .ready, !libraryLoaded || Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
+        let session = signOuts
         await refresh()
+        if session == signOuts && !Task.isCancelled { finishFirstLook() }
     }
 
     // MARK: Signing in a TV

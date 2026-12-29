@@ -5,6 +5,16 @@ import Testing
 
 @MainActor
 @Suite struct MacNavigatorTests {
+    @Test func explicitDestinationForMultiplePhonesAndBatchLimits() throws {
+        let phones = try JSONDecoder().decode([DownloadPhone].self, from: Data(#"[{"id":"a","name":"iPhone"},{"id":"b","name":"iPhone"}]"#.utf8))
+        #expect(SendMovies.initialPhone(phones).isEmpty)
+        #expect(SendMovies.initialPhone([phones[0]]) == "a")
+        #expect(!SendMovies.canSend(to: "", selected: ["movie"]))
+        #expect(!SendMovies.canSend(to: "b", selected: []))
+        #expect(SendMovies.canSend(to: "b", selected: Set((0..<50).map { String($0) })))
+        #expect(!SendMovies.canSend(to: "b", selected: Set((0..<51).map { String($0) })))
+    }
+
     @Test func onlyTheSendingWindowPresentsConfirmation() {
         let first = MacNavigator(), second = MacNavigator()
         first.phoneConfirmation = .init(text: "Queued")

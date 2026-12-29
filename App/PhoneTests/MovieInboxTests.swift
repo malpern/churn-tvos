@@ -288,9 +288,11 @@ import Testing
         rig.churn.answer(library, show(ready: true))
         let playback = "GET playback/items/ep"
         rig.churn.answer(playback, Fixture.playback("ep"))
-        rig.churn.delay(playback, by: .seconds(2))
+        let started = rig.churn.suspend(playback)
         rig.model.downloadWiFi = true
-        await rig.model.checkQueuedDownloads(until: .now.advanced(by: .milliseconds(500)))
+        await rig.model.checkQueuedDownloads(until: .now.advanced(by: .seconds(60))) { _ in
+            for await _ in started { return }
+        }
         #expect(rig.churn.requested(playback))
         #expect(!rig.model.offline.hasTransferOrCopy("ep"))
         #expect(rig.model.episodeSaves.count == 1)
@@ -341,6 +343,16 @@ private final class PausedArtwork: HTTPTransport {
 
 @MainActor @Suite struct PhoneQueueRecoveryTests {
     let inbox = "POST iphone-downloads/inbox"
+
+    @Test func foregroundFinishesInterruptedFirstLook() async {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.restoreBackgroundSession()
+        var ready = false
+        rig.model.onceReady { ready = true }
+        await rig.model.becameActive()
+        #expect(ready)
+        #expect(rig.churn.requested("GET library"))
+    }
 
     @Test func coldBackgroundLaunchChecksInboxWithoutAWindow() async {
         let rig = PhoneRig(signedIn: household())
@@ -393,6 +405,7 @@ private final class PausedArtwork: HTTPTransport {
         rig.churn.answer("GET playback/items/fresh", Fixture.playback("fresh"))
         await rig.model.checkQueuedDownloads()
         #expect(rig.model.offline.hasTransferOrCopy("fresh"))
+        #expect(rig.churn.restricted("GET library"))
     }
 
     @Test func failedRetryDoesNotRepeatOnEveryPoll() async throws {
