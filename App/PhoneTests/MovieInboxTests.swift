@@ -45,6 +45,7 @@ private struct Signal: Sendable {
 
 @MainActor private extension PhoneRig {
 	var api:StubChurn { churn }
+	var hasEpisode:Bool { shelf.hasTransferOrCopy("ep") }
 	var hasMovie:Bool { shelf.hasTransferOrCopy("j1") }
 	var shelf: OfflineLibrary { model.offline }
 	func requireCleanup() { defaults.set(true,forKey:"offlineCleanupRequired") }
@@ -59,6 +60,7 @@ private struct Signal: Sendable {
 	func checkAlerts() async { _ = await model.checkBackgroundArrivals() }
 	func restore() async { await model.restoreBackgroundSession() }
 
+	func offerEpisode() { churn.answer(episodeVideo,Fixture.playback("ep")) }
 	func offerPlayback() { churn.answer(video, Fixture.playback()) }
 
 	func seedVideo(_ base: URL = StubChurn.baseURL, id:String = "j1") async {
@@ -417,6 +419,7 @@ extension OfflineLibraryTests {
 	private let library = "GET library/shows/jellyfin/j3"
 	private let grab = "POST library/shows/sonarr/7/releases/grab"
 
+	private func available(_ rig:PhoneRig) { rig.api.answer(library,show(ready:true)) }
 	private func show(_ id: Int = 7, ready: Bool = false, number: Int = 1, status:String? = nil,item:String="ep") -> [String: Any] {
 		var episode: [String: Any] = ["key": "e", "title": "Pilot", "seasonNumber": 28, "episodeNumber": number,
 									  "airDate": "2020-01-01", "availability": ready ? "jellyfin" : "missing"]
@@ -463,11 +466,11 @@ extension OfflineLibraryTests {
 		let poll=Task { await rig.poll() }
 		await started.wait()
 		poll.cancel()
-		rig.api.answer(library,show(ready:true))
-		rig.api.answer(episodeVideo,Fixture.playback("ep"))
+		available(rig)
+		rig.offerEpisode()
 		await rig.model.checkQueuedDownloads(until:.now + .seconds(30))
 		await poll.value
-		#expect(rig.shelf.hasTransferOrCopy("ep"))
+		#expect(rig.hasEpisode)
 	}
 
 	@Test(arguments:[true,false]) func abandonedTap(logout:Bool) async throws {
@@ -522,8 +525,8 @@ extension OfflineLibraryTests {
 				rig.model.cancelSave(request.id)
 			}
 		}
-		rig.api.answer(library,show(ready:true))
-		rig.api.answer(episodeVideo,Fixture.playback("ep"))
+		available(rig)
+		rig.offerEpisode()
 		await rig.model.checkQueuedDownloads(until:.now + .seconds(20))
 		#expect(!rig.api.requested(episodeVideo))
 		#expect(rig.episodeSaves.isEmpty)
@@ -542,7 +545,7 @@ extension OfflineLibraryTests {
 	@Test func episodeRevocation() async throws {
 		let rig = try await request()
 		rig.useWiFi()
-		rig.api.answer(library, show(ready: true))
+		available(rig)
 		rig.api.answer(auth, ["authenticated":false])
 		await rig.poll()
 		#expect(!rig.api.requested(episodeVideo))
@@ -555,8 +558,8 @@ extension OfflineLibraryTests {
 		let pending = try #require(model.episodeSaves.first)
 		model.restoreEpisodeSaves()
 		#expect(model.episodeSaves.first?.id == pending.id)
-		rig.api.answer(episodeVideo, Fixture.playback("ep"))
-		rig.api.answer(library, show(ready: true))
+		rig.offerEpisode()
+		available(rig)
 		await model.checkQueuedDownloads()
 		model.downloadWiFi = true
 		for detail in [show(status:"failed"),show(status:"warning"), show(), show(8, ready: true), show(ready: true, number: 2)] {
@@ -565,7 +568,7 @@ extension OfflineLibraryTests {
 		}
 		#expect(!rig.api.requested(episodeVideo))
 		await model.offline.allowCellular(true, client: model.client)
-		rig.api.answer(library, show(ready: true))
+		available(rig)
 		await model.checkQueuedDownloads()
 		let title = try #require(model.offline.title("ep"))
 		#expect(title.wifiOnly == true)
@@ -585,11 +588,11 @@ extension OfflineLibraryTests {
 		if mode==2 {
 			rig.api.answer(catalog,["state":"ok","items":[]] as [String:Any])
 			rig.api.answer("GET library/shows/sonarr/7",show(ready:true))
-		} else { rig.api.answer("GET library/shows/jellyfin/other",show(ready:true)) }
-		rig.api.answer(episodeVideo, Fixture.playback("ep"))
+		} else { rig.api.answer("GET library/shows/jellyfin/other",show(ready:true,status:mode==0 ? "failed" : "cancelled")) }
+		rig.offerEpisode()
 		rig.useWiFi()
 		await rig.poll()
-		#expect(rig.shelf.hasTransferOrCopy("ep"))
+		#expect(rig.hasEpisode)
 	}
 
 	@Test func independentEpisodeLookup() async throws {
@@ -601,8 +604,8 @@ extension OfflineLibraryTests {
 		rig.defaults.set(try JSONEncoder().encode([pending, known]), forKey: episodeKey)
 		rig.model.restoreEpisodeSaves()
 		try #require(rig.episodeSaves.count == 2)
-		rig.api.answer(library, show(ready: true))
-		rig.api.answer(episodeVideo, Fixture.playback("ep"))
+		available(rig)
+		rig.offerEpisode()
 		await expectSave(rig,stall:catalog)
 	}
 
@@ -611,8 +614,8 @@ extension OfflineLibraryTests {
 		rig.useWiFi()
 		let task = Task { await rig.model.checkQueuedDownloads(until:.now + .seconds(60)) }
 		await started.wait()
-		_ = await eventually { rig.shelf.hasTransferOrCopy("ep") }
-		let saved = rig.shelf.hasTransferOrCopy("ep")
+		_ = await eventually { rig.hasEpisode }
+		let saved = rig.hasEpisode
 		task.cancel()
 		await task.value
 		#expect(saved)
@@ -621,7 +624,7 @@ extension OfflineLibraryTests {
 	@Test(arguments:[false,true]) func replacedEpisode(stale:Bool) async throws {
 		let rig = try await request()
 		rig.useWiFi()
-		rig.api.answer(library, show(ready:true))
+		available(rig)
 		rig.api.answer(episodeVideo,status:503,[:] as [String:String])
 		if stale {
 			let client = try #require(rig.client)
@@ -643,18 +646,18 @@ extension OfflineLibraryTests {
 		rig.api.answer(library,status:mode=="gone" ? 404 : 200, mode=="same" ? show() : show(8,ready:true))
 		rig.api.answer(catalog, ["state": "ok", "items": [["id": "replacement", "type": "Series", "name": "Show"]]])
 		rig.api.answer("GET library/shows/jellyfin/replacement", show(ready: true))
-		rig.api.answer(episodeVideo, Fixture.playback("ep"))
+		rig.offerEpisode()
 		rig.useWiFi()
 		await rig.poll()
 		if mode=="slow" { return await expectSave(rig,stall:library) }
 		await rig.poll()
-		#expect(rig.shelf.hasTransferOrCopy("ep"))
+		#expect(rig.hasEpisode)
 	}
 
 	@Test(arguments:[200,503]) func reboundDuringPlayback(_ status:Int) async throws {
 		let rig = try await request()
 		rig.useWiFi()
-		rig.api.answer(library,show(ready:true))
+		available(rig)
 		rig.api.answer(episodeVideo,status:status,Fixture.playback("ep"))
 		let gate = Signal()
 		let start = rig.api.suspend(episodeVideo,until:gate.stream)
@@ -668,13 +671,13 @@ extension OfflineLibraryTests {
 		gate.finish()
 		await task.value
 		#expect(rig.episodeSaves.first?.itemID == "new")
-		#expect(!rig.shelf.hasTransferOrCopy("ep"))
+		#expect(!rig.hasEpisode)
 		#expect(rig.failedRequests.isEmpty)
 	}
 
 	@Test func lookupDeadline() async throws {
 		let rig = try await request()
-		rig.api.answer(library, show(ready: true))
+		available(rig)
 		let playback = episodeVideo
 		rig.api.answer(playback, Fixture.playback("ep"))
 		let started = rig.api.suspend(playback)
@@ -683,14 +686,14 @@ extension OfflineLibraryTests {
 			for await _ in started { return }
 		}
 		#expect(rig.api.requested(playback))
-		#expect(!rig.shelf.hasTransferOrCopy("ep"))
+		#expect(!rig.hasEpisode)
 		#expect(rig.episodeSaves.count == 1)
 		#expect(rig.shelf.problems["ep"] == nil)
 	}
 
 	@Test func expiredBudget() async throws {
 		let rig = try await request()
-		rig.api.answer(library, show(ready: true))
+		available(rig)
 		rig.useWiFi()
 		await rig.model.checkQueuedDownloads(until: .now + .seconds(-1))
 		#expect(!rig.api.requested(episodeVideo))
@@ -1185,12 +1188,15 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(rig.client == nil)
 	}
 
-	@Test func missingIdentity() async throws {
+	@Test(arguments:[true,false]) func missingIdentity(_ conflict:Bool) async throws {
 		let rig = PhoneRig()
 		rig.model.phase = .signIn(StubChurn.baseURL)
 		rig.api.answer("POST tv/pair/start",Fixture.pairing())
 		rig.api.answer("GET tv/pair/ABC123",["status":"approved","token":"t"])
-		rig.api.answer(auth,["authenticated":true])
+		if conflict {
+			rig.api.answer("GET tv/pair/ABC123",Fixture.approved)
+			rig.signedIn(["id":"other","name":"Other"])
+		} else { rig.api.answer(auth,["authenticated":true]) }
 		rig.model.signIn(presenting:FakeApprovalPage())
 		try #require(await eventually { rig.phase == .ready || rig.message != nil })
 		#expect(rig.store.saved == nil)

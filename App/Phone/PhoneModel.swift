@@ -576,7 +576,7 @@ final class PhoneModel {
             let approval = try await client.waitForApproval(start, sleep: wait)
             guard pairingAttempt == attempt else { return false }
             try await finishSigningIn(client, approval)
-            return true
+            return pairingAttempt == attempt && !Task.isCancelled
         } catch {
             guard pairingAttempt == attempt, !Task.isCancelled else { return false }
             message = error.localizedDescription
@@ -640,21 +640,20 @@ final class PhoneModel {
         try Task.checkCancellation()
         let baseURL = client.baseURL
         let signedIn = client.signedIn(with: approved.token)
-        var user = approved.user
-		if user == nil {
-			let attempt = pairingAttempt
-			let identity = try await signedIn.session()
-			try Task.checkCancellation()
-			guard attempt == pairingAttempt else { throw CancellationError() }
-			user = identity.authenticated ? identity.user : nil
-		}
-        var household = Household(baseURL: baseURL)
-        guard let userId = user?.id, !userId.isEmpty else {
+		let attempt = pairingAttempt
+		let identity:SessionResponse
+		do { identity = try await signedIn.session() }
+		catch where Task.isCancelled || attempt != pairingAttempt { return }
+		guard attempt == pairingAttempt, !Task.isCancelled else { return }
+		var household = Household(baseURL: baseURL)
+		guard identity.authenticated, let user=identity.user, !user.id.isEmpty,
+			  approved.user == nil || approved.user?.id == user.id else {
             throw ChurnError.http(status: 502, code: nil, message: String(localized:"Churn couldn’t confirm the account. Please sign in again."))
         }
-        household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
+		let userId=user.id
+		household.add(PairedPerson(userId:userId,name:user.name,token:approved.token))
 		#if os(iOS)
-		guard await finishCleanup(signOuts), !Task.isCancelled, canUseDownloads(baseURL,userId,restoring:false) else { return }
+		guard await finishCleanup(signOuts), attempt == pairingAttempt, !Task.isCancelled, canUseDownloads(baseURL,userId,restoring:false) else { return }
 		#endif
 		if !demo {
 			try store.save(household)
@@ -1045,17 +1044,17 @@ final class PhoneModel {
 				let key="episode."+request.id.uuidString
 				guard !startingEpisodes.contains(request.id) else { break }
 				let episode = detail?.episodes.first { request.matches($0, showID: detail?.sonarrId) }
-				if episode?.download?.status == "failed" {
-					episodeSaves[index].itemID=nil
-					failedRequests[key]=String(localized:"Churn couldn’t get this episode. Retry the shared download.")
-					break
-				}
-				if let status = episode?.download?.status, ["cancelled","canceled"].contains(status) {
-					cancelSave(request.id)
-					break
-				}
 				let series=candidate
 				guard let episode, episode.playable, let id = episode.jellyfinId else {
+					if episode?.download?.status == "failed" {
+						episodeSaves[index].itemID=nil
+						failedRequests[key]=String(localized:"Churn couldn’t get this episode. Retry the shared download.")
+						break
+					}
+					if let status = episode?.download?.status, ["cancelled","canceled"].contains(status) {
+						cancelSave(request.id)
+						break
+					}
 					if !lookup, let series, detail != nil || missing.contains(series) { episodeSaves[index].needsLookup = true }
 					continue
 				}
