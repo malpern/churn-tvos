@@ -106,12 +106,10 @@ struct PhoneApp: App {
             _ = await model.checkBackgroundArrivals()
             return
         }
-        await model.preparePhoneRefresh(until: deadline) {
+        await model.phoneRefresh(until: deadline) {
             for await path in NWPathMonitor() { return Self.permitsDownloads(path) }
             return false
         }
-        guard wantsPhoneChecks, !Task.isCancelled, ContinuousClock.now < deadline else { return }
-        await model.phoneRefresh(until: deadline)
     }
 }
 

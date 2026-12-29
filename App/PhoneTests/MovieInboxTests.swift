@@ -111,7 +111,7 @@ import Testing
         defer { gate.continuation.finish() }
         let rig = PhoneRig(signedIn: household(), reconnecting: Task { for await _ in gate.stream {} })
         rig.defaults.set(true, forKey: "offlineCleanupRequired")
-        await rig.model.preparePhoneRefresh(until: .now.advanced(by: .seconds(8))) { true }
+        await rig.model.phoneRefresh(until: .now.advanced(by: .seconds(8))) { true }
         #expect(rig.model.phase == .launching)
         #expect(rig.defaults.bool(forKey: "offlineCleanupRequired"))
     }
@@ -119,7 +119,7 @@ import Testing
     @Test func expiredRefreshDoesNotStartAccountCleanup() async {
         let rig = PhoneRig(signedIn: household())
         rig.defaults.set(true, forKey: "offlineCleanupRequired")
-        await rig.model.preparePhoneRefresh(until: .now) { true }
+        await rig.model.phoneRefresh(until: .now) { true }
         #expect(rig.model.phase == .launching)
         #expect(rig.defaults.bool(forKey: "offlineCleanupRequired"))
         #expect(!rig.model.downloadWiFi)
@@ -540,7 +540,7 @@ private final class PausedArtwork: HTTPTransport {
         await rig.model.restoreBackgroundSession()
         try #require(rig.model.activeCount == 1)
         rig.defaults.set(true, forKey: "offlineCleanupRequired")
-        await rig.model.preparePhoneRefresh(until: .now) { true }
+        await rig.model.phoneRefresh(until: .now) { true }
         #expect(rig.model.shouldScheduleRefresh)
     }
 
@@ -607,6 +607,18 @@ private final class PausedArtwork: HTTPTransport {
             else { for await _ in started { break } }
         }
         #expect(rig.model.offline.hasTransferOrCopy("j1"))
+    }
+
+    @Test func expiredPathBudgetStillDeliversArrival() async throws {
+        let rig = PhoneRig(signedIn: household())
+        var list = ArrivalList()
+        list.add(try decode(Fixture.dune), at: .now)
+        rig.defaults.set(try JSONEncoder().encode(list), forKey: "arrivals.sam")
+        await rig.model.restoreBackgroundSession()
+        rig.churn.answer("GET library", ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]])
+        await rig.model.phoneRefresh(until: .now)
+        #expect(rig.notices.allPosted.map(\.key) == [Fixture.duneKey])
+        #expect(!rig.churn.requested(inbox))
     }
 
     @Test func foregroundFinishesInterruptedFirstLook() async {

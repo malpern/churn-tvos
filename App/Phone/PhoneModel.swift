@@ -1157,12 +1157,27 @@ final class PhoneModel {
         !demo && !defaults.bool(forKey: "offlineCleanupRequired") && (phase == .ready || store.load()?.current != nil)
     }
 
-    func preparePhoneRefresh(until deadline: ContinuousClock.Instant, path: @escaping @MainActor @Sendable () async -> Bool) async {
-        guard inTime(deadline), !restoringSession, !defaults.bool(forKey: "offlineCleanupRequired") else { return }
-        // An interrupted sign-out must finish in the foreground. Never
-        // wait on file deletion from a time-limited background task.
-        await restoreBackgroundSession()
-        guard inTime(deadline), phase == .ready else { return }
+    func phoneRefresh(until deadline: ContinuousClock.Instant,
+                      path: @escaping @MainActor @Sendable () async -> Bool = { false }) async {
+        guard !Task.isCancelled, !defaults.bool(forKey: "offlineCleanupRequired") else { return }
+        if phase != .ready {
+            guard inTime(deadline), !restoringSession else { return }
+            await restoreBackgroundSession()
+        }
+        guard phase == .ready, !Task.isCancelled else { return }
+        let generation = signOuts
+        // A path timeout only defers phone transfers. Library arrivals have
+        // their own notification lifecycle, including the server claim.
+        async let alerts = checkBackgroundArrivals(skipIdleLibrary: true)
+        if inTime(deadline) {
+            await prepareNetwork(until: deadline, path: path)
+            if generation == signOuts, inTime(deadline) { await checkQueuedDownloads(until: deadline) }
+        }
+        _ = await alerts
+    }
+
+    private func prepareNetwork(until deadline: ContinuousClock.Instant,
+                                path: @escaping @MainActor @Sendable () async -> Bool) async {
         let generation = signOuts
         let wifi = await withTaskGroup(of: Bool?.self) { group in
             group.addTask { await path() }
@@ -1177,14 +1192,6 @@ final class PhoneModel {
         downloadWiFi = wifi ?? false
     }
 
-    func phoneRefresh(until deadline: ContinuousClock.Instant) async {
-        guard phase == .ready, inTime(deadline) else { return }
-        // Only the new queue work has a short deadline. Let the existing
-        // notification claim and delivery finish on their own lifecycle.
-        async let alerts = checkBackgroundArrivals(skipIdleLibrary: true)
-        await checkQueuedDownloads(until: deadline)
-        _ = await alerts
-    }
     #endif
 
     func checkInBackground() async -> Bool {
