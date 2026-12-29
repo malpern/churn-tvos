@@ -736,9 +736,10 @@ final class PhoneModel {
             guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
             // A request from search may predate the show's first library entry.
             // A title is only a lookup hint. Require the same server show ID.
-            var candidates = request.seriesId.map { [$0] } ?? []
+            var candidates = request.needsLookup == true ? [] : (request.seriesId.map { [$0] } ?? [])
             if request.seriesId == nil || request.needsLookup == true {
                 candidates += shows.filter { $0.id != request.seriesId && request.matchesShow($0) }.map(\.id)
+                if let stale = request.seriesId { candidates.append(stale) }
             }
             for series in candidates {
                 if let deadline, ContinuousClock.now >= deadline { return }
@@ -1050,7 +1051,9 @@ final class PhoneModel {
         }
         // Just signed in, or opened offline or in the background: learn who is
         // signed in, and whether this Churn downloads, once it answers.
-        if user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
+        if needsForegroundValidation, foregroundOpening != nil, response?.state == .ok {
+            await validateRestoredSession()
+        } else if user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
             guard generation == signOuts else { return }
             user = session.user
             downloadsOn = session.downloads ?? true
@@ -1131,6 +1134,8 @@ final class PhoneModel {
     /// was launched for this, then looks once. Returns whether anything is
     /// still on its way.
     #if os(iOS)
+    var shouldScheduleRefresh: Bool { activeCount > 0 || hasPhoneRegistration }
+
     var hasPhoneRegistration: Bool {
         !demo && !defaults.bool(forKey: "offlineCleanupRequired") && (phase == .ready || store.load()?.current != nil)
     }

@@ -521,6 +521,29 @@ private final class PausedArtwork: HTTPTransport {
         #expect(rig.model.phase != .ready)
     }
 
+    @Test func refreshRecoversTransientValidationWithoutAnotherActivation() async {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.restoreBackgroundSession()
+        rig.churn.lose("GET auth/session")
+        var count = 0
+        rig.model.onceReady { count += 1 }
+        await rig.model.becameActive()
+        #expect(rig.churn.requested("GET library"))
+        #expect(count == 1)
+    }
+
+    @Test func arrivalKeepsRefreshScheduledWhenPairingIsUnavailable() async throws {
+        let rig = PhoneRig(signedIn: household())
+        var list = ArrivalList()
+        list.add(try decode(Fixture.dune), at: .now)
+        rig.defaults.set(try JSONEncoder().encode(list), forKey: "arrivals.sam")
+        await rig.model.restoreBackgroundSession()
+        try #require(rig.model.activeCount == 1)
+        rig.defaults.set(true, forKey: "offlineCleanupRequired")
+        await rig.model.preparePhoneRefresh(until: .now) { true }
+        #expect(rig.model.shouldScheduleRefresh)
+    }
+
     @Test func foregroundFinishesInterruptedFirstLook() async {
         let rig = PhoneRig(signedIn: household())
         await rig.model.restoreBackgroundSession()
