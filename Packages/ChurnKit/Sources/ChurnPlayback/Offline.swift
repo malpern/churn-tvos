@@ -42,7 +42,8 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     /// The position hasn't reached Churn yet: watched offline.
     public var unsent: Bool
     /// Only this pairing can acknowledge a finished iPhone episode and remove it.
-    public var removeAfterSyncFor: Data?
+    public var positionPairing: Data?
+    public var positionID: UUID?
     public var finishedViewing: UUID?
 
     public init(item: PlaybackItem, seriesId: String?, addedAt: Date) {

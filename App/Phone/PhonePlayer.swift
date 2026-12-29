@@ -304,18 +304,17 @@ final class ItemSession {
         let id = request.itemId
         guard let url = offline.playableURL(id), let title = offline.title(id) else { return nil }
         savedTitle = title
-        offline.openingDownload(id, key: viewing)
         let online = offline.onlineForPlayback
         let (client, offline, viewing) = (client, offline, viewing)
         let reporter = PlaybackReporter(playSessionId: title.playSessionId, mediaSourceId: title.mediaSourceId,
                                         playbackMethod: title.playbackMethod.rawValue) { kind, report in
             await offline.reportPlayback(title, viewing: viewing, kind: kind, report: report,
-                                         client: online() ? client : nil)
+                                         client: client, online: online())
         }
         return Source(item: AVPlayerItem(asset: AVURLAsset(url: url)),
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
                                               episode: title.episodeNumber, overview: title.overview),
-                      positionTicks: title.removeAfterSyncFor == nil ? OfflineStart.positionTicks(local: title, churn: churnPosition) : 0,
+                      positionTicks: title.finishedViewing == nil ? OfflineStart.positionTicks(local: title, churn: churnPosition) : 0,
                       runtimeTicks: title.runtimeTicks, next: offline.next(after: id),
                       segments: title.segments, reporter: reporter,
                       ask: { RatingQuestion.after(title, position: $0) },
@@ -328,8 +327,14 @@ final class ItemSession {
                                                 audio: request.audio, client: client)
         let item = stream.item
         let itemId = item.id
+        let (offline, viewing) = (offline, viewing)
+        let download = offline.title(itemId)
         let reporter = PlaybackReporter(item: item) { kind, report in
-            try await client.report(itemId: itemId, kind, report)
+            if let download, download.isReady {
+                await offline.reportPlayback(download, viewing: viewing, kind: kind, report: report, client: client)
+            } else {
+                try await client.report(itemId: itemId, kind, report)
+            }
         }
         return Source(item: stream.playerItem(),
                       metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,
@@ -354,6 +359,7 @@ final class ItemSession {
         defer { time.end() }
         do {
             guard !closed else { return }
+            offline.openingDownload(request.itemId, key: viewing)
             defer { offline.finishedOpening(request.itemId, key: viewing) }
             let source: Source
             // A download may hold only the film's own sound.
@@ -393,7 +399,7 @@ final class ItemSession {
                                           load: source.loadCaptions)
             self.captions = captions
             Task { await captions.start() }
-            if savedTitle != nil { offline.beginViewing(request.itemId, key: viewing) }
+            offline.beginViewing(request.itemId, key: viewing)
             offline.finishedOpening(request.itemId, key: viewing)
             player.play()
             await reporter?.start(position: position, now: now)

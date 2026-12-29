@@ -481,14 +481,9 @@ final class OfflineLibrary {
     @discardableResult
     func beginViewing(_ id: String, key: UUID = UUID()) -> UUID {
         viewings[id] = key
-        if shelf.title(id)?.removeAfterSyncFor != nil {
-            // A replay supersedes the previous viewing. Never delete underneath it.
-            try? shelf.update(id) {
-                $0.removeAfterSyncFor = nil
-                $0.finishedViewing = nil
-                $0.unsent = false
-                $0.positionTicks = 0
-            }
+        if shelf.title(id)?.finishedViewing != nil {
+            // Cancel deletion, keeping the previous stop until playback advances.
+            try? shelf.update(id) { $0.finishedViewing = nil }
         }
         return key
     }
@@ -504,7 +499,7 @@ final class OfflineLibrary {
         try? shelf.update(title.id) {
             $0.positionTicks = ticks
             $0.unsent = true
-            $0.removeAfterSyncFor = owner
+            $0.positionPairing = owner
             $0.finishedViewing = viewing
         }
     }
@@ -524,18 +519,34 @@ final class OfflineLibrary {
     }
 
     func reportPlayback(_ title: OfflineTitle, viewing: UUID, kind: PlaybackReport.Kind,
-                        report: PlaybackReport, client: ChurnClient?) async {
-        _ = await ordered(title.id) { [self] in
-            guard viewings[title.id] == viewing else { return true }
-            if let current = shelf.title(title.id), current.removeAfterSyncFor != nil, matches(title, viewing: viewing) {
-                guard kind == .stop, let client else { return true }
-                return await sendPosition(current, client: client)
+                        report: PlaybackReport, client: ChurnClient?, online: Bool = true) async {
+        guard viewings[title.id] == viewing else { return }
+        if let current = shelf.title(title.id), current.finishedViewing == viewing, matches(title, viewing: viewing) {
+            if kind == .stop, online, let client { _ = await syncPosition(current, client: client) }
+            return
+        }
+        // Save before waiting on an earlier request, even if the network seems up.
+        // Starting alone is not evidence that the viewer got past the opening.
+        let position = UUID()
+        if kind != .start, matches(title, viewing: viewing) {
+            let owner = client.flatMap(pairing)
+            try? shelf.update(title.id) {
+                $0.positionTicks = report.positionTicks
+                $0.positionPairing = owner
+                $0.positionID = position
+                $0.unsent = true
             }
-            var sent = false
-            if let client { sent = (try? await client.report(itemId: title.id, kind, report)) != nil }
-            guard matches(title, viewing: viewing), shelf.title(title.id)?.removeAfterSyncFor == nil else { return true }
-            played(title.id, positionTicks: report.positionTicks, sent: sent)
-            return sent
+        }
+        guard online, let client else { return }
+        _ = await ordered(title.id) { [self] in
+            guard viewings[title.id] == viewing,
+                  shelf.title(title.id)?.finishedViewing != viewing else { return true }
+            guard (try? await client.report(itemId: title.id, kind, report)) != nil else { return false }
+            if matches(title, viewing: viewing), let current = shelf.title(title.id),
+               current.positionID == position, current.finishedViewing == nil {
+                played(title.id, positionTicks: report.positionTicks, sent: true)
+            }
+            return true
         }
     }
 
@@ -545,10 +556,10 @@ final class OfflineLibrary {
 
     private func sendPosition(_ title: OfflineTitle, client: ChurnClient) async -> Bool {
         guard title.unsent, shelf.title(title.id) == title else { return true }
-        if let owner = title.removeAfterSyncFor, owner != pairing(client) { return true }
+        if let owner = title.positionPairing, owner != pairing(client) { return true }
         guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return false }
         guard shelf.title(title.id) == title, opening[title.id] == nil else { return true }
-        if title.removeAfterSyncFor != nil && title.isEpisode && title.isReady {
+        if title.finishedViewing != nil && title.positionPairing != nil && title.isEpisode && title.isReady {
             completeRemoval(title.id)
         } else {
             played(title.id, positionTicks: title.positionTicks, sent: true)

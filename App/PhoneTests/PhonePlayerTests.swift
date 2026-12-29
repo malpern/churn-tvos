@@ -52,6 +52,29 @@ import UIKit
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func successfulCommentaryPreventsDeletionByEarlierStop() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        let stop = try #require(library.shelf.unsent.first)
+        let sync = Task { await library.syncPosition(stop, client: client) }
+        try #require(await eventually { transport.waiting != nil })
+        defer { transport.waiting?.resume() }
+        _ = try await rig.play(PlayRequest(itemId: "j1", title: "Show", audio: 1))
+        #expect(!rig.server.requested("POST playback/items/j1/start"))
+        transport.waiting?.resume()
+        transport.waiting = nil
+        #expect(await sync.value)
+        #expect(await eventually { rig.server.requested("POST playback/items/j1/start") })
+        #expect(library.playableURL("j1") != nil)
+        #expect(library.title("j1")?.finishedViewing == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func lastSavedEpisodeStaysWhenThereIsNoNextEpisode() async throws {
         let rig = try Rig(segments: ["outro": ["startSec": 0, "endSec": 8]], savedEpisodes: true)
         defer { rig.stop() }
@@ -61,6 +84,8 @@ import UIKit
         try #require(await eventually { !button.isHidden })
         button.sendActions(for: .primaryActionTriggered)
         try #require(await eventually { rig.closed == 1 })
+        try #require(await eventually { rig.server.requested("POST playback/items/j1/stop") && rig.offline.title("j1")?.unsent == false })
+        #expect(rig.offline.title("j1")?.finishedViewing == nil)
         #expect(rig.offline.playableURL("j1") != nil)
     }
 
@@ -71,6 +96,8 @@ import UIKit
         _ = try await rig.play()
         await rig.offline.remove("j2")
         try #require(await eventually(.seconds(15)) { rig.player.session?.request.itemId == "j2" })
+        try #require(await eventually { rig.server.requested("POST playback/items/j1/stop") && rig.offline.title("j1")?.unsent == false })
+        #expect(rig.offline.title("j1")?.finishedViewing == nil)
         #expect(rig.offline.playableURL("j1") != nil)
     }
 
@@ -80,6 +107,8 @@ import UIKit
         defer { rig.stop() }
         _ = try await rig.play()
         rig.player.stop()
+        try #require(await eventually { rig.server.requested("POST playback/items/j1/stop") && rig.offline.title("j1")?.unsent == false })
+        #expect(rig.offline.title("j1")?.finishedViewing == nil)
         #expect(rig.offline.playableURL("j1") != nil)
     }
 
@@ -276,6 +305,26 @@ private final class WaitingForStop: HTTPTransport {
 
 @MainActor
 @Suite struct CompletionHistoryTests {
+    @Test func offlineStopIsSavedBeforeAnEarlierRequestReturns() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let key = library.beginViewing(first.id)
+        let start = Task { await library.reportPlayback(first, viewing: key, kind: .start, report: first.stopReport, client: client) }
+        try #require(await eventually { transport.waiting != nil })
+        var end = first
+        end.positionTicks = 42
+        let stop = Task { await library.reportPlayback(first, viewing: key, kind: .stop, report: end.stopReport, client: nil) }
+        #expect(await eventually(.seconds(1)) { OfflineShelf(directory: rig.folder).title("j1")?.positionTicks == 42 })
+        transport.waiting?.resume()
+        await start.value
+        await stop.value
+        #expect(library.title("j1")?.unsent == true)
+    }
+
     @Test func failedCommentaryLeavesPendingCompletionAlone() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -342,6 +391,9 @@ private final class WaitingForStop: HTTPTransport {
         library.finishEpisode(first, viewing: key, ticks: Ticks.ticks(8), client: client)
         let stop = try #require(library.shelf.unsent.first)
         _ = library.beginViewing("j1")
+        let recovered = try #require(OfflineShelf(directory: rig.folder).unsent.first)
+        #expect(recovered.positionTicks == stop.positionTicks)
+        #expect(recovered.finishedViewing == nil)
         library.finishEpisode(first, viewing: key, ticks: Ticks.ticks(8), client: client)
         #expect(await library.syncPosition(stop, client: client))
         #expect(library.playableURL("j1") != nil)
