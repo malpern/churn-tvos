@@ -583,8 +583,12 @@ final class OfflineLibrary {
                 if replay {
                     retireViewing(title.id)
                     replayFailed()
-                    return
+                } else {
+                    // OfflineShelf.update changes the copy before its atomic write.
+                    // Retain that newer position for the next refresh.
+                    shelf = updated
                 }
+                return
             }
         }
         guard online, let client, let owner = pairing(client), owner == owners[viewing] else { return }
@@ -610,6 +614,9 @@ final class OfflineLibrary {
         guard !activePlayback.contains(title.id), opening[title.id] == nil,
               title.unsent, shelf.title(title.id) == title else { return true }
         if let owner = title.positionPairing, owner != pairing(client) { return true }
+        // An earlier write may have failed. Never deliver a newer position
+        // while an older one could return after the next launch.
+        do { try shelf.save() } catch { return false }
         guard (try? await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)) != nil else { return false }
         guard shelf.title(title.id) == title, opening[title.id] == nil, !activePlayback.contains(title.id) else { return true }
         if title.finishedViewing != nil && title.positionPairing != nil && title.isEpisode && title.isReady {

@@ -158,7 +158,8 @@ public struct OfflineShelf: Sendable {
         try save()
     }
 
-    private func save() throws {
+    /// Retry a failed atomic write before synchronizing with the server.
+    public func save() throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(titles).write(to: file, options: .atomic)
     }

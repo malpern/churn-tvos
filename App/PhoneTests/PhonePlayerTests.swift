@@ -82,6 +82,53 @@ import UIKit
         }
     }
 
+    @Test func replayCannotProceedWithoutSavingTheNewPosition() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        let pending = try #require(library.shelf.unsent.first)
+        let path = rig.folder.appending(path: "offline.json")
+        let backup = rig.folder.appending(path: "saved")
+        try FileManager.default.moveItem(at: path, to: backup)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: client,
+                                  offline: library, churnPosition: nil, coordinate: { _, _ in })
+        let controller = AVPlayerViewController()
+        var failed = false
+        session.failed = { _ in failed = true }
+        await session.start(in: controller)
+        #expect(failed)
+        #expect(controller.player?.rate == 0)
+        #expect(!rig.server.requested("POST playback/items/j1/start"))
+        await session.close()?.value
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.moveItem(at: backup, to: path)
+        #expect(library.title("j1") == pending)
+        #expect(OfflineShelf(directory: rig.folder).title("j1") == pending)
+    }
+
+    @Test func failedCommentaryLeavesPendingCompletionAlone() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        let stop = try #require(library.shelf.unsent.first)
+        rig.server.forget("GET playback/items/j1")
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", audio: 1),
+                                  client: client, offline: library, churnPosition: nil, coordinate: { _, _ in })
+        var failed = false
+        session.failed = { _ in failed = true }
+        await session.start(in: AVPlayerViewController())
+        session.close()
+        #expect(failed)
+        #expect(library.title("j1") == stop)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func lastSavedEpisodeStaysWhenThereIsNoNextEpisode() async throws {
         let rig = try Rig(segments: ["outro": ["startSec": 0, "endSec": 8]], savedEpisodes: true)
@@ -493,51 +540,31 @@ private final class WaitingForStop: HTTPTransport {
         #expect(rig.server.requested("POST playback/items/j1/stop"))
     }
 
-    @Test func replayCannotProceedWithoutSavingTheNewPosition() async throws {
+    @Test func unsavedStopWaitsForDiskRecoveryBeforeSending() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = rig.offline
-        let first = try #require(library.title("j1"))
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
-        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
-        let pending = try #require(library.shelf.unsent.first)
+        library.played("j1", positionTicks: 3, sent: false)
+        let old = try #require(library.shelf.unsent.first)
         let path = rig.folder.appending(path: "offline.json")
         let backup = rig.folder.appending(path: "saved")
         try FileManager.default.moveItem(at: path, to: backup)
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
-        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: client,
-                                  offline: library, churnPosition: nil, coordinate: { _, _ in })
-        let controller = AVPlayerViewController()
-        var failed = false
-        session.failed = { _ in failed = true }
-        await session.start(in: controller)
-        #expect(failed)
-        #expect(controller.player?.rate == 0)
-        #expect(!rig.server.requested("POST playback/items/j1/start"))
-        await session.close()?.value
+        var newer = old
+        newer.positionTicks = 42
+        await library.reportPlayback(old, viewing: library.beginViewing(old.id), kind: .stop,
+                                     report: newer.stopReport, client: client)
+        let pending = try #require(library.shelf.unsent.first)
+        #expect(pending.positionTicks == 42)
+        #expect(await !library.syncPosition(pending, client: client))
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
         try FileManager.default.removeItem(at: path)
         try FileManager.default.moveItem(at: backup, to: path)
-        #expect(library.title("j1") == pending)
-        #expect(OfflineShelf(directory: rig.folder).title("j1") == pending)
-    }
-
-    @Test func failedCommentaryLeavesPendingCompletionAlone() async throws {
-        let rig = try LibraryRig(savedEpisodes: true)
-        defer { rig.stop() }
-        let library = rig.offline
-        let first = try #require(library.title("j1"))
-        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
-        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
-        let stop = try #require(library.shelf.unsent.first)
-        rig.server.forget("GET playback/items/j1")
-        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", audio: 1),
-                                  client: client, offline: library, churnPosition: nil, coordinate: { _, _ in })
-        var failed = false
-        session.failed = { _ in failed = true }
-        await session.start(in: AVPlayerViewController())
-        session.close()
-        #expect(failed)
-        #expect(library.title("j1") == stop)
+        #expect(await library.syncPosition(old, client: client))
+        #expect(await library.syncPosition(pending, client: client))
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
+        #expect(OfflineShelf(directory: rig.folder).unsent.isEmpty)
     }
 
     @Test func acknowledgementOfFirstViewingCannotRemoveIdenticalReplay() async throws {
