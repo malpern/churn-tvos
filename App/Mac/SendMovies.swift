@@ -51,7 +51,7 @@ struct SendMovies: View {
             }
             if let problem { Text(verbatim: problem).foregroundStyle(.red) }
             HStack {
-                if !selected.isEmpty { Text("\(selected.count) selected").foregroundStyle(.secondary) }
+                if !selected.isEmpty { Text("\(selected.count) of 50 selected").foregroundStyle(.secondary) }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Queue Downloads") { Task { await send() } }

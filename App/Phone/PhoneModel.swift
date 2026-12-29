@@ -599,6 +599,7 @@ final class PhoneModel {
         let id: UUID
         let show: Int
         var seriesId: String?
+        var needsLookup: Bool?
         let tvdbId: Int?
         let name: String
         let season: Int
@@ -652,7 +653,7 @@ final class PhoneModel {
         episodeSaves.removeAll { $0.id == id }
     }
 
-    private func startEpisodeSaves(_ client: ChurnClient, session: Int) async {
+    private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
         guard downloadWiFi else { return }
         var details: [String: ShowDetail] = [:]
         var checked = Set<String>()
@@ -660,15 +661,27 @@ final class PhoneModel {
             guard session == signOuts, downloadWiFi, !Task.isCancelled else { return }
             // A request from search may predate the show's first library entry.
             // A title is only a lookup hint. Require the same server show ID.
-            let candidates = request.seriesId.map { [$0] } ?? shows.filter { request.matchesShow($0) }.map(\.id)
+            var candidates = request.seriesId.map { [$0] } ?? []
+            if request.seriesId == nil || request.needsLookup == true {
+                candidates += shows.filter { $0.id != request.seriesId && request.matchesShow($0) }.map(\.id)
+            }
             for series in candidates {
+                if let deadline, ContinuousClock.now >= deadline { return }
                 if checked.insert(series).inserted {
                     details[series] = try? await client.show(jellyfinId: series)
                 }
                 guard session == signOuts, downloadWiFi, !Task.isCancelled else { return }
-                guard let detail = details[series], detail.sonarrId == request.show,
-                      let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { continue }
-                if episodeSaves[index].seriesId == nil { episodeSaves[index].seriesId = series }
+                guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { break }
+                guard let detail = details[series], detail.sonarrId == request.show else {
+                    if series == request.seriesId && request.needsLookup != true {
+                        episodeSaves[index].needsLookup = true
+                    }
+                    continue
+                }
+                if request.seriesId != series || request.needsLookup == true {
+                    episodeSaves[index].seriesId = series
+                    episodeSaves[index].needsLookup = nil
+                }
                 guard let episode = detail.episodes.first(where: { request.matches($0, showID: detail.sonarrId) && $0.playable }),
                       let id = episode.jellyfinId else { break }
                 if episodeSaves[index].itemID != id {
@@ -693,22 +706,22 @@ final class PhoneModel {
         }
     }
 
-    func checkQueuedDownloads() async {
+    func checkQueuedDownloads(until deadline: ContinuousClock.Instant? = nil) async {
         guard phase == .ready, let client, !checkingInbox else { return }
         let session = signOuts
         checkingInbox = true
         defer { checkingInbox = false }
         await offline.waitForTransfers()
-        guard session == signOuts, !Task.isCancelled else { return }
+        guard deadline.map({ ContinuousClock.now < $0 }) ?? true, session == signOuts, !Task.isCancelled else { return }
         let refreshed = await refreshInbox(client, session: session)
-        guard session == signOuts, !Task.isCancelled else { return }
+        guard deadline.map({ ContinuousClock.now < $0 }) ?? true, session == signOuts, !Task.isCancelled else { return }
         // The Mac or another device may have added a new title since launch.
         // Refresh once per batch only if we cannot resolve a queued selection.
         if downloadWiFi {
             let missingMovie = movieInbox.contains { request in !movies.contains { $0.id == request.itemId } }
             // Until we know the library ID, a same-name cached show is
             // insufficient evidence that the intended series was imported.
-            let missingShow = episodeSaves.contains { $0.seriesId == nil }
+            let missingShow = episodeSaves.contains { $0.seriesId == nil || $0.needsLookup == true }
             if missingMovie || missingShow {
                 let original = library
                 if let items = try? await client.library().items, session == signOuts, library == original {
@@ -716,11 +729,11 @@ final class PhoneModel {
                 }
             }
         }
-        guard session == signOuts, !Task.isCancelled else { return }
-        await startEpisodeSaves(client, session: session)
+        guard deadline.map({ ContinuousClock.now < $0 }) ?? true, session == signOuts, !Task.isCancelled else { return }
+        await startEpisodeSaves(client, session: session, deadline: deadline)
         guard refreshed else { return }
         for entry in movieInbox {
-            guard session == signOuts, !Task.isCancelled else { return }
+            guard deadline.map({ ContinuousClock.now < $0 }) ?? true, session == signOuts, !Task.isCancelled else { return }
             guard movieInbox.contains(where: { $0.id == entry.id }) else { continue }
             let id = entry.itemId
             if !offline.hasTransferOrCopy(id) {

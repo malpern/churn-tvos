@@ -176,6 +176,27 @@ import Testing
         #expect(rig.model.offline.hasTransferOrCopy("ep"))
     }
 
+    @Test func followsReimportAfterSeriesIdentifierChanges() async throws {
+        let rig = try await request()
+        rig.churn.answer(library, show(8, ready: true))
+        rig.churn.answer("GET library", ["state": "ok", "items": [["id": "replacement", "type": "Series", "name": "Show"]]])
+        rig.churn.answer("GET library/shows/jellyfin/replacement", show(ready: true))
+        rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
+        rig.model.downloadWiFi = true
+        await rig.model.checkQueuedDownloads()
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.hasTransferOrCopy("ep"))
+    }
+
+    @Test func expiredBackgroundBudgetLeavesEpisodeForNextPass() async throws {
+        let rig = try await request()
+        rig.churn.answer(library, show(ready: true))
+        rig.model.downloadWiFi = true
+        await rig.model.checkQueuedDownloads(until: .now.advanced(by: .seconds(-1)))
+        #expect(!rig.churn.requested("GET playback/items/ep"))
+        #expect(rig.model.episodeSaves.count == 1)
+    }
+
     @Test func rejectedRequestNeverQueuesAPhoneCopy() async throws {
         let rig = try await request(rejected: true)
         #expect(rig.model.episodeSaves.isEmpty)
@@ -281,7 +302,9 @@ private final class PausedArtwork: HTTPTransport {
 
     @Test func missingSessionDoesNotConsumeRequest() async {
         let churn = StubChurn()
-        let offline = OfflineLibrary(directory: freshFolder(), sessions: nil, artwork: churn)
+        let directory = freshFolder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let offline = OfflineLibrary(directory: directory, sessions: nil, artwork: churn)
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn)
         churn.answer("GET playback/items/j1", Fixture.playback())
         var accepted = false

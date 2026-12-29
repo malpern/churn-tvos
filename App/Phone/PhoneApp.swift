@@ -58,7 +58,7 @@ struct PhoneApp: App {
                 }
             }
             .onChange(of: model.downloadWiFi) { _, wifi in
-                if wifi, !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone {
+                if wifi, scenePhase == .active, !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone {
                     Task { await model.checkQueuedDownloads() }
                 }
             }
@@ -98,16 +98,23 @@ struct PhoneApp: App {
         // On a cold launch the window may not exist. Restore before
         // evaluating wantsPhoneChecks and before any library network work.
         await model.restoreBackgroundSession()
+        // Reserve the next opportunity first. Ready-to-watch alerts take
+        // priority over starting new transfers in the remaining time.
+        if wantsPhoneChecks { ReadyNotifications.shared.scheduleCheck(waiting: true) }
+        let waiting = await model.checkBackgroundArrivals()
+        if !wantsPhoneChecks {
+            ReadyNotifications.shared.scheduleCheck(waiting: waiting)
+            return
+        }
+        guard !Task.isCancelled else { return }
         if wantsPhoneChecks {
             // On a background launch the window's path monitor may not exist.
             for await path in NWPathMonitor() {
                 model.downloadWiFi = !model.demoMode && Self.permitsDownloads(path)
                 break
             }
-            await model.checkQueuedDownloads()
+            await model.checkQueuedDownloads(until: .now.advanced(by: .seconds(8)))
         }
-        let waiting = await model.checkBackgroundArrivals()
-        ReadyNotifications.shared.scheduleCheck(waiting: waiting || wantsPhoneChecks)
     }
 }
 
