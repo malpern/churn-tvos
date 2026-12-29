@@ -139,6 +139,19 @@ public struct OfflineShelf: Sendable {
     /// Titles whose offline position hasn't reached Churn.
     public var unsent: [OfflineTitle] { titles.filter(\.unsent) }
 
+    /// Switch every in-memory row before attempting one atomic write. Readers
+    /// must see the selected viewer even when the disk is temporarily full.
+    public mutating func selectViewer(_ owner: String, migrate: Bool) throws {
+        for index in titles.indices where titles[index].positionOwner != owner {
+            if titles[index].positionOwner == nil, migrate {
+                titles[index].positionOwner = owner
+            } else {
+                titles[index].useViewer(owner)
+            }
+        }
+        try save()
+    }
+
     public mutating func add(_ title: OfflineTitle) throws {
         titles.removeAll { $0.id == title.id }
         titles.append(title)

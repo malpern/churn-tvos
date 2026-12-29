@@ -679,6 +679,59 @@ import UIKit
         #expect(reopened.title("j1")?.positionTicks == 0)
         _ = await reopened.retryPosition(title, client: client)
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        reopened.played("j1", positionTicks: 50, sent: false)
+        reopened.selectSam(rig.server)
+        let sam = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        #expect(await reopened.deliverCompletion(for: "j1", client: sam))
+        reopened.selectViewer(client: client, person: "lee", transport: rig.server)
+        #expect(reopened.pendingPositions.map(\.positionTicks) == [50])
+    }
+
+    @Test func changingViewerWhilePreparingADownloadDiscardsTheOldResponse() async throws {
+        let rig = try LibraryRig()
+        defer { rig.stop() }
+        let transport = DelayedStop(server: rig.server)
+        transport.delayMetadata = true
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        rig.server.answer("GET playback/items/j1", Fixture.playback("j1"))
+        let download = Task { await rig.offline.download("j1", seriesId: nil, client: client) }
+        defer { transport.release() }
+        try #require(await eventually { transport.waiting != nil })
+        let lee = ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server)
+        rig.offline.selectViewer(client: lee, person: "lee", transport: rig.server)
+        transport.release()
+        await download.value
+        #expect(rig.offline.title("j1") == nil)
+    }
+
+    @Test func exhaustedSequenceDoesNotPreventLoadingValidRecords() throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        let directory = rig.folder.appending(path: "finished")
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        var parts = try #require(names.first).components(separatedBy: "-")
+        parts[1] = String(Int.max)
+        try Data().write(to: directory.appending(path: parts.joined(separator: "-")))
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect(reopened.pendingPositions.map(\.id) == ["j1"])
+    }
+
+    @Test func failedShelfWriteDoesNotExposeAnotherViewersPosition() throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        rig.offline.played("j1", positionTicks: 20, sent: false)
+        let file = rig.folder.appending(path: "offline.json")
+        try FileManager.default.moveItem(at: file, to: rig.folder.appending(path: "backup"))
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        let lee = ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server)
+        rig.offline.selectViewer(client: lee, person: "lee", transport: rig.server)
+        #expect(rig.offline.title("j1")?.positionTicks == 0)
+        try FileManager.default.removeItem(at: file)
+        rig.offline.selectViewer(client: lee, person: "lee", transport: rig.server)
+        #expect(OfflineShelf(directory: rig.folder).title("j1")?.positionTicks == 0)
     }
 
     @Test func replayStopIsOnDiskBeforeEarlierDeliveryResumes() async throws {
@@ -931,11 +984,13 @@ private final class Rig: LibraryRig {
 private final class DelayedStop: HTTPTransport {
     let server: StubChurn
     var waiting: CheckedContinuation<Void, Never>?
+    var delayMetadata = false
     var positions: [Int] = []
     var pairingOnly: [Bool] = []
     init(server: StubChurn) { self.server = server }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if delayMetadata, request.url?.path.hasSuffix("/items/j1") == true { await withCheckedContinuation { waiting = $0 } }
         if request.url?.path.hasSuffix("/j1/stop") == true || request.url?.path.hasSuffix("/auth/session") == true {
             pairingOnly.append(!request.httpShouldHandleCookies && request.value(forHTTPHeaderField: "Authorization") == "Bearer token-sam")
         }

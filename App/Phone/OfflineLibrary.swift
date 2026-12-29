@@ -26,6 +26,7 @@ final class OfflineLibrary {
     private var historyDirectory: URL { directory.appending(path: "finished") }
     private var needsStopReload = false
     private var historyScanned = false
+    private var viewerWritePending = false
     private var recoveryDirectory: URL { directory.appending(path: "pending-playback") }
     private var deliveredPositions: [String: (UUID, Int)] = [:]
     private var completedDownloads: Set<DownloadKey> = []
@@ -52,19 +53,18 @@ final class OfflineLibrary {
         let server = client.baseURL
         let owner = SHA256.hash(data: Data((server.absoluteString + "\0" + person).utf8))
             .map { String(format: "%02x", $0) }.joined()
-        guard completionOwner != owner || viewer?.client != client else { return }
+        let changed = completionOwner != owner || viewer?.client != client
+        guard changed || viewerWritePending else { return }
+        if viewerWritePending || shelf.titles.contains(where: { $0.positionOwner != owner }) {
+            do {
+                try shelf.selectViewer(owner, migrate: existingSingleViewer)
+                viewerWritePending = false
+            } catch { viewerWritePending = true }
+        }
+        guard changed else { return }
         invalidatePlayback()
         viewer = (person, ChurnClient(baseURL: server, token: client.token, transport: PlaybackTransport(base: transport)))
         completionOwner = owner
-        for title in shelf.titles where title.positionOwner != owner {
-            try? shelf.update(title.id) {
-                if $0.positionOwner == nil, existingSingleViewer {
-                    $0.positionOwner = owner
-                } else {
-                    $0.useViewer(owner)
-                }
-            }
-        }
         stops = []
         stopFiles = []
         unreadableItems = []
@@ -94,7 +94,7 @@ final class OfflineLibrary {
         unreadableItems = []
         for url in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let parts = url.lastPathComponent.split(separator: "-")
-            guard parts.count == 4, parts[0] == owner, let index = Int(parts[1]) else { continue }
+            guard parts.count == 4, parts[0] == owner, let index = Int(parts[1]), (0...Int.max / 2).contains(index) else { continue }
             nextSequence = max(nextSequence, index + 1)
             guard let data = try? Data(contentsOf: url),
                   let stop = try? JSONDecoder().decode(OfflineTitle.self, from: data),
@@ -151,7 +151,8 @@ final class OfflineLibrary {
             let orders = try FileManager.default.contentsOfDirectory(atPath: recoveryDirectory.path).compactMap { name -> Int? in
                 let parts = name.split(separator: "-")
                 guard parts.count == 4, parts[0] == owner else { return nil }
-                return Int(parts[1])
+                guard let order = Int(parts[1]), (0...Int.max / 2).contains(order) else { return nil }
+                return order
             }
             let order = String(format: "%020lld", Int64((orders.max() ?? -1) + 1))
             let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
@@ -420,6 +421,7 @@ final class OfflineLibrary {
         defer { if preparing[itemId] == attempt { preparing[itemId] = nil } }
 
         let generation = downloadGeneration
+        let requestedBy = playbackGeneration
         problems[itemId] = nil
         do {
             if let previous = shelf.title(itemId) {
@@ -430,7 +432,7 @@ final class OfflineLibrary {
                 }
             }
             let item = try await client.playback(itemId: itemId, quality: Self.quality)
-            guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
+            guard generation == downloadGeneration, requestedBy == playbackGeneration, preparing[itemId] == attempt else { return }
             guard item.id == itemId, let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)
@@ -470,7 +472,7 @@ final class OfflineLibrary {
             await saveArtwork(title, client: client)
             await saveCaptions(item, for: title, client: client)
         } catch {
-            guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
+            guard generation == downloadGeneration, requestedBy == playbackGeneration, preparing[itemId] == attempt else { return }
             recordFailure(itemId, message: OfflineStorage.failureMessage(error))
         }
     }
@@ -643,8 +645,25 @@ final class OfflineLibrary {
         }
     }
 
+    private func preserveOtherViewers(_ title: inout OfflineTitle) throws {
+        let others = title.takeOtherPositions()
+        for (owner, position) in others where position.unsent {
+            var report = title
+            report.path = nil
+            report.bytes = nil
+            report.unsent = true
+            report.positionOwner = owner
+            report.positionTicks = position.ticks
+            // This is a resume report, never a request to remove a download.
+            report.state = .downloading(progress: 0)
+            report.downloadID = UUID()
+            try writeStop(report, otherViewer: owner)
+        }
+    }
+
     func finishEpisode(_ played: OfflineTitle, positionTicks: Int) {
         guard completionOwner != nil, loadStops(for: played.id), var title = shelf.title(played.id), title.isReady, title.isEpisode,
+              title.positionOwner == completionOwner, played.positionOwner == completionOwner,
               title.matchesDownload(played), title.path == played.path, positionTicks > 0 else { return }
         title.path = nil
         title.bytes = nil
@@ -652,16 +671,7 @@ final class OfflineLibrary {
         title.unsent = true
         // Don't discard the only record of an offline viewing if storage is full.
         do {
-            let others = title.takeOtherPositions()
-            for (owner, position) in others where position.unsent {
-                var report = title
-                report.positionOwner = owner
-                report.positionTicks = position.ticks
-                // This is a resume report, never a request to remove a download.
-                report.state = .downloading(progress: 0)
-                report.downloadID = UUID()
-                try writeStop(report, otherViewer: owner)
-            }
+            try preserveOtherViewers(&title)
             try appendStop(title)
         } catch { return }
         completedDownloads.insert(DownloadKey(title))
@@ -818,8 +828,11 @@ final class OfflineLibrary {
         if firstStop(title.id) == title {
             // A crash can interrupt removal after the stop was persisted.
             // Never remove a replacement, even when it has the same item ID.
-            if let current = shelf.title(title.id), current.matchesDownload(title) {
-                if current.isReady { completeRemoval(title.id) }
+            if var current = shelf.title(title.id), current.matchesDownload(title) {
+                if current.isReady {
+                    do { try preserveOtherViewers(&current) } catch { return }
+                    completeRemoval(title.id)
+                }
                 if shelf.title(title.id)?.matchesDownload(title) == true {
                     do { try shelf.played(title.id, positionTicks: title.positionTicks, sent: true) }
                     catch { return }
