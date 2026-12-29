@@ -357,7 +357,7 @@ final class ItemSession {
 
     private func streamed() async throws -> Source {
         guard let client else { throw ChurnError.http(status: 0, code: "offline", message: String(localized: "Churn can't be reached, and this isn't downloaded.")) }
-        let stream = try await ChurnStream.open(request.itemId, quality: NetworkWatch.shared.quality,
+        let stream = try await ChurnStream.open(request.itemId, quality: offline.playbackQuality(),
                                                 audio: request.audio, client: client)
         let item = stream.item
         let itemId = item.id

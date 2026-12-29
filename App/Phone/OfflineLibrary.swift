@@ -491,6 +491,7 @@ final class OfflineLibrary {
     }
 
     #if os(iOS)
+    @ObservationIgnored var playbackQuality: @Sendable () -> PlaybackQuality = { NetworkWatch.shared.quality }
     @ObservationIgnored var onlineForPlayback: @Sendable () -> Bool = { NetworkWatch.shared.isOnline }
     #endif
     @ObservationIgnored private var streaming: Set<String> = []
@@ -664,7 +665,10 @@ final class OfflineLibrary {
                 guard safeToSend else { return }
             }
         }
-        guard online, let client, let owner = pairing(client), owner == owners[viewing] else { return }
+        guard online, let client, pairing(client) == owners[viewing] else { return }
+        // A cookie-only session can report its own live viewing. It cannot
+        // acknowledge any paired stop or removal.
+        if client.token == nil, selectedPairing != nil { return }
         let streamStop = kind == .stop && streaming.contains(title.id)
         let generation = downloadGeneration
         _ = await ordered(title.id) { [self] in
@@ -736,8 +740,10 @@ final class OfflineLibrary {
                 do { try Data().write(to: receipt, options: .atomic) }
                 catch { return }
             }
-            completeRemoval(title.id)
-            if !shelf.persistedUnsent.contains(title) { try? FileManager.default.removeItem(at: receipt) }
+            // Unlike manual removal, leave the completed copy and its receipt
+            // intact on failure. A refresh or relaunch retries just the deletion.
+            do { try deleteDownload(title.id) } catch { return }
+            try? FileManager.default.removeItem(at: receipt)
         } else {
             played(title.id, positionTicks: title.positionTicks, sent: true)
         }

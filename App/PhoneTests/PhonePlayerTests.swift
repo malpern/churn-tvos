@@ -123,6 +123,7 @@ import UIKit
         #expect(rig.server.requested("POST playback/items/j1/start"))
         #expect(rig.server.requested("POST playback/items/j1/stop"))
         #expect(rig.offline.title(first.id) == pending)
+        #expect(rig.server.queries.contains { $0.contains("quality=medium") })
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -929,6 +930,38 @@ private final class WaitingForStop: HTTPTransport {
         #expect(library.shelf.titles.isEmpty)
     }
 
+    @Test func failedVideoDeletionRetriesWithoutSendingAnotherStop() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
+                                     deleteItem: { _ in throw CocoaError(.fileWriteNoPermission) })
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let first = try #require(library.title("j1"))
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
+        let pending = try #require(library.shelf.unsent.first)
+        #expect(await library.syncPosition(pending, client: client))
+        #expect(library.title("j1") != nil)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        for title in reopened.shelf.unsent { _ = await reopened.syncPosition(title, client: client) }
+        #expect(rig.server.requests.count == 1)
+        #expect(reopened.title("j1") == nil)
+    }
+
+    @Test func cookieClientCanReportWithoutConfirmingPairedCleanup() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        let first = try #require(library.title("j1"))
+        let key = library.beginViewing(first.id)
+        await library.reportPlayback(first, viewing: key, kind: .start, report: first.stopReport, client: client)
+        library.finishEpisode(first, viewing: key, ticks: 42, client: client)
+        await library.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: client)
+        #expect(rig.server.requested("POST playback/items/j1/start"))
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+        #expect(library.playableURL("j1") != nil)
+    }
+
     @Test func failedAcknowledgementWriteStillProtectsOlderDiskPosition() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -1092,6 +1125,7 @@ private class LibraryRig {
         }
         offline = OfflineLibrary(directory: folder, sessions: nil, artwork: server)
         offline.onlineForPlayback = { true }
+        offline.playbackQuality = { .medium }
     }
 
     func stop() {
