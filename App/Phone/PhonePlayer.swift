@@ -336,7 +336,7 @@ final class ItemSession {
         source.positionID = previousSeek
         let replay = source
         let reporter = PlaybackReporter(item: item) { kind, report in
-            await offline.sendStream(replay, wasReplay: local != nil, kind: kind, report: report, client: client, generation: generation)
+            await offline.sendStream(replay, kind: kind, report: report, client: client, generation: generation)
         }
         return Source(item: stream.playerItem(),
                       metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,

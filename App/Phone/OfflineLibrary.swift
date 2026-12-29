@@ -446,7 +446,10 @@ final class OfflineLibrary {
     /// Asks Churn for the stream at download quality and saves it.
     func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil) async {
         if case .downloading = shelf.title(itemId)?.state { return }
-        if shelf.title(itemId) != nil, !loadStops(for: itemId) { return }
+        if shelf.title(itemId) != nil, !loadStops(for: itemId) {
+            problems[itemId] = String(localized: "Churn couldn't read your watch history. Try downloading again later.")
+            return
+        }
         guard !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
         let attempt = UUID()
@@ -654,7 +657,9 @@ final class OfflineLibrary {
             }
         }
         try deleteVideo(original)
-        try shelf.remove(id)
+        var remaining = shelf
+        try remaining.remove(id)
+        shelf = remaining
         removeDownloadDetails(id)
     }
 
@@ -847,13 +852,18 @@ final class OfflineLibrary {
         return generation == playbackGeneration
     }
 
-    func sendStream(_ replay: OfflineTitle, wasReplay: Bool, kind: PlaybackReport.Kind, report: PlaybackReport,
+    func sendStream(_ replay: OfflineTitle, kind: PlaybackReport.Kind, report: PlaybackReport,
                     client: ChurnClient, generation: UUID) async {
         guard let client = activeClient(client, generation: generation) else { return }
         // Persist a replay stop before waiting for older network calls. The
         // request currently in flight can then deliver this stop too.
-        if kind == .stop, !loadStops(for: replay.id) || wasReplay || firstStop(replay.id) != nil {
+        if kind == .stop, completionOwner != nil {
+            _ = loadStops(for: replay.id)
             var stop = replay
+            stop.state = .downloading(progress: 0)
+            stop.path = nil
+            stop.bytes = nil
+            _ = stop.takeOtherPositions()
             stop.positionOwner = completionOwner
             stop.positionTicks = report.positionTicks
             stop.unsent = true
@@ -899,6 +909,25 @@ final class OfflineLibrary {
     func sendPlayback(_ title: OfflineTitle, kind: PlaybackReport.Kind, report: PlaybackReport,
                       client: ChurnClient?, generation: UUID) async {
         guard generation == playbackGeneration else { return }
+        if kind == .stop, let completionOwner, title.positionOwner == completionOwner,
+           shelf.title(title.id)?.matchesDownload(title) != true, !completed(title) {
+            // The user removed the video while the player was still reading it.
+            var final = title
+            final.path = nil
+            final.bytes = nil
+            final.state = .downloading(progress: 0)
+            final.unsent = true
+            final.positionID = UUID()
+            final.positionTicks = report.positionTicks
+            _ = final.takeOtherPositions()
+            do {
+                try appendStop(final)
+                if let client { _ = await deliverCompletion(for: title.id, client: client) }
+                return
+            } catch {
+                // The live report can still succeed if the disk is full.
+            }
+        }
         _ = await ordered(title.id) { [self] in
             var sent = false
             if let client {

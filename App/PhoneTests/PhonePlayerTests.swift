@@ -175,6 +175,34 @@ import UIKit
         #expect(await eventually { rig.server.requested("POST playback/items/j1/start") })
     }
 
+    @Test func removingWhileDisconnectedKeepsTheLaterStop() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let session = try await rig.play(PlayRequest(itemId: "j1", title: "Episode"), disconnected: true)
+        await rig.offline.remove("j1")
+        let player = try #require(rig.controller?.player)
+        await player.seek(to: CMTime(seconds: 4, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        await session.close()?.value
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect((reopened.pendingPositions.last?.positionTicks ?? 0) >= Ticks.ticks(4))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        #expect(await reopened.deliverCompletion(for: "j1", client: client))
+        #expect((rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int ?? 0) >= Ticks.ticks(4))
+    }
+
+    @Test func aStreamStopSurvivesAServiceFailure() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        await rig.offline.remove("j1")
+        let session = try await rig.play()
+        rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
+        await session.close()?.value
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect(reopened.pendingPositions.map(\.id) == ["j1"])
+    }
+
     @Test func removingDuringPlaybackStillEndsTheOriginalSession() async throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
@@ -556,7 +584,7 @@ import UIKit
         for kind in [PlaybackReport.Kind.start, .progress, .stop] {
             await library.sendPlayback(title, kind: kind, report: title.stopReport, client: client,
                                        generation: library.playbackGeneration)
-            await library.sendStream(title, wasReplay: false, kind: kind, report: title.stopReport, client: client,
+            await library.sendStream(title, kind: kind, report: title.stopReport, client: client,
                                      generation: library.playbackGeneration)
         }
         #expect(transport.pairingOnly == Array(repeating: true, count: 12))
@@ -817,7 +845,7 @@ import UIKit
         replay.downloadID = nil
         replay.positionTicks = 60
         rig.server.answer("POST playback/items/j1/stop", [:] as [String: Any])
-        await rig.offline.sendStream(replay, wasReplay: local != nil, kind: .stop, report: replay.stopReport,
+        await rig.offline.sendStream(replay, kind: .stop, report: replay.stopReport,
                                      client: client, generation: rig.offline.playbackGeneration)
         for position in rig.offline.pendingPositions { _ = await rig.offline.retryPosition(position, client: client) }
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 60)
@@ -877,7 +905,7 @@ import UIKit
         #expect(local == 10)
         var replay = try #require(rig.offline.title("j1"))
         replay.positionTicks = 70
-        await rig.offline.sendStream(replay, wasReplay: true, kind: .stop, report: replay.stopReport,
+        await rig.offline.sendStream(replay, kind: .stop, report: replay.stopReport,
                                      client: client, generation: rig.offline.playbackGeneration)
         for name in ["finished", "pending-playback"] {
             try FileManager.default.removeItem(at: rig.folder.appending(path: name))
@@ -903,7 +931,7 @@ import UIKit
         replay.downloadID = nil
         replay.state = .downloading(progress: 0)
         replay.positionTicks = 70
-        await rig.offline.sendStream(replay, wasReplay: true, kind: .stop, report: replay.stopReport,
+        await rig.offline.sendStream(replay, kind: .stop, report: replay.stopReport,
                                      client: client, generation: rig.offline.playbackGeneration)
         if replace {
             rig.server.answer("GET playback/items/j1", Fixture.playback("j1"))
@@ -961,7 +989,7 @@ import UIKit
         let title = try #require(rig.offline.title("j1"))
         await rig.offline.sendPlayback(title, kind: .progress, report: title.stopReport, client: client,
                                        generation: rig.offline.playbackGeneration)
-        await rig.offline.sendStream(title, wasReplay: false, kind: .start, report: title.stopReport,
+        await rig.offline.sendStream(title, kind: .start, report: title.stopReport,
                                      client: client, generation: rig.offline.playbackGeneration)
         #expect(!rig.server.requests.contains { $0.hasPrefix("POST playback/") })
         #expect(rig.offline.title("j1")?.unsent == true)
@@ -989,6 +1017,25 @@ import UIKit
         #expect(library.title("j1") == nil)
         library.selectSam(rig.server)
         #expect(library.pendingPositions.map(\.positionTicks) == [50])
+    }
+
+    @Test func failedShelfRemovalKeepsTheCompletionOnDisk() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        rig.offline.played("j1", positionTicks: 10, sent: false)
+        let title = try #require(rig.offline.title("j1"))
+        let file = rig.folder.appending(path: "offline.json")
+        let backup = rig.folder.appending(path: "backup")
+        try FileManager.default.moveItem(at: file, to: backup)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        #expect(await !rig.offline.deliverCompletion(for: "j1", client: client))
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: backup, to: file)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect(reopened.pendingPositions.map(\.positionTicks) == [80])
     }
 
     @Test func failedShelfWriteDoesNotExposeAnotherViewersPosition() throws {
@@ -1027,7 +1074,7 @@ import UIKit
         replay.state = .downloading(progress: 0)
         replay.positionTicks = Ticks.ticks(40)
         let final = Task {
-            await library.sendStream(replay, wasReplay: true, kind: .stop, report: replay.stopReport,
+            await library.sendStream(replay, kind: .stop, report: replay.stopReport,
                                      client: client, generation: library.playbackGeneration)
         }
         try #require(await eventually { library.reportTicket("j1") != ticket })
@@ -1050,7 +1097,7 @@ import UIKit
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
         var replay = title
         replay.positionTicks = 20
-        await rig.offline.sendStream(replay, wasReplay: true, kind: .stop, report: replay.stopReport,
+        await rig.offline.sendStream(replay, kind: .stop, report: replay.stopReport,
                                      client: client, generation: rig.offline.playbackGeneration)
         let directory = rig.folder.appending(path: "finished")
         try FileManager.default.removeItem(at: directory)
