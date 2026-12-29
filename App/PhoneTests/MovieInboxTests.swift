@@ -106,6 +106,8 @@ import Testing
         rig.churn.answer("GET playback/items/j1", status: 503, [:] as [String: String])
         await rig.model.checkQueuedDownloads()
         #expect(rig.model.offline.problems["j1"] != nil)
+        rig.churn.answer(inbox, ["phoneId": "phone", "requests": [] as [[String: String]]])
+        await rig.model.checkQueuedDownloads()
         let next = PhoneRig(signedIn: household(), defaults: rig.defaults)
         await next.model.start()
         next.churn.answer(inbox, response)
@@ -423,6 +425,20 @@ private final class PausedArtwork: HTTPTransport {
         rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "two", "itemId": "j1"]]])
         await rig.model.checkQueuedDownloads()
         #expect(rig.model.offline.hasTransferOrCopy("j1"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func knownMovieStartsWhileMissingLibraryEntryWaits() async {
+        let rig = await PhoneRig.ready()
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "new"], ["id": "two", "itemId": "j1"]]])
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        let started = rig.churn.suspend("GET library")
+        let task = Task { await rig.model.checkQueuedDownloads() }
+        for await _ in started { break }
+        let saved = await eventually(.seconds(3)) { rig.model.offline.hasTransferOrCopy("j1") }
+        task.cancel()
+        await task.value
+        #expect(saved)
     }
 
     @Test func refreshesTheLibraryForANewMovie() async {

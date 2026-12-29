@@ -199,8 +199,12 @@ final class PhoneModel {
 
     // MARK: Signing in
 
+    private var restoringSession = false
+
     func start() async {
-        guard phase == .launching else { return }
+        guard phase == .launching, !restoringSession else { return }
+        restoringSession = true
+        defer { restoringSession = false }
         if demo {
             store.delete()
             phase = .signIn(Demo.baseURL)
@@ -513,9 +517,14 @@ final class PhoneModel {
                     defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).failed")
                     defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId)")
                 }
-                await offline.removeAll()
                 #endif
                 store.delete()
+                self.client = nil
+                self.personId = nil
+                signOuts += 1
+                #if os(iOS)
+                await offline.removeAll()
+                #endif
                 message = String(localized: "This \(ThisDevice.name) was signed out of Churn. Sign in again.")
                 phase = .signIn(client.baseURL)
                 return
@@ -585,7 +594,7 @@ final class PhoneModel {
     private(set) var downloadPhoneCode: String?
     private(set) var movieInbox: [MovieTransfer] = []
     private(set) var checkingInbox = false
-    private(set) var startingMovie: String?
+    private(set) var startingMovies = Set<String>()
     var demoMode: Bool { demo }
     var downloadWiFi = false
     private var demoReceipts: [String] = []
@@ -808,11 +817,24 @@ final class PhoneModel {
     private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
         guard session == signOuts, inTime(deadline), await refreshInbox(client, session: session),
               session == signOuts, inTime(deadline) else { return }
-        if downloadWiFi, movieInbox.contains(where: { request in !movies.contains { $0.id == request.itemId } }) {
-            await refreshQueuedLibrary(client, session: session)
-        }
+        let available = Set(movies.map(\.id))
+        let known = movieInbox.filter { available.contains($0.itemId) }
+        let unknown = movieInbox.filter { !available.contains($0.itemId) }
+        async let resolving: Void = startMovies(client, session: session, deadline: deadline, entries: unknown, lookup: true)
+        await startMovies(client, session: session, deadline: deadline, entries: known, lookup: false)
+        await resolving
         guard session == signOuts else { return }
-        for entry in backgroundOrder(movieInbox, queue: "movies", background: deadline != nil) {
+        if inTime(deadline), !pendingReceipts.isEmpty {
+            _ = await refreshInbox(client, session: session)
+        }
+    }
+
+    private func startMovies(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
+                             entries: [MovieTransfer], lookup: Bool) async {
+        guard !entries.isEmpty, session == signOuts, inTime(deadline) else { return }
+        if lookup && downloadWiFi { await refreshQueuedLibrary(client, session: session) }
+        guard session == signOuts, inTime(deadline) else { return }
+        for entry in backgroundOrder(entries, queue: lookup ? "movieLookup" : "movies", background: deadline != nil) {
             guard inTime(deadline), session == signOuts else { return }
             guard movieInbox.contains(where: { $0.id == entry.id }) else { continue }
             let id = entry.itemId
@@ -822,8 +844,8 @@ final class PhoneModel {
                 guard failedRequests[entry.id] == nil else { continue }
                 if freshMovieRequests.remove(entry.id) != nil { offline.clearAutomaticProblem(id) }
                 guard offline.problems[id] == nil else { continue }
-                startingMovie = entry.id
-                defer { startingMovie = nil }
+                startingMovies.insert(entry.id)
+                defer { startingMovies.remove(entry.id) }
                 let wifiClient = client.wifiOnly
                 await offline.download(id, seriesId: nil, client: wifiClient, protecting: playing?.itemId, automaticWiFi: true, stillRequested: { inTime(deadline) && session == signOuts && downloadWiFi }) {
                     if session == signOuts { acknowledge(entry) }
@@ -834,10 +856,6 @@ final class PhoneModel {
             } else {
                 acknowledge(entry)
             }
-        }
-        guard session == signOuts else { return }
-        if inTime(deadline), !pendingReceipts.isEmpty {
-            _ = await refreshInbox(client, session: session)
         }
     }
 
@@ -855,8 +873,8 @@ final class PhoneModel {
                 freshMovieRequests.insert(request.id)
             }
             freshMovieRequests.formIntersection(incoming.map(\.id))
-            let active = Set(incoming.map(\.id) + episodeSaves.map { "episode." + $0.id.uuidString })
-            for key in failedRequests.keys where !active.contains(key) { failedRequests[key] = nil }
+            // A partial inbox cannot cancel an explicit retry requirement.
+            // IDs are unique. A replacement therefore gets its own attempt.
             movieInbox = incoming
             return true
         } catch let error as ChurnError where error.isUnauthorized {
@@ -876,7 +894,7 @@ final class PhoneModel {
     }
 
     func dismissTransfer(_ entry: MovieTransfer) async {
-        guard startingMovie != entry.id, movieInbox.contains(where: { $0.id == entry.id }) else { return }
+        guard !startingMovies.contains(entry.id), movieInbox.contains(where: { $0.id == entry.id }) else { return }
         offline.clearAutomaticProblem(entry.itemId)
         acknowledge(entry)
         await checkQueuedDownloads()
@@ -1089,7 +1107,7 @@ final class PhoneModel {
     }
 
     func restoreBackgroundSession() async {
-        if phase == .launching {
+        if phase == .launching && !restoringSession {
             guard !demo, let saved = store.load(), let person = saved.current else { return }
             personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false, loadLibrary: false)

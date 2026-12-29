@@ -113,7 +113,10 @@ final class StubChurn: HTTPTransport {
         if let gate = state.withLock({ $0.suspended.removeValue(forKey: route) }) {
             gate.yield(())
             gate.finish()
-            try await Task.sleep(for: .seconds(60))
+            let hold = AsyncStream<Void>.makeStream()
+            defer { hold.continuation.finish() }
+            for await _ in hold.stream { break }
+            try Task.checkCancellation()
         }
         if offline { throw URLError(.notConnectedToInternet) }
         let found = answer ?? Answer(status: 404, body: Data(#"{"error":{"code":"not_found","message":"Not here."}}"#.utf8))

@@ -100,7 +100,9 @@ private struct SavedDownloadsView: View {
                                 if let issue {
                                     Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
                                 } else {
-                                    Text(model.downloadWiFi ? "Waiting for Library" : "Waiting for Wi-Fi")
+                                    Text(!model.downloadWiFi ? "Waiting for Wi-Fi" :
+                                        request.itemID == nil ? "Waiting for Library" :
+                                        model.startingEpisodes.contains(request.id) ? "Preparing" : "Queued")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                             }
@@ -153,7 +155,7 @@ private struct SavedDownloadsView: View {
                             .accessibilityLabel("Cancel, \(label)")
                         }
                         .buttonStyle(.borderless)
-                        .disabled(model.startingMovie == request.id)
+                        .disabled(model.startingMovies.contains(request.id))
                     }
                 }
             }
