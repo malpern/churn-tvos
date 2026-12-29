@@ -243,5 +243,6 @@ struct ShelfPoster: View {
         .accessibilityLabel(Text(verbatim: item.name))
         .libraryContextMenu(item)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(Text(verbatim: item.year.map(String.init) ?? ""))
     }
 }

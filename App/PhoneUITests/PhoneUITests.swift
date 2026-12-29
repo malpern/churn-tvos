@@ -272,7 +272,7 @@ final class PhoneUITests: XCTestCase {
 
     func testAMoviePageOffersPlay() {
         let app = signedIn()
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Play' OR label BEGINSWITH 'Resume'"))
         XCTAssertTrue(play.firstMatch.waitForExistence(timeout: 10))
     }
@@ -282,7 +282,7 @@ final class PhoneUITests: XCTestCase {
         let movie = try TestMovie()
         defer { movie.server.stop() }
         let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let play = app.buttons["Play"].firstMatch
         XCTAssertTrue(play.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(movie.isOnScreen(timeout: 0))
@@ -303,7 +303,7 @@ final class PhoneUITests: XCTestCase {
         let movie = try TestMovie()
         defer { movie.server.stop() }
         let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let play = app.buttons["Play"].firstMatch
         XCTAssertTrue(play.waitForExistence(timeout: 10), app.debugDescription)
         play.tap()
@@ -353,7 +353,7 @@ final class PhoneUITests: XCTestCase {
         let movie = try TestMovie()
         defer { movie.server.stop() }
         let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let commentary = app.buttons["Commentary"].firstMatch
         XCTAssertTrue(commentary.waitForExistence(timeout: 10), app.debugDescription)
         attach(app, "commentary")
@@ -370,7 +370,7 @@ final class PhoneUITests: XCTestCase {
         let movie = try TestMovie()
         defer { movie.server.stop() }
         let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address, "CHURN_DEMO_COMMENTARY": "0"])
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let other = app.buttons["Other Audio"].firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 10), app.debugDescription)
         reveal(other, in: app)
@@ -388,7 +388,7 @@ final class PhoneUITests: XCTestCase {
         let movie = try TestMovie()
         defer { movie.server.stop() }
         let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let trailer = app.buttons["Trailer"].firstMatch
         XCTAssertTrue(trailer.waitForExistence(timeout: 10), app.debugDescription)
         attach(app, "trailer button")
@@ -402,7 +402,7 @@ final class PhoneUITests: XCTestCase {
     /// While Churn gets a trailer the movie's name is there, and Close gives up on it.
     func testATrailerOnItsWayCanBeLeft() {
         let app = signedIn(.portrait, ["CHURN_DEMO_TRAILER_WAIT": "600"])
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let trailer = app.buttons["Trailer"].firstMatch
         XCTAssertTrue(trailer.waitForExistence(timeout: 10), app.debugDescription)
         // ⌘T is the button's shortcut, for an iPad with a keyboard.
@@ -421,7 +421,7 @@ final class PhoneUITests: XCTestCase {
         let app = signedIn(.portrait, ["CHURN_DEMO_SAVED": "1"])
         let shelf = app.staticTexts["Watch Later"]
         XCTAssertTrue(shelf.waitForExistence(timeout: 10), app.debugDescription)
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let save = app.buttons["Watch Later"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(save.isSelected)
@@ -451,7 +451,7 @@ final class PhoneUITests: XCTestCase {
         let movie = try TestMovie()
         defer { movie.server.stop() }
         let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address, "CHURN_DEMO_POSITION": "560"])
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from 9:'")).firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 10), app.debugDescription)
         let loved = app.buttons.matching(NSPredicate(format: "label == 'I Loved It'"))
@@ -484,7 +484,7 @@ final class PhoneUITests: XCTestCase {
         let movie = try TestMovie(.halfThenHeld)
         defer { movie.server.stop() }
         let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let download = app.buttons["Download"].firstMatch
         XCTAssertTrue(download.waitForExistence(timeout: 10), app.debugDescription)
         download.tap()
@@ -555,7 +555,7 @@ final class PhoneUITests: XCTestCase {
 
     func testPlayOnAppleTVAsksThenSaysItsPlaying() {
         let app = signedIn()
-        app.buttons["Arrival"].firstMatch.tap()
+        openPoster("Arrival", year: "2016", in: app)
         let button = app.buttons["Play on Apple TV"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
         attach(app, "play-on-tv-button")
@@ -567,7 +567,7 @@ final class PhoneUITests: XCTestCase {
 
     func testPlayOnAnAppleTVWhereChurnIsClosed() {
         let app = signedIn(.portrait, ["CHURN_DEMO_HOUSE_TV": "1"])
-        app.buttons["Arrival"].firstMatch.tap()
+        openPoster("Arrival", year: "2016", in: app)
         let button = app.buttons["Play on Apple TV"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 10), app.debugDescription)
         button.tap()
@@ -611,7 +611,7 @@ final class PhoneUITests: XCTestCase {
     /// The critics' shelf, every score, and Claude asked only by pressing the button.
     func testAMoviePageShowsCriticsAndWhereToGoNext() {
         let app = signedIn()
-        app.buttons["Arrival"].firstMatch.tap()
+        openPoster("Arrival", year: "2016", in: app)
         let critics = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Critics'")).firstMatch
         XCTAssertTrue(critics.waitForExistence(timeout: 10), app.debugDescription)
         scrollTo(critics, in: app)
@@ -633,7 +633,7 @@ final class PhoneUITests: XCTestCase {
     /// Nothing is written until someone asks; then it appears, with its source, and leads to other films.
     func testAMoviePageIntroducesTheFilmWhenAsked() {
         let app = signedIn()
-        app.buttons["Arrival"].firstMatch.tap()
+        openPoster("Arrival", year: "2016", in: app)
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About This Film'")).firstMatch
         XCTAssertTrue(about.waitForExistence(timeout: 10), app.debugDescription)
         scrollTo(about, in: app)
@@ -655,7 +655,7 @@ final class PhoneUITests: XCTestCase {
     func testAnAdminAddsRatingsFromAMoviePage() {
         TapsWhilePlaying.dontWaitForTheKeyboard(in: self)
         let app = signedIn(.portrait, ["CHURN_DEMO_ADMIN": "1"])
-        app.buttons["Arrival"].firstMatch.tap()
+        openPoster("Arrival", year: "2016", in: app)
         let add = app.buttons["Add ratings and reviews"]
         XCTAssertTrue(app.buttons["Ask Claude"].waitForExistence(timeout: 10), app.debugDescription)
         scrollTo(add, in: app)
@@ -789,7 +789,7 @@ final class PhoneUITests: XCTestCase {
     /// From a movie here to its guide, on to one that isn't, and to the guide again.
     func testAMoviePageLeadsToItsGuides() {
         let app = signedIn()
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let guide = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouse noir'")).firstMatch
         XCTAssertTrue(guide.waitForExistence(timeout: 10), app.debugDescription)
         scrollTo(guide, in: app)
@@ -826,7 +826,7 @@ final class PhoneUITests: XCTestCase {
 
     func testADirectorsPageLeadsToTheirStory() {
         let app = signedIn()
-        app.buttons["Paddington 2"].firstMatch.tap()
+        openPoster("Paddington 2", year: "2017", in: app)
         let director = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Paul King'")).firstMatch
         XCTAssertTrue(director.waitForExistence(timeout: 10), app.debugDescription)
         // The cast's row runs off the side of a phone.
@@ -923,6 +923,14 @@ final class PhoneUITests: XCTestCase {
         }
         XCTAssertTrue(home.waitForExistence(timeout: 15), "Signing in to the demo Churn didn't reach Home")
         return app
+    }
+
+    /// Continue Watching has the same film title, but its value is remaining time
+    /// and tapping it plays immediately. The poster opens the details page.
+    private func openPoster(_ title: String, year: String, in app: XCUIApplication) {
+        let poster = app.buttons.matching(NSPredicate(format: "label == %@ AND value == %@", title, year)).firstMatch
+        XCTAssertTrue(poster.waitForExistence(timeout: 10), app.debugDescription)
+        poster.tap()
     }
 
     private func closePlayer(in app: XCUIApplication) {
