@@ -554,7 +554,6 @@ final class PhoneModel {
                 if let personId {
                     defaults.removeObject(forKey: "episodeSaves.\(client.baseURL.absoluteString).\(personId)")
                     defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).failed")
-                    defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId)")
                 }
                 #endif
                 store.delete()
@@ -957,7 +956,9 @@ final class PhoneModel {
         failedRequests = [:]
         freshMovieRequests.removeAll()
         movieInbox = []
-        pendingReceipts = []
+        // Keep unsent acknowledgements scoped to this server and account.
+        // Logout can fail offline. Only the inbox response confirms receipt.
+        demoReceipts = []
         #endif
         // Churn stops pushing to this device's Live Activity; asked before
         // the sign-in is cleared below.
@@ -1126,8 +1127,28 @@ final class PhoneModel {
     /// was launched for this, then looks once. Returns whether anything is
     /// still on its way.
     #if os(iOS)
+    func preparePhoneRefresh(until deadline: ContinuousClock.Instant, path: @escaping @MainActor @Sendable () async -> Bool) async {
+        guard inTime(deadline), !restoringSession, !defaults.bool(forKey: "offlineCleanupRequired") else { return }
+        // An interrupted sign-out must finish in the foreground. Never
+        // wait on file deletion from a time-limited background task.
+        await restoreBackgroundSession()
+        guard inTime(deadline), phase == .ready else { return }
+        let generation = signOuts
+        let wifi = await withTaskGroup(of: Bool?.self) { group in
+            group.addTask { await path() }
+            group.addTask {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                return nil
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? nil
+        }
+        guard inTime(deadline), generation == signOuts else { return }
+        downloadWiFi = wifi ?? false
+    }
+
     func phoneRefresh(until deadline: ContinuousClock.Instant) async {
-        guard phase == .ready, !Task.isCancelled else { return }
+        guard phase == .ready, inTime(deadline) else { return }
         // Idle phones just check their inbox. Only established arrivals
         // justify the broader library and widget work in the background.
         guard activeCount > 0 else {

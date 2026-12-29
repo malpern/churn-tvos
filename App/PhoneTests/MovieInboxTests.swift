@@ -87,6 +87,44 @@ import Testing
         #expect(rig.model.offline.hasTransferOrCopy("j1"))
     }
 
+    @Test func offlineCancellationSurvivesFailedLogout() async throws {
+        let rig = await PhoneRig.ready()
+        let request = ["phoneId":"p", "requests":[["id":"one","itemId":"j1"]]] as [String:Any]
+        rig.churn.answer(inbox, request)
+        await rig.model.checkQueuedDownloads()
+        let entry = try #require(rig.model.movieInbox.first)
+        rig.churn.answer(inbox, status:503, [:] as [String:String])
+        rig.churn.answer("POST auth/logout", status:503, [:] as [String:String])
+        await rig.model.dismissTransfer(entry)
+        rig.model.signOut()
+        let next = PhoneRig(signedIn: household(), defaults: rig.defaults)
+        await next.model.start()
+        next.churn.answer(inbox, request)
+        next.model.downloadWiFi = true
+        await next.model.checkQueuedDownloads()
+        #expect(next.churn.body(of: inbox)?["received"] as? [String] == ["one"])
+        #expect(!next.churn.requested("GET playback/items/j1"))
+    }
+
+    @Test func delayedCleanupWaitsForForegroundWhenTimeIsLimited() async {
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let rig = PhoneRig(signedIn: household(), reconnecting: Task { for await _ in gate.stream {} })
+        rig.defaults.set(true, forKey: "offlineCleanupRequired")
+        await rig.model.preparePhoneRefresh(until: .now.advanced(by: .seconds(8))) { true }
+        #expect(rig.model.phase == .launching)
+        #expect(rig.defaults.bool(forKey: "offlineCleanupRequired"))
+    }
+
+    @Test func expiredRefreshDoesNotStartAccountCleanup() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.defaults.set(true, forKey: "offlineCleanupRequired")
+        await rig.model.preparePhoneRefresh(until: .now) { true }
+        #expect(rig.model.phase == .launching)
+        #expect(rig.defaults.bool(forKey: "offlineCleanupRequired"))
+        #expect(!rig.model.downloadWiFi)
+    }
+
     @Test func cancellationWhileWaitingNeverStartsTheMovie() async throws {
         let rig = await PhoneRig.ready()
         rig.churn.answer(inbox, ["phoneId": "phone", "requests": [["id": "one", "itemId": "j1"]]])

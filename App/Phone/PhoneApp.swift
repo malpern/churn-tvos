@@ -97,16 +97,17 @@ struct PhoneApp: App {
     private func refreshInBackground() async {
         let deadline = ContinuousClock.now.advanced(by: .seconds(8))
         ReadyNotifications.shared.scheduleCheck(waiting: true)
-        await model.restoreBackgroundSession()
-        guard wantsPhoneChecks else {
+        guard UIDevice.current.userInterfaceIdiom == .phone, !UnitTests.running, !model.demoMode else {
+            await model.restoreBackgroundSession()
             let waiting = await model.checkBackgroundArrivals()
             ReadyNotifications.shared.scheduleCheck(waiting: waiting)
             return
         }
-        for await path in NWPathMonitor() {
-            model.downloadWiFi = Self.permitsDownloads(path)
-            break
+        await model.preparePhoneRefresh(until: deadline) {
+            for await path in NWPathMonitor() { return Self.permitsDownloads(path) }
+            return false
         }
+        guard wantsPhoneChecks, !Task.isCancelled, ContinuousClock.now < deadline else { return }
         await model.phoneRefresh(until: deadline)
     }
 }
