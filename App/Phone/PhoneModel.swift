@@ -217,90 +217,95 @@ final class PhoneModel {
 
     // MARK: Signing in
 
-    private var restoringSession = false {
-        didSet { if !restoringSession { wakeSessionWaiters() } }
-    }
-    @ObservationIgnored private var sessionWaiters: [UUID: AsyncStream<Void>.Continuation] = [:]
+	private var restoringSession = false {
+		didSet { if !restoringSession { wakeSessionWaiters() } }
+	}
+	@ObservationIgnored private var sessionWaiters: [UUID: AsyncStream<Void>.Continuation] = [:]
 
-    private func wakeSessionWaiters() {
-        for waiter in sessionWaiters.values { waiter.finish() }
-        sessionWaiters.removeAll()
-    }
+	private func wakeSessionWaiters() {
+		for waiter in sessionWaiters.values { waiter.finish() }
+		sessionWaiters.removeAll()
+	}
 
-    /// Wait only for sign-in, never for the window's full library refresh.
-    /// Expiration cancels this waiter without cancelling the shared open.
-    private func joinRestoration(until deadline: ContinuousClock.Instant) async {
-        guard restoringSession, phase != .ready else { return }
-        let id = UUID()
-        let signal = AsyncStream<Void>.makeStream()
-        sessionWaiters[id] = signal.continuation
-        let expiry = Task {
-            try? await Task.sleep(until: deadline, clock: .continuous)
-            signal.continuation.finish()
-        }
-        defer { expiry.cancel(); sessionWaiters[id] = nil }
-        for await _ in signal.stream {}
-    }
-    private(set) var needsDownloadCleanup = false
-    private(set) var waitingForUnlock = false
-    private(set) var needsDownloadDecision = false
+	/// Wait only for sign-in, never for the window's full library refresh.
+	/// Only the last waiter may abandon a background lookup.
+	private func joinRestoration(until deadline: ContinuousClock.Instant? = nil) async {
+		guard restoringSession, phase != .ready else { return }
+		let id = UUID()
+		let signal = AsyncStream<Void>.makeStream()
+		sessionWaiters[id] = signal.continuation
+		let expiry = deadline.map { end in Task {
+			try? await Task.sleep(until: end, clock: .continuous)
+			signal.continuation.finish()
+		} }
+		defer {
+			expiry?.cancel()
+			if sessionWaiters.removeValue(forKey:id) != nil && sessionWaiters.isEmpty { stopBackgroundOpening() }
+		}
+		for await _ in signal.stream {}
+	}
+	private(set) var needsDownloadCleanup = false
+	private(set) var waitingForUnlock = false
+	private(set) var needsDownloadDecision = false
 
-    func keepPreviousDownloads() {
-        guard needsDownloadDecision else { return }
-        needsDownloadDecision = false
-        message = nil
-        resetForegroundActions()
-        phase = .address
-    }
+	func keepPreviousDownloads() {
+		guard needsDownloadDecision else { return }
+		needsDownloadDecision = false
+		message = nil
+		resetForegroundActions()
+		phase = .address
+	}
 
-    func removePreviousDownloads() async {
-        guard needsDownloadDecision else { return }
-        needsDownloadDecision = false
-        resetForegroundActions()
-        // Optional removal must never authorize a later sign-out cleanup.
-        await beginDownloadRemoval().value
+	func removePreviousDownloads() async {
+		guard needsDownloadDecision else { return }
+		needsDownloadDecision = false
+		resetForegroundActions()
+		// Optional removal must never authorize a later sign-out cleanup.
+		await beginDownloadRemoval().value
         guard phase == .launching else { return }
-        if !offline.shelf.titles.isEmpty {
-            needsDownloadDecision = true
-            return
-        }
-        message = nil
-        phase = .address
-    }
-    @ObservationIgnored private var backgroundOpening: Task<Void, Never>?
-    @ObservationIgnored private var foregroundOpening: Task<Void, Never>?
-    private var needsForegroundValidation = false
-    private var offlineLaunch = false
-    private var removalTask: Task<Void, Never>?
+		if !offline.shelf.titles.isEmpty {
+			needsDownloadDecision = true
+			return
+		}
+		message = nil
+		phase = .address
+	}
+	@ObservationIgnored private var backgroundOpening: Task<Void, Never>?
+	@ObservationIgnored private var foregroundOpening: Task<Void, Never>?
+	private var needsForegroundValidation = false
+	private var offlineLaunch = false
+	private var removalTask: Task<Void, Never>?
 
-    private var locallySignedOut: Bool { !demo && defaults.bool(forKey:"locallySignedOut") }
+	private var locallySignedOut: Bool { !demo && defaults.bool(forKey:"locallySignedOut") }
 
-    private func forgetPairing() {
-        if !demo { defaults.set(true,forKey:"locallySignedOut") }
-        store.delete()
-        if !demo {
-            do {
-                if try store.lookupPairing() == nil { defaults.removeObject(forKey:"locallySignedOut") }
-            } catch { /* Do not restore until an explicit new pairing. */ }
-        }
-    }
+	private func forgetPairing() {
+		if !demo { defaults.set(true,forKey:"locallySignedOut") }
+		store.delete()
+		if !demo {
+			do {
+				if try store.lookupPairing() == nil { defaults.removeObject(forKey:"locallySignedOut") }
+			} catch { /* Do not restore until an explicit new pairing. */ }
+		}
+	}
 
-    func start() async {
-        let generation = signOuts
-        // A short background refresh may have left a session lookup in flight.
-        // The foreground owns its own lookup and joins only shared file cleanup.
-        if phase == .launching, let pending = backgroundOpening {
-            pending.cancel()
-            backgroundOpening = nil
-            restoringSession = false
-        }
-        if phase == .ready, needsForegroundValidation || foregroundOpening != nil {
-            await becameActive()
-            return
-        }
-        guard phase == .launching, !restoringSession, !needsDownloadDecision else { return }
-        restoringSession = true
-        defer { restoringSession = false }
+	private func stopBackgroundOpening() {
+		if phase == .launching, let pending = backgroundOpening {
+			pending.cancel()
+			backgroundOpening = nil
+			restoringSession = false
+		}
+	}
+
+	func start() async {
+		let generation = signOuts
+		stopBackgroundOpening()
+		if phase == .ready, needsForegroundValidation || foregroundOpening != nil {
+			await becameActive()
+			return
+		}
+		guard phase == .launching, !restoringSession, !needsDownloadDecision else { return }
+		restoringSession = true
+		defer { restoringSession = false }
         if demo {
             forgetPairing()
             phase = .signIn(Demo.baseURL)
@@ -604,25 +609,25 @@ final class PhoneModel {
         phase = .signIn(baseURL)
     }
 
-    #if os(iOS)
-    private func canUseDownloads(_ baseURL: URL, _ userId: String, restoring: Bool) -> Bool {
-        let owner = defaults.stringArray(forKey:"offlineOwner")
-        // A pre-upgrade shelf can only be adopted with its existing pairing.
-        if restoring && owner == nil { return true }
-        if !demo, !offline.shelf.titles.isEmpty,
-           !defaults.bool(forKey:"offlineCleanupRequired"),
-           owner != [baseURL.absoluteString,userId] {
-            message = String(localized:"Churn can’t verify that the downloads on this device belong to this account. Remove them to sign in again, or cancel to keep them. Your shared library won’t change.")
-            if restoring { forgetPairing() }
-            needsDownloadDecision = true
-            phase = .launching
-            clearAccountSurfaces()
-            personId = nil
-            return false
-        }
-        return true
-    }
-    #endif
+	#if os(iOS)
+	private func canUseDownloads(_ baseURL: URL, _ userId: String, restoring: Bool) -> Bool {
+		let owner = defaults.stringArray(forKey:"offlineOwner")
+		// A pre-upgrade shelf can only be adopted with its existing pairing.
+		if restoring && owner == nil { return true }
+		if !demo, !offline.shelf.titles.isEmpty,
+		   !defaults.bool(forKey:"offlineCleanupRequired"),
+		   owner != [baseURL.absoluteString,userId] {
+			message = String(localized:"Churn can’t verify that the downloads on this device belong to this account. Remove them to sign in again, or cancel to keep them. Your shared library won’t change.")
+			if restoring { forgetPairing() }
+			needsDownloadDecision = true
+			phase = .launching
+			clearAccountSurfaces()
+			personId = nil
+			return false
+		}
+		return true
+	}
+	#endif
 
     /// Approved: saves the sign-in and opens the library.
     private func finishSigningIn(_ client: ChurnClient, _ approved: (token: String, user: AuthUser?)) async throws {
@@ -660,36 +665,36 @@ final class PhoneModel {
         await open(signedIn, checking: false)
     }
 
-    #if os(iOS)
-    private func finishCleanup(_ opening: Int) async -> Bool {
-        if !demo, defaults.bool(forKey: "offlineCleanupRequired") {
-            await beginDownloadRemoval().value
-            guard opening == signOuts else { return false }
-            guard offline.shelf.titles.isEmpty else {
-                needsDownloadCleanup = true
-                self.client = nil
-                self.user = nil
-                self.personId = nil
-                message = String(localized: "Churn needs to finish removing the previous account’s downloads before opening your library.")
-                phase = .launching
-                return false
-            }
-            needsDownloadCleanup = false
-            message = nil
-            defaults.removeObject(forKey: "offlineCleanupRequired")
-        }
-        return true
-    }
-    #endif
+	#if os(iOS)
+	private func finishCleanup(_ opening: Int) async -> Bool {
+		if !demo, defaults.bool(forKey: "offlineCleanupRequired") {
+			await beginDownloadRemoval().value
+			guard opening == signOuts else { return false }
+			guard offline.shelf.titles.isEmpty else {
+				needsDownloadCleanup = true
+				self.client = nil
+				self.user = nil
+				self.personId = nil
+				message = String(localized: "Churn needs to finish removing the previous account’s downloads before opening your library.")
+				phase = .launching
+				return false
+			}
+			needsDownloadCleanup = false
+			message = nil
+			defaults.removeObject(forKey: "offlineCleanupRequired")
+		}
+		return true
+	}
+	#endif
 
-    private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
-        guard session.authenticated else { throw ChurnError.http(status:401,code:nil,message:nil) }
-        guard let id = session.user?.id, !id.isEmpty else { throw URLError(.badServerResponse) }
-        guard id == personId else { requireNewSignIn(client); return false }
-        user = session.user
-        downloadsOn = session.downloads ?? true
-        return true
-    }
+	private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
+		guard session.authenticated else { throw ChurnError.http(status:401,code:nil,message:nil) }
+		guard let id = session.user?.id, !id.isEmpty else { throw URLError(.badServerResponse) }
+		guard id == personId else { requireNewSignIn(client); return false }
+		user = session.user
+		downloadsOn = session.downloads ?? true
+		return true
+	}
 
     /// - Parameter checking: ask Churn whether the saved token still works.
     private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
@@ -733,39 +738,39 @@ final class PhoneModel {
         if !demo, let personId { defaults.set([client.baseURL.absoluteString,personId],forKey:"offlineOwner") }
         waitingForUnlock = false
         self.client = client
-        loadArrivals()
-        if let noticeKey, let data = defaults.data(forKey: noticeKey),
-           let pending = try? JSONDecoder().decode([String: PendingNotice].self, from: data) {
-            pendingNotices = pending
-        }
-        #if os(iOS)
-        if !demo, !loadLibrary, let saved = defaults.object(forKey: receiptKey + ".lastCheck") as? Date,
-           saved <= .now {
-            lastLibraryCheck = saved
-        }
-        restoreEpisodeSaves()
-        if !demo, phoneDestination, personId != nil, let data = defaults.data(forKey: receiptKey + ".inbox"),
-           let saved = try? JSONDecoder().decode([MovieTransfer].self, from: data) {
-            let acknowledged = Set(pendingReceipts)
-            movieInbox = saved.filter { !acknowledged.contains($0.id) }
-        }
-        if !demo { failedRequests = defaults.dictionary(forKey: receiptKey + ".failed") as? [String: String] ?? [:] }
-        #endif
-        phase = .ready
-        wakeSessionWaiters()
-        if loadLibrary && !offlineLaunch { activateServices(client) }
-        guard loadLibrary else { return }
-        let signedOutBefore = signOuts
-        await refresh()
-        // Signed out while that look ran: what waits now is for the next sign-in.
-        guard signOuts == signedOutBefore else { return }
-        finishFirstLook()
-    }
+		loadArrivals()
+		if let noticeKey, let data = defaults.data(forKey: noticeKey),
+		   let pending = try? JSONDecoder().decode([String: PendingNotice].self, from: data) {
+			pendingNotices = pending
+		}
+		#if os(iOS)
+		if !demo, !loadLibrary, let saved = defaults.object(forKey: receiptKey + ".lastCheck") as? Date,
+		   saved <= .now {
+			lastLibraryCheck = saved
+		}
+		if !demo, phoneDestination, personId != nil, let data = defaults.data(forKey: receiptKey + ".inbox"),
+		   let saved = try? JSONDecoder().decode([MovieTransfer].self, from: data) {
+			let acknowledged = Set(pendingReceipts)
+			movieInbox = saved.filter { !acknowledged.contains($0.id) }
+		}
+		if !demo { failedRequests = defaults.dictionary(forKey: receiptKey + ".failed") as? [String: String] ?? [:] }
+		restoreEpisodeSaves()
+		#endif
+		phase = .ready
+		wakeSessionWaiters()
+		if loadLibrary && !offlineLaunch { activateServices(client) }
+		guard loadLibrary else { return }
+		let signedOutBefore = signOuts
+		await refresh()
+		// Signed out while that look ran: what waits now is for the next sign-in.
+		guard signOuts == signedOutBefore else { return }
+		finishFirstLook()
+	}
 
-    @ObservationIgnored private var servicesActive = false
-    private func activateServices(_ client: ChurnClient) {
-        guard !servicesActive else { return }
-        servicesActive = true
+	@ObservationIgnored private var servicesActive = false
+	private func activateServices(_ client: ChurnClient) {
+		guard !servicesActive else { return }
+		servicesActive = true
         // Churn updates the Live Activity by push between the app's own looks.
         activity.tokenChanged = { token in
             let bundleId = Bundle.main.bundleIdentifier ?? "com.malpern.churn"
@@ -819,17 +824,17 @@ final class PhoneModel {
 
     /// Does it now if the library is loaded, or once it is: Siri, Spotlight,
     /// Handoff and links on a cold launch arrive before the first look.
-    func onceReady(playback: Bool = false, local: @escaping @MainActor () -> Bool = { false }, _ action: @escaping @MainActor () -> Void) {
-        if phase == .ready {
-            if libraryLoaded {
-                if !library.isEmpty || !local() { action() }
-                return
-            }
-            if playback && playing != nil { return }
-            if triedForeground && local() { return }
-        }
-        if !playback || playing == nil { whenReady.append((playback, local, action)) }
-    }
+	func onceReady(playback: Bool = false, local: @escaping @MainActor () -> Bool = { false }, _ action: @escaping @MainActor () -> Void) {
+		if phase == .ready {
+			if libraryLoaded {
+				if !library.isEmpty || !local() { action() }
+				return
+			}
+			if playback && playing != nil { return }
+			if triedForeground && local() { return }
+		}
+		if !playback || playing == nil { whenReady.append((playback, local, action)) }
+	}
 
 	func playSaved(_ id: String, at seconds: Double? = nil) -> Bool {
 		#if os(iOS)
@@ -900,6 +905,11 @@ final class PhoneModel {
 	func restoreEpisodeSaves() {
 		let data = episodeKey.flatMap { defaults.data(forKey: $0) }
 		episodeSaves = data.flatMap { try? JSONDecoder().decode([EpisodeSave].self, from: $0) } ?? []
+		expireSaves()
+	}
+
+	private func expireSaves() {
+		for entry in episodeSaves where entry.expires <= .now { cancelSave(entry.id) }
 	}
 
 	func getAndSave(_ episode: ShowEpisode, getting: ShowGetting, seriesId: String?) async {
@@ -1034,6 +1044,7 @@ final class PhoneModel {
 	}
 
 	private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
+		expireSaves()
 		let foreground = deadline == nil && triedForeground
 		guard await validateRestoredSession(foreground:foreground), session == signOuts else { return }
 		if foreground {
@@ -1042,7 +1053,6 @@ final class PhoneModel {
 				guard session == signOuts, !Task.isCancelled else { return }
 			}
 		}
-		for entry in episodeSaves where entry.expires <= .now { cancelSave(entry.id) }
 		await offline.waitForTransfers()
 		guard inTime(deadline), session == signOuts else { return }
 		// A slow inbox must not prevent episode saves, or vice versa.
@@ -1210,80 +1220,80 @@ final class PhoneModel {
 	}
 	#endif
 
-    private func resetForegroundActions() {
-        whenReady = []
-        triedForeground = false
-        libraryLoaded = false
-        destination = nil
-        lastLibraryCheck = .distantPast
+	private func resetForegroundActions() {
+		whenReady = []
+		triedForeground = false
+		libraryLoaded = false
+		destination = nil
+		lastLibraryCheck = .distantPast
+	}
+
+	@discardableResult
+	private func beginDownloadRemoval() -> Task<Void, Never> {
+		offline.invalidatePreparations()
+		let previous = removalTask
+		let task = Task { [offline] in
+			await previous?.value
+			#if os(iOS)
+			await offline.waitForTransfers()
+			#endif
+			await offline.removeAll()
+		}
+		removalTask = task
+		return task
     }
 
-    @discardableResult
-    private func beginDownloadRemoval() -> Task<Void, Never> {
-        offline.invalidatePreparations()
-        let previous = removalTask
-        let task = Task { [offline] in
-            await previous?.value
-            #if os(iOS)
-            await offline.waitForTransfers()
-            #endif
-            await offline.removeAll()
-        }
-        removalTask = task
-        return task
-    }
+	private func clearAccountSurfaces() {
+		notices.clear()
+		notices.scheduleCheck(waiting: false)
+		Task { await activity.endAll() }
+		if let spotlight { Task { await spotlight.removeAll() } }
+		widgetsTask?.cancel()
+		if let widgets {
+			widgets.clear()
+			reloadWidgets()
+		}
+	}
 
-    private func clearAccountSurfaces() {
-        notices.clear()
-        notices.scheduleCheck(waiting: false)
-        Task { await activity.endAll() }
-        if let spotlight { Task { await spotlight.removeAll() } }
-        widgetsTask?.cancel()
-        if let widgets {
-            widgets.clear()
-            reloadWidgets()
-        }
-    }
+	// Older pairings could store a generated ID when the server omitted
+	// the person. A mismatch proves neither revocation nor shelf ownership.
+	private func requireNewSignIn(_ session: ChurnClient) {
+		if let cookie = session.sessionCookie { cookies.deleteCookie(cookie) }
+		endSession(keepDownloads: true)
+		message = String(localized: "Sign in again to verify your Churn account. Your downloads are still on this device.")
+		phase = .signIn(session.baseURL)
+	}
 
-    // Older pairings could store a generated ID when the server omitted
-    // the person. A mismatch proves neither revocation nor shelf ownership.
-    private func requireNewSignIn(_ session: ChurnClient) {
-        if let cookie = session.sessionCookie { cookies.deleteCookie(cookie) }
-        endSession(keepDownloads: true)
-        message = String(localized: "Sign in again to verify your Churn account. Your downloads are still on this device.")
-        phase = .signIn(session.baseURL)
-    }
+	func signOut() { endSession(keepDownloads: false) }
 
-    func signOut() { endSession(keepDownloads: false) }
-
-    private func endSession(keepDownloads: Bool) {
-        if !demo { defaults.set(true,forKey:"locallySignedOut") }
-        pairingTask?.cancel()
-        pairingTask = nil
-        waitingForUnlock = false
-        needsDownloadDecision = false
-        wakeSessionWaiters()
-        noticeDelivery?.cancel()
-        noticeDelivery = nil
-        pendingNotices = [:]
-        postingNotices = false
-        needsDownloadCleanup = false
-        message = nil
-        foregroundOpening = nil
-        #if os(iOS)
-        if !demo && !keepDownloads { defaults.set(true, forKey: "offlineCleanupRequired") }
-        queueTask?.cancel()
-        queueTask = nil
-        recentLookups = [:]
-        episodeSaves = []
-        downloadPhoneCode = nil
-        failedRequests = [:]
-        freshMovieRequests.removeAll()
-        movieInbox = []
-        // Keep unsent acknowledgements scoped to this server and account.
-        // Logout can fail offline. Only the inbox response confirms receipt.
-        demoReceipts = []
-        #endif
+	private func endSession(keepDownloads: Bool) {
+		if !demo { defaults.set(true,forKey:"locallySignedOut") }
+		pairingTask?.cancel()
+		pairingTask = nil
+		waitingForUnlock = false
+		needsDownloadDecision = false
+		wakeSessionWaiters()
+		noticeDelivery?.cancel()
+		noticeDelivery = nil
+		pendingNotices = [:]
+		postingNotices = false
+		needsDownloadCleanup = false
+		message = nil
+		foregroundOpening = nil
+		#if os(iOS)
+		if !demo && !keepDownloads { defaults.set(true, forKey: "offlineCleanupRequired") }
+		queueTask?.cancel()
+		queueTask = nil
+		recentLookups = [:]
+		episodeSaves = []
+		downloadPhoneCode = nil
+		failedRequests = [:]
+		freshMovieRequests.removeAll()
+		movieInbox = []
+		// Keep unsent acknowledgements scoped to this server and account.
+		// Logout can fail offline. Only the inbox response confirms receipt.
+		demoReceipts = []
+		#endif
         // Churn stops pushing to this device's Live Activity; asked before
         // the sign-in is cleared below.
         if let client {
@@ -1291,22 +1301,22 @@ final class PhoneModel {
                 try? await client.unregisterLiveActivity()
                 try? await client.unregisterSignInAlerts()
             }
-            #if os(iOS)
-            // Revoke the captured session independently of push cleanup.
-            // Keep credentials only in memory while retrying transient outages.
-            if phoneDestination, !demo {
-                Task { [wait] in
-                    for delay in [0, 1, 5, 30, 120] {
-                        if delay > 0 {
-                            do { try await wait(.seconds(delay)) } catch { return }
-                        }
-                        do { try await client.signOutPhone(); return }
-                        catch let error as ChurnError where error.isUnauthorized { return }
-                        catch { if Task.isCancelled { return } }
-                    }
-                }
-            }
-            #endif
+			#if os(iOS)
+			// Revoke the captured session independently of push cleanup.
+			// Keep credentials only in memory while retrying transient outages.
+			if phoneDestination, !demo {
+				Task { [wait] in
+					for delay in [0, 1, 5, 30, 120] {
+						if delay > 0 {
+							do { try await wait(.seconds(delay)) } catch { return }
+						}
+						do { try await client.signOutPhone(); return }
+						catch let error as ChurnError where error.isUnauthorized { return }
+						catch { if Task.isCancelled { return } }
+					}
+				}
+			}
+			#endif
         }
         push.tokenChanged = { _ in }
         activity.tokenChanged = { _ in }
@@ -1417,103 +1427,103 @@ final class PhoneModel {
         await deliverNotices(client, generation: generation)
         guard generation == signOuts else { return }
         await updateActivity()
-        if foreground, generation == signOuts, response?.state == .ok, !Task.isCancelled {
-            finishFirstLook(loaded: true)
-        }
-    }
+		if foreground, generation == signOuts, response?.state == .ok, !Task.isCancelled {
+			finishFirstLook(loaded: true)
+		}
+	}
 
-    func saw(_ arrival: Arrival) {
-        guard arrival.readyAt != nil, pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt else { return }
-        pendingNotices[arrival.key] = nil
-        noticeDelivery?.cancel()
-    }
+	func saw(_ arrival: Arrival) {
+		guard arrival.readyAt != nil, pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt else { return }
+		pendingNotices[arrival.key] = nil
+		noticeDelivery?.cancel()
+	}
 
-    private func persist<T: Collection & Encodable>(_ items:T, _ key:String?) {
-        guard let key else { return }
-        if items.isEmpty { defaults.removeObject(forKey:key) }
-        else if let data = try? JSONEncoder().encode(items) { defaults.set(data,forKey:key) }
-    }
+	private func persist<T: Collection & Encodable>(_ items:T, _ key:String?) {
+		guard let key else { return }
+		if items.isEmpty { defaults.removeObject(forKey:key) }
+		else if let data = try? JSONEncoder().encode(items) { defaults.set(data,forKey:key) }
+	}
 
-    private func accountKey(_ name:String) -> String? {
-        guard !demo, let client, let personId else { return nil }
-        return name + "." + client.baseURL.absoluteString + "." + personId
-    }
+	private func accountKey(_ name:String) -> String? {
+		guard !demo, let client, let personId else { return nil }
+		return name + "." + client.baseURL.absoluteString + "." + personId
+	}
 
-    private struct PendingNotice: Codable {
-        let arrival: Arrival
-        var claimed = false
-    }
-    private var noticeKey: String? { accountKey("pendingReady") }
-    private var pendingNotices: [String: PendingNotice] = [:] {
-        didSet { persist(pendingNotices, noticeKey) }
-    }
-    @ObservationIgnored private var noticeDelivery: Task<Set<String>, Never>?
-    private var postingNotices = false
+	private struct PendingNotice: Codable {
+		let arrival: Arrival
+		var claimed = false
+	}
+	private var noticeKey: String? { accountKey("pendingReady") }
+	private var pendingNotices: [String: PendingNotice] = [:] {
+		didSet { persist(pendingNotices, noticeKey) }
+	}
+	@ObservationIgnored private var noticeDelivery: Task<Set<String>, Never>?
+	private var postingNotices = false
 
-    private func deliverNotices(_ client: ChurnClient, generation: Int) async {
-        guard !postingNotices, !pendingNotices.isEmpty, !Task.isCancelled else { return }
-        postingNotices = true
-        defer { if generation == signOuts { postingNotices = false } }
-        func prune() {
-            pendingNotices = pendingNotices.filter { key, notice in
-                arrivals.items.contains {
-                    $0.key == key && $0.requestedAt == notice.arrival.requestedAt && !$0.seen && $0.readyAt != nil
-                }
-            }
-        }
-        prune()
-        for claimed in [true,false] {
-            guard generation == signOuts, !Task.isCancelled else { return }
-            let pending = pendingNotices.values.filter { $0.claimed == claimed }.map(\.arrival)
-            guard !pending.isEmpty else { continue }
-            if claimed, !demo {
-                guard await validateRestoredSession(foreground:false), generation == signOuts else { return }
-            }
-            let keys = claimed ? [] : pending.prefix(200).map(\.key)
-            if !keys.isEmpty {
-                // Use the existing server contract and local fallback when unreachable.
-                let mine: Set<String>?
-                do { mine = demo ? Set(keys) : try await client.authorizedClaim(keys) }
-                catch { return }
-                guard generation == signOuts else { return }
-                guard let mine else {
-                    pendingNotices = [:]
-                    needsForegroundValidation = true
-                    return
-                }
-                // Persist a confirmed grant even when the refresh just expired.
-                prune()
-                for arrival in pending where keys.contains(arrival.key) {
-                    let key = arrival.key
-                    guard pendingNotices[key]?.arrival.requestedAt == arrival.requestedAt else { continue }
-                    if mine.contains(key) { pendingNotices[key]?.claimed = true }
-                    else { pendingNotices[key] = nil }
-                }
-            }
-            guard !Task.isCancelled else { return }
-            // A visible title can interrupt the batch. Resume only outstanding grants.
-            while !Task.isCancelled {
-                let delivery = Task { () -> Set<String> in
-                    guard generation == signOuts, !Task.isCancelled else { return [] }
-                    prune()
-                    let ready = pending.filter {
-                        pendingNotices[$0.key]?.claimed == true && pendingNotices[$0.key]?.arrival.requestedAt == $0.requestedAt
-                    }
-                    guard !ready.isEmpty else { return [] }
-                    return await notices.post(ready) { self.image($0) }
-                }
-                noticeDelivery = delivery
-                let delivered = await withTaskCancellationHandler { await delivery.value } onCancel: { delivery.cancel() }
-                guard generation == signOuts else { return }
-                noticeDelivery = nil
-                for arrival in pending where delivered.contains(arrival.key) {
-                    if pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt {
-                        pendingNotices[arrival.key] = nil
-                    }
-                }
-                if !delivery.isCancelled { break }
-            }
-        }
+	private func deliverNotices(_ client: ChurnClient, generation: Int) async {
+		guard !postingNotices, !pendingNotices.isEmpty, !Task.isCancelled else { return }
+		postingNotices = true
+		defer { if generation == signOuts { postingNotices = false } }
+		func prune() {
+			pendingNotices = pendingNotices.filter { key, notice in
+				arrivals.items.contains {
+					$0.key == key && $0.requestedAt == notice.arrival.requestedAt && !$0.seen && $0.readyAt != nil
+				}
+			}
+		}
+		prune()
+		for claimed in [true,false] {
+			guard generation == signOuts, !Task.isCancelled else { return }
+			let pending = pendingNotices.values.filter { $0.claimed == claimed }.map(\.arrival)
+			guard !pending.isEmpty else { continue }
+			if claimed, !demo {
+				guard await validateRestoredSession(foreground:false), generation == signOuts else { return }
+			}
+			let keys = claimed ? [] : pending.prefix(200).map(\.key)
+			if !keys.isEmpty {
+				// Use the existing server contract and local fallback when unreachable.
+				let mine: Set<String>?
+				do { mine = demo ? Set(keys) : try await client.authorizedClaim(keys) }
+				catch { return }
+				guard generation == signOuts else { return }
+				guard let mine else {
+					pendingNotices = [:]
+					needsForegroundValidation = true
+					return
+				}
+				// Persist a confirmed grant even when the refresh just expired.
+				prune()
+				for arrival in pending where keys.contains(arrival.key) {
+					let key = arrival.key
+					guard pendingNotices[key]?.arrival.requestedAt == arrival.requestedAt else { continue }
+					if mine.contains(key) { pendingNotices[key]?.claimed = true }
+					else { pendingNotices[key] = nil }
+				}
+			}
+			guard !Task.isCancelled else { return }
+			// A visible title can interrupt the batch. Resume only outstanding grants.
+			while !Task.isCancelled {
+				let delivery = Task { () -> Set<String> in
+					guard generation == signOuts, !Task.isCancelled else { return [] }
+					prune()
+					let ready = pending.filter {
+						pendingNotices[$0.key]?.claimed == true && pendingNotices[$0.key]?.arrival.requestedAt == $0.requestedAt
+					}
+					guard !ready.isEmpty else { return [] }
+					return await notices.post(ready) { self.image($0) }
+				}
+				noticeDelivery = delivery
+				let delivered = await withTaskCancellationHandler { await delivery.value } onCancel: { delivery.cancel() }
+				guard generation == signOuts else { return }
+				noticeDelivery = nil
+				for arrival in pending where delivered.contains(arrival.key) {
+					if pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt {
+						pendingNotices[arrival.key] = nil
+					}
+				}
+				if !delivery.isCancelled { break }
+			}
+		}
     }
 
     /// The Lock Screen and Dynamic Island's On Its Way.
@@ -1563,108 +1573,111 @@ final class PhoneModel {
     /// A background refresh: signs back in from the saved sign-in if the app
     /// was launched for this, then looks once. Returns whether anything is
     /// still on its way.
-    #if os(iOS)
-    var hasArrivalWork: Bool { activeCount > 0 || !pendingNotices.isEmpty }
+	#if os(iOS)
+	var hasArrivalWork: Bool { activeCount > 0 || !pendingNotices.isEmpty }
 
-    var shouldScheduleRefresh: Bool {
-        if hasArrivalWork { return true }
-        guard !demo, !locallySignedOut, !defaults.bool(forKey:"offlineCleanupRequired") else { return false }
-        if phase == .ready { return true }
-        do { return try store.lookupPairing()?.current != nil }
-        catch PairingAccessError.locked { return phase == .launching }
-        catch { return false }
-    }
+	var shouldScheduleRefresh: Bool {
+		if hasArrivalWork { return true }
+		guard !demo, !locallySignedOut, !defaults.bool(forKey:"offlineCleanupRequired") else { return false }
+		if phase == .ready { return true }
+		do { return try store.lookupPairing()?.current != nil }
+		catch PairingAccessError.locked { return phase == .launching }
+		catch { return false }
+	}
 
-    /// Keep an existing scheduling request until a complete check says it is safe to stop.
-    func checkScheduledArrivals() async -> Bool {
-        let generation = signOuts
-        await restoreBackgroundSession()
-        guard phase == .ready, signOuts == generation else { return shouldScheduleRefresh }
-        var complete = false
-        let waiting = await checkBackgroundArrivals { complete = true }
-        guard signOuts == generation else { return shouldScheduleRefresh }
-        return waiting || !pendingNotices.isEmpty || Task.isCancelled || !complete
-    }
+	/// Keep an existing scheduling request until a complete check says it is safe to stop.
+	func checkScheduledArrivals() async -> Bool {
+		let generation = signOuts
+		await restoreBackgroundSession()
+		guard phase == .ready, signOuts == generation else { return shouldScheduleRefresh }
+		var complete = false
+		let waiting = await checkBackgroundArrivals { complete = true }
+		guard signOuts == generation else { return shouldScheduleRefresh }
+		return waiting || !pendingNotices.isEmpty || Task.isCancelled || !complete
+	}
 
 
-    var hasPhoneRegistration: Bool {
-        !demo && !locallySignedOut && !defaults.bool(forKey: "offlineCleanupRequired") && (phase == .ready || store.load()?.current != nil)
-    }
+	var hasPhoneRegistration: Bool {
+		!demo && !locallySignedOut && !defaults.bool(forKey: "offlineCleanupRequired") && (phase == .ready || store.load()?.current != nil)
+	}
 
-    func phoneRefresh(until deadline: ContinuousClock.Instant,
-                      path: @escaping @MainActor @Sendable () async -> Bool = { false }) async {
-        guard !Task.isCancelled, !defaults.bool(forKey: "offlineCleanupRequired") else { return }
-        let generation = signOuts
-        if phase != .ready {
-            guard inTime(deadline) else { return }
-            beginRestoration()
-            await joinRestoration(until: deadline)
-            guard inTime(deadline) else { return }
-        }
-        guard phase == .ready, generation == signOuts, !Task.isCancelled else { return }
-        // A path timeout only defers phone transfers. Library arrivals have
-        // their own notification lifecycle, including the server claim.
-        async let alerts: Void = boundedArrivals(until: deadline.advanced(by: .seconds(3)), generation: generation)
-        if inTime(deadline) {
-            await prepareNetwork(until: deadline, path: path)
-            if generation == signOuts, inTime(deadline) { await checkQueuedDownloads(until: deadline) }
-        }
-        _ = await alerts
-    }
+	func phoneRefresh(until deadline: ContinuousClock.Instant,
+					  alertTimeout: @escaping @Sendable (ContinuousClock.Instant) async -> Void = { end in
+						  try? await Task.sleep(until:end,clock:.continuous)
+					  },
+					  path: @escaping @MainActor @Sendable () async -> Bool = { false }) async {
+		guard !Task.isCancelled, !defaults.bool(forKey: "offlineCleanupRequired") else { return }
+		let generation = signOuts
+		if phase != .ready {
+			guard inTime(deadline) else { return }
+			beginRestoration()
+			await joinRestoration(until: deadline)
+			guard inTime(deadline) else { return }
+		}
+		guard phase == .ready, generation == signOuts, !Task.isCancelled else { return }
+		// A path timeout only defers phone transfers. Library arrivals have
+		// their own notification lifecycle, including the server claim.
+		async let alerts: Void = boundedArrivals(until: deadline.advanced(by: .seconds(3)), generation: generation, wait:alertTimeout)
+		if inTime(deadline) {
+			await prepareNetwork(until: deadline, path: path)
+			if generation == signOuts, inTime(deadline) { await checkQueuedDownloads(until: deadline) }
+		}
+		_ = await alerts
+	}
 
-    /// Reserve three seconds beyond queue work for arrival claims.
-    private func boundedArrivals(until deadline: ContinuousClock.Instant, generation: Int) async {
-        guard generation == signOuts, inTime(deadline) else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.refreshAlerts(generation, until: deadline) }
-            group.addTask { try? await Task.sleep(until: deadline, clock: .continuous) }
-            await group.next()
-            group.cancelAll()
-        }
-    }
+	/// Reserve three seconds beyond queue work for arrival claims.
+	private func boundedArrivals(until deadline: ContinuousClock.Instant, generation: Int, wait:@escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
+		guard generation == signOuts, inTime(deadline) else { return }
+		await withTaskGroup(of: Void.self) { group in
+			group.addTask { await self.refreshAlerts(generation, until: deadline) }
+			group.addTask { await wait(deadline) }
+			await group.next()
+			group.cancelAll()
+		}
+	}
 
-    private func refreshAlerts(_ generation: Int, until deadline: ContinuousClock.Instant) async {
-        guard generation == signOuts, inTime(deadline) else { return }
-        _ = await checkBackgroundArrivals(skipIdleLibrary: true)
-    }
+	private func refreshAlerts(_ generation: Int, until deadline: ContinuousClock.Instant) async {
+		guard generation == signOuts, inTime(deadline) else { return }
+		_ = await checkBackgroundArrivals(skipIdleLibrary: true)
+	}
 
-    private func prepareNetwork(until deadline: ContinuousClock.Instant,
-                                path: @escaping @MainActor @Sendable () async -> Bool) async {
-        let generation = signOuts
-        let version = pathVersion
-        let wifi = await withTaskGroup(of: Bool?.self) { group in
-            group.addTask { await path() }
-            group.addTask {
-                try? await Task.sleep(until: deadline, clock: .continuous)
-                return nil
-            }
-            defer { group.cancelAll() }
-            return await group.next() ?? nil
-        }
-        guard inTime(deadline), generation == signOuts else { return }
-        if version == pathVersion { downloadWiFi = wifi ?? false }
-    }
+	private func prepareNetwork(until deadline: ContinuousClock.Instant,
+								path: @escaping @MainActor @Sendable () async -> Bool) async {
+		let generation = signOuts
+		let version = pathVersion
+		let wifi = await withTaskGroup(of: Bool?.self) { group in
+			group.addTask { await path() }
+			group.addTask {
+				try? await Task.sleep(until: deadline, clock: .continuous)
+				return nil
+			}
+			defer { group.cancelAll() }
+			return await group.next() ?? nil
+		}
+		guard inTime(deadline), generation == signOuts else { return }
+		if version == pathVersion { downloadWiFi = wifi ?? false }
+	}
 
-    #endif
+	#endif
 
     func checkInBackground() async -> Bool {
-        await restoreBackgroundSession()
-        return await checkBackgroundArrivals()
-    }
+		await restoreBackgroundSession()
+		return await checkBackgroundArrivals()
+	}
 
-    func restoreBackgroundSession() async {
-        beginRestoration()
-        await backgroundOpening?.value
-    }
+	func restoreBackgroundSession() async {
+		beginRestoration()
+		await joinRestoration()
+	}
 
-    private func beginRestoration() {
-        guard phase == .launching, !restoringSession, !needsDownloadCleanup, !needsDownloadDecision,
-              !demo, !locallySignedOut, let saved = store.load(), let person = saved.current else { return }
-        restoringSession = true
-        let generation = signOuts
-        let opening = Task {
-            defer { if !Task.isCancelled { backgroundOpening = nil; restoringSession = false } }
-            guard !Task.isCancelled, generation == signOuts, phase == .launching else { return }
+	private func beginRestoration() {
+		guard phase == .launching, !restoringSession, !needsDownloadCleanup, !needsDownloadDecision,
+			  !demo, !locallySignedOut, let saved = store.load(), let person = saved.current else { return }
+		restoringSession = true
+		let generation = signOuts
+		let opening = Task {
+			defer { if !Task.isCancelled { backgroundOpening = nil; restoringSession = false } }
+			guard !Task.isCancelled, generation == signOuts, phase == .launching else { return }
             personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true, loadLibrary: false)
         }
@@ -1696,62 +1709,62 @@ final class PhoneModel {
     }
 
     /// Waits for the widgets' files to be written.
-    func widgetsSaved() async {
-        guard let widgetsTask, !Task.isCancelled else { return }
-        // The foreground may still need this artwork after a refresh expires.
-        let finished = AsyncStream<Void>.makeStream()
-        Task {
-            await widgetsTask.value
-            finished.continuation.finish()
-        }
-        for await _ in finished.stream {}
-    }
+	func widgetsSaved() async {
+		guard let widgetsTask, !Task.isCancelled else { return }
+		// The foreground may still need this artwork after a refresh expires.
+		let finished = AsyncStream<Void>.makeStream()
+		Task {
+			await widgetsTask.value
+			finished.continuation.finish()
+		}
+		for await _ in finished.stream {}
+	}
 
-    @discardableResult
-    private func validateRestoredSession(foreground: Bool = true) async -> Bool {
-        guard let client else { return false }
+	@discardableResult
+	private func validateRestoredSession(foreground: Bool = true) async -> Bool {
+		guard let client else { return false }
 
-        let current = signOuts
-        do {
-            let result = try await client.session()
-            guard current == signOuts else { return false }
-            guard try accept(result,client) else { return false }
-            offlineLaunch = false
-            if foreground {
-                needsForegroundValidation = false
-                activateServices(client)
-            } else if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
-            return true
-        } catch let error as ChurnError where error.isUnauthorized {
-            guard current == signOuts else { return false }
-            signOut()
-            if foreground { await removalTask?.value }
-        } catch {
-            if current == signOuts { needsForegroundValidation = true }
-        }
-        return false
-    }
+		let current = signOuts
+		do {
+			let result = try await client.session()
+			guard current == signOuts else { return false }
+			guard try accept(result,client) else { return false }
+			offlineLaunch = false
+			if foreground {
+				needsForegroundValidation = false
+				activateServices(client)
+			} else if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
+			return true
+		} catch let error as ChurnError where error.isUnauthorized {
+			guard current == signOuts else { return false }
+			signOut()
+			if foreground { await removalTask?.value }
+		} catch {
+			if current == signOuts { needsForegroundValidation = true }
+		}
+		return false
+	}
 
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
-        if phase == .launching && (backgroundOpening != nil || waitingForUnlock || needsForegroundValidation) { return await start() }
-        let generation = signOuts
-        guard generation == signOuts, phase == .ready else { return }
-        if let foregroundOpening { return await foregroundOpening.value }
-        let opening = Task {
-            defer { if generation == signOuts { foregroundOpening = nil } }
-            guard generation == signOuts else { return }
-            await activate(generation)
-        }
-        foregroundOpening = opening
-        await opening.value
-    }
+		if phase == .launching && (backgroundOpening != nil || waitingForUnlock || needsForegroundValidation) { return await start() }
+		let generation = signOuts
+		guard generation == signOuts, phase == .ready else { return }
+		if let foregroundOpening { return await foregroundOpening.value }
+		let opening = Task {
+			defer { if generation == signOuts { foregroundOpening = nil } }
+			guard generation == signOuts else { return }
+			await activate(generation)
+		}
+		foregroundOpening = opening
+		await opening.value
+	}
 
-    private func activate(_ generation: Int) async {
-        let alreadyActive = servicesActive
-        let validated = await validateRestoredSession()
-        guard generation == signOuts else { return }
+	private func activate(_ generation: Int) async {
+		let alreadyActive = servicesActive
+		let validated = await validateRestoredSession()
+		guard generation == signOuts else { return }
         guard phase == .ready else { return }
         if validated {
             if !demo && alreadyActive && needsPushRegistration { push.register() }

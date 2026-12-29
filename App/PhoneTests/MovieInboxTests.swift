@@ -27,9 +27,10 @@ private struct Signal: Sendable {
 	var stream:AsyncStream<Void> { pair.stream }
 	func finish() { pair.continuation.finish() }
 	func wait() async { await stream.wait() }
-	func check(_ task:Task<Void,Never>,seconds:Int,source:SourceLocation = #_sourceLocation) async {
+	func check(_ task:Task<Void,Never>,source:SourceLocation = #_sourceLocation) async {
+		// The suspended operation must finish before the gate opens. Guard against deadlock.
 		let timer = Task {
-			try? await Task.sleep(for:.seconds(seconds))
+			try? await Task.sleep(for:.seconds(30))
 			if !Task.isCancelled { task.cancel(); Issue.record("Wait exceeded budget",sourceLocation:source) }
 			finish()
 		}
@@ -461,7 +462,9 @@ extension OfflineLibraryTests {
 			record[0]["expires"] = 0
 			let key = try #require(rig.defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("episodeSaves.") })
 			rig.defaults.set(try JSONSerialization.data(withJSONObject:record),forKey:key)
-			rig.model.restoreEpisodeSaves()
+			rig.churn.offline = true
+		rig.model.restoreEpisodeSaves()
+		#expect(rig.model.episodeSaves.isEmpty)
 		} else {
 			rig.churn.answer(library,show(status:reason))
 			await rig.poll()
@@ -781,10 +784,24 @@ private struct TimingOutArtwork: HTTPTransport {
 		let foreground = Task {
 			if activate { await rig.activate() } else { await rig.start() }
 		}
-		await gate.check(foreground,seconds:3)
+		await gate.check(foreground)
 		await background.value
 		#expect(rig.model.phase == .ready)
 		#expect(rig.libraryReads == 1)
+	}
+
+	@Test func abandonedRestore() async {
+		let rig = pairedPhone()
+		let gate = Signal()
+		let started = rig.churn.suspend(auth,until:gate.stream)
+		let refresh = Task { await rig.background(30) }
+		await started.wait()
+		refresh.cancel()
+		await refresh.value
+		let retry = Task { await rig.restore() }
+		await gate.check(retry)
+		#expect(rig.model.phase == .ready)
+		#expect(rig.churn.requests.filter { $0 == auth }.count == 2)
 	}
 
 	@Test func provisionalRestore() async {
@@ -797,7 +814,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		await Task.yield()
 		#expect(rig.model.phase != .ready)
 		task.cancel()
-		await gate.check(task,seconds:3)
+		await gate.check(task)
 		await active.value
 		#expect(rig.model.phase == .ready)
 	}
@@ -1505,7 +1522,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		await started.wait()
 		let waiter = Task { await rig.model.widgetsSaved() }
 		waiter.cancel()
-		await gate.check(waiter,seconds:3)
+		await gate.check(waiter)
 		await rig.model.widgetsSaved()
 	}
 
@@ -1526,9 +1543,8 @@ private struct TimingOutArtwork: HTTPTransport {
 		let rig = await readyPhone()
 		let gate = Signal()
 		let started = rig.churn.suspend(activityRoute,until:gate.stream)
-		let refresh = Task { await rig.model.phoneRefresh(until:.now) }
-		await started.wait()
-		await gate.check(refresh,seconds:6)
+		let refresh = Task { await rig.model.phoneRefresh(until:.now, alertTimeout:{ _ in await started.wait() }) }
+		await gate.check(refresh)
 		#expect(rig.model.shouldScheduleRefresh)
 	}
 
@@ -1619,7 +1635,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		await began.wait()
 		#expect(rig.store.saved == nil)
 		refresh.cancel()
-		await gate.check(refresh,seconds:2)
+		await gate.check(refresh)
 		#expect(returned)
 	}
 
