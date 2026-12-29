@@ -75,6 +75,37 @@ import UIKit
         #expect(reopened.pendingPositions.isEmpty)
     }
 
+    @Test func offlineReplayDoesNotEraseThePreviousCompletion() throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        var shelf = OfflineShelf(directory: rig.folder)
+        var replacement = title
+        replacement.downloadID = UUID()
+        try shelf.add(replacement)
+        let replay = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        replay.reported(replacement, kind: .start, positionTicks: 0, sent: false)
+        replay.reported(replacement, kind: .stop, positionTicks: 10, sent: false)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        #expect(reopened.pendingPositions.map(\.positionTicks) == [80, 10])
+    }
+
+    @Test func failedDeletionCannotResendAnOlderPosition() throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
+                                     deleteItem: { _ in throw CocoaError(.fileWriteNoPermission) })
+        let title = try #require(library.title("j1"))
+        library.played("j1", positionTicks: 10, sent: false)
+        library.finishEpisode(title, positionTicks: 80)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        #expect(reopened.pendingPositions.map(\.positionTicks) == [80])
+        reopened.acknowledge(try #require(reopened.pendingPositions.first))
+        let synced = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        #expect(synced.pendingPositions.isEmpty)
+    }
+
     @Test func latePlaybackEventsCannotRemoveAReplacementOrLoseTheFinalStop() async throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }

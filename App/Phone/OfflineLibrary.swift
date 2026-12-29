@@ -461,7 +461,11 @@ final class OfflineLibrary {
         for title in finished.titles { _ = try? finished.remove(title.id) }
     }
 
-    var pendingPositions: [OfflineTitle] { finished.unsent + shelf.unsent }
+    var pendingPositions: [OfflineTitle] {
+        finished.unsent + shelf.unsent.filter { title in
+            finished.title(title.id)?.matchesDownload(title) != true
+        }
+    }
 
     func finishEpisode(_ played: OfflineTitle, positionTicks: Int) {
         guard var title = shelf.title(played.id), title.isReady, title.isEpisode,
@@ -480,17 +484,24 @@ final class OfflineLibrary {
     func reported(_ title: OfflineTitle, kind: PlaybackReport.Kind, positionTicks: Int, sent: Bool) {
         if let stop = finished.title(title.id), stop.matchesDownload(title) {
             if kind == .stop, sent, positionTicks == stop.positionTicks {
-                _ = try? finished.remove(title.id)
+                acknowledge(stop)
             }
             return
         }
-        guard shelf.title(title.id)?.matchesDownload(title) == true else { return }
-        if finished.title(title.id) != nil { _ = try? finished.remove(title.id) }
+        guard let current = shelf.title(title.id), current.isReady, current.matchesDownload(title) else { return }
+        // A replay can start offline before the earlier viewing has synced.
+        if sent, let previous = finished.title(title.id) { acknowledge(previous) }
         played(title.id, positionTicks: positionTicks, sent: sent)
     }
 
     func acknowledge(_ title: OfflineTitle) {
         if finished.title(title.id) == title {
+            // A failed unlink can leave the download and its earlier seek on disk.
+            // Retire that seek before dropping the completion that hides it.
+            if shelf.title(title.id)?.matchesDownload(title) == true {
+                do { try shelf.played(title.id, positionTicks: title.positionTicks, sent: true) }
+                catch { return }
+            }
             _ = try? finished.remove(title.id)
         } else if shelf.title(title.id) == title {
             played(title.id, positionTicks: title.positionTicks, sent: true)
