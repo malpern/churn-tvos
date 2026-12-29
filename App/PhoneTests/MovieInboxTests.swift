@@ -5,12 +5,13 @@ import ChurnPlayback
 import Testing
 @testable import Churn
 
-@MainActor private func readyPhone(wifi:Bool=false) async -> PhoneRig {
+@MainActor private func ready(wifi:Bool=false) async -> PhoneRig {
 	let rig = await PhoneRig.ready()
 	if wifi { rig.useWiFi() }
 	return rig
 }
-@MainActor private func pairedPhone() -> PhoneRig { PhoneRig.paired() }
+@MainActor private func paired(_ d:UserDefaults=freshDefaults())->PhoneRig { PhoneRig(signedIn:household(),defaults:d) }
+@MainActor private func paired(waiting gate:Signal)->PhoneRig { PhoneRig(signedIn:household(),reconnecting:Task { await gate.wait() }) }
 
 private extension AsyncStream where Element == Void {
 	func wait() async { for await _ in self { break } }
@@ -43,9 +44,11 @@ private struct Signal: Sendable {
 }
 
 @MainActor private extension PhoneRig {
+	var api:StubChurn { churn }
 	var hasMovie:Bool { shelf.hasTransferOrCopy("j1") }
 	var shelf: OfflineLibrary { model.offline }
 	func requireCleanup() { defaults.set(true,forKey:"offlineCleanupRequired") }
+	func logout() { model.signOut() }
 	func useWiFi() { model.downloadWiFi = true }
 	var libraryReads:Int { churn.requests.filter { $0 == catalog }.count }
 	func start() async { await model.start() }
@@ -75,7 +78,7 @@ private struct Signal: Sendable {
 	}
 
 	static func restored() async -> PhoneRig {
-		let rig = pairedPhone()
+		let rig = paired()
 		await rig.restore()
 		return rig
 	}
@@ -105,8 +108,8 @@ private struct Signal: Sendable {
 		reply["item"] = item
 		churn.answer("GET playback/items/"+id, reply)
 	}
-	static func paired() -> PhoneRig { PhoneRig(signedIn:household()) }
 	func signedIn(_ person:[String:Any]) { churn.answer(auth,["authenticated":true,"user":person]) }
+	func emptyInbox(_ id:String="p") { api.answer(inbox,["phoneId":id,"requests":[]] as [String:Any]) }
 	func inboxOutage() { churn.answer(inbox,status:503,[:]) }
 	func revoke() { churn.answer(auth, status:401, [:] as [String:String]) }
 	func playbackOutage() { churn.answer(video, status:503, [:] as [String:String]) }
@@ -156,7 +159,7 @@ extension OfflineLibraryTests {
 
 
 	@Test func preservesManualError() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let client = try #require(rig.client)
 		rig.playbackOutage()
 		await rig.shelf.download("j1", seriesId: nil, client: client)
@@ -178,25 +181,25 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func cellularCannotRestart() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let model = rig.model
 		let offline = model.offline
-		rig.churn.answer(inbox, ["phoneId": "phone", "requests": [
+		rig.api.answer(inbox, ["phoneId": "phone", "requests": [
 			["id": "one", "itemId": "j1"], ["id": "two", "itemId": "j3"], ["id": "three", "itemId": "unknown"]
 		]])
 		rig.offerPlayback()
 		await offline.allowCellular(true, client: model.client)
 		await model.checkQueuedDownloads()
 		#expect(model.movieInbox.count == 3)
-		#expect(!rig.churn.requested(video))
+		#expect(!rig.api.requested(video))
 		model.downloadWiFi = true
 		await model.checkQueuedDownloads()
 		let movie = try #require(offline.title("j1"))
 		#expect(movie.wifiOnly == true)
 		#expect(movie.automaticWiFi == true)
-		#expect(!rig.churn.requested("GET playback/items/j3"))
-		#expect(!rig.churn.requested("GET playback/items/unknown"))
-		#expect(rig.churn.body(of: inbox)?["received"] as? [String] == ["one"])
+		#expect(!rig.api.requested("GET playback/items/j3"))
+		#expect(!rig.api.requested("GET playback/items/unknown"))
+		#expect(rig.api.body(of: inbox)?["received"] as? [String] == ["one"])
 		offline.onCellular = true
 		await offline.allowCellular(true, client: model.client)
 		#expect(offline.title("j1")?.downloadID == movie.downloadID)
@@ -207,7 +210,7 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func retryUsesWiFi() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let model = rig.model
 		let client = try #require(model.client)
 		rig.offerPlayback()
@@ -218,14 +221,14 @@ extension OfflineLibraryTests {
 		await model.offline.download("j1", seriesId: nil, client: client)
 		#expect(model.offline.hasTransferOrCopy("j1"))
 		#expect(model.offline.title("j1")?.wifiOnly == true)
-		#expect(rig.churn.restricted(video))
+		#expect(rig.api.restricted(video))
 	}
 
 	@Test func wifiLossRetries() async {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerMovie()
 		rig.offerPlayback()
-		rig.churn.lose(video)
+		rig.api.lose(video)
 		rig.useWiFi()
 		await rig.poll()
 		#expect(rig.shelf.problems["j1"] == nil)
@@ -235,27 +238,27 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func durableCancellation() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerMovie()
 		await rig.poll()
 		let entry = try #require(rig.movieInbox.first)
 		rig.inboxOutage()
-		rig.churn.answer("POST auth/logout", status:503, [:] as [String:String])
+		rig.api.answer("POST auth/logout", status:503, [:] as [String:String])
 		await rig.model.dismissTransfer(entry)
-		rig.model.signOut()
-		let next = PhoneRig(signedIn: household(), defaults: rig.defaults)
+		rig.logout()
+		let next = paired(rig.defaults)
 		await next.start()
 		next.offerMovie()
 		next.useWiFi()
 		await next.poll()
-		#expect(next.churn.body(of: inbox)?["received"] as? [String] == ["one"])
-		#expect(!next.churn.requested(video))
+		#expect(next.api.body(of: inbox)?["received"] as? [String] == ["one"])
+		#expect(!next.api.requested(video))
 	}
 
 	@Test func defersCleanup() async {
 		let gate = Signal()
 		defer { gate.finish() }
-		let rig = PhoneRig(signedIn: household(), reconnecting: Task { await gate.wait() })
+		let rig = paired(waiting:gate)
 		rig.requireCleanup()
 		await rig.model.phoneRefresh(until: .now + .seconds(30)) { true }
 		#expect(rig.phase == .launching)
@@ -263,7 +266,7 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func expiredRefresh() async {
-		let rig = pairedPhone()
+		let rig = paired()
 		rig.requireCleanup()
 		await rig.model.phoneRefresh(until: .now) { true }
 		#expect(rig.phase == .launching)
@@ -272,29 +275,29 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func waitingCancellation() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerMovie(phone:"phone")
 		await rig.poll()
 		let entry = try #require(rig.movieInbox.first)
 		await rig.model.dismissTransfer(entry)
 		#expect(rig.movieInbox.isEmpty)
-		#expect(rig.churn.body(of: inbox)?["received"] as? [String] == ["one"])
-		#expect(!rig.churn.requested(video))
+		#expect(rig.api.body(of: inbox)?["received"] as? [String] == ["one"])
+		#expect(!rig.api.requested(video))
 	}
 
 	@Test func persistentMovieError() async {
-		let rig = await readyPhone(wifi:true)
+		let rig = await ready(wifi:true)
 		rig.offerMovie(phone:"phone")
 		rig.playbackOutage()
 		await rig.poll()
 		#expect(rig.shelf.problems["j1"] != nil)
-		let next = PhoneRig(signedIn: household(), defaults: rig.defaults)
+		let next = paired(rig.defaults)
 		await next.start()
 		next.offerMovie(phone:"phone")
 		next.offerPlayback()
 		next.useWiFi()
 		await next.poll()
-		#expect(!next.churn.requested(video))
+		#expect(!next.api.requested(video))
 	}
 
 	@Test func subtitlesAfterCancellation() async throws {
@@ -304,7 +307,7 @@ extension OfflineLibraryTests {
 		rig.useWiFi()
 		rig.offerMovie(phone:"phone")
 		try rig.captions("j1")
-		rig.churn.answer("GET playback/items/j1/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+		rig.api.answer("GET playback/items/j1/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
 		let poll = Task { await rig.poll() }
 		await art.started.wait()
 		let transfer = try #require(rig.shelf.title("j1")?.downloadID)
@@ -313,7 +316,7 @@ extension OfflineLibraryTests {
 		await poll.value
 		await rig.poll()
 		#expect(rig.shelf.title("j1")?.downloadID == transfer)
-		#expect(rig.churn.restricted("GET playback/items/j1/subtitles/2"))
+		#expect(rig.api.restricted("GET playback/items/j1/subtitles/2"))
 		#expect(rig.shelf.captions("j1")?.contains("Hello") == true)
 	}
 
@@ -331,7 +334,7 @@ extension OfflineLibraryTests {
 		art.resume.finish()
 		await poll.value
 		#expect(removed)
-		#expect(rig.churn.body(of: inbox)?["received"] as? [String] == ["one"])
+		#expect(rig.api.body(of: inbox)?["received"] as? [String] == ["one"])
 	}
 
 	@Test func validatesOnActivation() async {
@@ -345,7 +348,7 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func confirmsCachedRequest() async {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerMovie()
 		await rig.poll()
 		rig.inboxOutage()
@@ -353,20 +356,20 @@ extension OfflineLibraryTests {
 		rig.useWiFi()
 		await rig.poll()
 		#expect(!rig.hasMovie)
-		rig.churn.answer(inbox,["phoneId":"p","requests":[]] as [String:Any])
+		rig.emptyInbox()
 		await rig.poll()
 		#expect(rig.movieInbox.isEmpty)
 		#expect(!rig.hasMovie)
 	}
 
 	@Test func logoutCookieIsolation() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let client = try #require(rig.client)
 		let other = client.signedIn(with: "next")
 		rig.cookies.setCookie(try #require(other.sessionCookie))
-		rig.churn.answer("POST auth/logout", [:] as [String:String])
+		rig.api.answer("POST auth/logout", [:] as [String:String])
 		try await client.signOutPhone()
-		#expect(rig.churn.cookieFree("POST auth/logout"))
+		#expect(rig.api.cookieFree("POST auth/logout"))
 	}
 
 	@Test(arguments:[true,false]) func cleanupBeforeRestore(paired:Bool) async throws {
@@ -380,7 +383,7 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func revocationClearsTransfers() async throws {
-		let rig = pairedPhone()
+		let rig = paired()
 		let saved = TopShelfSnapshot(inProgress: [.init(id: "j2", title: "Paddington 2", subtitle: nil, progress: 0.5,
 														pageId: "j2", imageItemId: "j2", imageKind: "Backdrop")],
 									 upNext: [])
@@ -397,14 +400,14 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func selectedDestination() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let client = try #require(rig.client)
-		rig.churn.answer("GET iphone-downloads", ["phones": [["id": "one", "name": "iPhone"]]])
+		rig.api.answer("GET iphone-downloads", ["phones": [["id": "one", "name": "iPhone"]]])
 		let phones = try await client.downloadPhones()
 		#expect(phones.map(\.id) == ["one"])
-		rig.churn.answer("POST iphone-downloads", status: 204, [:] as [String: String])
+		rig.api.answer("POST iphone-downloads", status: 204, [:] as [String: String])
 		try await client.queueMovies(["j1", "j2"], on: "one")
-		let body = rig.churn.body(of: "POST iphone-downloads")
+		let body = rig.api.body(of: "POST iphone-downloads")
 		#expect(body?["phoneId"] as? String == "one")
 		#expect(body?["itemIds"] as? [String] == ["j1", "j2"])
 	}
@@ -425,19 +428,19 @@ extension OfflineLibraryTests {
 	}
 
 	private func request(logout:Bool=false,revoked:Bool=false,rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
-		let rig = revoked ? await PhoneRig.restored() : await readyPhone()
-		rig.churn.answer(library, show())
+		let rig = revoked ? await PhoneRig.restored() : await ready()
+		rig.api.answer(library, show())
 		let release: [String: Any] = ["id": "one", "title": "Show.S28E01.1080p.WEB-DL.x264", "canGrab": true,
 									  "seeders": 40, "sizeBytes": 2000000000, "mappedEpisodeCount": 1, "searchSeasonNumber": 28]
-		rig.churn.answer("GET library/shows/sonarr/7/releases", ["state": "ready", "fetchedAt": "2026-12-06T11:00:00.000Z",
+		rig.api.answer("GET library/shows/sonarr/7/releases", ["state": "ready", "fetchedAt": "2026-12-06T11:00:00.000Z",
 																  "groups": [["tier": 2, "label": "1080p", "releases": [release]]]])
-		rig.churn.answer(grab, status: rejected ? 502 : 204, [:] as [String: String])
+		rig.api.answer(grab, status: rejected ? 502 : 204, [:] as [String: String])
 		let source: ShowGetting.Source
 		if fromSearch {
 			let result = try JSONDecoder().decode(SearchResult.self, from: Data(#"{"key":"show","kind":"series","title":"Localized","tvdbId":400001}"#.utf8))
 			source = .search(result)
-			rig.churn.answer("POST requests", ["status": "added", "title": "Localized", "id": 7])
-			rig.churn.answer("GET library/shows/sonarr/7", show())
+			rig.api.answer("POST requests", ["status": "added", "title": "Localized", "id": 7])
+			rig.api.answer("GET library/shows/sonarr/7", show())
 		} else {
 			source = .jellyfin("j3")
 		}
@@ -446,22 +449,22 @@ extension OfflineLibraryTests {
 		let episode = try #require(getting.detail?.episodes.first)
 		if revoked { rig.revoke() }
 		let tap=rig.model.getAndSave(episode,getting:getting,seriesId:fromSearch ? nil : "j3")
-		if logout { rig.model.signOut() }
+		if logout { rig.logout() }
 		await tap.value
 		if logout || revoked { return rig }
-		try #require(rig.churn.requested(grab))
+		try #require(rig.api.requested(grab))
 		return rig
 	}
 
 	@Test func backgroundTakesOver() async throws {
 		let rig=try await request()
 		rig.useWiFi()
-		let started=rig.churn.suspend(library)
+		let started=rig.api.suspend(library)
 		let poll=Task { await rig.poll() }
 		await started.wait()
 		poll.cancel()
-		rig.churn.answer(library,show(ready:true))
-		rig.churn.answer(episodeVideo,Fixture.playback("ep"))
+		rig.api.answer(library,show(ready:true))
+		rig.api.answer(episodeVideo,Fixture.playback("ep"))
 		await rig.model.checkQueuedDownloads(until:.now + .seconds(30))
 		await poll.value
 		#expect(rig.shelf.hasTransferOrCopy("ep"))
@@ -469,7 +472,7 @@ extension OfflineLibraryTests {
 
 	@Test(arguments:[true,false]) func abandonedTap(logout:Bool) async throws {
 		let rig=try await request(logout:logout,revoked:!logout)
-		#expect(!rig.churn.requested(grab))
+		#expect(!rig.api.requested(grab))
 		#expect(rig.episodeSaves.isEmpty)
 	}
 
@@ -480,56 +483,56 @@ extension OfflineLibraryTests {
 			var person = StubChurn.sam
 			person["id"]="other"
 			rig.signedIn(person)
-			_ = rig.churn.suspend(activityRoute)
+			_ = rig.api.suspend(activityRoute)
 		} else if reason == "expired" {
 			var record = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(rig.episodeSaves)) as? [[String:Any]])
 			record[0]["expires"] = 0
 			let key=episodeKey
 			rig.defaults.set(try JSONSerialization.data(withJSONObject:record),forKey:key)
-			rig.churn.offline = true
+			rig.api.offline = true
 			rig.model.restoreEpisodeSaves()
 			#expect(rig.episodeSaves.isEmpty)
 		} else {
-			rig.churn.answer("GET library/shows/sonarr/7",show(status:reason))
+			rig.api.answer("GET library/shows/sonarr/7",show(status:reason))
 			await rig.poll()
 			if reason=="failed" {
-				let next=PhoneRig(signedIn:household(),defaults:rig.defaults)
+				let next=paired(rig.defaults)
 				await next.start()
 				let request=try #require(next.episodeSaves.first)
 				let retryRoute="POST library/shows/sonarr/7/releases/refresh"
 				var last=next.failedRequests
 				try #require(!last.isEmpty)
-				next.churn.answer(retryRoute,["state":"ready","groups":[]] as [String:Any])
+				next.api.answer(retryRoute,["state":"ready","groups":[]] as [String:Any])
 				for number in [2,1] {
-					next.churn.answer("GET library/shows/sonarr/7",show(number:number))
+					next.api.answer("GET library/shows/sonarr/7",show(number:number))
 					await next.model.retryEpisode(request)
 					#expect(next.failedRequests != last)
 					last=next.failedRequests
 				}
-				rig.churn.answer(retryRoute,["state":"searching","groups":[]] as [String:Any])
+				rig.api.answer(retryRoute,["state":"searching","groups":[]] as [String:Any])
 				let gate=Signal()
-				let started=rig.churn.suspend(grab,until:gate.stream)
+				let started=rig.api.suspend(grab,until:gate.stream)
 				let retry=Task { await rig.model.retryEpisode(request) }
 				await started.wait()
 				await rig.model.retryEpisode(request)
 				gate.finish()
 				await retry.value
-				#expect(rig.churn.requests.filter { $0==grab }.count==2)
+				#expect(rig.api.requests.filter { $0==grab }.count==2)
 				#expect(rig.failedRequests.isEmpty)
 				rig.model.cancelSave(request.id)
 			}
 		}
-		rig.churn.answer(library,show(ready:true))
-		rig.churn.answer(episodeVideo,Fixture.playback("ep"))
+		rig.api.answer(library,show(ready:true))
+		rig.api.answer(episodeVideo,Fixture.playback("ep"))
 		await rig.model.checkQueuedDownloads(until:.now + .seconds(20))
-		#expect(!rig.churn.requested(episodeVideo))
+		#expect(!rig.api.requested(episodeVideo))
 		#expect(rig.episodeSaves.isEmpty)
 	}
 
 	@Test func lostShowResponse() async throws {
 		let rig = try await request()
 		rig.useWiFi()
-		rig.churn.lose(library)
+		rig.api.lose(library)
 		let reads = rig.libraryReads
 		await rig.poll()
 		await rig.poll()
@@ -539,10 +542,10 @@ extension OfflineLibraryTests {
 	@Test func episodeRevocation() async throws {
 		let rig = try await request()
 		rig.useWiFi()
-		rig.churn.answer(library, show(ready: true))
-		rig.churn.answer(auth, ["authenticated":false])
+		rig.api.answer(library, show(ready: true))
+		rig.api.answer(auth, ["authenticated":false])
 		await rig.poll()
-		#expect(!rig.churn.requested(episodeVideo))
+		#expect(!rig.api.requested(episodeVideo))
 		#expect(rig.store.saved == nil)
 	}
 
@@ -552,33 +555,38 @@ extension OfflineLibraryTests {
 		let pending = try #require(model.episodeSaves.first)
 		model.restoreEpisodeSaves()
 		#expect(model.episodeSaves.first?.id == pending.id)
-		rig.churn.answer(episodeVideo, Fixture.playback("ep"))
-		rig.churn.answer(library, show(ready: true))
+		rig.api.answer(episodeVideo, Fixture.playback("ep"))
+		rig.api.answer(library, show(ready: true))
 		await model.checkQueuedDownloads()
 		model.downloadWiFi = true
 		for detail in [show(status:"failed"),show(status:"warning"), show(), show(8, ready: true), show(ready: true, number: 2)] {
-			rig.churn.answer(library, detail)
+			rig.api.answer(library, detail)
 			await model.checkQueuedDownloads()
 		}
-		#expect(!rig.churn.requested(episodeVideo))
+		#expect(!rig.api.requested(episodeVideo))
 		await model.offline.allowCellular(true, client: model.client)
-		rig.churn.answer(library, show(ready: true))
+		rig.api.answer(library, show(ready: true))
 		await model.checkQueuedDownloads()
 		let title = try #require(model.offline.title("ep"))
 		#expect(title.wifiOnly == true)
 		#expect(model.episodeSaves.isEmpty)
 		model.restoreEpisodeSaves()
 		await model.checkQueuedDownloads()
-		#expect(rig.churn.requests.filter { $0 == episodeVideo }.count == 1)
+		#expect(rig.api.requests.filter { $0 == episodeVideo }.count == 1)
 	}
 
-	@Test(arguments:[true,false]) func renamedSeries(search:Bool) async throws {
+	@Test(arguments:[0,1,2,3]) func renamedSeries(_ mode:Int) async throws {
+		let search=mode>0
 		let rig = try await request(fromSearch:search)
 		rig.useWiFi()
 		if !search { await rig.poll() }
-		rig.churn.answer(catalog,["state":"ok","items":[["id":"other","name":"New","type":"Series","tvdbId":400001]]])
-		rig.churn.answer("GET library/shows/jellyfin/other",show(ready:true))
-		rig.churn.answer(episodeVideo, Fixture.playback("ep"))
+		rig.api.answer(catalog,["state":"ok","items":[["id":"other","name":"New","type":"Series","tvdbId":400001]]])
+		if mode==3 { rig.api.answer(catalog,["state":"ok","items":[["id":"other","name":"New","type":"Series"]]]) }
+		if mode==2 {
+			rig.api.answer(catalog,["state":"ok","items":[]] as [String:Any])
+			rig.api.answer("GET library/shows/sonarr/7",show(ready:true))
+		} else { rig.api.answer("GET library/shows/jellyfin/other",show(ready:true)) }
+		rig.api.answer(episodeVideo, Fixture.playback("ep"))
 		rig.useWiFi()
 		await rig.poll()
 		#expect(rig.shelf.hasTransferOrCopy("ep"))
@@ -593,13 +601,13 @@ extension OfflineLibraryTests {
 		rig.defaults.set(try JSONEncoder().encode([pending, known]), forKey: episodeKey)
 		rig.model.restoreEpisodeSaves()
 		try #require(rig.episodeSaves.count == 2)
-		rig.churn.answer(library, show(ready: true))
-		rig.churn.answer(episodeVideo, Fixture.playback("ep"))
+		rig.api.answer(library, show(ready: true))
+		rig.api.answer(episodeVideo, Fixture.playback("ep"))
 		await expectSave(rig,stall:catalog)
 	}
 
 	private func expectSave(_ rig:PhoneRig,stall:String) async {
-		let started = rig.churn.suspend(stall)
+		let started = rig.api.suspend(stall)
 		rig.useWiFi()
 		let task = Task { await rig.model.checkQueuedDownloads(until:.now + .seconds(60)) }
 		await started.wait()
@@ -613,8 +621,8 @@ extension OfflineLibraryTests {
 	@Test(arguments:[false,true]) func replacedEpisode(stale:Bool) async throws {
 		let rig = try await request()
 		rig.useWiFi()
-		rig.churn.answer(library, show(ready:true))
-		rig.churn.answer(episodeVideo,status:503,[:] as [String:String])
+		rig.api.answer(library, show(ready:true))
+		rig.api.answer(episodeVideo,status:503,[:] as [String:String])
 		if stale {
 			let client = try #require(rig.client)
 			await rig.shelf.download("ep",seriesId:"j3",client:client,automaticWiFi:true)
@@ -624,18 +632,18 @@ extension OfflineLibraryTests {
 			try #require(!rig.failedRequests.isEmpty)
 		}
 		let id = stale ? "ep" : "new"
-		rig.churn.answer(library,show(ready:true,item:id))
-		rig.churn.answer("GET playback/items/"+id,Fixture.playback(id))
+		rig.api.answer(library,show(ready:true,item:id))
+		rig.api.answer("GET playback/items/"+id,Fixture.playback(id))
 		await rig.poll()
 		#expect(rig.shelf.hasTransferOrCopy(id))
 	}
 
 	@Test(arguments: ["same","other","gone","slow"]) func reimportedSeries(mode:String) async throws {
 		let rig = try await request()
-		rig.churn.answer(library,status:mode=="gone" ? 404 : 200, mode=="same" ? show() : show(8,ready:true))
-		rig.churn.answer(catalog, ["state": "ok", "items": [["id": "replacement", "type": "Series", "name": "Show"]]])
-		rig.churn.answer("GET library/shows/jellyfin/replacement", show(ready: true))
-		rig.churn.answer(episodeVideo, Fixture.playback("ep"))
+		rig.api.answer(library,status:mode=="gone" ? 404 : 200, mode=="same" ? show() : show(8,ready:true))
+		rig.api.answer(catalog, ["state": "ok", "items": [["id": "replacement", "type": "Series", "name": "Show"]]])
+		rig.api.answer("GET library/shows/jellyfin/replacement", show(ready: true))
+		rig.api.answer(episodeVideo, Fixture.playback("ep"))
 		rig.useWiFi()
 		await rig.poll()
 		if mode=="slow" { return await expectSave(rig,stall:library) }
@@ -646,10 +654,10 @@ extension OfflineLibraryTests {
 	@Test(arguments:[200,503]) func reboundDuringPlayback(_ status:Int) async throws {
 		let rig = try await request()
 		rig.useWiFi()
-		rig.churn.answer(library,show(ready:true))
-		rig.churn.answer(episodeVideo,status:status,Fixture.playback("ep"))
+		rig.api.answer(library,show(ready:true))
+		rig.api.answer(episodeVideo,status:status,Fixture.playback("ep"))
 		let gate = Signal()
-		let start = rig.churn.suspend(episodeVideo,until:gate.stream)
+		let start = rig.api.suspend(episodeVideo,until:gate.stream)
 		let task = Task { await rig.poll() }
 		await start.wait()
 		var row = try #require(rig.episodeSaves.first)
@@ -666,15 +674,15 @@ extension OfflineLibraryTests {
 
 	@Test func lookupDeadline() async throws {
 		let rig = try await request()
-		rig.churn.answer(library, show(ready: true))
+		rig.api.answer(library, show(ready: true))
 		let playback = episodeVideo
-		rig.churn.answer(playback, Fixture.playback("ep"))
-		let started = rig.churn.suspend(playback)
+		rig.api.answer(playback, Fixture.playback("ep"))
+		let started = rig.api.suspend(playback)
 		rig.useWiFi()
 		await rig.model.checkQueuedDownloads(until: .now + .seconds(60)) { _ in
 			for await _ in started { return }
 		}
-		#expect(rig.churn.requested(playback))
+		#expect(rig.api.requested(playback))
 		#expect(!rig.shelf.hasTransferOrCopy("ep"))
 		#expect(rig.episodeSaves.count == 1)
 		#expect(rig.shelf.problems["ep"] == nil)
@@ -682,10 +690,10 @@ extension OfflineLibraryTests {
 
 	@Test func expiredBudget() async throws {
 		let rig = try await request()
-		rig.churn.answer(library, show(ready: true))
+		rig.api.answer(library, show(ready: true))
 		rig.useWiFi()
 		await rig.model.checkQueuedDownloads(until: .now + .seconds(-1))
-		#expect(!rig.churn.requested(episodeVideo))
+		#expect(!rig.api.requested(episodeVideo))
 		#expect(rig.episodeSaves.count == 1)
 	}
 
@@ -700,13 +708,13 @@ extension OfflineLibraryTests {
 		rig.model.cancelSave(pending.id)
 		rig.model.restoreEpisodeSaves()
 		#expect(rig.episodeSaves.isEmpty)
-		#expect(!rig.churn.requests.contains { $0.hasPrefix("DELETE") })
+		#expect(!rig.api.requests.contains { $0.hasPrefix("DELETE") })
 	}
 
 	@Test func logoutClearsQueue() async throws {
 		let rig = try await request()
 		#expect(rig.episodeSaves.count == 1)
-		rig.model.signOut()
+		rig.logout()
 		#expect(rig.episodeSaves.isEmpty)
 	}
 }
@@ -733,7 +741,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func offlineRevocation() async {
 		let gate = Signal()
 		let signal = Signal()
-		let rig = PhoneRig(signedIn: household(), reconnecting: Task { await gate.wait() })
+		let rig = paired(waiting:gate)
 		rig.shelf.onReconnectWait = { signal.finish() }
 		rig.revoke()
 		var ended = false
@@ -801,8 +809,8 @@ private struct TimingOutArtwork: HTTPTransport {
 		await background.value
 		await activation.value
 		#expect(ready)
-		#expect(rig.churn.requested(auth))
-		#expect(rig.churn.requested(catalog))
+		#expect(rig.api.requested(auth))
+		#expect(rig.api.requested(catalog))
 	}
 
 	@Test func logoutStopsLookups() async {
@@ -810,20 +818,20 @@ private struct TimingOutArtwork: HTTPTransport {
 		// A revoked pairing now stops before indexing. Sign out during resume after a valid lookup.
 		let indexed = Signal()
 		rig.spotlight.didUpdate = { indexed.finish() }
-		let suspended = rig.churn.suspend("GET library/resume")
+		let suspended = rig.api.suspend("GET library/resume")
 		let refresh = Task { await rig.refresh() }
 		for await _ in suspended { break }
 		await indexed.wait()
 		await Task.yield()
-		rig.model.signOut()
+		rig.logout()
 		refresh.cancel()
 		await refresh.value
-		#expect(!rig.churn.requested("GET apple-tvs"))
+		#expect(!rig.api.requested("GET apple-tvs"))
 		#expect(rig.movies.isEmpty)
 	}
 
 	@Test func revokedBackgroundActions() async {
-		let rig = pairedPhone()
+		let rig = paired()
 		rig.revoke()
 		var ran = false
 		rig.model.onceReady { ran = true }
@@ -836,19 +844,19 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func revalidateOnRefresh() async {
 		let rig = await PhoneRig.restored()
-		rig.churn.lose(auth)
+		rig.api.lose(auth)
 		var count = 0
 		rig.model.onceReady { count += 1 }
 		await rig.activate()
-		#expect(rig.churn.requested(catalog))
+		#expect(rig.api.requested(catalog))
 		#expect(count == 1)
 	}
 
 	@Test(arguments:[false,true]) func foregroundTakeover(activate:Bool) async {
-		let rig = pairedPhone()
+		let rig = paired()
 		let gate = Signal()
-		rig.churn.lose(auth)
-		let started = rig.churn.suspend(auth,until:gate.stream)
+		rig.api.lose(auth)
+		let started = rig.api.suspend(auth,until:gate.stream)
 		let background = Task { await rig.restore() }
 		await started.wait()
 		let foreground = Task {
@@ -861,9 +869,9 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func abandonedRestore() async {
-		let rig = pairedPhone()
+		let rig = paired()
 		let gate = Signal()
-		let started = rig.churn.suspend(auth,until:gate.stream)
+		let started = rig.api.suspend(auth,until:gate.stream)
 		let refresh = Task { await rig.background(30) }
 		await started.wait()
 		refresh.cancel()
@@ -871,13 +879,13 @@ private struct TimingOutArtwork: HTTPTransport {
 		let retry = Task { await rig.restore() }
 		await gate.check(retry)
 		#expect(rig.phase == .ready)
-		#expect(rig.churn.requests.filter { $0 == auth }.count == 2)
+		#expect(rig.api.requests.filter { $0 == auth }.count == 2)
 	}
 
 	@Test func provisionalRestore() async {
-		let rig = pairedPhone()
+		let rig = paired()
 		let gate = Signal()
-		let started = rig.churn.suspend(auth,until:gate.stream)
+		let started = rig.api.suspend(auth,until:gate.stream)
 		let task = Task { await rig.background(30) }
 		await started.wait()
 		let active = Task { await rig.start() }
@@ -888,9 +896,9 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func joinedValidation() async {
-		let rig = pairedPhone()
+		let rig = paired()
 		let gate = Signal()
-		let started = rig.churn.suspend(auth, until: gate.stream)
+		let started = rig.api.suspend(auth, until: gate.stream)
 		let foreground = Task { await rig.start() }
 		await started.wait()
 		let entered = Signal()
@@ -902,8 +910,8 @@ private struct TimingOutArtwork: HTTPTransport {
 		gate.finish()
 		await foreground.value
 		await refresh.value
-		#expect(rig.churn.requested(inbox))
-		#expect(rig.churn.requested(activityRoute))
+		#expect(rig.api.requested(inbox))
+		#expect(rig.api.requested(activityRoute))
 	}
 
 	@Test func artworkTimeout() async throws {
@@ -915,14 +923,14 @@ private struct TimingOutArtwork: HTTPTransport {
 			try rig.captions(id)
 			await shelf.download(id,seriesId:nil,client:client,automaticWiFi:true)
 		}
-		rig.churn.answer("GET playback/items/j2/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+		rig.api.answer("GET playback/items/j2/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
 		await shelf.resumeExtras(client) { true }
 		#expect(shelf.title("j1")?.retryExtrasAfter != nil)
 		#expect(shelf.captions("j2")?.contains("Hello") == true)
 	}
 
 	@Test func rotateLookups() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let shelf = rig.shelf
 		let client = try #require(rig.client?.wifiOnly)
 		for id in ["j1","j2"] {
@@ -932,15 +940,15 @@ private struct TimingOutArtwork: HTTPTransport {
 		let first = try #require(shelf.shelf.titles.first?.id)
 		let next = first == "j1" ? "j2" : "j1"
 		do {
-			let started = rig.churn.suspend("GET playback/items/"+first)
+			let started = rig.api.suspend("GET playback/items/"+first)
 			let task = Task { await shelf.resumeExtras(client) { true } }
 			await started.wait()
 			task.cancel()
 			await task.value
 		}
-		rig.churn.answer("GET playback/items/"+next+"/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+		rig.api.answer("GET playback/items/"+next+"/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
 		let reopened = OfflineLibrary(directory: rig.folder, sessions:nil, artwork:rig.churn)
-		let started = rig.churn.suspend("GET playback/items/"+first)
+		let started = rig.api.suspend("GET playback/items/"+first)
 		let task = Task { await reopened.resumeExtras(client) { true } }
 		await started.wait()
 		task.cancel()
@@ -949,14 +957,14 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func stopAfterEmptyResult() async {
-		let rig = pairedPhone()
-		rig.churn.lose(activityRoute)
+		let rig = paired()
+		rig.api.lose(activityRoute)
 		#expect(await rig.model.checkScheduledArrivals())
-		rig.churn.answer(activityRoute, ["items":[] as [Any]])
+		rig.api.answer(activityRoute, ["items":[] as [Any]])
 		#expect(!(await rig.model.checkScheduledArrivals()))
 		let gate = Signal()
-		rig.churn.lose(auth)
-		let started = rig.churn.suspend(auth,until:gate.stream)
+		rig.api.lose(auth)
+		let started = rig.api.suspend(auth,until:gate.stream)
 		let task = Task { await rig.model.checkScheduledArrivals() }
 		await started.wait()
 		await rig.refresh()
@@ -973,7 +981,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test(arguments:[true,false]) func localPlaybackWins(savedFirst:Bool) async throws {
 		let rig = await PhoneRig.restored()
 		try await rig.saveMovie()
-		rig.churn.offline = true
+		rig.api.offline = true
 		rig.model.showSearch("dune")
 		rig.model.showOnItsWay()
 		for id in savedFirst ? ["j1","j2"] : ["j2","j1"] { rig.model.open(.play(itemId:id)) }
@@ -981,20 +989,20 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(rig.destination == .onItsWay)
 		#expect(rig.playing?.itemId == "j1")
 		#expect(rig.playing?.startSeconds == nil)
-		rig.churn.offline = false
+		rig.api.offline = false
 		try await rig.saveMovie("j2")
-		rig.churn.offline = true
+		rig.api.offline = true
 		rig.model.open(.play(itemId:"j2"))
-		rig.churn.offline = false
+		rig.api.offline = false
 		await rig.refresh()
 		#expect(rig.playing?.itemId == "j1")
 		#expect(rig.playCount == 1)
 	}
 
 	@Test func resumeShortcut() async throws {
-		let rig = pairedPhone()
+		let rig = paired()
 		try await rig.saveMovie()
-		rig.churn.offline = true
+		rig.api.offline = true
 		rig.model.onceReady(local: { rig.model.playSaved("j1") }) {
 			if let item = rig.library.first(where: { $0.id == "j1" }) { rig.model.playOrOpen(item) }
 		}
@@ -1004,7 +1012,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func unlockBetweenReads() async {
-		let rig = pairedPhone()
+		let rig = paired()
 		rig.store.lockOnce = true
 		await rig.start()
 		#expect(rig.phase == .launching)
@@ -1013,7 +1021,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test(arguments:[true,false]) func shelfOwnership(background:Bool) async throws {
-		let rig = pairedPhone()
+		let rig = paired()
 		rig.defaults.set(["https://other.test","sam"],forKey:"offlineOwner")
 		await rig.seedVideo()
 		try #require(rig.shelf.title("j1") != nil)
@@ -1034,7 +1042,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test(arguments:[true,false]) func accountMismatch(background:Bool) async {
-		let rig = pairedPhone()
+		let rig = paired()
 		var person = StubChurn.sam
 		person["id"] = "other"
 		rig.signedIn(person)
@@ -1048,7 +1056,7 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func demoIsolation() async {
 		let rig = PhoneRig(demo:true)
-		rig.model.signOut()
+		rig.logout()
 		#expect(!rig.defaults.bool(forKey:"offlineCleanupRequired"))
 	}
 
@@ -1069,6 +1077,13 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(rig.defaults.stringArray(forKey:"offlineOwner") == ["old","account"])
 	}
 
+	@Test func wrongApprover() async {
+		let rig=paired()
+		rig.signedIn(["id":"other","name":"Other"])
+		await rig.push.answered(NearbyAndAlertsTests.alertDevice,true)
+		#expect(!rig.api.requested("POST tv/pair/ABC123/approve"))
+	}
+
 	@Test func distinctAccounts() {
 		let scope = PhoneModel.scope
 		#expect(scope("https://a","b.c") != scope("https://a.b","c"))
@@ -1087,25 +1102,25 @@ private struct TimingOutArtwork: HTTPTransport {
 			}
 		}
 		let defaults = Snapshot(suiteName:UUID().uuidString)!
-		let rig = PhoneRig(signedIn:household(),defaults:defaults)
+		let rig = paired(defaults)
 		await rig.start()
 		let key = episodeKey
 		defaults.set(Data([1]),forKey:key)
-		rig.model.signOut()
-		let next = PhoneRig(signedIn:household(),defaults:defaults.restart)
+		rig.logout()
+		let next = paired(defaults.restart)
 		await next.start()
 		#expect(next.client == nil)
 		#expect(defaults.restart.data(forKey:key) == nil)
 	}
 
 	@Test func failedKeychainDelete() async {
-		let rig = await readyPhone()
-		rig.churn.offline = true
+		let rig = await ready()
+		rig.api.offline = true
 		rig.store.failsToDelete = true
-		rig.model.signOut()
+		rig.logout()
 		let next = PhoneRig(signedIn:rig.store.saved,defaults:rig.defaults)
 		next.store.failsToDelete = true
-		next.churn.offline = true
+		next.api.offline = true
 		await next.model.restoreBackgroundSession()
 		#expect(next.client == nil)
 		await next.start()
@@ -1116,14 +1131,14 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func mismatchBlocksSync() async throws {
 		let rig = await PhoneRig.restored()
 		let client = try #require(rig.client)
-		rig.churn.answer(video,Fixture.playback())
+		rig.offerPlayback()
 		await rig.shelf.download("j1",seriesId:nil,client:client)
 		rig.shelf.played("j1",positionTicks:500,sent:false)
 		var person = StubChurn.sam
 		person["id"] = "other"
 		rig.signedIn(person)
 		await rig.checkAlerts()
-		#expect(!rig.churn.requested("POST playback/items/j1/stop"))
+		#expect(!rig.api.requested("POST playback/items/j1/stop"))
 		#expect(rig.spotlight.updates.isEmpty)
 	}
 
@@ -1140,10 +1155,10 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func abandonedPairing() async {
 		let rig = PhoneRig()
-		rig.churn.answer("POST tv/pair/start",Fixture.pairing())
-		rig.churn.answer("GET tv/pair/ABC123",["status":"approved","token":"t"])
+		rig.api.answer("POST tv/pair/start",Fixture.pairing())
+		rig.api.answer("GET tv/pair/ABC123",["status":"approved","token":"t"])
 		let gate = Signal()
-		let started = rig.churn.suspend(auth,until:gate.stream,completed:true)
+		let started = rig.api.suspend(auth,until:gate.stream,completed:true)
 		let attempt = Task { await rig.model.signInHere(StubChurn.baseURL) { _ in } }
 		await started.wait()
 		rig.model.changeServer()
@@ -1154,8 +1169,8 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func warmOutage() async {
-		let rig = await readyPhone()
-		rig.churn.lose(auth)
+		let rig = await ready()
+		rig.api.lose(auth)
 		await rig.activate()
 		rig.revoke()
 		await rig.refresh()
@@ -1173,9 +1188,9 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func missingIdentity() async throws {
 		let rig = PhoneRig()
 		rig.model.phase = .signIn(StubChurn.baseURL)
-		rig.churn.answer("POST tv/pair/start",Fixture.pairing())
-		rig.churn.answer("GET tv/pair/ABC123",["status":"approved","token":"t"])
-		rig.churn.answer(auth,["authenticated":true])
+		rig.api.answer("POST tv/pair/start",Fixture.pairing())
+		rig.api.answer("GET tv/pair/ABC123",["status":"approved","token":"t"])
+		rig.api.answer(auth,["authenticated":true])
 		rig.model.signIn(presenting:FakeApprovalPage())
 		try #require(await eventually { rig.phase == .ready || rig.message != nil })
 		#expect(rig.store.saved == nil)
@@ -1185,30 +1200,30 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func offlineLinks() async {
-		let rig = pairedPhone()
-		rig.churn.offline = true
+		let rig = paired()
+		rig.api.offline = true
 		rig.model.open(.play(itemId:"j1"))
 		rig.model.open(.title(itemId:"j3"))
 		await rig.start()
 		#expect(rig.playing == nil)
-		rig.churn.offline = false
+		rig.api.offline = false
 		await rig.activate()
 		#expect(rig.playing?.itemId == "j1")
 		#expect(rig.destination != nil)
 	}
 
 	@Test(arguments:["deny","revoked","retry","seen"]) func mixedClaims(mode:String) async throws {
-		let rig = pairedPhone()
+		let rig = paired()
 		var list = ArrivalList()
 		list.add(try decode(Fixture.dune), at:.now)
 		list.add(try decode(Fixture.severance), at:.now)
 		rig.defaults.set(try JSONEncoder().encode(list),forKey:"arrivals.sam")
 		await rig.restore()
 		rig.notices.deliveryFailed = true
-		rig.churn.answer(catalog,["state":"ok","items":[Fixture.duneInLibrary]])
+		rig.api.answer(catalog,["state":"ok","items":[Fixture.duneInLibrary]])
 		await rig.checkAlerts()
 		func bothArrived() {
-			rig.churn.answer(catalog,["state":"ok","items":[Fixture.duneInLibrary,["id":"j7","name":"Severance","type":"Series","tvdbId":371980]]])
+			rig.api.answer(catalog,["state":"ok","items":[Fixture.duneInLibrary,["id":"j7","name":"Severance","type":"Series","tvdbId":371980]]])
 		}
 		if mode == "seen" {
 			bothArrived()
@@ -1233,15 +1248,15 @@ private struct TimingOutArtwork: HTTPTransport {
 		}
 		if mode == "deny" {
 			bothArrived()
-			rig.churn.answer(claim,status:403,[:] as [String:String])
+			rig.api.answer(claim,status:403,[:] as [String:String])
 			await rig.checkAlerts()
 			#expect(!rig.hasArrivalWork)
 			return
 		}
 		rig.notices.deliveryFailed = false
 		bothArrived()
-		rig.churn.answer(claim,status:503,[:] as [String:String])
-		let started = rig.churn.suspend(claim)
+		rig.api.answer(claim,status:503,[:] as [String:String])
+		let started = rig.api.suspend(claim)
 		let task = Task { await rig.model.checkBackgroundArrivals() }
 		await started.wait()
 		#expect(rig.notices.allPosted.count == 1)
@@ -1257,15 +1272,15 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func returnToOwner() async throws {
-		let rig = pairedPhone()
+		let rig = paired()
 		await rig.seedVideo(ownerInvite.server)
 		rig.defaults.set([ownerInvite.server.absoluteString,"sam"],forKey:"offlineOwner")
 		await rig.start()
 		try #require(rig.needsDownloadDecision)
 		rig.model.keepPreviousDownloads()
-		rig.churn.answer("POST tv/pair/start",Fixture.pairing())
-		rig.churn.answer("POST tv/pair/ABC123/use-invite",[:] as [String:Any])
-		rig.churn.answer("GET tv/pair/ABC123",Fixture.approved)
+		rig.api.answer("POST tv/pair/start",Fixture.pairing())
+		rig.api.answer("POST tv/pair/ABC123/use-invite",[:] as [String:Any])
+		rig.api.answer("GET tv/pair/ABC123",Fixture.approved)
 		rig.model.accept(ownerInvite)
 		#expect(await eventually { rig.phase == .ready })
 		#expect(rig.store.saved?.baseURL == ownerInvite.server)
@@ -1275,38 +1290,38 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func invitationDuringRevocation() async {
 		let gate = Signal()
 		let signal = Signal()
-		let rig = PhoneRig(signedIn:household(),reconnecting:Task { await gate.wait() })
+		let rig = paired(waiting:gate)
 		rig.shelf.onReconnectWait = { signal.finish() }
 		rig.revoke()
 		let launch=Task { await rig.start(); signal.finish() }
 		await signal.wait()
 		let hold = Signal()
-		_ = rig.churn.suspend("POST tv/pair/start",until:hold.stream)
+		_ = rig.api.suspend("POST tv/pair/start",until:hold.stream)
 		rig.model.accept(ownerInvite)
 		#expect(rig.phase == .finding)
 		#expect(rig.defaults.string(forKey:"cleanupAccount") != nil)
 		gate.finish()
 		await launch.value
-		#expect(await eventually { rig.churn.requested("POST tv/pair/start") })
+		#expect(await eventually { rig.api.requested("POST tv/pair/start") })
 		#expect(rig.phase == .finding)
 		hold.finish()
 	}
 
 	@Test(arguments:[true,false]) func missingRestoredUser(background:Bool) async {
-		let rig = pairedPhone()
-		rig.churn.answer(auth,["authenticated":true])
+		let rig = paired()
+		rig.api.answer(auth,["authenticated":true])
 		if background {
 			await rig.restore()
-			rig.churn.answer(activityRoute, ["items":[Fixture.downloading()]])
+			rig.api.answer(activityRoute, ["items":[Fixture.downloading()]])
 			await rig.checkAlerts()
 			#expect(rig.downloads.items.isEmpty)
 		} else { await rig.start() }
 		await rig.refresh()
-		#expect(!rig.churn.requested(catalog))
+		#expect(!rig.api.requested(catalog))
 		#expect(rig.store.deletes == 0)
 		rig.signedIn(StubChurn.sam)
 		await rig.activate()
-		#expect(rig.churn.requested(catalog))
+		#expect(rig.api.requested(catalog))
 	}
 
 	@Test func provisionalShelf() async throws {
@@ -1323,31 +1338,31 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func offlineDownloads() async {
-		let rig = pairedPhone()
-		rig.churn.offline = true
+		let rig = paired()
+		rig.api.offline = true
 		rig.model.open(.title(itemId:"j1"))
 		rig.model.showOnItsWay()
 		await rig.start()
 		#expect(rig.destination == .onItsWay)
-		rig.churn.offline=false
+		rig.api.offline=false
 		await rig.refresh()
 		#expect(rig.destination == .onItsWay)
 	}
 
 	@Test func deferredAction() async {
-		let rig = pairedPhone()
-		rig.churn.answer(catalog, status:503, [:])
+		let rig = paired()
+		rig.api.answer(catalog, status:503, [:])
 		var runs = 0
 		rig.model.onceReady { runs += 1 }
 		await rig.start()
 		#expect(runs == 0)
-		rig.churn.answer(catalog, ["state":"ok","items":[Fixture.duneInLibrary]])
+		rig.api.answer(catalog, ["state":"ok","items":[Fixture.duneInLibrary]])
 		await rig.refresh()
 		#expect(runs == 1)
 	}
 
 	@Test(arguments:[true,false]) func lockedPhone(background: Bool) async {
-		let rig = pairedPhone()
+		let rig = paired()
 		rig.store.pairingTemporarilyUnavailable = true
 		await rig.start()
 		#expect(rig.phase == .launching)
@@ -1366,8 +1381,8 @@ private struct TimingOutArtwork: HTTPTransport {
 		await rig.seedVideo()
 		try #require(rig.shelf.title("j1") != nil)
 		rig.model.phase = .signIn(StubChurn.baseURL)
-		rig.churn.answer("POST tv/pair/start", Fixture.pairing())
-		rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
+		rig.api.answer("POST tv/pair/start", Fixture.pairing())
+		rig.api.answer("GET tv/pair/ABC123", Fixture.approved)
 		rig.model.signIn(presenting: FakeApprovalPage())
 		try #require(await eventually { rig.phase == .ready || rig.phase == .launching })
 		try #require(rig.needsDownloadDecision)
@@ -1379,7 +1394,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect((rig.shelf.title("j1") == nil) == remove)
 		#expect(rig.phase == .address)
 		if remove {
-			rig.churn.answer("POST tv/pair/ABC123/use-invite",[:] as [String:Any])
+			rig.api.answer("POST tv/pair/ABC123/use-invite",[:] as [String:Any])
 			rig.model.accept(ownerInvite)
 			try #require(await eventually { rig.phase == .ready })
 			await rig.refresh()
@@ -1396,25 +1411,25 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func subtitleRetry() async throws {
-		let rig = await readyPhone(wifi:true)
+		let rig = await ready(wifi:true)
 		rig.offerMovie(phone:"phone")
 		try rig.captions("j1")
 		await rig.poll()
 		let shelf = rig.shelf
 		try #require(shelf.title("j1")?.pendingCaptions == true)
 		let client = try #require(rig.client?.wifiOnly)
-		let started = rig.churn.suspend(video)
+		let started = rig.api.suspend(video)
 		let task = Task { await shelf.resumeExtras(client) { true } }
 		await started.wait()
 		task.cancel()
 		await task.value
-		rig.churn.answer("GET playback/items/j1/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+		rig.api.answer("GET playback/items/j1/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
 		await shelf.resumeExtras(client) { true }
 		#expect(shelf.captions("j1")?.contains("Hello") == true)
 	}
 
 	@Test func arrivalWithoutPairing() async throws {
-		let rig = pairedPhone()
+		let rig = paired()
 		try await rig.restoreArrival()
 		try #require(rig.activeCount == 1)
 		rig.requireCleanup()
@@ -1424,12 +1439,12 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test(arguments:[0,1,2]) func offlineQueueLookup(_ mode:Int) async {
 		let background = mode == 1
-		let rig = pairedPhone()
-		rig.churn.offline = true
+		let rig = paired()
+		rig.api.offline = true
 		rig.model.playSpoken("the bear")
-		rig.churn.answer("GET library/resume", ["state":"ok","items":[Fixture.resume("e1",series:"j3")]])
+		rig.api.answer("GET library/resume", ["state":"ok","items":[Fixture.resume("e1",series:"j3")]])
 		await rig.start()
-		rig.churn.offline = false
+		rig.api.offline = false
 		rig.useWiFi()
 		if mode != 2 { rig.offerMovie() }
 		await rig.model.checkQueuedDownloads(until:background ? .now + .seconds(10) : nil)
@@ -1443,22 +1458,22 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func offlineValidation() async {
-		let rig = pairedPhone()
-		rig.churn.offline = true
+		let rig = paired()
+		rig.api.offline = true
 		await rig.start()
-		rig.churn.offline = false
-		rig.churn.lose(auth)
-		let before = rig.churn.requests
+		rig.api.offline = false
+		rig.api.lose(auth)
+		let before = rig.api.requests
 		await rig.model.refreshDownloads()
-		#expect(Array(rig.churn.requests.dropFirst(before.count)) == [auth])
+		#expect(Array(rig.api.requests.dropFirst(before.count)) == [auth])
 	}
 
 	@Test func simultaneousSaves() async {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let gate = Signal()
 		rig.offerPlayback()
-		rig.churn.answer("GET playback/items/j2",Fixture.playback("j2"))
-		let start = rig.churn.suspend(video,until:gate.stream)
+		rig.api.answer("GET playback/items/j2",Fixture.playback("j2"))
+		let start = rig.api.suspend(video,until:gate.stream)
 		let first = rig.model.download("j1",seriesId:nil)
 		await start.wait()
 		await rig.model.download("j2",seriesId:nil)?.value
@@ -1470,28 +1485,28 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func offlineTapError() async {
 		let rig = await PhoneRig.restored()
-		rig.churn.offline = true
+		rig.api.offline = true
 		await rig.activate()
 		await rig.model.download("j1",seriesId:nil)?.value
 		#expect(rig.shelf.problem("j1") != nil)
 	}
 
 	@Test func logoutBeforeTap() async {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerPlayback()
 		let tap = rig.model.download("j1",seriesId:nil)
-		rig.model.signOut()
+		rig.logout()
 		await tap?.value
-		#expect(!rig.churn.requested(video))
+		#expect(!rig.api.requested(video))
 	}
 
 	@Test func newerPositionWins() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		try await rig.saveMovie()
 		let stop = "POST playback/items/j1/stop"
-		rig.churn.answer(stop, [:] as [String:Any])
+		rig.api.answer(stop, [:] as [String:Any])
 		let gate = Signal()
-		let sent = rig.churn.suspend(stop,until:gate.stream)
+		let sent = rig.api.suspend(stop,until:gate.stream)
 		let refresh = Task { await rig.refresh() }
 		await sent.wait()
 		rig.shelf.played("j1",positionTicks:240000000,sent:false)
@@ -1504,28 +1519,28 @@ private struct TimingOutArtwork: HTTPTransport {
 		let rig = await PhoneRig.restored()
 		var count = 0
 		rig.model.onceReady { count += 1 }
-		rig.churn.offline = true
+		rig.api.offline = true
 		await rig.activate()
 		#expect(count == 0)
-		rig.churn.offline = false
+		rig.api.offline = false
 		await rig.refresh()
 		#expect(count == 1)
 	}
 
 	@Test func idleDiscovery() async {
 		let rig = await PhoneRig.restored()
-		rig.churn.answer(activityRoute, ["items":[Fixture.downloading()]])
+		rig.api.answer(activityRoute, ["items":[Fixture.downloading()]])
 		await rig.background(10)
 		#expect(rig.activeCount == 1)
 	}
 
 	@Test(arguments:[true,false]) func removedWhilePreparing(cancel:Bool) async throws {
-		let rig = await readyPhone(wifi:true)
+		let rig = await ready(wifi:true)
 		rig.offerMovie()
 		rig.offerPlayback()
 		let gate = Signal()
 		defer { gate.finish() }
-		let suspended = rig.churn.suspend(video, until: gate.stream)
+		let suspended = rig.api.suspend(video, until: gate.stream)
 		let poll = Task { await rig.poll() }
 		for await _ in suspended { break }
 		let request = try #require(rig.movieInbox.first)
@@ -1533,7 +1548,7 @@ private struct TimingOutArtwork: HTTPTransport {
 			await rig.model.dismissTransfer(request)
 			#expect(rig.movieInbox.isEmpty)
 		} else {
-			rig.churn.answer(catalog,["state":"ok","items":[] as [String]])
+			rig.api.answer(catalog,["state":"ok","items":[] as [String]])
 			await rig.refresh()
 		}
 		gate.finish()
@@ -1543,18 +1558,18 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func idleCompletion() async {
 		let rig = await PhoneRig.restored()
-		rig.churn.answer(activityRoute, ["items":[] as [Any]])
-		rig.churn.answer(catalog, ["state":"ok", "items":StubChurn.library + [Fixture.duneInLibrary]])
+		rig.api.answer(activityRoute, ["items":[] as [Any]])
+		rig.api.answer(catalog, ["state":"ok", "items":StubChurn.library + [Fixture.duneInLibrary]])
 		rig.model.lastLibraryCheck = .distantPast
 		await rig.background(10)
-		#expect(rig.churn.requested("GET library/requested"))
+		#expect(rig.api.requested("GET library/requested"))
 		#expect(rig.movies.contains { $0.name == "Dune" })
 	}
 
 	@Test func cancelledInbox() async {
-		let rig=await readyPhone()
+		let rig=await ready()
 		rig.offerMovie()
-		let started=rig.churn.suspend(inbox,completed:true)
+		let started=rig.api.suspend(inbox,completed:true)
 		let task=Task { await rig.poll() }
 		await started.wait()
 		task.cancel()
@@ -1563,19 +1578,19 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func staleMovies() async {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerMovie()
 		await rig.poll()
 		rig.useWiFi()
 		rig.offerPlayback()
-		let started = rig.churn.suspend(inbox)
+		let started = rig.api.suspend(inbox)
 		let deadline = ContinuousClock.now + .seconds(120)
 		await rig.model.checkQueuedDownloads(until: deadline) { instant in
 			#expect(instant == deadline)
 			if instant == deadline { await started.wait() }
 		}
 		#expect(!rig.hasMovie)
-		rig.churn.answer(inbox,["phoneId":"p","requests":[]] as [String:Any])
+		rig.emptyInbox()
 		await rig.poll()
 		#expect(rig.movieInbox.isEmpty)
 		#expect(!rig.hasMovie)
@@ -1584,31 +1599,31 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func logoutDuringLookup() async throws {
 		let gate = Signal()
 		defer { gate.finish() }
-		let rig = PhoneRig(signedIn:household(), reconnecting: Task { await gate.wait() })
+		let rig = paired(waiting:gate)
 		await rig.start()
 		let client = try #require(rig.client)
 		let release = Signal()
-		rig.churn.answer(video,Fixture.playback())
-		let started = rig.churn.suspend(video,until:release.stream)
+		rig.offerPlayback()
+		let started = rig.api.suspend(video,until:release.stream)
 		let task = Task { await rig.shelf.download("j1",seriesId:nil,client:client) }
 		await started.wait()
-		rig.model.signOut()
+		rig.logout()
 		release.finish()
 		await task.value
 		#expect(rig.shelf.title("j1") == nil)
 	}
 
 	@Test func offlineCancellation() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerMovie()
 		await rig.poll()
 		try #require(rig.movieInbox.count == 1)
-		let cold = PhoneRig(signedIn: household(), defaults: rig.defaults)
+		let cold = paired(rig.defaults)
 		cold.churn.offline = true
 		await cold.start()
 		let movie = try #require(cold.movieInbox.first)
 		await cold.model.dismissTransfer(movie)
-		let online = PhoneRig(signedIn: household(), defaults: rig.defaults)
+		let online = paired(rig.defaults)
 		online.churn.answer(inbox,["phoneId":"p","requests":[["id":"one","itemId":"j1"]]])
 		await online.start()
 		await online.poll()
@@ -1617,10 +1632,10 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func widgetExpiry() async {
-		let rig = pairedPhone()
-		rig.churn.answer("GET library/resume",["state":"ok","items":[Fixture.resume("j1")]])
+		let rig = paired()
+		rig.api.answer("GET library/resume",["state":"ok","items":[Fixture.resume("j1")]])
 		let gate = Signal()
-		let started = rig.churn.suspend("GET library/images/j1",until:gate.stream)
+		let started = rig.api.suspend("GET library/images/j1",until:gate.stream)
 		await rig.start()
 		await started.wait()
 		let waiter = Task { await rig.model.widgetsSaved() }
@@ -1630,29 +1645,29 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func staleCancellation() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerMovie()
 		await rig.poll()
 		let request = try #require(rig.movieInbox.first)
 		await rig.model.dismissTransfer(request)
 		rig.useWiFi()
 		for _ in 0..<3 { await rig.poll() }
-		#expect(!rig.churn.requested(video))
+		#expect(!rig.api.requested(video))
 		#expect(rig.movieInbox.isEmpty)
-		#expect(rig.churn.body(of:inbox)?["received"] as? [String] == ["one"])
+		#expect(rig.api.body(of:inbox)?["received"] as? [String] == ["one"])
 	}
 
 	@Test func boundedArrival() async {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let gate = Signal()
-		let started = rig.churn.suspend(activityRoute,until:gate.stream)
+		let started = rig.api.suspend(activityRoute,until:gate.stream)
 		let refresh = Task { await rig.model.phoneRefresh(until:.now, alertTimeout:{ _ in await started.wait() }) }
 		await gate.check(refresh)
 		#expect(rig.shouldScheduleRefresh)
 	}
 
 	@Test(arguments: [true,false]) func notificationScope(signOut: Bool) async throws {
-		let rig = pairedPhone()
+		let rig = paired()
 		try await rig.restoreArrival()
 		rig.duneArrived()
 		let gate = Signal()
@@ -1664,7 +1679,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		}
 		let refresh = Task { await rig.checkAlerts() }
 		await started.wait()
-		if signOut { rig.model.signOut() }
+		if signOut { rig.logout() }
 		gate.finish()
 		await refresh.value
 		#expect(rig.notices.allPosted.isEmpty)
@@ -1673,12 +1688,12 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test(arguments:[200,401,403]) func seenOrRevokedClaim(status:Int) async throws {
-		let rig = pairedPhone()
+		let rig = paired()
 		try await rig.restoreArrival()
 		rig.duneArrived()
 		let gate = Signal()
-		rig.churn.answer(claim,status:status,["keys":[Fixture.duneKey]])
-		let started = rig.churn.suspend(claim,until:gate.stream)
+		rig.api.answer(claim,status:status,["keys":[Fixture.duneKey]])
+		let started = rig.api.suspend(claim,until:gate.stream)
 		let task = Task { await rig.checkAlerts() }
 		await started.wait()
 		if status == 200 { rig.model.saw(try #require(rig.arrivals.unseenReady.first)) }
@@ -1694,29 +1709,29 @@ private struct TimingOutArtwork: HTTPTransport {
 		await rig.start()
 		let gate = Signal()
 		defer { gate.finish() }
-		let started = rig.churn.suspend("DELETE sign-in-alerts",until:gate.stream)
-		rig.model.signOut()
+		let started = rig.api.suspend("DELETE sign-in-alerts",until:gate.stream)
+		rig.logout()
 		await started.wait()
-		#expect(!rig.churn.requested("POST auth/logout"))
+		#expect(!rig.api.requested("POST auth/logout"))
 	}
 
 	@Test(arguments:[0,1,2]) func durableClaim(mode:Int) async throws {
 		let denied = mode==1, granted = mode==2
 		let defaults = freshDefaults()
-		let rig = PhoneRig(signedIn: household(), defaults: defaults)
+		let rig = paired(defaults)
 		try await rig.restoreArrival()
 		let response = ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]] as [String:Any]
-		rig.churn.answer(catalog, response)
-		rig.churn.answer(claim, status:granted ? 200 : 503, ["keys":[Fixture.duneKey]])
-		let started = rig.churn.suspend(claim,completed:granted || denied)
+		rig.api.answer(catalog, response)
+		rig.api.answer(claim, status:granted ? 200 : 503, ["keys":[Fixture.duneKey]])
+		let started = rig.api.suspend(claim,completed:granted || denied)
 		let task = Task { await rig.background(90) }
 		await started.wait()
 		task.cancel()
 		await task.value
 		#expect(rig.notices.allPosted.isEmpty)
-		let next = PhoneRig(signedIn:household(),defaults:defaults)
-		if denied || granted { next.churn.answer(claim,["keys":[String]()]) }
-		next.churn.answer(catalog, response)
+		let next = paired(defaults)
+		if denied || granted { next.api.answer(claim,["keys":[String]()]) }
+		next.api.answer(catalog, response)
 		await next.start()
 		await next.refresh()
 		#expect(next.notices.allPosted.map(\.key) == (denied ? [] : [Fixture.duneKey]))
@@ -1724,7 +1739,7 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func backgroundRevocation() async {
 		let gate = Signal()
-		let rig = PhoneRig(signedIn:household(),reconnecting:Task { await gate.wait() })
+		let rig = paired(waiting:gate)
 		await rig.restore()
 		rig.revoke()
 		let began = Signal()
@@ -1759,20 +1774,20 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func independentPushCleanup() async {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let gate = Signal()
 		defer { gate.finish() }
-		let push = rig.churn.suspend("DELETE live-activity",until:gate.stream)
-		rig.churn.lose("POST auth/logout")
-		rig.churn.answer("POST auth/logout",status:204,[:] as [String:String])
-		rig.model.signOut()
+		let push = rig.api.suspend("DELETE live-activity",until:gate.stream)
+		rig.api.lose("POST auth/logout")
+		rig.api.answer("POST auth/logout",status:204,[:] as [String:String])
+		rig.logout()
 		for await _ in push { break }
-		let attempted = await eventually { rig.churn.requests.filter { $0 == "POST auth/logout" }.count == 2 }
+		let attempted = await eventually { rig.api.requests.filter { $0 == "POST auth/logout" }.count == 2 }
 		#expect(attempted)
 	}
 
 	@Test(arguments:[true,false]) func monitorWins(_ wifi:Bool) async {
-		let rig = await readyPhone()
+		let rig = await ready()
 		await rig.model.phoneRefresh(until:.now + .seconds(8)) {
 			rig.model.downloadWiFi = wifi
 			return !wifi
@@ -1781,16 +1796,16 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func expiredPathBudget() async throws {
-		let rig = pairedPhone()
+		let rig = paired()
 		try await rig.restoreArrival()
 		rig.duneArrived()
 		await rig.model.phoneRefresh(until: .now, alertReserve:.seconds(30))
 		#expect(rig.notices.allPosted.map(\.key) == [Fixture.duneKey])
-		#expect(!rig.churn.requested(inbox))
+		#expect(!rig.api.requested(inbox))
 	}
 
 	@Test func revokedActions() async {
-		let rig = pairedPhone()
+		let rig = paired()
 		rig.revoke()
 		var ran = false
 		rig.model.onceReady { ran = true }
@@ -1800,25 +1815,25 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func staleInbox() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let oldSession = rig.signOuts
 		let oldClient = try #require(rig.client)
 		let gate = Signal()
 		defer { gate.finish() }
-		let started = rig.churn.suspend(inbox, until:gate.stream)
+		let started = rig.api.suspend(inbox, until:gate.stream)
 		let old = Task { await rig.poll() }
 		await started.wait()
-		rig.model.signOut()
+		rig.logout()
 		rig.model.phase = .signIn(StubChurn.baseURL)
 		await rig.switchAccount()
 		rig.offerMovie(phone:"next",id:"new")
 		await rig.poll()
 		#expect(rig.movieInbox.first?.id == "new")
-		let before = rig.churn.requests.count
+		let before = rig.api.requests.count
 		rig.defaults.set(["private-receipt"], forKey:"phoneMovieReceipts."+PhoneModel.scope(StubChurn.baseURL.absoluteString,"other"))
 		#expect(!(await rig.model.refreshInbox(oldClient, session:oldSession)))
-		#expect(!rig.churn.requests.dropFirst(before).contains(inbox))
-		#expect(rig.churn.body(of:inbox)?["received"] as? [String] != ["private-receipt"])
+		#expect(!rig.api.requests.dropFirst(before).contains(inbox))
+		#expect(rig.api.body(of:inbox)?["received"] as? [String] != ["private-receipt"])
 		gate.finish()
 		await old.value
 		#expect(rig.movieInbox.first?.id == "new")
@@ -1826,36 +1841,36 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func coldLibrarySnapshot() async {
 		let defaults = freshDefaults()
-		let first = PhoneRig(signedIn: household(), defaults: defaults)
+		let first = paired(defaults)
 		await first.start()
 		let pending = ["phoneId":"p","requests":[["id":"one","itemId":"fresh"]]] as [String:Any]
 		first.churn.answer(inbox,pending)
 		first.model.downloadWiFi = true
 		await first.poll()
-		let next = PhoneRig(signedIn: household(), defaults: defaults)
+		let next = paired(defaults)
 		await next.model.restoreBackgroundSession()
-		next.churn.answer(inbox,pending)
+		next.api.answer(inbox,pending)
 		next.useWiFi()
-		next.churn.answer(catalog, ["state":"ok","items":[["id":"fresh","type":"Movie","name":"Fresh"]]])
-		next.churn.answer("GET playback/items/fresh",Fixture.playback("fresh"))
+		next.api.answer(catalog, ["state":"ok","items":[["id":"fresh","type":"Movie","name":"Fresh"]]])
+		next.api.answer("GET playback/items/fresh",Fixture.playback("fresh"))
 		await next.poll()
 		#expect(next.shelf.hasTransferOrCopy("fresh"))
 	}
 
 	@Test func recentCellularCheck() async {
 		let defaults = freshDefaults()
-		let first = PhoneRig(signedIn: household(), defaults: defaults)
+		let first = paired(defaults)
 		await first.model.phoneRefresh(until: .now + .seconds(30)) { false }
 		#expect(first.churn.requested(catalog))
-		let next = PhoneRig(signedIn: household(), defaults: defaults)
+		let next = paired(defaults)
 		await next.model.phoneRefresh(until: .now + .seconds(30)) { false }
-		#expect(next.churn.requested(inbox))
-		#expect(next.churn.requested(activityRoute))
-		#expect(!next.churn.requested(catalog))
+		#expect(next.api.requested(inbox))
+		#expect(next.api.requested(activityRoute))
+		#expect(!next.api.requested(catalog))
 	}
 
 	@Test func revokedWithInboxDown() async {
-		let rig = pairedPhone()
+		let rig = paired()
 		rig.inboxOutage()
 		rig.revoke()
 		await rig.background(8)
@@ -1865,7 +1880,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func sharedLookupBackoff() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let pending = PhoneModel.EpisodeSave(id: UUID(), show: 10, seriesId: nil, tvdbId: nil, name: "Other", season: 1, number: 1)
 		rig.defaults.set(try JSONEncoder().encode([pending]), forKey: episodeKey)
 		rig.model.restoreEpisodeSaves()
@@ -1881,12 +1896,12 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func expiredMovieError() async {
-		let rig = await readyPhone(wifi:true)
+		let rig = await ready(wifi:true)
 		rig.offerMovie(phone:"phone")
 		rig.playbackOutage()
 		await rig.poll()
 		#expect(rig.shelf.problems["j1"] != nil)
-		rig.churn.answer(inbox, ["phoneId": "phone", "requests": [] as [[String: String]]])
+		rig.emptyInbox("phone")
 		await rig.poll()
 		#expect(rig.shelf.problems["j1"] == nil)
 		#expect(rig.failedRequests["one"] == nil)
@@ -1894,9 +1909,9 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test(arguments:[true,false]) func idleRevocation(restart:Bool) async {
 		let first = await PhoneRig.ready()
-		let rig = restart ? PhoneRig(signedIn:household(),defaults:first.defaults) : first
+		let rig = restart ? paired(first.defaults) : first
 		let before = rig.libraryReads
-		rig.churn.answer(activityRoute,["items":[] as [Any]])
+		rig.api.answer(activityRoute,["items":[] as [Any]])
 		rig.inboxOutage()
 		rig.revoke()
 		await rig.background(8)
@@ -1905,26 +1920,26 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func lookupRetry() async {
-		let rig = await readyPhone(wifi:true)
+		let rig = await ready(wifi:true)
 		rig.offerMovie(item:"new")
-		rig.churn.lose(catalog)
+		rig.api.lose(catalog)
 		await rig.poll()
-		rig.churn.answer(catalog, ["state":"ok","items":[["id":"new","type":"Movie","name":"New"]]])
-		rig.churn.answer("GET playback/items/new",Fixture.playback("new"))
+		rig.api.answer(catalog, ["state":"ok","items":[["id":"new","type":"Movie","name":"New"]]])
+		rig.api.answer("GET playback/items/new",Fixture.playback("new"))
 		await rig.poll()
 		#expect(rig.shelf.hasTransferOrCopy("new"))
 	}
 
 	@Test func expiredRequests() async {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerMovie()
 		await rig.poll()
 		#expect(rig.movieInbox.count == 1)
-		rig.churn.answer(inbox, ["phoneId":"p","requests":[] as [[String:String]]])
+		rig.emptyInbox()
 		rig.useWiFi()
 		await rig.poll()
 		#expect(rig.movieInbox.isEmpty)
-		#expect(!rig.churn.requested(video))
+		#expect(!rig.api.requested(video))
 	}
 
 	@Test func interruptedFirstLook() async {
@@ -1933,31 +1948,31 @@ private struct TimingOutArtwork: HTTPTransport {
 		rig.model.onceReady { ready = true }
 		await rig.activate()
 		#expect(ready)
-		#expect(rig.churn.requested(catalog))
+		#expect(rig.api.requested(catalog))
 	}
 
 	@Test func idleInbox() async {
-		let rig = pairedPhone()
+		let rig = paired()
 		rig.model.lastLibraryCheck = .now
 		await rig.restore()
 		await rig.background(10)
-		#expect(rig.churn.requested(inbox))
-		#expect(!rig.churn.requested(catalog))
-		#expect(rig.churn.requested(activityRoute))
+		#expect(rig.api.requested(inbox))
+		#expect(!rig.api.requested(catalog))
+		#expect(rig.api.requested(activityRoute))
 	}
 
 	@Test func coldInbox() async {
-		let rig = pairedPhone()
+		let rig = paired()
 		rig.offerMovie()
 		await rig.restore()
-		#expect(!rig.churn.requested(catalog))
+		#expect(!rig.api.requested(catalog))
 		await rig.poll()
 		#expect(rig.phase == .ready)
 		#expect(rig.movieInbox.first?.id == "one")
 	}
 
 	@Test func cancelledEpisode() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerPlayback()
 		let client = try #require(rig.client)
 		await rig.shelf.download("j1", seriesId: "j3", client: client, automaticWiFi: true, stillRequested: { false })
@@ -1965,11 +1980,11 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func liveRevocation() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		rig.offerMovie()
 		await rig.poll()
 		try #require(!rig.movieInbox.isEmpty)
-		rig.churn.answer(inbox, status: 401, [:] as [String: String])
+		rig.api.answer(inbox, status: 401, [:] as [String: String])
 		await rig.poll()
 		#expect(rig.client == nil)
 		#expect(rig.movieInbox.isEmpty)
@@ -1977,7 +1992,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func replacedRequest() async throws {
-		let rig = await readyPhone(wifi:true)
+		let rig = await ready(wifi:true)
 		rig.offerMovie()
 		rig.playbackOutage()
 		await rig.poll()
@@ -1989,10 +2004,10 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func independentMovieLookup() async {
-		let rig = await readyPhone(wifi:true)
-		rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "new"], ["id": "two", "itemId": "j1"]]])
+		let rig = await ready(wifi:true)
+		rig.api.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "new"], ["id": "two", "itemId": "j1"]]])
 		rig.offerPlayback()
-		let started = rig.churn.suspend(catalog)
+		let started = rig.api.suspend(catalog)
 		let task = Task { await rig.poll() }
 		await started.wait()
 		for await _ in rig.transferStarted.stream { break }
@@ -2003,17 +2018,17 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func newMovieRefresh() async {
-		let rig = await readyPhone(wifi:true)
+		let rig = await ready(wifi:true)
 		rig.offerMovie(item:"fresh")
-		rig.churn.answer(catalog, ["state": "ok", "items": StubChurn.library + [["id": "fresh", "type": "Movie", "name": "Fresh"]]])
-		rig.churn.answer("GET playback/items/fresh", Fixture.playback("fresh"))
+		rig.api.answer(catalog, ["state": "ok", "items": StubChurn.library + [["id": "fresh", "type": "Movie", "name": "Fresh"]]])
+		rig.api.answer("GET playback/items/fresh", Fixture.playback("fresh"))
 		await rig.poll()
 		#expect(rig.shelf.hasTransferOrCopy("fresh"))
-		#expect(rig.churn.restricted(catalog))
+		#expect(rig.api.restricted(catalog))
 	}
 
 	@Test func noRetryLoop() async throws {
-		let rig = await readyPhone()
+		let rig = await ready()
 		let client = try #require(rig.client)
 		rig.useWiFi()
 		rig.offerPlayback()
@@ -2024,7 +2039,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		await rig.poll()
 		await rig.poll()
 		#expect(rig.shelf.problems["j1"] != nil)
-		#expect(rig.churn.requests.filter { $0 == video }.count == 2)
+		#expect(rig.api.requests.filter { $0 == video }.count == 2)
 	}
 
 	@Test func missingSession() async {

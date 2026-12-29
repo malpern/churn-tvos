@@ -1021,9 +1021,12 @@ final class PhoneModel {
 			guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
 			// A request from search may predate the show's first library entry.
 			// A title is only a lookup hint. Require the same server show ID.
-			let candidates = lookup
+			var candidates = lookup
 				? shows.filter { $0.id != request.seriesId && request.matchesShow($0) }.map(\.id)
 				: request.seriesId.map { [$0] } ?? []
+			if lookup,candidates.isEmpty,let next=backgroundOrder(shows.filter { $0.tvdbId==nil || request.tvdbId==nil },queue:"series.\(request.show)",background:true).first {
+				candidates=[next.id]
+			}
 			for candidate in candidates.map(Optional.some) + (lookup ? [nil] : []) {
 				if let deadline, ContinuousClock.now >= deadline { return }
 				let detail:ShowDetail?
@@ -1051,9 +1054,9 @@ final class PhoneModel {
 					cancelSave(request.id)
 					break
 				}
-				guard let series=candidate else { break }
+				let series=candidate
 				guard let episode, episode.playable, let id = episode.jellyfinId else {
-					if !lookup && (details[series] != nil || missing.contains(series)) { episodeSaves[index].needsLookup = true }
+					if !lookup, let series, detail != nil || missing.contains(series) { episodeSaves[index].needsLookup = true }
 					continue
 				}
 				episodeSaves[index].needsLookup = nil
@@ -1961,18 +1964,18 @@ final class PhoneModel {
     /// may have been launched in the background for this, before it has
     /// opened anyone's library, so the saved sign-in is used directly.
     func answerFromAlert(_ device: WaitingDevice, allow: Bool) async {
-        guard !demo, !locallySignedOut else { return }
-        let client = client ?? store.load().flatMap { saved in
-            saved.current.map { ChurnClient(baseURL: saved.baseURL, token: $0.token, transport: transport) }
-        }
-        guard let client else { return }
+		let generation=signOuts
+		guard !locallySignedOut, !demo, let saved=store.load(),let person=saved.current else { return }
+		let client=ChurnClient(baseURL:saved.baseURL,token:person.token,transport:transport)
+		guard let auth=try? await client.session(),auth.authenticated,auth.user?.id==person.userId,
+			  !person.userId.isEmpty,!Task.isCancelled,generation==signOuts,store.load()==saved else { return }
         answeredDevices.insert(device.code)
         if waitingDevice?.code == device.code { waitingDevice = nil }
         do {
             if allow { try await client.approveDevice(device) } else { try await client.denyDevice(device) }
         } catch {
             // Shown the next time the app is opened.
-            if allow { deviceProblem = Self.describe(error, signingIn: device.deviceName) }
+            if allow,generation==signOuts,store.load()==saved { deviceProblem = Self.describe(error, signingIn: device.deviceName) }
         }
     }
 
