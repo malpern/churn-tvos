@@ -200,8 +200,14 @@ final class PhoneModel {
     // MARK: Signing in
 
     private var restoringSession = false
+    private var needsForegroundValidation = false
+    private var removalTask: Task<Void, Never>?
 
     func start() async {
+        if phase == .ready, needsForegroundValidation {
+            await validateRestoredSession()
+            return
+        }
         guard phase == .launching, !restoringSession else { return }
         restoringSession = true
         defer { restoringSession = false }
@@ -504,14 +510,38 @@ final class PhoneModel {
 
     /// - Parameter checking: ask Churn whether the saved token still works.
     private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
+        let opening = signOuts
+        await removalTask?.value
+        guard opening == signOuts else { return }
+        #if os(iOS)
+        if defaults.bool(forKey: "offlineCleanupRequired") {
+            await offline.waitForTransfers()
+            await offline.removeAll()
+            guard opening == signOuts else { return }
+            guard offline.shelf.titles.isEmpty else {
+                store.delete()
+                self.user = nil
+                self.personId = nil
+                message = String(localized: "Churn is still removing previous downloads. Try signing in again in a moment.")
+                phase = .signIn(client.baseURL)
+                return
+            }
+            defaults.removeObject(forKey: "offlineCleanupRequired")
+        }
+        #endif
+        needsForegroundValidation = !loadLibrary
         if checking {
             do {
                 let session = try await client.session()
+                guard opening == signOuts else { return }
                 guard session.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
                 user = session.user
                 downloadsOn = session.downloads ?? true
             } catch let error as ChurnError where error.isUnauthorized {
+                guard opening == signOuts else { return }
+                if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
                 #if os(iOS)
+                defaults.set(true, forKey: "offlineCleanupRequired")
                 if let personId {
                     defaults.removeObject(forKey: "episodeSaves.\(client.baseURL.absoluteString).\(personId)")
                     defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).failed")
@@ -532,6 +562,7 @@ final class PhoneModel {
                 // Offline: keep the sign-in and show what there is.
             }
         }
+        guard opening == signOuts else { return }
         self.client = client
         // Churn updates the Live Activity by push between the app's own looks.
         activity.tokenChanged = { token in
@@ -879,6 +910,11 @@ final class PhoneModel {
             return true
         } catch let error as ChurnError where error.isUnauthorized {
             if session == signOuts { signOut() }
+        } catch ChurnError.http(status: 500...599, _, _) {
+            return session == signOuts && !movieInbox.isEmpty
+        } catch is URLError {
+            // A temporary outage must not prevent previously received work.
+            return session == signOuts && !movieInbox.isEmpty
         } catch {
             // Preserve receipts until the server is reachable again.
         }
@@ -903,6 +939,7 @@ final class PhoneModel {
 
     func signOut() {
         #if os(iOS)
+        defaults.set(true, forKey: "offlineCleanupRequired")
         episodeSaves = []
         downloadPhoneCode = nil
         failedRequests = [:]
@@ -933,7 +970,8 @@ final class PhoneModel {
         ratings.clear()
         watchLater.clear()
         defaults.removeObject(forKey: "usedPlayOnTV")
-        Task { await offline.removeAll() }
+        needsForegroundValidation = false
+        removalTask = Task { await offline.removeAll() }
         store.delete()
         if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil
@@ -1084,20 +1122,11 @@ final class PhoneModel {
             await checkQueuedDownloads(until: deadline)
             return
         }
-        await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                async let alerts = self.checkBackgroundArrivals()
-                await self.checkQueuedDownloads(until: deadline)
-                _ = await alerts
-                return true
-            }
-            group.addTask {
-                try? await Task.sleep(until: deadline, clock: .continuous)
-                return false
-            }
-            _ = await group.next()
-            group.cancelAll()
-        }
+        // Only the new queue work has a short deadline. Let the existing
+        // notification claim and delivery finish on their own lifecycle.
+        async let alerts = checkBackgroundArrivals()
+        await checkQueuedDownloads(until: deadline)
+        _ = await alerts
     }
     #endif
 
@@ -1109,6 +1138,8 @@ final class PhoneModel {
     func restoreBackgroundSession() async {
         if phase == .launching && !restoringSession {
             guard !demo, let saved = store.load(), let person = saved.current else { return }
+            restoringSession = true
+            defer { restoringSession = false }
             personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false, loadLibrary: false)
         }
@@ -1136,9 +1167,29 @@ final class PhoneModel {
     /// Waits for the widgets' files to be written.
     func widgetsSaved() async { await widgetsTask?.value }
 
+    private func validateRestoredSession() async {
+        guard needsForegroundValidation, let client else { return }
+        let current = signOuts
+        do {
+            let result = try await client.session()
+            guard current == signOuts else { return }
+            guard result.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
+            user = result.user
+            downloadsOn = result.downloads ?? true
+            needsForegroundValidation = false
+        } catch let error as ChurnError where error.isUnauthorized {
+            guard current == signOuts else { return }
+            signOut()
+            await removalTask?.value
+        } catch {
+            // Keep local copies accessible offline. Validate again on return.
+        }
+    }
+
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
+        await validateRestoredSession()
         guard phase == .ready else { return }
         if !demo && needsPushRegistration { push.register() }
         await checkWaitingDevices()

@@ -17,6 +17,7 @@ final class StubChurn: HTTPTransport {
         var seen: [String] = []
         var queries: [String] = []
         var bodies: [String: Data] = [:]
+        var cookieFree = Set<String>()
         var restricted = Set<String>()
         var suspended: [String: AsyncStream<Void>.Continuation] = [:]
         var offline = false
@@ -85,6 +86,8 @@ final class StubChurn: HTTPTransport {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
+    func cookieFree(_ route: String) -> Bool { state.withLock { $0.cookieFree.contains(route) } }
+
     func restricted(_ route: String) -> Bool { state.withLock { $0.restricted.contains(route) } }
 
     func suspend(_ route: String) -> AsyncStream<Void> {
@@ -99,6 +102,7 @@ final class StubChurn: HTTPTransport {
         let route = "\(request.httpMethod ?? "GET") \(path)"
         let (answer, offline) = state.withLock { s -> (Answer?, Bool) in
             s.seen.append(route)
+            if !request.httpShouldHandleCookies { s.cookieFree.insert(route) } else { s.cookieFree.remove(route) }
             if !request.allowsCellularAccess && !request.allowsExpensiveNetworkAccess && !request.allowsConstrainedNetworkAccess {
                 s.restricted.insert(route)
             } else { s.restricted.remove(route) }

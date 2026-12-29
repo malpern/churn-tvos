@@ -158,6 +158,48 @@ import Testing
         #expect(rig.churn.body(of: inbox)?["received"] as? [String] == ["one"])
     }
 
+    @Test func backgroundRestorationMustValidateOnForegroundEvenWithoutAnInbox() async {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.restoreBackgroundSession()
+        rig.churn.answer("GET auth/session", status: 401, [:] as [String: String])
+        await rig.model.becameActive()
+        #expect(rig.model.client == nil)
+        #expect(rig.store.load() == nil)
+    }
+
+    @Test func receivedMovieCanStartWhenOnlyInboxIsTemporarilyDown() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "j1"]]])
+        await rig.model.checkQueuedDownloads()
+        rig.churn.answer(inbox, status: 503, [:] as [String: String])
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        rig.model.downloadWiFi = true
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.hasTransferOrCopy("j1"))
+    }
+
+    @Test func oldLogoutCannotUseTheNextPersonsCookie() async throws {
+        let rig = await PhoneRig.ready()
+        let client = try #require(rig.model.client)
+        let other = client.signedIn(with: "next")
+        rig.cookies.setCookie(try #require(other.sessionCookie))
+        rig.churn.answer("POST auth/logout", [:] as [String:String])
+        try await client.signOutPhone()
+        #expect(rig.churn.cookieFree("POST auth/logout"))
+    }
+
+    @Test func interruptedCleanupFinishesBeforeRestoringTheNextSession() async throws {
+        let rig = PhoneRig(signedIn: household())
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "old", transport: rig.churn)
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        await rig.model.offline.download("j1", seriesId: nil, client: client)
+        try #require(rig.model.offline.title("j1") != nil)
+        rig.defaults.set(true, forKey: "offlineCleanupRequired")
+        await rig.model.restoreBackgroundSession()
+        #expect(rig.model.offline.title("j1") == nil)
+        #expect(!rig.defaults.bool(forKey: "offlineCleanupRequired"))
+    }
+
     @Test func revokedSessionClearsSavedTransfers() async throws {
         let rig = PhoneRig(signedIn: household())
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: rig.churn)

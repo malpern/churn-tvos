@@ -518,6 +518,9 @@ final class OfflineLibrary {
     func removeAll() async {
         storagePrompt = nil
         downloadGeneration += 1
+        restarting.removeAll()
+        automaticProblems.removeAll()
+        problems.removeAll()
         for title in shelf.titles { await remove(title.id) }
     }
 
