@@ -151,7 +151,7 @@ private struct SavedDownloadsView: View {
                             .accessibilityLabel("Cancel, \(movie?.name ?? request.itemId)")
                         }
                         .buttonStyle(.borderless)
-                        .disabled(model.checkingInbox)
+                        .disabled(model.startingMovie == request.id)
                     }
                 }
             }

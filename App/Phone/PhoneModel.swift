@@ -574,6 +574,7 @@ final class PhoneModel {
     private(set) var downloadPhoneCode: String?
     private(set) var movieInbox: [MovieTransfer] = []
     private(set) var checkingInbox = false
+    private(set) var startingMovie: String?
     var demoMode: Bool { demo }
     var downloadWiFi = false
     private var receiptKey: String {
@@ -626,6 +627,9 @@ final class PhoneModel {
     }
 
     func cancelSave(_ id: UUID) {
+        if let item = episodeSaves.first(where: { $0.id == id })?.itemID {
+            offline.retryQueuedDownload(item)
+        }
         episodeSaves.removeAll { $0.id == id }
     }
 
@@ -672,20 +676,20 @@ final class PhoneModel {
         let session = signOuts
         checkingInbox = true
         defer { checkingInbox = false }
-        await startEpisodeSaves(client, session: session)
+        let refreshed = await refreshInbox(client, session: session)
         guard session == signOuts, !Task.isCancelled else { return }
-        let receipts = defaults.stringArray(forKey: receiptKey) ?? []
-        guard let entries = try? await client.phoneInbox(received: receipts), session == signOuts else { return }
-        defaults.removeObject(forKey: receiptKey)
-        downloadPhoneCode = String(entries.phoneId.prefix(4))
-        movieInbox = entries.requests.filter { !receipts.contains($0.id) }
+        await startEpisodeSaves(client, session: session)
+        guard refreshed else { return }
         for entry in movieInbox {
             guard session == signOuts, !Task.isCancelled else { return }
+            guard movieInbox.contains(where: { $0.id == entry.id }) else { continue }
             let id = entry.itemId
             if !offline.hasTransferOrCopy(id) {
                 guard offline.title(id)?.removalRequested != true else { continue }
                 guard downloadWiFi, movies.contains(where: { $0.id == id }),
                       offline.problems[id] == nil, offline.storagePrompt == nil else { continue }
+                startingMovie = entry.id
+                defer { startingMovie = nil }
                 await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true) {
                     if session == signOuts { acknowledge(entry) }
                 }
@@ -694,11 +698,32 @@ final class PhoneModel {
             }
         }
         guard session == signOuts else { return }
-        let accepted = defaults.stringArray(forKey: receiptKey) ?? []
-        if !accepted.isEmpty, let remaining = try? await client.phoneInbox(received: accepted), session == signOuts {
-            defaults.removeObject(forKey: receiptKey)
-            movieInbox = remaining.requests.filter { !accepted.contains($0.id) }
+        if defaults.stringArray(forKey: receiptKey)?.isEmpty == false {
+            _ = await refreshInbox(client, session: session)
         }
+    }
+
+    private func refreshInbox(_ client: ChurnClient, session: Int) async -> Bool {
+        let receipts = Array((defaults.stringArray(forKey: receiptKey) ?? []).prefix(50))
+        do {
+            let entries = try await client.phoneInbox(received: receipts)
+            guard session == signOuts else { return false }
+            // Cancellations made during the request still need their own receipt.
+            let pending = defaults.stringArray(forKey: receiptKey) ?? []
+            defaults.set(pending.filter { !receipts.contains($0) }, forKey: receiptKey)
+            downloadPhoneCode = String(entries.phoneId.prefix(4))
+            let incoming = entries.requests.filter { !pending.contains($0.id) }
+            for request in incoming where !movieInbox.contains(where: { $0.id == request.id }) {
+                offline.retryQueuedDownload(request.itemId)
+            }
+            movieInbox = incoming
+            return true
+        } catch let error as ChurnError where error.isUnauthorized {
+            if session == signOuts { signOut() }
+        } catch {
+            // Preserve receipts until the server is reachable again.
+        }
+        return false
     }
 
     private func acknowledge(_ entry: MovieTransfer) {
@@ -709,7 +734,8 @@ final class PhoneModel {
     }
 
     func dismissTransfer(_ entry: MovieTransfer) async {
-        guard !checkingInbox, movieInbox.contains(where: { $0.id == entry.id }) else { return }
+        guard startingMovie != entry.id, movieInbox.contains(where: { $0.id == entry.id }) else { return }
+        offline.retryQueuedDownload(entry.itemId)
         acknowledge(entry)
         await checkQueuedDownloads()
     }

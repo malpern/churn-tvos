@@ -21,7 +21,9 @@ struct SendMovies: View {
             Text("Download to iPhone").font(.title2.bold())
             if let phones {
                 if phones.isEmpty {
-                    Text("Open the latest Churn on your iPhone and sign in with this account, then try again.")
+                    if problem == nil {
+                        Text("Open the latest Churn on your iPhone and sign in with this account, then try again.")
+                    }
                     Button("Try Again") { Task { await load() } }
                 } else {
                     Picker("iPhone", selection: $destination) {

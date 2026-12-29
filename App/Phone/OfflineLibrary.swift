@@ -57,6 +57,7 @@ final class OfflineLibrary {
     }
     /// Fetches the poster saved with a download. URLSession.shared sends
     /// Churn's session cookie, which signing in set.
+    @ObservationIgnored private let startAutomaticTransfer: ((URL, Bool) throws -> Void)?
     @ObservationIgnored private let artworkTransport: any HTTPTransport
 
     /// - Parameter name: a separate folder and session names for the demo, so
@@ -80,6 +81,7 @@ final class OfflineLibrary {
     ///   - availableBytes: the iPhone's free space, injected for tests.
     ///   - defaults: where the cellular choice is kept, or nil to forget it.
     init(directory: URL, sessions name: String?, artwork: any HTTPTransport,
+         startAutomaticTransfer: ((URL, Bool) throws -> Void)? = nil,
          fileConfiguration: URLSessionConfiguration? = nil, availableBytes: (() -> Int64?)? = nil,
          deleteItem: ((URL) throws -> Void)? = nil, defaults: UserDefaults? = nil) {
         self.defaults = defaults
@@ -87,6 +89,7 @@ final class OfflineLibrary {
         self.directory = directory
         self.availableBytes = availableBytes
         self.deleteItem = deleteItem ?? { try FileManager.default.removeItem(at: $0) }
+        self.startAutomaticTransfer = startAutomaticTransfer
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
         events.library = self
@@ -305,23 +308,36 @@ final class OfflineLibrary {
             title.wifiOnly = wifiOnly
             try shelf.add(title)
             let description = Self.taskDescription(for: title)
-            switch item.playbackMethod {
-            case .hls:
-                let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
-                let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
-                let configuration = AVAssetDownloadConfiguration(asset: asset, title: item.name)
-                let task = (wifiOnly ? wifiHLSSession : hlsSession)?.makeAssetDownloadTask(downloadConfiguration: configuration)
+            if automaticWiFi, let startAutomaticTransfer {
+                do { try startAutomaticTransfer(url, wifiOnly) }
+                catch {
+                    _ = try shelf.remove(itemId)
+                    throw error
+                }
+                didStart()
+            } else {
+                let task: URLSessionTask?
+                switch item.playbackMethod {
+                case .hls:
+                    let cookies = HTTPCookieStorage.shared.cookies(for: client.baseURL) ?? []
+                    let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: cookies])
+                    let configuration = AVAssetDownloadConfiguration(asset: asset, title: item.name)
+                    task = (wifiOnly ? wifiHLSSession : hlsSession)?.makeAssetDownloadTask(downloadConfiguration: configuration)
+                    if let task {
+                        nativeHLS[item.id] = NativeHLS(taskID: task.taskIdentifier, manifest: url, client: client)
+                    }
+                case .direct:
+                    task = (wifiOnly ? wifiFileSession : fileSession)?.downloadTask(with: url)
+                }
                 if let task {
-                    nativeHLS[item.id] = NativeHLS(taskID: task.taskIdentifier, manifest: url, client: client)
                     task.taskDescription = description
                     task.resume()
+                    didStart()
+                } else if automaticWiFi || fileSession != nil || hlsSession != nil {
+                    _ = try shelf.remove(itemId)
+                    throw URLError(.cannotCreateFile)
                 }
-            case .direct:
-                let task = (wifiOnly ? wifiFileSession : fileSession)?.downloadTask(with: url)
-                task?.taskDescription = description
-                task?.resume()
             }
-            didStart()
             await saveArtwork(title, client: client)
             await saveCaptions(item, for: title, client: client)
         } catch {

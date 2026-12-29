@@ -234,6 +234,7 @@ struct MacMainView: View {
                     .padding().background(.regularMaterial, in: Capsule()).padding()
                     .allowsHitTesting(false)
                     .task(id: text) {
+                        if #available(macOS 14, *) { AccessibilityNotification.Announcement(text).post() }
                         try? await Task.sleep(for: .seconds(3))
                         if !Task.isCancelled, model.phoneConfirmation == text { model.phoneConfirmation = nil }
                     }

@@ -208,3 +208,44 @@ private final class PausedArtwork: HTTPTransport {
         throw URLError(.cancelled)
     }
 }
+
+@MainActor @Suite struct PhoneQueueRecoveryTests {
+    let inbox = "POST iphone-downloads/inbox"
+
+    @Test func revocationWhileOpenSignsOut() async throws {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "j1"]]])
+        await rig.model.checkQueuedDownloads()
+        try #require(!rig.model.movieInbox.isEmpty)
+        rig.churn.answer(inbox, status: 401, [:] as [String: String])
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.client == nil)
+        #expect(rig.model.movieInbox.isEmpty)
+        #expect(rig.model.downloadPhoneCode == nil)
+    }
+
+    @Test func failedPreparationDoesNotBlockANewRequest() async throws {
+        let rig = await PhoneRig.ready()
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "j1"]]])
+        rig.churn.answer("GET playback/items/j1", status: 503, [:] as [String: String])
+        await rig.model.checkQueuedDownloads()
+        try #require(rig.model.offline.problems["j1"] != nil)
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "two", "itemId": "j1"]]])
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.hasTransferOrCopy("j1"))
+    }
+
+    @Test func missingSessionDoesNotConsumeRequest() async {
+        let churn = StubChurn()
+        let offline = OfflineLibrary(directory: freshFolder(), sessions: nil, artwork: churn)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn)
+        churn.answer("GET playback/items/j1", Fixture.playback())
+        var accepted = false
+        await offline.download("j1", seriesId: nil, client: client, automaticWiFi: true) { accepted = true }
+        #expect(!accepted)
+        #expect(!offline.hasTransferOrCopy("j1"))
+        #expect(offline.problems["j1"] != nil)
+    }
+}
