@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 public struct DownloadPhone: Decodable, Identifiable, Sendable {
     public let id: String
@@ -47,6 +44,7 @@ public extension ChurnClient {
     }
 }
 
+#if canImport(Darwin)
 /// Also constrain side files and automatic playback lookups on redirects
 /// and when the interface changes after the path monitor's last update.
 public struct WiFiTransport: HTTPTransport {
@@ -67,3 +65,4 @@ extension ChurnClient {
         return ChurnClient(baseURL: baseURL, token: token, transport: WiFiTransport(base: transport))
     }
 }
+#endif

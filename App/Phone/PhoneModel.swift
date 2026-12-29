@@ -806,8 +806,8 @@ final class PhoneModel {
         if !loaded || needsForegroundValidation || offlineLaunch {
             let waiting = whenReady
             whenReady = []
-            for item in waiting.reversed() where !item.playback || playing == nil {
-                if !item.local() { whenReady.insert(item,at:0) }
+            for item in waiting where !item.playback || playing == nil {
+                if !item.local() { whenReady.append(item) }
             }
             return
         }
@@ -994,6 +994,7 @@ final class PhoneModel {
                         offline.clearAutomaticProblem(old)
                         failedRequests["episode." + request.id.uuidString] = nil
                     }
+                    offline.clearAutomaticProblem(id)
                     episodeSaves[index].itemID = id
                 }
                 if !offline.hasTransferOrCopy(id) {

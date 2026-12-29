@@ -374,11 +374,11 @@ extension OfflineLibraryTests {
     private let library = "GET library/shows/jellyfin/j3"
     private let grab = "POST library/shows/sonarr/7/releases/grab"
 
-    private func show(_ id: Int = 7, ready: Bool = false, number: Int = 1, status:String? = nil) -> [String: Any] {
+    private func show(_ id: Int = 7, ready: Bool = false, number: Int = 1, status:String? = nil,item:String="ep") -> [String: Any] {
         var episode: [String: Any] = ["key": "e", "title": "Pilot", "seasonNumber": 28, "episodeNumber": number,
                                       "airDate": "2020-01-01", "availability": ready ? "jellyfin" : "missing"]
         if let status { episode["download"] = ["status":status,"progress":90] }
-        if ready { episode["jellyfinId"] = "ep" }
+        if ready { episode["jellyfinId"] = item }
         return ["sonarrId": id, "series": ["title": "Show"],
                 "seasons": [["seasonNumber": 28, "name": "Season 28", "episodeCount": 1, "availableCount": ready ? 1 : 0]],
                 "episodes": [episode]]
@@ -502,21 +502,24 @@ extension OfflineLibraryTests {
         #expect(saved)
     }
 
-    @Test func replacementEpisodeGetsItsOwnAttempt() async throws {
+    @Test(arguments:[false,true]) func replacementEpisodeGetsItsOwnAttempt(stale:Bool) async throws {
         let rig = try await request()
         rig.useWiFi()
-        rig.churn.answer(library, show(ready: true))
-        rig.churn.answer("GET playback/items/ep", status: 503, [:] as [String: String])
+        rig.churn.answer(library, show(ready:true))
+        rig.churn.answer("GET playback/items/ep",status:503,[:] as [String:String])
+        if stale {
+            let client = try #require(rig.model.client)
+            await rig.shelf.download("ep",seriesId:"j3",client:client,automaticWiFi:true)
+            try #require(rig.shelf.problems["ep"] != nil)
+        } else {
+            await rig.poll()
+            try #require(!rig.model.failedRequests.isEmpty)
+        }
+        let id = stale ? "ep" : "new"
+        rig.churn.answer(library,show(ready:true,item:id))
+        rig.churn.answer("GET playback/items/"+id,Fixture.playback(id))
         await rig.poll()
-        try #require(!rig.model.failedRequests.isEmpty)
-        var replacement = show(ready: true)
-        var episodes = try #require(replacement["episodes"] as? [[String: Any]])
-        episodes[0]["jellyfinId"] = "replacement"
-        replacement["episodes"] = episodes
-        rig.churn.answer(library, replacement)
-        rig.churn.answer("GET playback/items/replacement", Fixture.playback("replacement"))
-        await rig.poll()
-        #expect(rig.shelf.hasTransferOrCopy("replacement"))
+        #expect(rig.shelf.hasTransferOrCopy(id))
     }
 
     @Test(arguments: [true, false]) func followsReimportAfterSeriesIdentifierChanges(sameShow: Bool) async throws {
@@ -791,8 +794,11 @@ private struct TimingOutArtwork: HTTPTransport {
         let rig = await PhoneRig.restored()
         try await rig.saveMovie()
         rig.churn.offline = true
+        rig.model.showSearch("dune")
+        rig.model.showOnItsWay()
         for id in savedFirst ? ["j1","j2"] : ["j2","j1"] { rig.model.open(.play(itemId:id)) }
         await rig.model.becameActive()
+        #expect(rig.model.destination == .onItsWay)
         #expect(rig.model.playing?.itemId == "j1")
         #expect(rig.model.playing?.startSeconds == nil)
         rig.churn.offline = false
