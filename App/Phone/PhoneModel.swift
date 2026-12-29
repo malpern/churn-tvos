@@ -639,7 +639,8 @@ final class PhoneModel {
     // stream supplied by the sending Mac.
     private(set) var downloadPhoneCode: String?
     private(set) var movieInbox: [MovieTransfer] = []
-    private(set) var checkingInbox = false
+    @ObservationIgnored private var queueTask: Task<Void, Never>?
+    var checkingInbox: Bool { queueTask != nil }
     var demoMode: Bool { demo }
     var downloadWiFi = false
     private var demoReceipts: [String] = []
@@ -799,12 +800,20 @@ final class PhoneModel {
                               waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void = { instant in
                                   try? await Task.sleep(until: instant, clock: .continuous)
                               }) async {
-        guard phase == .ready, let client, !checkingInbox else { return }
+        guard phase == .ready, let client, !checkingInbox, inTime(deadline) else { return }
         let session = signOuts
-        checkingInbox = true
-        checkedLibraryThisPass = false
-        successfulLookup = false
-        defer { checkingInbox = false }
+        lookup = QueueLookup()
+        let task = Task {
+            guard session == self.signOuts, self.inTime(deadline) else { return }
+            await self.runQueue(client, session: session, deadline: deadline, waitUntil: waitUntil)
+        }
+        queueTask = task
+        defer { if session == signOuts { queueTask = nil } }
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    private func runQueue(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
+                          waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
         guard let deadline else {
             await processQueues(client, session: session, deadline: nil, waitUntil: waitUntil)
             return
@@ -841,38 +850,38 @@ final class PhoneModel {
         }
     }
 
-    @ObservationIgnored private var successfulLookup = false
-    @ObservationIgnored private var checkedLibraryThisPass = false
-    @ObservationIgnored private var libraryWaiters: [CheckedContinuation<Void, Never>]?
+    @MainActor private final class QueueLookup {
+        var succeeded = false
+        var checked = false
+        var waiting: [CheckedContinuation<Void, Never>]?
+    }
+    @ObservationIgnored private var lookup = QueueLookup()
+    // Throttle only within the session that actually holds the library.
+    @ObservationIgnored private var recentLookups: [String: Date] = [:]
 
     private func refreshQueuedLibrary(_ client: ChurnClient, session: Int, ids: [String]) async {
-        let key = receiptKey + ".lookups"
+        guard session == signOuts, !Task.isCancelled else { return }
+        let pass = lookup
         let now = Date.now
-        var recent = (defaults.dictionary(forKey: key) as? [String:Date] ?? [:]).filter {
-            (0..<Self.libraryMaxAge).contains(now.timeIntervalSince($0.value))
-        }
-        guard ids.contains(where: { recent[$0] == nil }) else { return }
-        if libraryWaiters != nil {
-            await withCheckedContinuation { libraryWaiters?.append($0) }
-        } else if !checkedLibraryThisPass {
-            checkedLibraryThisPass = true
-            libraryWaiters = []
+        recentLookups = recentLookups.filter { (0..<Self.libraryMaxAge).contains(now.timeIntervalSince($0.value)) }
+        guard ids.contains(where: { recentLookups[$0] == nil }) else { return }
+        if pass.waiting != nil {
+            await withCheckedContinuation { pass.waiting?.append($0) }
+        } else if !pass.checked {
+            pass.checked = true
+            pass.waiting = []
             let original = library
             if let response = try? await client.wifiOnly.library(), response.state == .ok,
                session == signOuts, library == original, !Task.isCancelled {
                 library = response.items
-                successfulLookup = true
+                pass.succeeded = true
             }
-            let waiting = libraryWaiters ?? []
-            libraryWaiters = nil
+            let waiting = pass.waiting ?? []
+            pass.waiting = nil
             for waiter in waiting { waiter.resume() }
         }
-        guard successfulLookup, session == signOuts, !Task.isCancelled, !demo else { return }
-        recent = (defaults.dictionary(forKey: key) as? [String:Date] ?? [:]).filter {
-            (0..<Self.libraryMaxAge).contains(now.timeIntervalSince($0.value)) || $0.value > now
-        }
-        for id in ids { recent[id] = Date.now }
-        defaults.set(recent, forKey: key)
+        guard pass.succeeded, session == signOuts, !Task.isCancelled, !demo else { return }
+        for id in ids { recentLookups[id] = Date.now }
     }
 
     private(set) var failedRequests: [String: String] = [:] {
@@ -1029,6 +1038,9 @@ final class PhoneModel {
         foregroundOpening = nil
         #if os(iOS)
         defaults.set(true, forKey: "offlineCleanupRequired")
+        queueTask?.cancel()
+        queueTask = nil
+        recentLookups = [:]
         episodeSaves = []
         downloadPhoneCode = nil
         failedRequests = [:]

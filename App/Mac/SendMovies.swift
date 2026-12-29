@@ -73,7 +73,7 @@ struct SendMovies: View {
         .disabled(sending)
         .interactiveDismissDisabled(sending)
         .task { await load() }
-        .onChange(of: model.user?.id) { dismiss() }
+        .onChange(of: model.phase) { if model.phase != .ready { dismiss() } }
     }
 
     private func load() async {

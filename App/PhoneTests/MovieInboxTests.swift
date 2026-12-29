@@ -671,6 +671,51 @@ private final class PausedArtwork: HTTPTransport {
         #expect(!ran)
     }
 
+    @Test(.timeLimit(.minutes(1))) func oldInboxDoesNotBlockNewAccount() async {
+        let rig = await PhoneRig.ready()
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let started = rig.churn.suspend(inbox, until:gate.stream)
+        let old = Task { await rig.model.checkQueuedDownloads() }
+        for await _ in started { break }
+        rig.model.signOut()
+        rig.model.phase = .signIn(StubChurn.baseURL)
+        let ready = AsyncStream<Void>.makeStream()
+        rig.model.onceReady { ready.continuation.finish() }
+        var person = StubChurn.sam
+        person["id"] = "other"
+        rig.churn.answer("GET auth/session", ["authenticated":true,"user":person])
+        rig.churn.answer("POST tv/pair/start", Fixture.pairing())
+        rig.churn.answer("GET tv/pair/ABC123", ["status":"approved","token":"next","user":person])
+        rig.model.signIn(presenting: FakeApprovalPage())
+        for await _ in ready.stream {}
+        #expect(rig.store.saved?.current?.userId == "other")
+        rig.churn.answer(inbox, ["phoneId":"next","requests":[["id":"new","itemId":"j1"]]])
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.movieInbox.first?.id == "new")
+        gate.continuation.finish()
+        await old.value
+        #expect(rig.model.movieInbox.first?.id == "new")
+    }
+
+    @Test func coldQueueNeedsItsOwnLibrarySnapshot() async {
+        let defaults = freshDefaults()
+        let first = PhoneRig(signedIn: household(), defaults: defaults)
+        await first.model.start()
+        let pending = ["phoneId":"p","requests":[["id":"one","itemId":"fresh"]]] as [String:Any]
+        first.churn.answer(inbox,pending)
+        first.model.downloadWiFi = true
+        await first.model.checkQueuedDownloads()
+        let next = PhoneRig(signedIn: household(), defaults: defaults)
+        await next.model.restoreBackgroundSession()
+        next.churn.answer(inbox,pending)
+        next.model.downloadWiFi = true
+        next.churn.answer("GET library", ["state":"ok","items":[["id":"fresh","type":"Movie","name":"Fresh"]]])
+        next.churn.answer("GET playback/items/fresh",Fixture.playback("fresh"))
+        await next.model.checkQueuedDownloads()
+        #expect(next.model.offline.hasTransferOrCopy("fresh"))
+    }
+
     @Test func consecutiveColdChecksSkipRecentLibraryOnCellular() async {
         let defaults = freshDefaults()
         let first = PhoneRig(signedIn: household(), defaults: defaults)
