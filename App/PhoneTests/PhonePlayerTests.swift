@@ -416,6 +416,28 @@ private final class WaitingForStop: HTTPTransport {
         #expect(library.title("j1")?.unsent == false)
     }
 
+    @Test func tokenlessClientCannotAcknowledgeAPairedRestart() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let paired = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let unsigned = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        library.selectPairing(paired)
+        let first = try #require(library.title("j1"))
+        library.played(first.id, positionTicks: 42, sent: false)
+        let key = library.beginViewing(first.id)
+        await library.reportPlayback(first, viewing: key, kind: .start, report: first.stopReport, client: unsigned)
+        #expect(!rig.server.requested("POST playback/items/j1/start"))
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let latest = try #require(reopened.shelf.unsent.first)
+        #expect(latest.positionTicks == 0)
+        #expect(latest.positionID != nil)
+        #expect(await reopened.syncPosition(latest, client: unsigned))
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        #expect(await reopened.syncPosition(latest, client: paired))
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 0)
+    }
+
     @Test func unpairedViewingStaysLocalAfterRestart() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }

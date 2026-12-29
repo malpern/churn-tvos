@@ -415,10 +415,14 @@ final class ItemSession {
             if savedTitle != nil || streamingDownloadedItem {
                 // Ready to play doesn't guarantee that the first frame decodes.
                 // Protect a pending completion until the replay actually moves.
-                if offline.title(request.itemId)?.finishedViewing != nil {
+                if offline.title(request.itemId)?.unsent == true {
+                    let deadline = ContinuousClock.now + .seconds(30)
                     while !closed && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {
                         if playerItem.status == .failed { throw playerItem.error ?? ChurnError.invalidAddress }
-                        try await Task.sleep(for: .milliseconds(20))
+                        guard ContinuousClock.now < deadline else {
+                            throw ChurnError.http(status: 0, code: "timeout", message: String(localized: "The video didn't load."))
+                        }
+                        try await Task.sleep(for: .milliseconds(50))
                     }
                     guard !closed else { return }
                 }

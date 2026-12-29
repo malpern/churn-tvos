@@ -560,7 +560,7 @@ final class OfflineLibrary {
         // Save before waiting on an earlier request, even if the network seems up.
         // A replay start is emitted only after the player has moved.
         let position = UUID()
-        if kind != .start || replay, matches(title, viewing: viewing) {
+        if matches(title, viewing: viewing) {
             // Empty data marks an unknown pairing, distinct from legacy shelf rows.
             let owner = owners[viewing] ?? Data()
             try? shelf.update(title.id) {
@@ -574,7 +574,7 @@ final class OfflineLibrary {
                 $0.unsent = true
             }
         }
-        guard online, let client else { return }
+        guard online, let client, let owner = pairing(client), owner == owners[viewing] else { return }
         _ = await ordered(title.id) { [self] in
             guard viewings[title.id] == viewing,
                   shelf.title(title.id)?.finishedViewing != viewing else { return true }
