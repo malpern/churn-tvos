@@ -778,6 +778,45 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.offline.title("j1") == nil)
     }
 
+    @Test func offlineRelaunchCanCancelMovie() async throws {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.start()
+        rig.churn.answer(inbox,["phoneId":"p","requests":[["id":"one","itemId":"j1"]]])
+        await rig.model.checkQueuedDownloads()
+        try #require(rig.model.movieInbox.count == 1)
+        let cold = PhoneRig(signedIn: household(), defaults: rig.defaults)
+        cold.churn.offline = true
+        await cold.model.start()
+        let movie = try #require(cold.model.movieInbox.first)
+        await cold.model.dismissTransfer(movie)
+        let online = PhoneRig(signedIn: household(), defaults: rig.defaults)
+        online.churn.answer(inbox,["phoneId":"p","requests":[["id":"one","itemId":"j1"]]])
+        await online.model.start()
+        await online.model.checkQueuedDownloads()
+        #expect(online.model.movieInbox.isEmpty)
+        #expect(online.churn.body(of:inbox)?["received"] as? [String] == ["one"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func expirationReleasesWidgetWaiter() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.answer("GET library/resume",["state":"ok","items":[Fixture.resume("j1")]])
+        let gate = AsyncStream<Void>.makeStream()
+        let started = rig.churn.suspend("GET library/images/j1",until:gate.stream)
+        await rig.model.start()
+        for await _ in started { break }
+        let waiter = Task { await rig.model.widgetsSaved() }
+        waiter.cancel()
+        let watchdog = Task {
+            try? await Task.sleep(for:.seconds(3))
+            if !Task.isCancelled { Issue.record("Widget waiter ignored expiration") }
+            gate.continuation.finish()
+        }
+        await waiter.value
+        watchdog.cancel()
+        await watchdog.value
+        await rig.model.widgetsSaved()
+    }
+
     @Test func repeatedStaleSnapshotCannotReviveCancellation() async throws {
         let rig = await PhoneRig.ready()
         rig.churn.answer(inbox,["phoneId":"p","requests":[["id":"one","itemId":"j1"]]])

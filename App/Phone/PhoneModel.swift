@@ -583,6 +583,7 @@ final class PhoneModel {
                 if let personId {
                     defaults.removeObject(forKey: "episodeSaves.\(client.baseURL.absoluteString).\(personId)")
                     defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).failed")
+                    defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).inbox")
                 }
                 #endif
                 clearAccountSurfaces()
@@ -640,6 +641,11 @@ final class PhoneModel {
             lastLibraryCheck = saved
         }
         restoreEpisodeSaves()
+        if !demo, phoneDestination, personId != nil, let data = defaults.data(forKey: receiptKey + ".inbox"),
+           let saved = try? JSONDecoder().decode([MovieTransfer].self, from: data) {
+            let acknowledged = Set(pendingReceipts)
+            movieInbox = saved.filter { !acknowledged.contains($0.id) }
+        }
         if !demo { failedRequests = defaults.dictionary(forKey: receiptKey + ".failed") as? [String: String] ?? [:] }
         #endif
         phase = .ready
@@ -677,7 +683,14 @@ final class PhoneModel {
     // A matching movie must come from this user's library, never a URL or
     // stream supplied by the sending Mac.
     private(set) var downloadPhoneCode: String?
-    private(set) var movieInbox: [MovieTransfer] = []
+    private(set) var movieInbox: [MovieTransfer] = [] {
+        didSet {
+            guard !demo, client != nil, personId != nil else { return }
+            let key = receiptKey + ".inbox"
+            if movieInbox.isEmpty { defaults.removeObject(forKey: key) }
+            else if let data = try? JSONEncoder().encode(movieInbox) { defaults.set(data, forKey: key) }
+        }
+    }
     @ObservationIgnored private var queueTask: Task<Void, Never>?
     var checkingInbox: Bool { queueTask != nil }
     var demoMode: Bool { demo }
@@ -1346,6 +1359,7 @@ final class PhoneModel {
                 let url = client.imageURL(itemId: entry.imageItemId, kind: kind, maxWidth: 800)
                 guard let (data, response) = try? await transport.send(URLRequest(url: url)),
                       response.statusCode == 200 else { continue }
+                guard !Task.isCancelled, self?.signOuts == signedOutBefore else { return }
                 try? widgets.saveImage(data, for: entry)
             }
             // Signed out meanwhile: the widgets were emptied and stay so.
@@ -1491,7 +1505,16 @@ final class PhoneModel {
     }
 
     /// Waits for the widgets' files to be written.
-    func widgetsSaved() async { await widgetsTask?.value }
+    func widgetsSaved() async {
+        guard let widgetsTask, !Task.isCancelled else { return }
+        // The foreground may still need this artwork after a refresh expires.
+        let finished = AsyncStream<Void>.makeStream()
+        Task {
+            await widgetsTask.value
+            finished.continuation.finish()
+        }
+        for await _ in finished.stream {}
+    }
 
     private func validateRestoredSession(foreground: Bool = true) async {
         guard needsForegroundValidation || !foreground, let client else { return }

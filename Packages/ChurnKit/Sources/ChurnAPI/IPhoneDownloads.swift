@@ -5,7 +5,7 @@ public struct DownloadPhone: Decodable, Identifiable, Sendable {
     public let name: String
 }
 
-public struct MovieTransfer: Decodable, Identifiable, Sendable {
+public struct MovieTransfer: Codable, Identifiable, Sendable {
     public let id: String
     public let itemId: String
 }
