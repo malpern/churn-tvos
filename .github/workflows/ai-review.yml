@@ -60,12 +60,19 @@ jobs:
           run, attempt = env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"]
           marker = (rf"<!-- churn-review:v2 provider=(claude|codex) pr={number} head={head} "
                     rf"run={run} attempt={attempt} -->")
+          deadline = time.monotonic() + 1200
           for _ in range(80):
-              pages = json.loads(subprocess.check_output([
-                  "gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{number}/comments?per_page=100"
-              ], timeout=30))
+              if time.monotonic() >= deadline:
+                  sys.exit("No independent review arrived.")
+              try:
+                  pages = json.loads(subprocess.check_output([
+                      "gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{number}/comments?per_page=100"
+                  ], timeout=30))
+              except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                  time.sleep(15)
+                  continue
               reports = [c["body"] for page in pages for c in page
-                         if c["user"]["login"] == "malpern" and c["user"]["type"] == "User"
+                         if c.get("user") and c["user"]["login"] == "malpern" and c["user"]["type"] == "User"
                          and re.search(rf"\n{marker}\n", c["body"])]
               if reports:
                   if len(reports) != 1 or not signed_report(reports[0]) or not re.match(
