@@ -76,8 +76,8 @@ struct LibraryControls: View {
             Text("Rating").tag(LibraryBrowse.Order.rating)
         }
         .pickerStyle(.menu)
-        let genres = LibraryBrowse.genres(in: items)
-        if !genres.isEmpty || browse.genre != nil {
+        let genres = LibraryBrowse.genres(in: items, including: browse.genre)
+        if !genres.isEmpty {
             Picker("Genre", selection: $browse.genre) {
                 Text("All Genres").tag(String?.none)
                 ForEach(genres, id: \.self) { genre in Text(verbatim: genre).tag(Optional(genre)) }
@@ -99,7 +99,7 @@ struct NoLibraryMatches: View {
         ContentUnavailableView {
             Label("No Matching Titles", systemImage: "magnifyingglass")
         } actions: {
-            Button("Clear Filters") { browse = LibraryBrowse() }
+            Button("Clear Filters") { browse.clearFilters() }
         }
     }
 }

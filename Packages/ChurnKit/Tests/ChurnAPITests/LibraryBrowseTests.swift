@@ -60,6 +60,19 @@ import Testing
         #expect(browse == LibraryBrowse())
     }
 
+    @Test func aRefreshKeepsTheSelectedGenreAndClearingKeepsTheSort() {
+        var browse = LibraryBrowse()
+        browse.order = .rating
+        browse.genre = "Drama"
+        browse.mine = true
+        browse.query = "Movie"
+        #expect(LibraryBrowse.genres(in: [], including: browse.genre) == ["Drama"])
+        browse.clearFilters()
+        var expected = LibraryBrowse()
+        expected.order = .rating
+        #expect(browse == expected)
+    }
+
     @Test func remainingTime() {
         func left(_ runtime: Int?, upNext: Bool = false) -> Int? {
             ContinueWatchingItem(id: "e", kind: .episode, title: "Series", episodeTitle: nil,

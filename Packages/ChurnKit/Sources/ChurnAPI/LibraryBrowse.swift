@@ -15,9 +15,17 @@ public struct LibraryBrowse: Equatable, Sendable {
         if previous != nil { self = LibraryBrowse() }
     }
 
-    public static func genres(in items: [LibraryItem]) -> [String] {
-        Set(items.flatMap { $0.genres ?? [] }).filter { !$0.isEmpty }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    public static func genres(in items: [LibraryItem], including selection: String? = nil) -> [String] {
+        var options = Set(items.flatMap { $0.genres ?? [] }).filter { !$0.isEmpty }
+        // Keep the current selection visible even when a refresh removes its last title.
+        if let selection { options.insert(selection) }
+        return options.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    public mutating func clearFilters() {
+        query = ""
+        genre = nil
+        mine = false
     }
 
     public func results(in items: [LibraryItem], userID: String?) -> [LibraryItem] {
