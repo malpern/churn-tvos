@@ -27,6 +27,11 @@ final class OfflineLibrary {
     @ObservationIgnored private var downloadGeneration = 0
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let events = SessionEvents()
+    @ObservationIgnored private var reconnecting: Task<Void, Never>?
+
+    func waitForTransfers() async {
+        await reconnecting?.value
+    }
     @ObservationIgnored private var hlsSession: AVAssetDownloadURLSession?
     @ObservationIgnored private var fileSession: URLSession?
     /// The same two for downloads that wait for Wi-Fi. What a session may use
@@ -104,7 +109,7 @@ final class OfflineLibrary {
                 assetDownloadDelegate: events, delegateQueue: .main)
             wifiFileSession = URLSession(configuration: Self.wifiOnly(Self.configuration("\(id).\(name).files.wifi")),
                                          delegate: events, delegateQueue: .main)
-            Task { await reconnect() }
+            reconnecting = Task { await reconnect() }
         } else if let fileConfiguration {
             fileSession = URLSession(configuration: fileConfiguration, delegate: events, delegateQueue: .main)
             wifiFileSession = URLSession(configuration: Self.wifiOnly(fileConfiguration), delegate: events, delegateQueue: .main)
@@ -146,6 +151,7 @@ final class OfflineLibrary {
         let configuration = base.copy() as! URLSessionConfiguration
         configuration.allowsCellularAccess = false
         configuration.allowsExpensiveNetworkAccess = false
+        configuration.allowsConstrainedNetworkAccess = false
         // Wait for Wi-Fi rather than fail. Background sessions always do.
         configuration.waitsForConnectivity = true
         return configuration
@@ -308,7 +314,7 @@ final class OfflineLibrary {
             title.wifiOnly = wifiOnly
             try shelf.add(title)
             let description = Self.taskDescription(for: title)
-            if automaticWiFi, let startAutomaticTransfer {
+            if requiresWiFi, let startAutomaticTransfer {
                 do { try startAutomaticTransfer(url, wifiOnly) }
                 catch {
                     _ = try shelf.remove(itemId)

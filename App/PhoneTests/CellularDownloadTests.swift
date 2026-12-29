@@ -32,7 +32,7 @@ import Testing
 
     @Test func wifiOnlySessionsStayOffMobileDataAndWait() {
         let base = URLSessionConfiguration.background(withIdentifier: "test.\(UUID().uuidString)")
-        base.allowsConstrainedNetworkAccess = false
+        base.allowsConstrainedNetworkAccess = true
         let wifi = OfflineLibrary.wifiOnly(base)
         #expect(!wifi.allowsCellularAccess && !wifi.allowsExpensiveNetworkAccess && !wifi.allowsConstrainedNetworkAccess)
         #expect(wifi.waitsForConnectivity)

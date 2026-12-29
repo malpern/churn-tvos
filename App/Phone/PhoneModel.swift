@@ -34,7 +34,11 @@ final class PhoneModel {
     var phase: Phase = .launching
     var address: String
     var message: String?
-    var phoneConfirmation: String?
+    struct PhoneConfirmation: Identifiable {
+        let id = UUID()
+        let text: String
+    }
+    var phoneConfirmation: PhoneConfirmation?
 
     private(set) var client: ChurnClient?
     private(set) var user: AuthUser?
@@ -584,7 +588,7 @@ final class PhoneModel {
     struct EpisodeSave: Codable, Identifiable {
         let id: UUID
         let show: Int
-        let seriesId: String?
+        var seriesId: String?
         let tvdbId: Int?
         let name: String
         let season: Int
@@ -656,7 +660,10 @@ final class PhoneModel {
                       let episode = detail.episodes.first(where: { request.matches($0, showID: detail.sonarrId) && $0.playable }),
                       let id = episode.jellyfinId,
                       let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { continue }
-                if episodeSaves[index].itemID != id { episodeSaves[index].itemID = id }
+                if episodeSaves[index].itemID != id {
+                    episodeSaves[index].seriesId = series
+                    episodeSaves[index].itemID = id
+                }
                 if !offline.hasTransferOrCopy(id) {
                     guard offline.problems[id] == nil, offline.storagePrompt == nil,
                           offline.title(id)?.removalRequested != true else { break }
@@ -678,15 +685,17 @@ final class PhoneModel {
         let session = signOuts
         checkingInbox = true
         defer { checkingInbox = false }
+        await offline.waitForTransfers()
+        guard session == signOuts, !Task.isCancelled else { return }
         let refreshed = await refreshInbox(client, session: session)
         guard session == signOuts, !Task.isCancelled else { return }
         // The Mac or another device may have added a new title since launch.
         // Refresh once per batch only if we cannot resolve a queued selection.
         if downloadWiFi {
             let missingMovie = movieInbox.contains { request in !movies.contains { $0.id == request.itemId } }
-            let missingShow = episodeSaves.contains { request in
-                request.seriesId == nil && !shows.contains { request.matchesShow($0) }
-            }
+            // Until we know the library ID, a same-name cached show is
+            // insufficient evidence that the intended series was imported.
+            let missingShow = episodeSaves.contains { $0.seriesId == nil }
             if missingMovie || missingShow {
                 let original = library
                 if let items = try? await client.library().items, session == signOuts, library == original {

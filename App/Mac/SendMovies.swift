@@ -95,7 +95,7 @@ struct SendMovies: View {
         do {
             try await client.queueMovies(ids, on: phone.id)
             guard session == model.signOuts else { return }
-            model.phoneConfirmation = String(localized: "Queued for \(phone.name)")
+            model.phoneConfirmation = .init(text: String(localized: "Queued for \(phone.name)"))
             dismiss()
         } catch {
             problem = error.localizedDescription

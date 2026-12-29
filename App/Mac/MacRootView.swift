@@ -229,14 +229,15 @@ struct MacMainView: View {
         .searchable(text: $navigator.query, placement: .toolbar, prompt: Text("Movies, shows and people"))
         .searchFocused($searchFocused)
         .overlay(alignment: .bottom) {
-            if let text = model.phoneConfirmation {
+            if let event = model.phoneConfirmation {
+                let text = event.text
                 Label(text, systemImage: "checkmark.circle.fill")
                     .padding().background(.regularMaterial, in: Capsule()).padding()
                     .allowsHitTesting(false)
-                    .task(id: text) {
+                    .task(id: event.id) {
                         if #available(macOS 14, *) { AccessibilityNotification.Announcement(text).post() }
                         try? await Task.sleep(for: .seconds(3))
-                        if !Task.isCancelled, model.phoneConfirmation == text { model.phoneConfirmation = nil }
+                        if !Task.isCancelled, model.phoneConfirmation?.id == event.id { model.phoneConfirmation = nil }
                     }
             }
         }
