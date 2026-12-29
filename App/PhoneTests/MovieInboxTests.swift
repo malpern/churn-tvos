@@ -518,10 +518,10 @@ extension OfflineLibraryTests {
 				var last=next.failedRequests
 				try #require(!last.isEmpty)
 				next.api.answer(retryRoute,["state":"ready","groups":[]] as [String:Any])
-				for number in [2,1] {
-					next.api.answer(sonarr,show(number:number))
+				for number in [2,1,0] {
+					next.api.answer(sonarr,number==0 ? show(status:"cancelled"):show(number:number))
 					await next.model.retryEpisode(request)
-					#expect(next.failedRequests != last)
+					if number==0 { #expect(!next.failedRequests.isEmpty) } else { #expect(next.failedRequests != last) }
 					last=next.failedRequests
 				}
 				fx.reply(retryRoute,["state":"searching","groups":[]] as [String:Any])
@@ -1748,10 +1748,12 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.reply(catalog, response)
 		fx.reply(claim, status:granted ? 200 : 503, ["keys":[Fixture.duneKey]])
 		let started = fx.api.suspend(claim,completed:granted || denied)
+		let before=fx.api.requests.filter{$0==auth}.count
 		let task = Task { await fx.background(90) }
 		await started.wait()
 		task.cancel()
 		await task.value
+		#expect(fx.api.requests.filter{$0==auth}.count==before+1)
 		#expect(fx.notices.allPosted.isEmpty)
 		let next = paired(defaults)
 		if denied || granted { next.api.answer(claim,["keys":[String]()]) }
@@ -1886,6 +1888,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let first = paired(defaults)
 		await first.model.phoneRefresh(until: .now + .seconds(30)) { false }
 		#expect(first.churn.requested(catalog))
+		#expect(first.cookies.all.first?.value==first.client?.sessionCookie?.value && !first.cookies.all.isEmpty)
 		let next = paired(defaults)
 		await next.model.phoneRefresh(until: .now + .seconds(30)) { false }
 		#expect(next.api.requested(inbox))

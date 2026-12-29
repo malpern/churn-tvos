@@ -228,9 +228,11 @@ final class PhoneModel {
 		sessionWaiters.removeAll()
 	}
 
+	typealias Instant = ContinuousClock.Instant
+
 	/// Wait only for sign-in, never for the window's full library refresh.
 	/// Only the last waiter may abandon a background lookup.
-	private func joinRestoration(until deadline: ContinuousClock.Instant? = nil) async {
+	private func joinRestoration(until deadline: Instant? = nil) async {
 		guard restoringSession, phase != .ready else { return }
 		let id = UUID()
 		let signal = AsyncStream<Void>.makeStream()
@@ -975,7 +977,12 @@ final class PhoneModel {
 				failedRequests[key]=String(localized:"Episode unavailable. Check the show in Search.")
 				return
 			}
-			if !ep.playable && ep.imported != true && (ep.download == nil || ep.download?.status=="failed") {
+			if !ep.playable && ep.imported != true {
+				switch ep.download?.status {
+				case "queued","downloading","importing","completed": failedRequests[key]=nil; return
+				case nil,"failed","cancelled","canceled": break
+				default: return
+				}
 				var list=try await client.refreshShowReleases(sonarrId:r.show,season:r.season,episode:r.number)
 				for _ in 0..<12 where list.state == .searching {
 					try await wait(.seconds(2))
@@ -1012,11 +1019,11 @@ final class PhoneModel {
 		return Array(entries[start...] + entries[..<start])
 	}
 
-	private func inTime(_ deadline: ContinuousClock.Instant?) -> Bool {
+	private func inTime(_ deadline: Instant?) -> Bool {
 		!Task.isCancelled && (deadline.map { ContinuousClock.now < $0 } ?? true)
 	}
 
-	private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
+	private func startEpisodeSaves(_ client: ChurnClient, session: Int, deadline: Instant?,
 								   requests: [EpisodeSave], lookup: Bool) async {
 		guard !requests.isEmpty, downloadWiFi, session == signOuts, inTime(deadline) else { return }
 		if lookup { await refreshQueuedLibrary(client, session: session, ids: requests.map { $0.id.uuidString }) }
@@ -1102,8 +1109,8 @@ final class PhoneModel {
 		}
 	}
 
-	func checkQueuedDownloads(until deadline: ContinuousClock.Instant? = nil,
-							  waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void = { instant in
+	func checkQueuedDownloads(verified:Int?=nil,until deadline: Instant? = nil,
+							  waitUntil: @escaping @Sendable (Instant) async -> Void = { instant in
 								  try? await Task.sleep(until: instant, clock: .continuous)
 							  }) async {
 		if let old=queueTask,old.isCancelled,deadline == nil { await old.value }
@@ -1112,32 +1119,33 @@ final class PhoneModel {
 		lookup = QueueLookup()
 		let task = Task {
 			guard session == self.signOuts, self.inTime(deadline) else { return }
-			await self.runQueue(client, session: session, deadline: deadline, waitUntil: waitUntil)
+			await self.runQueue(client, session:session,verified:verified,deadline:deadline,waitUntil:waitUntil)
 		}
 		queueTask = task
 		defer { if queueTask == task { queueTask = nil } }
 		await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
 	}
 
-	private func runQueue(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
-						  waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
+	private func runQueue(_ client: ChurnClient, session: Int, verified:Int?, deadline: Instant?,
+						  waitUntil: @escaping @Sendable (Instant) async -> Void) async {
 		guard let deadline else {
 			await processQueues(client, session: session, deadline: nil)
 			return
 		}
 		guard ContinuousClock.now < deadline else { return }
 		await withTaskGroup(of: Void.self) { group in
-			group.addTask { await self.processQueues(client, session: session, deadline: deadline) }
+			group.addTask { await self.processQueues(client,session:session,deadline:deadline,verified:verified) }
 			group.addTask { await waitUntil(deadline) }
 			await group.next()
 			group.cancelAll()
 		}
 	}
 
-	private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
+	private func processQueues(_ client: ChurnClient, session: Int, deadline: Instant?,verified:Int?=nil) async {
 		expireSaves()
 		let foreground = deadline == nil && triedForeground
-		guard await validateRestoredSession(foreground:foreground), session == signOuts else { return }
+		if verified != session { guard await validateRestoredSession(foreground:foreground) else { return } }
+		guard session==signOuts else { return }
 		if foreground {
 			if !libraryLoaded {
 				await refresh()
@@ -1160,7 +1168,7 @@ final class PhoneModel {
 		await extras
 	}
 
-	private func resumeExtras(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
+	private func resumeExtras(_ client: ChurnClient, session: Int, deadline: Instant?) async {
 		await offline.resumeExtras(client) {
 			inTime(deadline) && downloadWiFi && session == signOuts
 		}
@@ -1215,7 +1223,7 @@ final class PhoneModel {
 
 	private var freshMovieRequests = Set<String>()
 
-	private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
+	private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: Instant?) async {
 		guard session == signOuts, inTime(deadline) else { return }
 		guard await refreshInbox(client,session:session), session == signOuts, inTime(deadline) else { return }
 		let available = Set(movies.map(\.id))
@@ -1230,7 +1238,7 @@ final class PhoneModel {
 		}
 	}
 
-	private func startMovies(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?,
+	private func startMovies(_ client: ChurnClient, session: Int, deadline: Instant?,
 							 entries: [MovieTransfer], lookup: Bool) async {
 		guard !entries.isEmpty, session == signOuts, inTime(deadline) else { return }
 		if lookup && downloadWiFi { await refreshQueuedLibrary(client, session: session, ids: entries.map(\.id)) }
@@ -1465,7 +1473,7 @@ final class PhoneModel {
     private func refreshLibrary(foreground: Bool, completed: () -> Void = {}) async {
         guard let client else { return }
         let generation = signOuts
-        if !foreground || needsForegroundValidation || offlineLaunch {
+        if foreground && (needsForegroundValidation || offlineLaunch) {
             guard await validateRestoredSession(foreground:foreground), generation == signOuts else { return }
         }
         // First, where anything watched offline stopped, so Continue
@@ -1701,48 +1709,45 @@ final class PhoneModel {
 		!demo && !locallySignedOut && !defaults.bool(forKey: "offlineCleanupRequired") && (phase == .ready || store.load()?.current != nil)
 	}
 
-	func phoneRefresh(until deadline: ContinuousClock.Instant,
+	func phoneRefresh(until deadline: Instant,
 					  path: @escaping @MainActor @Sendable () async -> Bool = { false },
 					  alertReserve:Duration = .seconds(3),
-					  alertTimeout: @escaping @Sendable (ContinuousClock.Instant) async -> Void = { end in
+					  alertTimeout: @escaping @Sendable (Instant) async -> Void = { end in
 						  try? await Task.sleep(until:end,clock:.continuous)
 					  }) async {
 		guard !Task.isCancelled, !defaults.bool(forKey: "offlineCleanupRequired") else { return }
 		let generation = signOuts
-		if phase != .ready {
-			guard inTime(deadline) else { return }
-			beginRestoration()
-			await joinRestoration(until: deadline)
-			guard inTime(deadline) else { return }
-		}
-		guard phase == .ready, generation == signOuts, !Task.isCancelled else { return }
-		// A path timeout only defers phone transfers. Library arrivals have
-		// their own notification lifecycle, including the server claim.
-		async let alerts: Void = boundedArrivals(until: deadline.advanced(by: alertReserve), generation: generation, wait:alertTimeout)
-		if inTime(deadline) {
-			await prepareNetwork(until: deadline, path: path)
-			if generation == signOuts, inTime(deadline) { await checkQueuedDownloads(until: deadline) }
-		}
-		_ = await alerts
-	}
-
-	/// Reserve three seconds beyond queue work for arrival claims.
-	private func boundedArrivals(until deadline: ContinuousClock.Instant, generation: Int, wait:@escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
-		guard generation == signOuts, inTime(deadline) else { return }
-		await withTaskGroup(of: Void.self) { group in
-			group.addTask { await self.refreshAlerts(generation, until: deadline) }
-			group.addTask { await wait(deadline) }
+		let end=deadline.advanced(by:alertReserve)
+		await withTaskGroup(of:Void.self) { group in
+			group.addTask { await self.refreshPhone(generation,deadline,end,path) }
+			group.addTask { await alertTimeout(end) }
 			await group.next()
 			group.cancelAll()
 		}
 	}
 
-	private func refreshAlerts(_ generation: Int, until deadline: ContinuousClock.Instant) async {
-		guard generation == signOuts, inTime(deadline) else { return }
-		_ = await checkBackgroundArrivals(skipIdleLibrary: true)
+	private func refreshPhone(_ generation:Int,_ deadline:Instant,_ end:Instant,
+							  _ path:@escaping @MainActor @Sendable () async ->Bool) async {
+		guard generation==signOuts, inTime(end) else { return }
+		if phase != .ready {
+			guard inTime(deadline) else { return }
+			beginRestoration()
+			await joinRestoration(until:deadline)
+			guard inTime(deadline), !offlineLaunch else { return }
+		} else {
+			guard await validateRestoredSession(foreground:false) else { return }
+		}
+		guard phase == .ready, generation == signOuts, inTime(end) else { return }
+		if let cookie=client?.sessionCookie { cookies.setCookie(cookie) }
+		async let alerts=checkBackgroundArrivals(verified:generation)
+		if inTime(deadline) {
+			await prepareNetwork(until: deadline, path: path)
+			if generation == signOuts, inTime(deadline) { await checkQueuedDownloads(verified:generation,until:deadline) }
+		}
+		_ = await alerts
 	}
 
-	private func prepareNetwork(until deadline: ContinuousClock.Instant,
+	private func prepareNetwork(until deadline: Instant,
 								path: @escaping @MainActor @Sendable () async -> Bool) async {
 		let generation = signOuts
 		let version = pathVersion
@@ -1785,20 +1790,21 @@ final class PhoneModel {
         backgroundOpening = opening
     }
 
-    func checkBackgroundArrivals(skipIdleLibrary: Bool = false, completed: () -> Void = {}) async -> Bool {
+    func checkBackgroundArrivals(verified:Int?=nil, completed: () -> Void = {}) async -> Bool {
         guard let client, phase == .ready else { return false }
 		let current = signOuts
 		let latest = try? await client.downloads()
-		// Hold the snapshot until its owner is known.
-		guard current == signOuts, !Task.isCancelled,
-			  await validateRestoredSession(foreground:false), current == signOuts, !Task.isCancelled else { return false }
+		if verified != current {
+			guard current==signOuts, !Task.isCancelled, await validateRestoredSession(foreground:false) else { return false }
+		}
+		guard current==signOuts, !Task.isCancelled else { return false }
 		if let latest {
             _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
                                           at: .now, lastCheck: lastLibraryCheck)
             downloads = latest
             downloadsKnown = true
         }
-		if skipIdleLibrary, pendingNotices.isEmpty, activeCount == 0, downloads.items.isEmpty,
+		if verified != nil, pendingNotices.isEmpty, activeCount == 0, downloads.items.isEmpty,
 		   Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge {
 			return false
 		}
@@ -2032,7 +2038,6 @@ final class PhoneModel {
         downloadsKnown = true
         syncWithChurn()
         if due || now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge {
-            lastLibraryCheck = now
             await refresh()
         } else {
             await updateActivity()
