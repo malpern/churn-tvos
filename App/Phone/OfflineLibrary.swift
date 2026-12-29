@@ -27,6 +27,7 @@ final class OfflineLibrary {
     private var needsStopReload = false
     private var historyScanned = false
     private var recoveryDirectory: URL { directory.appending(path: "pending-playback") }
+    private var deliveredPositions: [String: (UUID, Int)] = [:]
     private var completedDownloads: Set<DownloadKey> = []
     private struct DownloadKey: Hashable {
         let id: String
@@ -366,6 +367,7 @@ final class OfflineLibrary {
         // A crash after recording completion may leave the old ready row on disk.
         // Replays use the stream until that copy is removed or replaced.
         guard let title = shelf.title(id), title.isReady, title.removalRequested != true,
+              title.positionOwner == nil || title.positionOwner == completionOwner,
               !stops.contains(where: { $0.matchesDownload(title) }), let url = fileURL(title.path),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
@@ -598,6 +600,7 @@ final class OfflineLibrary {
         for (_, task) in deliveries.values { task.cancel() }
         deliveries.removeAll()
         completedDownloads.removeAll()
+        deliveredPositions.removeAll()
     }
 
     /// Signing out takes the household's downloads with it.
@@ -620,7 +623,8 @@ final class OfflineLibrary {
     var pendingPositions: [OfflineTitle] {
         _ = loadStops()
         return stops + shelf.unsent.filter { title in
-            firstStop(title.id)?.matchesDownload(title) != true
+            completionOwner != nil && title.positionOwner == completionOwner &&
+                !stops.contains(where: { $0.matchesDownload(title) })
         }
     }
 
@@ -664,7 +668,11 @@ final class OfflineLibrary {
             let generation = playbackGeneration
             guard await drain(title.id, client: client) else { return false }
             guard shelf.title(title.id) == title, title.unsent else { return true }
-            guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil,
+            guard let viewer, viewer.client == client, client.token != nil,
+                  let session = try? await viewer.client.session(), session.authenticated,
+                  session.user?.id == viewer.person, generation == playbackGeneration,
+                  shelf.title(title.id) == title, title.positionOwner == completionOwner,
+                  (try? await viewer.client.report(itemId: title.id, .stop, title.stopReport)) != nil,
                   generation == playbackGeneration else { return false }
             acknowledge(title)
             return true
@@ -692,6 +700,7 @@ final class OfflineLibrary {
                 rejected = true
             } catch { return false }
             guard generation == playbackGeneration else { return false }
+            deliveredPositions[id] = (UUID(), stop.isReady ? 0 : stop.positionTicks)
             acknowledge(stop, rejected: rejected)
             guard firstStop(id) != stop else { return false }
         }
@@ -707,12 +716,15 @@ final class OfflineLibrary {
     }
 
     func prepareStream(_ id: String, client: ChurnClient) async -> Int? {
+        let previous = deliveredPositions[id]?.0
         var local = pendingReplayPosition(id)
         _ = await ordered(id) { [self] in
             local = pendingReplayPosition(id) ?? local
             return await drain(id, client: client)
         }
-        return pendingReplayPosition(id) ?? local
+        if let pending = pendingReplayPosition(id) { return pending }
+        if let delivered = deliveredPositions[id], delivered.0 != previous { return delivered.1 }
+        return local
     }
 
     func sendStream(_ replay: OfflineTitle, wasReplay: Bool, kind: PlaybackReport.Kind, report: PlaybackReport,
@@ -805,7 +817,12 @@ final class OfflineLibrary {
 
     /// Where playback stopped on this iPhone, and whether Churn has it yet.
     func played(_ id: String, positionTicks: Int, sent: Bool) {
-        try? shelf.played(id, positionTicks: positionTicks, sent: sent)
+        let owner = completionOwner
+        try? shelf.update(id) {
+            $0.positionTicks = positionTicks
+            $0.unsent = !sent
+            $0.positionOwner = owner
+        }
     }
 
     // MARK: Session events

@@ -41,6 +41,9 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     public var positionTicks: Int
     /// The position hasn't reached Churn yet: watched offline.
     public var unsent: Bool
+    /// Server and viewer that recorded the position. Older downloads
+    /// have no verified owner until the next viewing.
+    public var positionOwner: String?
 
     public init(item: PlaybackItem, seriesId: String?, addedAt: Date) {
         id = item.id

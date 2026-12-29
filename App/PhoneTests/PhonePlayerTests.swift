@@ -91,11 +91,17 @@ import UIKit
     }
 
     @Test func pendingCompletionOverridesStaleStreamPosition() async throws {
-        let rig = try Rig(savedEpisodes: true, staleResume: true)
+        let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
         let title = try #require(rig.offline.title("j1"))
         rig.offline.finishEpisode(title, positionTicks: Ticks.ticks(8))
         rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let local = await rig.offline.prepareStream("j1", client: client)
+        let stale = Ticks.ticks(90)
+        let runtime = Ticks.ticks(100)
+        #expect(StartPosition.seconds(requested: nil, saved: stale, runtimeTicks: runtime) == 90)
+        #expect(StartPosition.seconds(requested: nil, saved: local ?? stale, runtimeTicks: runtime) == 0)
         let session = try await rig.play()
         #expect(session.position < 4)
     }
@@ -577,6 +583,26 @@ import UIKit
         #expect(reopened.pendingPositions.map(\.id) == ["j1", "j2"])
     }
 
+    @Test(arguments: [false, true]) func interruptedRemovalCannotSendShelfHistoryUnderAnotherViewer(sent: Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        rig.offline.played("j1", positionTicks: 10, sent: sent)
+        let title = try #require(rig.offline.title("j1"))
+        let file = try #require(rig.offline.playableURL("j1"))
+        let bytes = try Data(contentsOf: file)
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        try bytes.write(to: file)
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.add(title)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server)
+        reopened.selectViewer(client: client, person: "lee", transport: rig.server)
+        #expect(reopened.pendingPositions.isEmpty)
+        #expect(reopened.playableURL("j1") == nil)
+        _ = await reopened.retryPosition(title, client: client)
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+    }
+
     @Test func replayStopIsOnDiskBeforeEarlierDeliveryResumes() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -589,6 +615,9 @@ import UIKit
         let sending = Task { await library.deliverCompletion(for: "j1", client: client) }
         defer { transport.release() }
         try #require(await eventually { transport.waiting != nil })
+        let beforeOpening = try #require(library.reportTicket("j1"))
+        let opening = Task { await library.prepareStream("j1", client: client) }
+        try #require(await eventually { library.reportTicket("j1") != beforeOpening })
         let ticket = try #require(library.reportTicket("j1"))
         var replay = first
         replay.downloadID = nil
@@ -602,9 +631,6 @@ import UIKit
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         reopened.selectSam(rig.server)
         #expect(reopened.pendingReplayPosition("j1") == Ticks.ticks(40))
-        let stopTicket = try #require(library.reportTicket("j1"))
-        let opening = Task { await library.prepareStream("j1", client: client) }
-        try #require(await eventually { library.reportTicket("j1") != stopTicket })
         transport.release()
         #expect(await opening.value == Ticks.ticks(40))
         _ = await sending.value
@@ -723,7 +749,7 @@ private class LibraryRig {
     let folder = freshFolder()
     var offline: OfflineLibrary
 
-    init(segments: [String: [String: Double]] = [:], next: String? = nil, savedEpisodes: Bool = false, staleResume: Bool = false) throws {
+    init(segments: [String: [String: Double]] = [:], next: String? = nil, savedEpisodes: Bool = false) throws {
         let film = try #require(Bundle(for: PlayerFixture.self).url(forResource: "OfflineFixture", withExtension: "mp4"))
         var shelf = OfflineShelf(directory: folder)
         for id in ["j1", "j2"] {
@@ -749,10 +775,6 @@ private class LibraryRig {
                 title.downloadID = UUID()
                 title.state = .ready
                 try shelf.add(title)
-            }
-            if staleResume {
-                item["runtimeTicks"] = Ticks.ticks(100)
-                item["positionTicks"] = Ticks.ticks(90)
             }
             server.answer("GET playback/items/\(id)", ["state": "ok", "item": item] as [String: Any])
             for kind in ["start", "progress", "stop"] {
@@ -783,7 +805,7 @@ private final class Rig: LibraryRig {
     var controller: AVPlayerViewController? { player.controller }
 
     override init(segments: [String: [String: Double]] = [:], next: String? = nil,
-                  savedEpisodes: Bool = false, staleResume: Bool = false) throws {
+                  savedEpisodes: Bool = false) throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIViewController()
@@ -791,7 +813,7 @@ private final class Rig: LibraryRig {
         window.isHidden = false
         self.window = window
         player = PhonePlayer(presenter: { window.rootViewController })
-        try super.init(segments: segments, next: next, savedEpisodes: savedEpisodes, staleResume: staleResume)
+        try super.init(segments: segments, next: next, savedEpisodes: savedEpisodes)
         player.closed = { [weak self] in self?.closed += 1 }
     }
 
