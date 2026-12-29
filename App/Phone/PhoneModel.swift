@@ -165,7 +165,14 @@ final class PhoneModel {
     @ObservationIgnored private let tvPlayer: any TVPlaying
     @ObservationIgnored private var tvTask: Task<Void, Never>?
 
-    init(services: PhoneServices = .live()) {
+    private let phoneDestination: Bool
+
+    init(services: PhoneServices = .live(), phoneDestination: Bool? = nil) {
+        #if os(iOS)
+        self.phoneDestination = phoneDestination ?? (UIDevice.current.userInterfaceIdiom == .phone)
+        #else
+        self.phoneDestination = false
+        #endif
         store = services.store
         transport = services.transport
         defaults = services.defaults
@@ -578,6 +585,10 @@ final class PhoneModel {
                     defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).failed")
                 }
                 #endif
+                clearAccountSurfaces()
+                if let personId {
+                    defaults.removeObject(forKey: "pendingReady.\(client.baseURL.absoluteString).\(personId)")
+                }
                 store.delete()
                 self.client = nil
                 self.personId = nil
@@ -1063,6 +1074,18 @@ final class PhoneModel {
         return task
     }
 
+    private func clearAccountSurfaces() {
+        notices.clear()
+        notices.scheduleCheck(waiting: false)
+        Task { await activity.endAll() }
+        if let spotlight { Task { await spotlight.removeAll() } }
+        widgetsTask?.cancel()
+        if let widgets {
+            widgets.clear()
+            reloadWidgets()
+        }
+    }
+
     func signOut() {
         wakeSessionWaiters()
         noticeDelivery?.cancel()
@@ -1096,7 +1119,7 @@ final class PhoneModel {
             #if os(iOS)
             // Revoke the captured session independently of push cleanup.
             // Keep credentials only in memory while retrying transient outages.
-            if UIDevice.current.userInterfaceIdiom == .phone, !demo {
+            if phoneDestination, !demo {
                 Task { [wait] in
                     for delay in [0, 1, 5, 30, 120] {
                         if delay > 0 {
@@ -1138,15 +1161,7 @@ final class PhoneModel {
         arrivals = ArrivalList()
         hidden = []
         favourites = []
-        notices.clear()
-        notices.scheduleCheck(waiting: false)
-        Task { await activity.endAll() }
-        if let spotlight { Task { await spotlight.removeAll() } }
-        widgetsTask?.cancel()
-        if let widgets {
-            widgets.clear()
-            reloadWidgets()
-        }
+        clearAccountSurfaces()
         downloads = Downloads()
         requested = nil
         downloadsKnown = false
@@ -1230,6 +1245,12 @@ final class PhoneModel {
         }
     }
 
+    func didOpenArrivals() {
+        noticeDelivery?.cancel()
+        pendingNotices = [:]
+        notices.clear()
+    }
+
     private struct PendingNotice: Codable {
         let arrival: Arrival
         var claimed = false
@@ -1252,31 +1273,46 @@ final class PhoneModel {
         guard !postingNotices, !pendingNotices.isEmpty, !Task.isCancelled else { return }
         postingNotices = true
         defer { if generation == signOuts { postingNotices = false } }
-        let pending = pendingNotices.values.map(\.arrival).filter { arrival in
-            arrivals.items.contains { $0.key == arrival.key && $0.requestedAt == arrival.requestedAt && !$0.seen }
+        func prune() {
+            pendingNotices = pendingNotices.filter { key, notice in
+                arrivals.items.contains {
+                    $0.key == key && $0.requestedAt == notice.arrival.requestedAt && !$0.seen && $0.readyAt != nil
+                }
+            }
         }
-        let valid = Set(pending.map(\.key))
-        pendingNotices = pendingNotices.filter { valid.contains($0.key) }
+        prune()
+        let pending = pendingNotices.values.map(\.arrival)
         let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.map(\.key)
         if !keys.isEmpty {
             let mine = demo ? Set(keys) : await client.claimReady(keys)
             guard generation == signOuts else { return }
-            for key in keys {
+            prune()
+            for arrival in pending where keys.contains(arrival.key) {
+                let key = arrival.key
+                guard pendingNotices[key]?.arrival.requestedAt == arrival.requestedAt else { continue }
                 if mine.contains(key) { pendingNotices[key]?.claimed = true }
                 else { pendingNotices[key] = nil }
             }
         }
         guard !Task.isCancelled else { return }
-        let ready = pending.filter { pendingNotices[$0.key]?.claimed == true }
         let delivery = Task { () -> Set<String> in
             guard generation == signOuts, !Task.isCancelled else { return [] }
+            prune()
+            let ready = pending.filter {
+                pendingNotices[$0.key]?.claimed == true && pendingNotices[$0.key]?.arrival.requestedAt == $0.requestedAt
+            }
+            guard !ready.isEmpty else { return [] }
             return await notices.post(ready) { self.image($0) }
         }
         noticeDelivery = delivery
         let delivered = await withTaskCancellationHandler { await delivery.value } onCancel: { delivery.cancel() }
         guard generation == signOuts else { return }
         noticeDelivery = nil
-        for key in delivered { pendingNotices[key] = nil }
+        for arrival in pending where delivered.contains(arrival.key) {
+            if pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt {
+                pendingNotices[arrival.key] = nil
+            }
+        }
     }
 
     /// The Lock Screen and Dynamic Island's On Its Way.

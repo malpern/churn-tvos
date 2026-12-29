@@ -238,12 +238,18 @@ import Testing
 
     @Test func revokedSessionClearsSavedTransfers() async throws {
         let rig = PhoneRig(signedIn: household())
+        let saved = TopShelfSnapshot(inProgress: [.init(id: "j2", title: "Paddington 2", subtitle: nil, progress: 0.5,
+                                                        pageId: "j2", imageItemId: "j2", imageKind: "Backdrop")],
+                                     upNext: [])
+        try rig.widgets.save(saved)
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: rig.churn)
         rig.churn.answer("GET playback/items/j1", Fixture.playback())
         await rig.model.offline.download("j1", seriesId: nil, client: client)
         try #require(rig.model.offline.hasTransferOrCopy("j1"))
         rig.churn.answer("GET auth/session", status: 401, [:] as [String: String])
         await rig.model.start()
+        #expect(rig.widgets.load() == .empty)
+        #expect(rig.notices.clears > 0)
         #expect(!rig.model.offline.hasTransferOrCopy("j1"))
     }
 
@@ -824,6 +830,36 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.notices.allPosted.isEmpty)
         #expect(rig.model.activeCount == 0)
         #expect(rig.model.hasArrivalWork == !signOut)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func viewingArrivalsDuringClaimSuppressesTheAlert() async throws {
+        let rig = PhoneRig(signedIn:household())
+        var list = ArrivalList()
+        list.add(try decode(Fixture.dune), at: .now)
+        rig.defaults.set(try JSONEncoder().encode(list), forKey:"arrivals.sam")
+        await rig.model.restoreBackgroundSession()
+        rig.churn.answer("GET library", ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]])
+        let gate = AsyncStream<Void>.makeStream()
+        let started = rig.churn.suspend("POST ready-alerts/claim",until:gate.stream)
+        let task = Task { _ = await rig.model.checkBackgroundArrivals() }
+        for await _ in started { break }
+        rig.model.didOpenArrivals()
+        gate.continuation.finish()
+        await task.value
+        await rig.model.refresh()
+        #expect(rig.notices.allPosted.isEmpty)
+        #expect(!rig.model.hasArrivalWork)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func tabletLogoutSkipsPhoneDestination() async {
+        let rig = PhoneRig(signedIn:household(),phoneDestination:false)
+        await rig.model.start()
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let started = rig.churn.suspend("DELETE sign-in-alerts",until:gate.stream)
+        rig.model.signOut()
+        for await _ in started { break }
+        #expect(!rig.churn.requested("POST auth/logout"))
     }
 
     @Test(.timeLimit(.minutes(1))) func cancelledClaimSurvivesRelaunchExactlyOnce() async throws {

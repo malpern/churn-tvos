@@ -91,7 +91,7 @@ struct PhoneRig {
     let tvs = NoTVs()
     let model: PhoneModel
 
-    init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
+    init(signedIn: Household? = nil, phoneDestination: Bool = true, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
          deleteItem: ((URL) throws -> Void)? = nil, reconnecting: Task<Void, Never>? = nil,
          artwork: (any HTTPTransport)? = nil, defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
          wait: @escaping @Sendable (Duration) async throws -> Void = { _ in
@@ -113,7 +113,7 @@ struct PhoneRig {
             widgets: widgets, reloadWidgets: { [widgetReloads] in widgetReloads.count += 1 },
             builtInServer: builtInServer, demo: demo,
             wait: wait,
-            confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby, home: home, tvs: tvs))
+            confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby, home: home, tvs: tvs), phoneDestination:phoneDestination)
     }
 
     /// Signed in as Sam and showing the library.
