@@ -246,14 +246,13 @@ final class PhoneModel {
     func removePreviousDownloads() async {
         guard needsDownloadDecision else { return }
         needsDownloadDecision = false
-        defaults.set(true,forKey:"offlineCleanupRequired")
+        // Optional removal must never authorize a later sign-out cleanup.
         await beginDownloadRemoval().value
         guard phase == .launching else { return }
         if !offline.shelf.titles.isEmpty {
             needsDownloadDecision = true
             return
         }
-        defaults.removeObject(forKey:"offlineCleanupRequired")
         message = nil
         phase = .address
     }
@@ -618,7 +617,7 @@ final class PhoneModel {
         guard opening == signOuts else { return }
         #if os(iOS)
         if let personId, !canUseDownloads(client.baseURL,personId,restoring:true) { return }
-        if defaults.bool(forKey: "offlineCleanupRequired") {
+        if !demo, defaults.bool(forKey: "offlineCleanupRequired") {
             await beginDownloadRemoval().value
             guard opening == signOuts else { return }
             guard offline.shelf.titles.isEmpty else {
@@ -635,20 +634,19 @@ final class PhoneModel {
             defaults.removeObject(forKey: "offlineCleanupRequired")
         }
         #endif
-        if !demo, let personId { defaults.set([client.baseURL.absoluteString,personId],forKey:"offlineOwner") }
         needsForegroundValidation = !loadLibrary
         if checking {
             do {
                 let session = try await client.session()
                 guard opening == signOuts else { return }
-                guard session.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
+                guard session.authenticated, session.user == nil || session.user?.id == personId else { throw ChurnError.http(status: 401, code: nil, message: nil) }
                 user = session.user
                 downloadsOn = session.downloads ?? true
             } catch let error as ChurnError where error.isUnauthorized {
                 guard opening == signOuts else { return }
                 if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
                 #if os(iOS)
-                defaults.set(true, forKey: "offlineCleanupRequired")
+                if !demo { defaults.set(true, forKey: "offlineCleanupRequired") }
                 if let personId {
                     defaults.removeObject(forKey: "episodeSaves.\(client.baseURL.absoluteString).\(personId)")
                     defaults.removeObject(forKey: "phoneMovieReceipts.\(client.baseURL.absoluteString).\(personId).failed")
@@ -676,6 +674,7 @@ final class PhoneModel {
             }
         }
         guard opening == signOuts else { return }
+        if !demo, let personId { defaults.set([client.baseURL.absoluteString,personId],forKey:"offlineOwner") }
         self.client = client
         // Churn updates the Live Activity by push between the app's own looks.
         activity.tokenChanged = { token in
@@ -1209,7 +1208,7 @@ final class PhoneModel {
         message = nil
         foregroundOpening = nil
         #if os(iOS)
-        defaults.set(true, forKey: "offlineCleanupRequired")
+        if !demo { defaults.set(true, forKey: "offlineCleanupRequired") }
         queueTask?.cancel()
         queueTask = nil
         recentLookups = [:]
@@ -1321,6 +1320,7 @@ final class PhoneModel {
             await validateRestoredSession()
         } else if user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
             guard generation == signOuts else { return }
+            guard session.user == nil || session.user?.id == personId else { signOut(); return }
             user = session.user
             downloadsOn = session.downloads ?? true
         }
@@ -1627,7 +1627,7 @@ final class PhoneModel {
         do {
             let result = try await client.session()
             guard current == signOuts else { return }
-            guard result.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
+            guard result.authenticated, result.user == nil || result.user?.id == personId else { throw ChurnError.http(status: 401, code: nil, message: nil) }
             user = result.user
             downloadsOn = result.downloads ?? true
             if foreground { needsForegroundValidation = false }

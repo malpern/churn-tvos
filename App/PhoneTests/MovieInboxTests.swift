@@ -733,6 +733,45 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.store.deletes == 0)
     }
 
+    @Test(arguments:[true,false]) func rejectsDifferentSessionAccount(background:Bool) async {
+        let rig = PhoneRig(signedIn:household())
+        var person = StubChurn.sam
+        person["id"] = "other"
+        rig.churn.answer("GET auth/session",["authenticated":true,"user":person])
+        if background {
+            await rig.model.restoreBackgroundSession()
+            await rig.model.becameActive()
+        } else { await rig.model.start() }
+        #expect(rig.model.phase != .ready)
+        #expect(rig.model.user == nil)
+    }
+
+    @Test func demoNeverMarksProductionForCleanup() async {
+        let rig = PhoneRig(demo:true)
+        rig.model.signOut()
+        #expect(!rig.defaults.bool(forKey:"offlineCleanupRequired"))
+    }
+
+    @Test func cancellingFailedRemovalKeepsOwnerGuard() async throws {
+        let rig = PhoneRig(signedIn:household(),deleteItem:{ _ in throw CocoaError(.fileWriteNoPermission) })
+        defer { try? FileManager.default.removeItem(at:rig.folder) }
+        let client = ChurnClient(baseURL:StubChurn.baseURL,token:"old",transport:rig.churn)
+        rig.churn.answer("GET playback/items/j1",Fixture.playback())
+        await rig.model.offline.download("j1",seriesId:nil,client:client)
+        let folder = rig.folder.appending(path:"private.movpkg",directoryHint:.isDirectory)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        rig.model.offline.willSave("j1",at:folder)
+        rig.defaults.set(["old","account"],forKey:"offlineOwner")
+        await rig.model.start()
+        await rig.model.removePreviousDownloads()
+        try #require(rig.model.needsDownloadDecision)
+        rig.model.keepPreviousDownloads()
+        #expect(!rig.defaults.bool(forKey:"offlineCleanupRequired"))
+        rig.model.phase = .launching
+        await rig.model.start()
+        #expect(rig.model.needsDownloadDecision)
+    }
+
     @Test func lockedPhoneRestoresAfterUnlock() async {
         let rig = PhoneRig(signedIn: household())
         rig.store.pairingTemporarilyUnavailable = true
