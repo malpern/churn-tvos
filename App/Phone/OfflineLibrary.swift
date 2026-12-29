@@ -618,7 +618,7 @@ final class OfflineLibrary {
                 }
                 // Playback can continue online unless a previously saved
                 // stop could overwrite its newer position after a relaunch.
-                let safeToSend = shelf.title(title.id)?.unsent == false
+                let safeToSend = !shelf.persistedUnsentIDs.contains(title.id)
                 shelf = updated
                 guard safeToSend else { return }
             }
@@ -647,10 +647,14 @@ final class OfflineLibrary {
 
     func syncPosition(_ title: OfflineTitle, client: ChurnClient) async -> Bool {
         guard !activePlayback.contains(title.id) else { return true }
-        return await ordered(title.id) { [self] in await sendPosition(title, client: client) }
+        let generation = downloadGeneration
+        return await ordered(title.id) { [self] in
+            guard generation == downloadGeneration else { return false }
+            return await sendPosition(title, client: client, generation: generation)
+        }
     }
 
-    private func sendPosition(_ title: OfflineTitle, client: ChurnClient) async -> Bool {
+    private func sendPosition(_ title: OfflineTitle, client: ChurnClient, generation: Int) async -> Bool {
         // Refresh converts an unsent position to a stop only after playback closes.
         guard !activePlayback.contains(title.id), opening[title.id] == nil,
               title.unsent, shelf.title(title.id) == title else { return true }
@@ -658,7 +662,8 @@ final class OfflineLibrary {
         // An earlier write may have failed. Never deliver a newer position
         // while an older one could return after the next launch.
         do { try shelf.save() } catch { return false }
-        guard (try? await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)) != nil else { return false }
+        guard (try? await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)) != nil,
+              generation == downloadGeneration else { return false }
         if opening[title.id] != nil {
             acknowledged[title.id] = title
         } else if !activePlayback.contains(title.id) {
@@ -678,7 +683,14 @@ final class OfflineLibrary {
 
     /// Where playback stopped on this iPhone, and whether Churn has it yet.
     func played(_ id: String, positionTicks: Int, sent: Bool) {
-        try? shelf.played(id, positionTicks: positionTicks, sent: sent)
+        var updated = shelf
+        do {
+            try updated.played(id, positionTicks: positionTicks, sent: sent)
+            shelf = updated
+        } catch {
+            // Acknowledgements count only after the persisted unsent flag clears.
+            if !sent || !shelf.persistedUnsentIDs.contains(id) { shelf = updated }
+        }
     }
 
     // MARK: Session events

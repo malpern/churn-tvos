@@ -60,6 +60,7 @@ import UIKit
         let rig = try Rig(savedEpisodes: true)
         try await rig.run {
             let transport = WaitingForStop(rig.server)
+            defer { transport.release() }
             let library = rig.offline
             let first = try #require(library.title("j1"))
             let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
@@ -67,7 +68,6 @@ import UIKit
             let stop = try #require(library.shelf.unsent.first)
             let sync = Task { await library.syncPosition(stop, client: client) }
             try #require(await eventually { transport.waiting != nil })
-            defer { transport.release() }
             _ = try await rig.play(PlayRequest(itemId: "j1", title: "Show", audio: 1))
             try #require(await eventually {
                 library.title("j1")?.finishedViewing == nil && library.title("j1")?.positionID != stop.positionID
@@ -425,8 +425,10 @@ private final class WaitingForStop: HTTPTransport {
     let server: StubChurn
     private(set) var waiting: CheckedContinuation<Void, Never>?
     private var blocked = false
+    private var released = false
 
     func release() {
+        released = true
         waiting?.resume()
         waiting = nil
     }
@@ -438,7 +440,7 @@ private final class WaitingForStop: HTTPTransport {
             throw URLError(.badServerResponse)
         }
         blocked = true
-        await withCheckedContinuation { waiting = $0 }
+        if !released { await withCheckedContinuation { waiting = $0 } }
         return try await server.send(request)
     }
 }
@@ -505,6 +507,7 @@ private final class WaitingForStop: HTTPTransport {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
         let library = rig.offline
         let first = try #require(library.title("j1"))
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
@@ -594,6 +597,7 @@ private final class WaitingForStop: HTTPTransport {
         var progress = first
         progress.positionTicks = 12
         let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
         let key = library.beginViewing(first.id)
         let start = Task {
@@ -604,7 +608,6 @@ private final class WaitingForStop: HTTPTransport {
         let oldReport = Task {
             await library.reportPlayback(first, viewing: key, kind: .progress, report: progress.stopReport, client: normal)
         }
-        defer { transport.release() }
         try #require(await eventually { library.title(first.id)?.positionTicks == 12 })
         await library.remove(first.id)
         transport.release()
@@ -649,6 +652,7 @@ private final class WaitingForStop: HTTPTransport {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
         let library = rig.offline
         let first = try #require(library.title("j1"))
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
@@ -659,7 +663,6 @@ private final class WaitingForStop: HTTPTransport {
             await library.reportPlayback(first, viewing: key, kind: .progress, report: first.stopReport, client: client)
         }
         try #require(await eventually { transport.waiting != nil })
-        defer { transport.release() }
         let pending = try #require(library.shelf.unsent.first)
         let sync = Task { await library.syncPosition(pending, client: refresh) }
         await Task.yield()
@@ -712,6 +715,7 @@ private final class WaitingForStop: HTTPTransport {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
         let library = rig.offline
         let first = try #require(library.title("j1"))
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
@@ -731,6 +735,58 @@ private final class WaitingForStop: HTTPTransport {
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
         #expect(await library.syncPosition(pending, client: owner))
         #expect(rig.server.requested("POST playback/items/j1/stop"))
+    }
+
+    @Test func signingOutInvalidatesInFlightAndQueuedSync() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let library = rig.offline
+        let slow = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        library.played("j1", positionTicks: 17, sent: false)
+        let stop = try #require(library.shelf.unsent.first)
+        let first = Task { await library.syncPosition(stop, client: slow) }
+        try #require(await eventually { transport.waiting != nil })
+        let queued = Task { await library.syncPosition(stop, client: slow) }
+        await Task.yield()
+        await library.removeAll()
+        transport.release()
+        #expect(await !first.value)
+        _ = await queued.value
+        #expect(rig.server.requests.count == 1)
+        #expect(library.shelf.titles.isEmpty)
+    }
+
+    @Test func failedAcknowledgementWriteStillProtectsOlderDiskPosition() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let library = rig.offline
+        let slow = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let normal = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let first = try #require(library.title("j1"))
+        let key = library.beginViewing(first.id)
+        let progress = Task {
+            await library.reportPlayback(first, viewing: key, kind: .progress, report: first.stopReport, client: slow)
+        }
+        try #require(await eventually { transport.waiting != nil })
+        let path = rig.folder.appending(path: "offline.json")
+        let backup = rig.folder.appending(path: "saved")
+        try FileManager.default.moveItem(at: path, to: backup)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        transport.release()
+        await progress.value
+        var newer = first
+        newer.positionTicks = 42
+        await library.reportPlayback(first, viewing: key, kind: .stop, report: newer.stopReport, client: normal)
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.moveItem(at: backup, to: path)
+        let pending = try #require(library.shelf.unsent.first)
+        #expect(await library.syncPosition(pending, client: normal))
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
     }
 
     @Test func unsavedStopWaitsForDiskRecoveryBeforeSending() async throws {
@@ -764,6 +820,7 @@ private final class WaitingForStop: HTTPTransport {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
         let library = rig.offline
         let first = try #require(library.title("j1"))
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
