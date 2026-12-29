@@ -489,12 +489,12 @@ final class OfflineLibrary {
     @ObservationIgnored private var streaming: Set<String> = []
     func ownsPosition(_ title: OfflineTitle, client: ChurnClient?) -> Bool {
         guard let owner = title.positionPairing else { return true }
-        return owner == (client.flatMap(pairing) ?? selectedPairing)
+        return owner == (client.flatMap(pairing) ?? selectedPairing ?? Data())
     }
 
     private func protectedPosition(_ id: String, owner: Data?) -> Bool {
         guard let current = shelf.title(id), current.unsent, let original = current.positionPairing else { return false }
-        return original != owner
+        return original != (owner ?? Data())
     }
 
     @ObservationIgnored private var deferredSync: [String: (OfflineTitle, ChurnClient, Int)] = [:]
@@ -546,15 +546,24 @@ final class OfflineLibrary {
     func finishEpisode(_ title: OfflineTitle, viewing: UUID, ticks: Int, client: ChurnClient) {
         guard title.isEpisode, ticks > 0, matches(title, viewing: viewing), let owner = pairing(client) else { return }
         guard owners[viewing] == nil || owners[viewing] == owner, !protectedPosition(title.id, owner: owner) else { return }
-        activePlayback.remove(title.id)
-        try? shelf.update(title.id) {
-            $0.positionTicks = ticks
-            $0.pendingStop = nil
-            $0.unsent = true
-            $0.positionPairing = owner
-            $0.finishedViewing = viewing
+        var completed = shelf
+        do {
+            try completed.update(title.id) {
+                $0.positionTicks = ticks
+                $0.pendingStop = nil
+                $0.unsent = true
+                $0.positionPairing = owner
+                $0.finishedViewing = viewing
+            }
+        } catch {
+            // Keep the file and let the normal stop path report this viewing.
+            return
         }
+        shelf = completed
+        activePlayback.remove(title.id)
     }
+
+    func reportTicket(_ id: String) -> UUID? { reports[id]?.0 }
 
     // A late progress request must never arrive after the final stop.
     private func ordered(_ id: String, send: @escaping @MainActor () async -> Bool) async -> Bool {

@@ -741,9 +741,15 @@ private final class WaitingForStop: HTTPTransport {
         defer { rig.stop() }
         let first = try #require(rig.offline.title("j1"))
         let key = rig.offline.beginViewing(first.id)
-        await rig.offline.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: nil)
+        var current = first
+        for kind in [PlaybackReport.Kind.start, .progress, .stop] {
+            current.positionTicks += 14
+            await rig.offline.reportPlayback(first, viewing: key, kind: kind, report: current.stopReport, client: nil)
+        }
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         let pending = try #require(reopened.shelf.unsent.first)
+        #expect(pending.positionTicks == 42)
+        #expect(reopened.ownsPosition(pending, client: nil))
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
         #expect(await reopened.syncPosition(pending, client: client))
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
@@ -775,6 +781,23 @@ private final class WaitingForStop: HTTPTransport {
         #expect(rig.server.requested("POST playback/items/j1/stop"))
     }
 
+    @Test func completionWithoutStorageReportsOnlineAndKeepsTheFile() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        var first = try #require(library.title("j1"))
+        first.positionTicks = 42
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let path = rig.folder.appending(path: "offline.json")
+        try FileManager.default.moveItem(at: path, to: rig.folder.appending(path: "saved"))
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        let key = library.beginViewing(first.id)
+        library.finishEpisode(first, viewing: key, ticks: 42, client: client)
+        await library.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: client)
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
+        #expect(library.playableURL("j1") != nil)
+    }
+
     @Test func signingOutInvalidatesInFlightAndQueuedSync() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -786,12 +809,13 @@ private final class WaitingForStop: HTTPTransport {
         let stop = try #require(library.shelf.unsent.first)
         let first = Task { await library.syncPosition(stop, client: slow) }
         try #require(await eventually { transport.waiting != nil })
+        let ticket = try #require(library.reportTicket("j1"))
         let queued = Task { await library.syncPosition(stop, client: slow) }
-        await Task.yield()
+        try #require(await eventually { library.reportTicket("j1") != ticket })
         await library.removeAll()
         transport.release()
         #expect(await !first.value)
-        _ = await queued.value
+        #expect(await !queued.value)
         #expect(rig.server.requests.count == 1)
         #expect(library.shelf.titles.isEmpty)
     }
