@@ -652,8 +652,35 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(!(await rig.model.checkScheduledArrivals()))
     }
 
+    @Test func signedOutStopsScheduledChecks() async {
+        let rig = PhoneRig()
+        #expect(await !rig.model.checkScheduledArrivals())
+        #expect(!rig.model.shouldScheduleRefresh)
+    }
+
+    @Test func offlineActivationReleasesLocalPlaybackOnly() async throws {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.restoreBackgroundSession()
+        let client = try #require(rig.model.client)
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        let shelf = rig.model.offline
+        await shelf.download("j1", seriesId:nil, client:client)
+        let source = rig.folder.appending(path: UUID().uuidString + ".mp4")
+        try Data([1]).write(to:source)
+        shelf.fileArrived("j1", at:source, response:HTTPURLResponse(url:StubChurn.baseURL,statusCode:200,httpVersion:nil,headerFields:nil))
+        shelf.finished("j1",error:nil)
+        try #require(shelf.playableURL("j1") != nil)
+        rig.churn.offline = true
+        rig.model.open(.play(itemId:"j1"))
+        rig.model.open(.play(itemId:"j2"))
+        await rig.model.becameActive()
+        #expect(rig.model.playing?.itemId == "j1")
+        #expect(rig.model.playCount == 1)
+    }
+
     @Test func scheduledRefreshSurvivesUnavailablePairingStore() async {
         let rig = PhoneRig()
+        rig.store.pairingTemporarilyUnavailable = true
         await rig.model.restoreBackgroundSession()
         #expect(rig.model.phase == .launching)
         #expect(rig.model.shouldScheduleRefresh)

@@ -135,6 +135,7 @@ final class StubChurn: HTTPTransport {
 final class MemoryPairingStore: PairingStore {
     private(set) var saved: Household?
     private(set) var deletes = 0
+    var pairingTemporarilyUnavailable = false
     var failsToSave = false
 
     init(_ household: Household? = nil) { saved = household }

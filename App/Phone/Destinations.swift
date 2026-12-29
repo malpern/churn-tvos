@@ -79,7 +79,10 @@ extension PhoneModel {
     /// A `churn://` link: play resumes a movie or episode where it was left
     /// (a show opens its page); title opens the page.
     func open(_ link: DeepLink) {
-        onceReady { [self] in
+        onceReady(local: { [weak self] in
+            guard case let .play(id) = link else { return false }
+            return self?.playSaved(id) == true
+        }) { [self] in
             switch link {
             case let .play(itemId):
                 if let show = library.first(where: { $0.id == itemId && $0.type == .series }) {
@@ -149,7 +152,11 @@ extension PhoneModel {
     func continueActivity(type: String, userInfo: [AnyHashable: Any]?) -> Bool {
         guard let activity = ChurnActivity(type: type, userInfo: userInfo) else { return false }
         if let mine = client?.baseURL, !ChurnActivity.sameChurn(mine, activity.server) { return false }
-        onceReady { [self] in
+        onceReady(local: { [weak self] in
+            guard let self, let client, ChurnActivity.sameChurn(client.baseURL, activity.server),
+                  case let .watching(request, _) = activity.kind else { return false }
+            return playSaved(request.itemId, at: request.startSeconds)
+        }) { [self] in
             guard let client, ChurnActivity.sameChurn(client.baseURL, activity.server) else { return }
             switch activity.kind {
             case let .title(itemId):

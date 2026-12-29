@@ -135,7 +135,8 @@ final class PhoneModel {
     /// already looking for Churn may start over and waste it.
     @ObservationIgnored private var usingInvite: (id: UUID, invitation: Invitation)?
     /// Asked for before anyone was signed in: done once the library opens.
-    @ObservationIgnored private var whenReady: [@MainActor () -> Void] = []
+    @ObservationIgnored private var whenReady: [(local: @MainActor () -> Bool, action: @MainActor () -> Void)] = []
+    @ObservationIgnored private var triedForeground = false
     /// The first look at the library since signing in has finished (or
     /// failed, offline), so a queued action sees the library, not an empty list.
     @ObservationIgnored private var libraryLoaded = false
@@ -666,17 +667,39 @@ final class PhoneModel {
     private func finishFirstLook() {
         // A background restore may read the library but never consumes
         // foreground actions. Offline copies stay available while we wait.
-        guard !libraryLoaded, !needsForegroundValidation else { return }
+        guard !libraryLoaded else { return }
+        triedForeground = true
+        if needsForegroundValidation {
+            let waiting = whenReady
+            whenReady = []
+            for item in waiting where !item.local() { whenReady.append(item) }
+            return
+        }
         libraryLoaded = true
         let waiting = whenReady
         whenReady = []
-        waiting.forEach { $0() }
+        waiting.forEach { $0.action() }
     }
 
     /// Does it now if the library is loaded, or once it is: Siri, Spotlight,
     /// Handoff and links on a cold launch arrive before the first look.
-    func onceReady(_ action: @escaping @MainActor () -> Void) {
-        if phase == .ready, libraryLoaded { action() } else { whenReady.append(action) }
+    func onceReady(local: @escaping @MainActor () -> Bool = { false }, _ action: @escaping @MainActor () -> Void) {
+        if phase == .ready {
+            if libraryLoaded { action(); return }
+            if triedForeground && local() { return }
+        }
+        whenReady.append((local, action))
+    }
+
+    func playSaved(_ id: String, at seconds: Double? = nil) -> Bool {
+        #if os(iOS)
+        guard phase == .ready, !needsDownloadCleanup, offline.playableURL(id) != nil,
+              let title = offline.title(id) else { return false }
+        play(PlayRequest(itemId: id, title: title.name, startSeconds: seconds ?? 0))
+        return true
+        #else
+        return false
+        #endif
     }
 
     #if os(iOS)
@@ -1067,6 +1090,7 @@ final class PhoneModel {
 
     private func resetForegroundActions() {
         whenReady = []
+        triedForeground = false
         libraryLoaded = false
         destination = nil
         lastLibraryCheck = .distantPast
@@ -1379,7 +1403,7 @@ final class PhoneModel {
     var hasArrivalWork: Bool { activeCount > 0 || !pendingNotices.isEmpty }
 
     var shouldScheduleRefresh: Bool {
-        hasArrivalWork || hasPhoneRegistration || (phase == .launching && !demo && !defaults.bool(forKey: "offlineCleanupRequired"))
+        hasArrivalWork || hasPhoneRegistration || (phase == .launching && !demo && !defaults.bool(forKey: "offlineCleanupRequired") && store.pairingTemporarilyUnavailable)
     }
 
     /// Keep an existing scheduling request until a complete check says it is safe to stop.
