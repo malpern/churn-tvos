@@ -49,11 +49,12 @@ final class OfflineLibrary {
     @ObservationIgnored private var viewer: (person: String, client: ChurnClient)?
     private(set) var playbackGeneration = UUID()
 
-    func selectViewer(client: ChurnClient, person: String, transport: any HTTPTransport, existingSingleViewer: Bool = false) {
+    func selectViewer(client: ChurnClient, person: String, transport: any HTTPTransport, existingSingleViewer: Bool = false,
+                      previousPlaybackID: String? = nil) {
         let server = client.baseURL
-        let owner = SHA256.hash(data: Data((server.absoluteString + "\0" + person).utf8))
+        let owner = SHA256.hash(data: Data((server.absoluteString + "\0" + (previousPlaybackID ?? person)).utf8))
             .map { String(format: "%02x", $0) }.joined()
-        let changed = completionOwner != owner || viewer?.client != client
+        let changed = completionOwner != owner || viewer?.client != client || viewer?.person != person
         guard changed || viewerWritePending else { return }
         if viewerWritePending || shelf.titles.contains(where: { $0.positionOwner != owner }) {
             do {
@@ -400,7 +401,7 @@ final class OfflineLibrary {
         // A crash after recording completion may leave the old ready row on disk.
         // Replays use the stream until that copy is removed or replaced.
         guard let title = shelf.title(id), title.isReady, title.removalRequested != true,
-              !stops.contains(where: { $0.matchesDownload(title) }), let url = fileURL(title.path),
+              !stops.contains(where: { $0.isReady && $0.matchesDownload(title) }), let url = fileURL(title.path),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
@@ -658,7 +659,7 @@ final class OfflineLibrary {
         _ = loadStops()
         return stops + shelf.unsent.filter { title in
             completionOwner != nil && title.positionOwner == completionOwner &&
-                !stops.contains(where: { $0.matchesDownload(title) })
+                !stops.contains(where: { $0.matchesDownload(title) && ($0.isReady || $0.positionTicks == title.positionTicks) })
         }
     }
 
@@ -673,7 +674,6 @@ final class OfflineLibrary {
             report.positionTicks = position.ticks
             // This is a resume report, never a request to remove a download.
             report.state = .downloading(progress: 0)
-            report.downloadID = nil
             try writeStop(report, otherViewer: owner)
         }
     }
@@ -812,7 +812,7 @@ final class OfflineLibrary {
     }
 
     private func completed(_ title: OfflineTitle) -> Bool {
-        completedDownloads.contains(DownloadKey(title)) || stops.contains { $0.matchesDownload(title) }
+        completedDownloads.contains(DownloadKey(title)) || stops.contains { $0.isReady && $0.matchesDownload(title) }
     }
 
     func sendPlayback(_ title: OfflineTitle, kind: PlaybackReport.Kind, report: PlaybackReport,
@@ -838,7 +838,7 @@ final class OfflineLibrary {
     }
 
     func reported(_ title: OfflineTitle, kind: PlaybackReport.Kind, positionTicks: Int, sent: Bool) {
-        if let stop = stops.first(where: { $0.matchesDownload(title) }) {
+        if let stop = stops.first(where: { $0.isReady && $0.matchesDownload(title) }) {
             if kind == .stop, sent, positionTicks == stop.positionTicks {
                 acknowledge(stop)
             }
@@ -861,6 +861,11 @@ final class OfflineLibrary {
                     do { try shelf.played(title.id, positionTicks: title.positionTicks, sent: true) }
                     catch { return }
                 }
+            }
+            if !title.isReady, let current = shelf.title(title.id), current.matchesDownload(title),
+               current.unsent, current.positionOwner == completionOwner, current.positionTicks == title.positionTicks {
+                do { try shelf.played(title.id, positionTicks: title.positionTicks, sent: true) }
+                catch { return }
             }
             guard let index = stops.firstIndex(of: title) else { return }
             let file = stopFiles[index]

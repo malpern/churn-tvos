@@ -505,6 +505,9 @@ public struct SearchMatches: Sendable, Equatable {
 public struct PairedPerson: Codable, Sendable, Hashable, Identifiable {
     public let userId: String
     public var name: String
+    /// Keep the existing on-device history when a pairing made without
+    /// account metadata learns its real viewer ID.
+    public var previousPlaybackID: String?
     public let token: String
     public var id: String { userId }
 

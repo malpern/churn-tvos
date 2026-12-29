@@ -506,6 +506,28 @@ final class PhoneModel {
         await open(signedIn, checking: false)
     }
 
+    // Older builds saved a generated UUID and an empty name if approval
+    // lacked a user. Only the same stored pairing can resolve that placeholder.
+    private func restorePlaybackIdentity(_ client: ChurnClient) async {
+        guard let saved = store.load(), saved.people.count == 1, let old = saved.current,
+              saved.baseURL == client.baseURL, old.token == client.token, old.userId == personId,
+              old.name.isEmpty, UUID(uuidString: old.userId)?.uuidString == old.userId else { return }
+        let generation = signOuts
+        let verified = ChurnClient(baseURL: client.baseURL, token: old.token, transport: PlaybackTransport(base: transport))
+        guard let session = try? await verified.session(), session.authenticated,
+              let person = session.user, !person.id.isEmpty, generation == signOuts,
+              store.load() == saved, personId == old.userId else { return }
+        var replacement = PairedPerson(userId: person.id, name: person.name, token: old.token)
+        replacement.previousPlaybackID = old.previousPlaybackID ?? old.userId
+        var household = Household(baseURL: client.baseURL)
+        household.add(replacement)
+        do { try store.save(household) } catch { return }
+        personId = person.id
+        user = person
+        offline.selectViewer(client: client, person: person.id, transport: transport, existingSingleViewer: true,
+                             previousPlaybackID: replacement.previousPlaybackID)
+    }
+
     /// - Parameter checking: ask Churn whether the saved token still works.
     private func open(_ client: ChurnClient, checking: Bool, existingSingleViewer: Bool = false) async {
         if checking {
@@ -523,9 +545,15 @@ final class PhoneModel {
                 // Offline: keep the sign-in and show what there is.
             }
         }
+        if existingSingleViewer {
+            let generation = signOuts
+            await restorePlaybackIdentity(client)
+            guard generation == signOuts else { return }
+        }
         if let personId {
             offline.selectViewer(client: client, person: personId, transport: transport,
-                                 existingSingleViewer: existingSingleViewer)
+                                 existingSingleViewer: existingSingleViewer,
+                                 previousPlaybackID: existingSingleViewer ? store.load()?.current?.previousPlaybackID : nil)
         }
         self.client = client
         // Churn updates the Live Activity by push between the app's own looks.
@@ -634,6 +662,8 @@ final class PhoneModel {
 
     func refresh() async {
         guard let client else { return }
+        await restorePlaybackIdentity(client)
+        guard self.client == client else { return }
         // First, where anything watched offline stopped, so Continue
         // Watching (here and on the TV) includes it.
         await sendOfflinePositions(client)

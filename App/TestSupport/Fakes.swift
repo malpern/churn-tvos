@@ -14,6 +14,7 @@ final class StubChurn: HTTPTransport {
 
     private struct State {
         var answers: [String: Answer] = [:]
+        var next: [String: Answer] = [:]
         var seen: [String] = []
         var queries: [String] = []
         var bodies: [String: Data] = [:]
@@ -49,6 +50,11 @@ final class StubChurn: HTTPTransport {
     func answer(_ route: String, status: Int = 200, _ json: Any) {
         let body = (try? JSONSerialization.data(withJSONObject: json, options: [.fragmentsAllowed])) ?? Data()
         state.withLock { $0.answers[route] = Answer(status: status, body: body) }
+    }
+
+    func answerOnce(_ route: String, _ json: Any) {
+        let body = try! JSONSerialization.data(withJSONObject: json)
+        state.withLock { $0.next[route] = Answer(status: 200, body: body) }
     }
 
     /// Stops answering `route`: it is a 404 from now on.
@@ -95,7 +101,7 @@ final class StubChurn: HTTPTransport {
                 s.losing[route] = left - 1
                 return (nil, true)
             }
-            return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""))
+            return (s.next.removeValue(forKey: route) ?? s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""))
         }
         if offline { throw URLError(.notConnectedToInternet) }
         let found = answer ?? Answer(status: 404, body: Data(#"{"error":{"code":"not_found","message":"Not here."}}"#.utf8))

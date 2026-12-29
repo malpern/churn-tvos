@@ -479,6 +479,25 @@ import UIKit
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 20)
     }
 
+    @Test func originalViewerReturnsBeforeTheOtherViewerFinishesCleanup() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        rig.offline.played("j1", positionTicks: 20, sent: false)
+        let lee = ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server)
+        rig.offline.selectViewer(client: lee, person: "lee", transport: rig.server)
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.add(title)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect(reopened.pendingPositions.map(\.positionTicks) == [20])
+        let sam = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        for position in reopened.pendingPositions { _ = await reopened.retryPosition(position, client: sam) }
+        #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
+        #expect(reopened.pendingPositions.isEmpty)
+    }
+
     @Test func interruptedCleanupPreservesTheOtherStopOnlyOnce() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
