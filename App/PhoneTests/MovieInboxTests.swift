@@ -811,7 +811,7 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.churn.answer("GET library", ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]])
         let gate = AsyncStream<Void>.makeStream()
         let started = AsyncStream<Void>.makeStream()
-        rig.notices.denied = !signOut
+        rig.notices.deliveryFailed = !signOut
         rig.notices.prepare = {
             started.continuation.finish()
             for await _ in gate.stream {}
@@ -873,6 +873,35 @@ private struct TimingOutArtwork: HTTPTransport {
         gate.continuation.finish()
         await timeout.value
         #expect(returned)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func slowPostersYieldToTextDelivery() async {
+        for _ in 0..<2 {
+            let gate = AsyncStream<Void>.makeStream()
+            let started = AsyncStream<Void>.makeStream()
+            let bytes = await ReadyNotifications.posterBytes {
+                started.continuation.finish()
+                for await _ in gate.stream {}
+                return Data([1])
+            } expire: {
+                for await _ in started.stream {}
+            }
+            #expect(bytes == nil)
+            gate.continuation.finish()
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func logoutDoesNotWaitForPushCleanup() async {
+        let rig = await PhoneRig.ready()
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let push = rig.churn.suspend("DELETE live-activity",until:gate.stream)
+        rig.churn.lose("POST auth/logout")
+        rig.churn.answer("POST auth/logout",status:204,[:] as [String:String])
+        rig.model.signOut()
+        for await _ in push { break }
+        let attempted = await eventually { rig.churn.requests.filter { $0 == "POST auth/logout" }.count == 2 }
+        #expect(attempted)
     }
 
     @Test func expiredPathBudgetStillDeliversArrival() async throws {

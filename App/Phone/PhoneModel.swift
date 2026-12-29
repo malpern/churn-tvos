@@ -1092,10 +1092,23 @@ final class PhoneModel {
             Task {
                 try? await client.unregisterLiveActivity()
                 try? await client.unregisterSignInAlerts()
-                #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .phone { try? await client.signOutPhone() }
-                #endif
             }
+            #if os(iOS)
+            // Revoke the captured session independently of push cleanup.
+            // Keep credentials only in memory while retrying transient outages.
+            if UIDevice.current.userInterfaceIdiom == .phone, !demo {
+                Task { [wait] in
+                    for delay in [0, 1, 5, 30, 120] {
+                        if delay > 0 {
+                            do { try await wait(.seconds(delay)) } catch { return }
+                        }
+                        do { try await client.signOutPhone(); return }
+                        catch let error as ChurnError where error.isUnauthorized { return }
+                        catch { if Task.isCancelled { return } }
+                    }
+                }
+            }
+            #endif
         }
         push.tokenChanged = { _ in }
         nearby.stop()
