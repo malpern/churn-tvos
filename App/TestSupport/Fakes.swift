@@ -19,6 +19,7 @@ final class StubChurn: HTTPTransport {
         var bodies: [String: Data] = [:]
         var cookieFree = Set<String>()
         var restricted = Set<String>()
+        var finishesOnCancel = Set<String>()
         var releases: [String: AsyncStream<Void>] = [:]
         var suspended: [String: AsyncStream<Void>.Continuation] = [:]
         var offline = false
@@ -91,7 +92,8 @@ final class StubChurn: HTTPTransport {
 
     func restricted(_ route: String) -> Bool { state.withLock { $0.restricted.contains(route) } }
 
-    func suspend(_ route: String, until release: AsyncStream<Void>? = nil) -> AsyncStream<Void> {
+    func suspend(_ route: String, until release: AsyncStream<Void>? = nil, completed: Bool = false) -> AsyncStream<Void> {
+        if completed { _ = state.withLock { $0.finishesOnCancel.insert(route) } }
         state.withLock { $0.releases[route] = release }
         let pair = AsyncStream<Void>.makeStream()
         state.withLock { $0.suspended[route] = pair.continuation }
@@ -123,7 +125,7 @@ final class StubChurn: HTTPTransport {
             defer { hold.continuation.finish() }
             let wait = state.withLock { $0.releases.removeValue(forKey: route) } ?? hold.stream
             for await _ in wait { break }
-            try Task.checkCancellation()
+            if state.withLock({ $0.finishesOnCancel.remove(route) == nil }) { try Task.checkCancellation() }
         }
         if offline { throw URLError(.notConnectedToInternet) }
         let found = answer ?? Answer(status: 404, body: Data(#"{"error":{"code":"not_found","message":"Not here."}}"#.utf8))

@@ -125,7 +125,7 @@ extension PhoneModel {
     }
 
     func showSearch(_ term: String) {
-        onceReady { [self] in destination = .search(term) }
+        navigateLocally(.search(term))
     }
 
     /// A tapped "Ready to watch.": the title's own page, or On Its Way if it
@@ -143,7 +143,13 @@ extension PhoneModel {
     }
 
     func showOnItsWay() {
-        onceReady { [self] in destination = .onItsWay }
+        navigateLocally(.onItsWay)
+    }
+
+    private func navigateLocally(_ page: Destination) {
+        onceReady(local: { [weak self] in self?.destination = page; return true }) { [weak self] in
+            self?.destination = page
+        }
     }
 
     /// Opens what another of this person's devices handed off. Returns false

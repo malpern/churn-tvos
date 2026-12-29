@@ -217,7 +217,7 @@ import Testing
         #expect(rig.store.load() == nil)
     }
 
-    @Test func receivedMovieCanStartWhenOnlyInboxIsTemporarilyDown() async {
+    @Test func cachedRequestWaitsForFreshConfirmation() async {
         let rig = await PhoneRig.ready()
         rig.offerMovie(phone:"p")
         await rig.model.checkQueuedDownloads()
@@ -225,7 +225,11 @@ import Testing
         rig.offerPlayback()
         rig.model.downloadWiFi = true
         await rig.model.checkQueuedDownloads()
-        #expect(rig.model.offline.hasTransferOrCopy("j1"))
+        #expect(!rig.model.offline.hasTransferOrCopy("j1"))
+        rig.churn.answer(inbox,["phoneId":"p","requests":[]] as [String:Any])
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.movieInbox.isEmpty)
+        #expect(!rig.model.offline.hasTransferOrCopy("j1"))
     }
 
     @Test func oldLogoutCannotUseTheNextPersonsCookie() async throws {
@@ -931,6 +935,14 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.defaults.stringArray(forKey:"offlineOwner") == nil)
     }
 
+    @Test func offlineColdLaunchOpensDownloads() async {
+        let rig = PhoneRig(signedIn:household())
+        rig.churn.offline = true
+        rig.model.showOnItsWay()
+        await rig.model.start()
+        #expect(rig.model.destination == .onItsWay)
+    }
+
     @Test func deferredActionSurvivesLibraryFailure() async {
         let rig = PhoneRig(signedIn: household())
         rig.churn.answer("GET library", status:503, [:])
@@ -1077,7 +1089,7 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.movies.contains { $0.name == "Dune" })
     }
 
-    @Test(.timeLimit(.minutes(1))) func delayedInboxLeavesTimeForAcceptedMovies() async {
+    @Test(.timeLimit(.minutes(1))) func slowInboxCannotAuthorizeStaleMovies() async {
         let rig = await PhoneRig.ready()
         rig.offerMovie(phone:"p")
         await rig.model.checkQueuedDownloads()
@@ -1091,7 +1103,11 @@ private struct TimingOutArtwork: HTTPTransport {
             if instant == deadline { for await _ in outer.stream {} }
             else { for await _ in started { break } }
         }
-        #expect(rig.model.offline.hasTransferOrCopy("j1"))
+        #expect(!rig.model.offline.hasTransferOrCopy("j1"))
+        rig.churn.answer(inbox,["phoneId":"p","requests":[]] as [String:Any])
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.movieInbox.isEmpty)
+        #expect(!rig.model.offline.hasTransferOrCopy("j1"))
     }
 
     @Test(.timeLimit(.minutes(1))) func manualLookupCannotFinishWhileSignOutWaits() async throws {
@@ -1235,7 +1251,8 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(!rig.churn.requested("POST auth/logout"))
     }
 
-    @Test(.timeLimit(.minutes(1)),arguments:[true,false]) func cancelledClaimSurvivesRelaunchExactlyOnce(denied:Bool) async throws {
+    @Test(.timeLimit(.minutes(1)),arguments:[0,1,2]) func cancelledClaimSurvivesRelaunchExactlyOnce(mode:Int) async throws {
+        let denied = mode==1, granted = mode==2
         let defaults = freshDefaults()
         let rig = PhoneRig(signedIn: household(), defaults: defaults)
         var list = ArrivalList()
@@ -1244,15 +1261,15 @@ private struct TimingOutArtwork: HTTPTransport {
         await rig.model.restoreBackgroundSession()
         let response = ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]] as [String:Any]
         rig.churn.answer("GET library", response)
-        rig.churn.answer("POST ready-alerts/claim", status:503, [:] as [String:String])
-        let started = rig.churn.suspend("POST ready-alerts/claim")
+        rig.churn.answer("POST ready-alerts/claim", status:granted ? 200 : 503, ["keys":[Fixture.duneKey]])
+        let started = rig.churn.suspend("POST ready-alerts/claim",completed:granted)
         let task = Task { await rig.model.phoneRefresh(until:.now.advanced(by:.seconds(90))) }
         for await _ in started { break }
         task.cancel()
         await task.value
         #expect(rig.notices.allPosted.isEmpty)
         let next = PhoneRig(signedIn:household(),defaults:defaults)
-        if denied { next.churn.answer("POST ready-alerts/claim",["keys":[String]()]) }
+        if denied || granted { next.churn.answer("POST ready-alerts/claim",["keys":[String]()]) }
         next.churn.answer("GET library", response)
         await next.model.start()
         await next.model.refresh()

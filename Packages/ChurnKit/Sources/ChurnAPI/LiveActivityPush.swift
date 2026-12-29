@@ -72,11 +72,15 @@ extension ChurnClient {
     /// "Ready to watch." itself, so it is asked first and nobody hears twice.
     /// All of them when Churn can't say (an older server, or out of reach):
     /// twice is better than never.
+    public func claimReady(_ keys: [String]) async -> Set<String> {
+        (try? await authorizedClaim(keys)) ?? []
+    }
+
     /// A nil result means this device is no longer allowed to announce titles.
-    public func claimReady(_ keys: [String]) async -> Set<String>? {
+    public func authorizedClaim(_ keys: [String]) async throws -> Set<String>? {
         guard !keys.isEmpty,
               let req = try? request(url("ready-alerts/claim"), method: "POST", body: ReadyClaim(keys: keys)),
-              let (data, response) = try? await transport.send(req) else { return Set(keys) }
+              let (data, response) = try? await transport.send(req) else { try Task.checkCancellation(); return Set(keys) }
         if response.statusCode == 401 || response.statusCode == 403 { return nil }
         guard response.statusCode == 200,
               let claim = try? JSONDecoder().decode(ReadyClaim.self, from: data) else { return Set(keys) }

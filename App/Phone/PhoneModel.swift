@@ -1084,11 +1084,11 @@ final class PhoneModel {
         guard session == signOuts, inTime(deadline) else { return }
         let proceed: Bool
         if let deadline, !movieInbox.isEmpty {
-            // Keep most of the remaining time for work already accepted.
+            // Cached requests are for display only until the phone confirms them.
             let limit = ContinuousClock.now + ContinuousClock.now.duration(to: deadline) / 4
             proceed = await withTaskGroup(of: Bool.self) { group in
                 group.addTask { await self.refreshInbox(client, session: session) }
-                group.addTask { await waitUntil(limit); return true }
+                group.addTask { await waitUntil(limit); return false }
                 defer { group.cancelAll() }
                 return await group.next() ?? false
             }
@@ -1167,11 +1167,6 @@ final class PhoneModel {
             return true
         } catch let error as ChurnError where error.isUnauthorized {
             if session == signOuts { signOut() }
-        } catch ChurnError.http(status: 500...599, _, _) {
-            return session == signOuts && !movieInbox.isEmpty
-        } catch is URLError {
-            // A temporary outage must not prevent previously received work.
-            return session == signOuts && !movieInbox.isEmpty
         } catch {
             // Preserve receipts until the server is reachable again.
         }
@@ -1446,14 +1441,16 @@ final class PhoneModel {
         let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.prefix(200).map(\.key)
         if !keys.isEmpty {
             // Use the existing server contract and local fallback when unreachable.
-            let mine = demo ? Set(keys) : await client.claimReady(keys)
+            let mine: Set<String>?
+            do { mine = demo ? Set(keys) : try await client.authorizedClaim(keys) }
+            catch { return }
             guard generation == signOuts else { return }
             guard let mine else {
                 pendingNotices = [:]
                 needsForegroundValidation = true
                 return
             }
-            guard !Task.isCancelled else { return }
+            // Persist a confirmed grant even when the refresh just expired.
             prune()
             for arrival in pending where keys.contains(arrival.key) {
                 let key = arrival.key
