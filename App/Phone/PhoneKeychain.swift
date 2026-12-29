@@ -70,9 +70,9 @@ struct PhoneKeychain {
         return data
     }
 
-    var pairingTemporarilyUnavailable: Bool {
-        do { _ = try find(); return false }
-        catch { return true }
+    func lookupPairing() throws -> Household? {
+        guard let data = try find() else { return nil }
+        return try JSONDecoder().decode(Household.self, from: data)
     }
 
     func load() -> Household? { loadData().flatMap(decode) }

@@ -278,9 +278,10 @@ final class PhoneModel {
             phase = .signIn(Demo.baseURL)
             return
         }
-        let pairing = store.load()
-        waitingForUnlock = pairing == nil && store.pairingTemporarilyUnavailable
-        guard !waitingForUnlock else { return }
+        let pairing: Household?
+        do { pairing = try store.lookupPairing() }
+        catch { waitingForUnlock = true; return }
+        waitingForUnlock = false
         if let saved = pairing, let person = saved.current {
             personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true)
@@ -335,7 +336,13 @@ final class PhoneModel {
     /// already signed in stays where they are.
     func accept(_ invitation: Invitation) {
         guard !demo else { return }
-        guard phase != .ready, !needsDownloadDecision, store.load()?.current == nil, !store.pairingTemporarilyUnavailable else {
+        let pairing: Household?
+        do { pairing = try store.lookupPairing() }
+        catch {
+            deviceProblem = String(localized:"Unlock your device and open the link again.")
+            return
+        }
+        guard phase != .ready, !needsDownloadDecision, pairing?.current == nil else {
             deviceProblem = String(localized: "This \(ThisDevice.name) is already signed in to Churn. To change who it's for, sign out first, then open the link again.")
             return
         }
@@ -717,14 +724,20 @@ final class PhoneModel {
         libraryLoaded = true
         let waiting = whenReady
         whenReady = []
-        waiting.forEach { $0.action() }
+        for item in waiting {
+            if library.isEmpty && item.local() { continue }
+            item.action()
+        }
     }
 
     /// Does it now if the library is loaded, or once it is: Siri, Spotlight,
     /// Handoff and links on a cold launch arrive before the first look.
     func onceReady(local: @escaping @MainActor () -> Bool = { false }, _ action: @escaping @MainActor () -> Void) {
         if phase == .ready {
-            if libraryLoaded { action(); return }
+            if libraryLoaded {
+                if !library.isEmpty || !local() { action() }
+                return
+            }
             if triedForeground && local() { return }
         }
         whenReady.append((local, action))
@@ -1362,6 +1375,8 @@ final class PhoneModel {
         let pending = pendingNotices.values.map(\.arrival)
         let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.map(\.key)
         if !keys.isEmpty {
+            // claimReady falls back to *all* keys on an unavailable server
+            // (including cancellation). Only a decoded reply can deny a key.
             let mine = demo ? Set(keys) : await client.claimReady(keys)
             guard generation == signOuts else { return }
             prune()
@@ -1444,7 +1459,11 @@ final class PhoneModel {
     var hasArrivalWork: Bool { activeCount > 0 || !pendingNotices.isEmpty }
 
     var shouldScheduleRefresh: Bool {
-        hasArrivalWork || hasPhoneRegistration || (phase == .launching && !demo && !defaults.bool(forKey: "offlineCleanupRequired") && store.pairingTemporarilyUnavailable)
+        if hasArrivalWork { return true }
+        guard !demo, !defaults.bool(forKey:"offlineCleanupRequired") else { return false }
+        if phase == .ready { return true }
+        do { return try store.lookupPairing()?.current != nil }
+        catch { return phase == .launching }
     }
 
     /// Keep an existing scheduling request until a complete check says it is safe to stop.

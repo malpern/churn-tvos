@@ -680,6 +680,36 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.playCount == 1)
     }
 
+    @Test func offlineColdStartResumesSavedShortcut() async throws {
+        let rig = PhoneRig(signedIn: household())
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token:"t",transport:rig.churn)
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        let shelf = rig.model.offline
+        await shelf.download("j1", seriesId:nil, client:client)
+        let source = rig.folder.appending(path: UUID().uuidString + ".mp4")
+        try Data([1]).write(to:source)
+        shelf.fileArrived("j1", at:source, response:HTTPURLResponse(url:StubChurn.baseURL,statusCode:200,httpVersion:nil,headerFields:nil))
+        shelf.finished("j1",error:nil)
+        try #require(shelf.playableURL("j1") != nil)
+        shelf.played("j1", positionTicks: 120000000, sent: false)
+        rig.churn.offline = true
+        rig.model.onceReady(local: { rig.model.playSaved("j1") }) {
+            if let item = rig.model.library.first(where: { $0.id == "j1" }) { rig.model.playOrOpen(item) }
+        }
+        await rig.model.start()
+        #expect(rig.model.playing?.itemId == "j1")
+        #expect(rig.model.playing?.startSeconds == nil)
+    }
+
+    @Test func unlockBetweenReadsDoesNotLosePairing() async {
+        let rig = PhoneRig(signedIn:household())
+        rig.store.lockOnce = true
+        await rig.model.start()
+        #expect(rig.model.phase == .launching)
+        await rig.model.becameActive()
+        #expect(rig.model.phase == .ready)
+    }
+
     @Test func lockedPhoneRestoresAfterUnlock() async {
         let rig = PhoneRig(signedIn: household())
         rig.store.pairingTemporarilyUnavailable = true
@@ -971,6 +1001,7 @@ private struct TimingOutArtwork: HTTPTransport {
         await rig.model.restoreBackgroundSession()
         let response = ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]] as [String:Any]
         rig.churn.answer("GET library", response)
+        rig.churn.answer("POST ready-alerts/claim", status:503, [:] as [String:String])
         let started = rig.churn.suspend("POST ready-alerts/claim")
         let task = Task { await rig.model.phoneRefresh(until:.now.advanced(by:.seconds(90))) }
         for await _ in started { break }
