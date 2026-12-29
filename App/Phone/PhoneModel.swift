@@ -280,7 +280,13 @@ final class PhoneModel {
         }
         let pairing: Household?
         do { pairing = try store.lookupPairing() }
-        catch { waitingForUnlock = true; return }
+        catch PairingAccessError.locked { waitingForUnlock = true; return }
+        catch {
+            waitingForUnlock = false
+            message = String(localized:"Churn couldn’t read your saved sign-in. Sign in again to continue. Your downloads are still on this device.")
+            phase = .address
+            return
+        }
         waitingForUnlock = false
         if let saved = pairing, let person = saved.current {
             personId = person.userId
@@ -338,8 +344,11 @@ final class PhoneModel {
         guard !demo else { return }
         let pairing: Household?
         do { pairing = try store.lookupPairing() }
-        catch {
+        catch PairingAccessError.locked {
             deviceProblem = String(localized:"Unlock your device and open the link again.")
+            return
+        } catch {
+            deviceProblem = String(localized:"Churn couldn’t read your saved sign-in. Sign in again in Churn.")
             return
         }
         guard phase != .ready, !needsDownloadDecision, pairing?.current == nil else {
@@ -558,6 +567,25 @@ final class PhoneModel {
         phase = .signIn(baseURL)
     }
 
+    #if os(iOS)
+    private func canUseDownloads(_ baseURL: URL, _ userId: String, restoring: Bool) -> Bool {
+        let owner = defaults.stringArray(forKey:"offlineOwner")
+        // A pre-upgrade shelf can only be adopted with its existing pairing.
+        if restoring && owner == nil { return true }
+        if !demo, !offline.shelf.titles.isEmpty,
+           !defaults.bool(forKey:"offlineCleanupRequired"),
+           owner != [baseURL.absoluteString,userId] {
+            message = String(localized:"Churn can’t verify that the downloads on this device belong to this account. Remove them to sign in again, or cancel to keep them. Your shared library won’t change.")
+            needsDownloadDecision = true
+            phase = .launching
+            clearAccountSurfaces()
+            personId = nil
+            return false
+        }
+        return true
+    }
+    #endif
+
     /// Approved: saves the sign-in and opens the library.
     private func finishSigningIn(_ client: ChurnClient, _ approved: (token: String, user: AuthUser?)) async throws {
         // Abandoned (another address chosen) as the approval came in:
@@ -571,14 +599,7 @@ final class PhoneModel {
         let userId = user?.id ?? UUID().uuidString
         household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
         #if os(iOS)
-        if !demo, !offline.shelf.titles.isEmpty,
-           !defaults.bool(forKey:"offlineCleanupRequired"),
-           defaults.stringArray(forKey:"offlineOwner") != [baseURL.absoluteString,userId] {
-            message = String(localized:"Churn can’t verify that the downloads on this device belong to this account. Remove them to sign in again, or cancel to keep them. Your shared library won’t change.")
-            needsDownloadDecision = true
-            phase = .launching
-            return
-        }
+        if !canUseDownloads(baseURL,userId,restoring:false) { return }
         #endif
         if !demo { try store.save(household) }
         personId = userId
@@ -596,6 +617,7 @@ final class PhoneModel {
         await removalTask?.value
         guard opening == signOuts else { return }
         #if os(iOS)
+        if let personId, !canUseDownloads(client.baseURL,personId,restoring:true) { return }
         if defaults.bool(forKey: "offlineCleanupRequired") {
             await beginDownloadRemoval().value
             guard opening == signOuts else { return }
@@ -1375,9 +1397,7 @@ final class PhoneModel {
         let pending = pendingNotices.values.map(\.arrival)
         let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.map(\.key)
         if !keys.isEmpty {
-            // claimReady falls back to *all* keys on an unavailable server
-            // (including cancellation). Only a decoded reply can deny a key.
-            let mine = demo ? Set(keys) : await client.claimReady(keys)
+            guard let mine = demo ? Set(keys) : try? await client.confirmReady(keys) else { return }
             guard generation == signOuts else { return }
             prune()
             for arrival in pending where keys.contains(arrival.key) {
@@ -1463,7 +1483,8 @@ final class PhoneModel {
         guard !demo, !defaults.bool(forKey:"offlineCleanupRequired") else { return false }
         if phase == .ready { return true }
         do { return try store.lookupPairing()?.current != nil }
-        catch { return phase == .launching }
+        catch PairingAccessError.locked { return phase == .launching }
+        catch { return false }
     }
 
     /// Keep an existing scheduling request until a complete check says it is safe to stop.

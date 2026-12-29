@@ -710,6 +710,29 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.phase == .ready)
     }
 
+    @Test(arguments:[true,false]) func restoredPairingCannotTakeAnotherOwnersCopies(background:Bool) async throws {
+        let rig = PhoneRig(signedIn:household())
+        rig.defaults.set(["https://other.test","sam"],forKey:"offlineOwner")
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token:"old",transport:rig.churn)
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        await rig.model.offline.download("j1", seriesId:nil, client:client)
+        try #require(rig.model.offline.title("j1") != nil)
+        if background { await rig.model.restoreBackgroundSession() }
+        else { await rig.model.start() }
+        #expect(rig.model.phase != .ready)
+        #expect(rig.model.needsDownloadDecision)
+        #expect(rig.defaults.stringArray(forKey:"offlineOwner") == ["https://other.test","sam"])
+    }
+
+    @Test func damagedCredentialsAreNotALockedPhone() async {
+        let rig = PhoneRig()
+        rig.store.damaged = true
+        await rig.model.start()
+        #expect(!rig.model.waitingForUnlock)
+        #expect(rig.model.message != nil)
+        #expect(rig.store.deletes == 0)
+    }
+
     @Test func lockedPhoneRestoresAfterUnlock() async {
         let rig = PhoneRig(signedIn: household())
         rig.store.pairingTemporarilyUnavailable = true
@@ -992,7 +1015,7 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(!rig.churn.requested("POST auth/logout"))
     }
 
-    @Test(.timeLimit(.minutes(1))) func cancelledClaimSurvivesRelaunchExactlyOnce() async throws {
+    @Test(.timeLimit(.minutes(1)),arguments:[true,false]) func cancelledClaimSurvivesRelaunchExactlyOnce(denied:Bool) async throws {
         let defaults = freshDefaults()
         let rig = PhoneRig(signedIn: household(), defaults: defaults)
         var list = ArrivalList()
@@ -1009,10 +1032,11 @@ private struct TimingOutArtwork: HTTPTransport {
         await task.value
         #expect(rig.notices.allPosted.isEmpty)
         let next = PhoneRig(signedIn:household(),defaults:defaults)
+        if denied { next.churn.answer("POST ready-alerts/claim",["keys":[String]()]) }
         next.churn.answer("GET library", response)
         await next.model.start()
         await next.model.refresh()
-        #expect(next.notices.allPosted.map(\.key) == [Fixture.duneKey])
+        #expect(next.notices.allPosted.map(\.key) == (denied ? [] : [Fixture.duneKey]))
     }
 
     @Test(.timeLimit(.minutes(1))) func backgroundRevocationDoesNotWaitForCleanup() async {

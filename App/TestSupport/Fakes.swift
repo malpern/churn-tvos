@@ -140,10 +140,12 @@ final class MemoryPairingStore: PairingStore {
 
     init(_ household: Household? = nil) { saved = household }
 
+    var damaged = false
     func lookupPairing() throws -> Household? {
+        if damaged { throw CocoaError(.fileReadCorruptFile) }
         if lockOnce || pairingTemporarilyUnavailable {
             lockOnce = false
-            throw CocoaError(.fileReadNoPermission)
+            throw PairingAccessError.locked
         }
         return saved
     }

@@ -73,11 +73,17 @@ extension ChurnClient {
     /// All of them when Churn can't say (an older server, or out of reach):
     /// twice is better than never.
     public func claimReady(_ keys: [String]) async -> Set<String> {
-        guard !keys.isEmpty,
-              let req = try? request(url("ready-alerts/claim"), method: "POST", body: ReadyClaim(keys: keys)),
-              let (data, response) = try? await transport.send(req), response.statusCode == 200,
-              let claim = try? JSONDecoder().decode(ReadyClaim.self, from: data) else { return Set(keys) }
-        return Set(claim.keys)
+        (try? await confirmReady(keys)) ?? Set(keys)
+    }
+
+    /// Callers that can persist a pending claim retry transient failures.
+    public func confirmReady(_ keys: [String]) async throws -> Set<String> {
+        guard !keys.isEmpty else { return [] }
+        let req = try request(url("ready-alerts/claim"), method: "POST", body: ReadyClaim(keys: keys))
+        let (data,response) = try await transport.send(req)
+        if response.statusCode == 404 || response.statusCode == 501 { return Set(keys) }
+        try Self.check(response,data)
+        return Set(try JSONDecoder().decode(ReadyClaim.self,from:data).keys)
     }
 
     /// Asks Churn to alert this device when a TV starts signing in (iPhone
