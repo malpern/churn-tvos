@@ -921,6 +921,10 @@ final class PhoneModel {
 		let session=signOuts
 		return Task {
 			guard session == signOuts, phase == .ready, getting.uses(client) else { return }
+			if needsForegroundValidation || offlineLaunch {
+				guard await validateRestoredSession() else { return }
+			}
+			guard session == signOuts, getting.uses(client), canDownload, !Task.isCancelled else { return }
 			guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
 			let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { shows.first { $0.id == seriesId }?.tvdbId }
 			await getting.getEpisode(episode) {
@@ -1188,7 +1192,7 @@ final class PhoneModel {
 		let receipts = Array(pendingReceipts.prefix(50))
 		do {
 			let entries = try await client.phoneInbox(received: receipts)
-			guard session == signOuts else { return false }
+			guard !Task.isCancelled, session == signOuts else { return false }
 			// Cancellations made during the request still need their own receipt.
 			let pending = pendingReceipts
 			let outstanding = Set(entries.requests.map(\.id))
@@ -1211,7 +1215,7 @@ final class PhoneModel {
 			movieInbox = incoming
 			return true
 		} catch let error as ChurnError where error.isUnauthorized {
-			if session == signOuts { signOut() }
+			if !Task.isCancelled, session == signOuts { signOut() }
 		} catch {
 			// Preserve receipts until the server is reachable again.
 		}
@@ -1742,20 +1746,20 @@ final class PhoneModel {
 		let current = signOuts
 		do {
 			let result = try await client.session()
-			guard current == signOuts else { return false }
+			guard !Task.isCancelled, current == signOuts else { return false }
 			guard try accept(result,client) else { return false }
-			offlineLaunch = false
 			if foreground {
+				offlineLaunch = false
 				needsForegroundValidation = false
 				activateServices(client)
 			} else if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
 			return true
 		} catch let error as ChurnError where error.isUnauthorized {
-			guard current == signOuts else { return false }
+			guard !Task.isCancelled, current == signOuts else { return false }
 			signOut()
 			if foreground { await removalTask?.value }
 		} catch {
-			if current == signOuts { needsForegroundValidation = true }
+			if !Task.isCancelled, current == signOuts { needsForegroundValidation = true }
 		}
 		return false
 	}

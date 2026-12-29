@@ -424,8 +424,8 @@ extension OfflineLibraryTests {
 				"episodes": [episode]]
 	}
 
-	private func request(logout:Bool=false,rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
-		let rig = await readyPhone()
+	private func request(logout:Bool=false,revoked:Bool=false,rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
+		let rig = revoked ? await PhoneRig.restored() : await readyPhone()
 		rig.churn.answer(library, show())
 		let release: [String: Any] = ["id": "one", "title": "Show.S28E01.1080p.WEB-DL.x264", "canGrab": true,
 									  "seeders": 40, "sizeBytes": 2000000000, "mappedEpisodeCount": 1, "searchSeasonNumber": 28]
@@ -444,10 +444,11 @@ extension OfflineLibraryTests {
 		let getting = try #require(rig.model.showGetting(source))
 		await getting.load()
 		let episode = try #require(getting.detail?.episodes.first)
+		if revoked { rig.revoke() }
 		let tap=rig.model.getAndSave(episode,getting:getting,seriesId:fromSearch ? nil : "j3")
 		if logout { rig.model.signOut() }
 		await tap.value
-		if logout { return rig }
+		if logout || revoked { return rig }
 		try #require(rig.churn.requested(grab))
 		return rig
 	}
@@ -466,8 +467,8 @@ extension OfflineLibraryTests {
 		#expect(rig.shelf.hasTransferOrCopy("ep"))
 	}
 
-	@Test func abandonedTap() async throws {
-		let rig=try await request(logout:true)
+	@Test(arguments:[true,false]) func abandonedTap(logout:Bool) async throws {
+		let rig=try await request(logout:logout,revoked:!logout)
 		#expect(!rig.churn.requested(grab))
 		#expect(rig.model.episodeSaves.isEmpty)
 	}
@@ -1400,6 +1401,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect((rig.push.registered > 0) == !background)
 		#expect(rig.model.playCount == (background ? 0 : 1))
 		await rig.refresh()
+		#expect(rig.push.registered > 0)
 		#expect(rig.model.playing?.itemId == "e1")
 		#expect(rig.model.playCount == 1)
 	}
@@ -1511,6 +1513,17 @@ private struct TimingOutArtwork: HTTPTransport {
 		await rig.background(10)
 		#expect(rig.churn.requested("GET library/requested"))
 		#expect(rig.model.movies.contains { $0.name == "Dune" })
+	}
+
+	@Test func cancelledInboxCannotPublish() async {
+		let rig=await readyPhone()
+		rig.offerMovie()
+		let started=rig.churn.suspend(inbox,completed:true)
+		let task=Task { await rig.poll() }
+		await started.wait()
+		task.cancel()
+		await task.value
+		#expect(rig.model.movieInbox.isEmpty)
 	}
 
 	@Test func slowInboxCannotAuthorizeStaleMovies() async {
