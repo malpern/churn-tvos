@@ -442,6 +442,7 @@ final class OfflineLibrary {
         guard let title = shelf.title(id) else { return }
         try deleteVideo(title)
         try shelf.remove(id)
+        retireViewing(id)
         removeDownloadDetails(id)
     }
 
@@ -539,7 +540,7 @@ final class OfflineLibrary {
     func reportPlayback(_ title: OfflineTitle, viewing: UUID, kind: PlaybackReport.Kind,
                         report: PlaybackReport, client: ChurnClient?, online: Bool = true,
                         replayFailed: @MainActor () -> Void = {}) async {
-        guard viewings[title.id] == viewing else { return }
+        guard matches(title, viewing: viewing) else { return }
         defer {
             if kind == .stop, viewings[title.id] == viewing { retireViewing(title.id) }
         }
@@ -593,7 +594,7 @@ final class OfflineLibrary {
         }
         guard online, let client, let owner = pairing(client), owner == owners[viewing] else { return }
         _ = await ordered(title.id) { [self] in
-            guard viewings[title.id] == viewing,
+            guard matches(title, viewing: viewing),
                   shelf.title(title.id)?.finishedViewing != viewing else { return true }
             guard (try? await client.report(itemId: title.id, kind, report)) != nil else { return false }
             if matches(title, viewing: viewing), let current = shelf.title(title.id),

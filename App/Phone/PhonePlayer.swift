@@ -326,6 +326,12 @@ final class ItemSession {
         failed(String(localized: "Churn couldn’t save your new position. Check the available storage and try again."))
     }
 
+    private func resumePosition(_ download: OfflineTitle?, server: Int?) -> Int? {
+        guard let download, download.isReady else { return server }
+        if download.finishedViewing != nil { return 0 }
+        return OfflineStart.positionTicks(local: download, churn: server)
+    }
+
     private func saved() -> Source? {
         let id = request.itemId
         guard let url = offline.playableURL(id), let title = offline.title(id) else { return nil }
@@ -340,7 +346,7 @@ final class ItemSession {
         return Source(item: AVPlayerItem(asset: AVURLAsset(url: url)),
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
                                               episode: title.episodeNumber, overview: title.overview),
-                      positionTicks: title.finishedViewing == nil ? OfflineStart.positionTicks(local: title, churn: churnPosition) : 0,
+                      positionTicks: resumePosition(title, server: churnPosition),
                       runtimeTicks: title.runtimeTicks, next: offline.next(after: id),
                       segments: title.segments, reporter: reporter,
                       ask: { RatingQuestion.after(title, position: $0) },
@@ -368,7 +374,7 @@ final class ItemSession {
         return Source(item: stream.playerItem(),
                       metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,
                                               episode: item.episodeNumber, overview: item.overview),
-                      positionTicks: item.positionTicks, runtimeTicks: item.runtimeTicks,
+                      positionTicks: resumePosition(download, server: item.positionTicks), runtimeTicks: item.runtimeTicks,
                       next: item.nextEpisode, segments: item.segments, reporter: reporter,
                       ask: { RatingQuestion.after(item, position: $0) },
                       tracks: item.subtitles, loadCaptions: { try await client.subtitles($0) })

@@ -82,7 +82,23 @@ import UIKit
         }
     }
 
-    @Test func replayCannotProceedWithoutSavingTheNewPosition() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func completedCommentaryReplayIgnoresOldServerSeek() async throws {
+        let rig = try Rig(savedEpisodes: true, duration: 100)
+        try await rig.run {
+            let library = rig.offline
+            let first = try #require(library.title("j1"))
+            let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+            library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(100), client: client)
+            _ = try await rig.play(PlayRequest(itemId: "j1", title: "Show", audio: 1))
+            try #require(await eventually { rig.server.requested("POST playback/items/j1/start") })
+            let ticks = try #require(rig.server.body(of: "POST playback/items/j1/start")?["positionTicks"] as? Int)
+            #expect(ticks < Ticks.ticks(4))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func replayCannotProceedWithoutSavingTheNewPosition() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = rig.offline
@@ -99,6 +115,7 @@ import UIKit
         let controller = AVPlayerViewController()
         var failed = false
         session.failed = { _ in failed = true }
+        defer { session.close() }
         await session.start(in: controller)
         #expect(failed)
         #expect(controller.player?.rate == 0)
@@ -419,6 +436,31 @@ private final class WaitingForStop: HTTPTransport {
         #expect(body["playbackMethod"] as? String == "transcode")
     }
 
+    @Test func queuedProgressCannotReachServerAfterReplacingTheDownload() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        var stale = first
+        stale.downloadID = UUID()
+        let transport = WaitingForStop(rig.server)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let key = library.beginViewing(first.id)
+        let start = Task {
+            await library.reportPlayback(first, viewing: key, kind: .start, report: first.stopReport, client: client)
+        }
+        try #require(await eventually { transport.waiting != nil })
+        let normal = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let oldReport = Task {
+            await library.reportPlayback(stale, viewing: key, kind: .progress, report: stale.stopReport, client: normal)
+        }
+        await Task.yield()
+        transport.waiting?.resume()
+        await start.value
+        await oldReport.value
+        #expect(!rig.server.requested("POST playback/items/j1/progress"))
+    }
+
     @Test func lateProgressCannotReopenAStoppedViewing() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -663,6 +705,7 @@ private class LibraryRig {
                 title.state = .ready
                 try shelf.add(title)
             }
+            if duration == 100 { item["positionTicks"] = Ticks.ticks(40) }
             server.answer("GET playback/items/\(id)", ["state": "ok", "item": item] as [String: Any])
             for kind in ["start", "progress", "stop"] {
                 server.answer("POST playback/items/\(id)/\(kind)", [:] as [String: Any])
