@@ -102,11 +102,11 @@ struct PhoneRig {
         if let cloudAddress { cloud.set(cloudAddress, forKey: "serverAddress") }
         store = MemoryPairingStore(signedIn)
         if let savedAddress { defaults.set(savedAddress, forKey: "serverAddress") }
-        let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: artwork ?? churn,
-                                     startAutomaticTransfer: { [transferStarted] _, wifiOnly in
-                                         precondition(wifiOnly)
-                                         transferStarted.continuation.yield(())
-                                     }, deleteItem: deleteItem, reconnecting: reconnecting)
+		let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: artwork ?? churn,
+									 startAutomaticTransfer: { [transferStarted] _, wifiOnly in
+										 precondition(wifiOnly)
+										 transferStarted.continuation.yield(())
+									 }, deleteItem: deleteItem, reconnecting: reconnecting)
         model = PhoneModel(services: PhoneServices(
             transport: churn, store: store, defaults: defaults, cloud: cloud, cookies: cookies, notices: notices,
             activity: activity, offline: offline, spotlight: spotlight,

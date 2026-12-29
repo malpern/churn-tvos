@@ -17,11 +17,11 @@ final class StubChurn: HTTPTransport {
         var seen: [String] = []
         var queries: [String] = []
         var bodies: [String: Data] = [:]
-        var cookieFree = Set<String>()
-        var restricted = Set<String>()
-        var finishesOnCancel = Set<String>()
-        var releases: [String: AsyncStream<Void>] = [:]
-        var suspended: [String: AsyncStream<Void>.Continuation] = [:]
+		var cookieFree = Set<String>()
+		var restricted = Set<String>()
+		var finishesOnCancel = Set<String>()
+		var releases: [String: AsyncStream<Void>] = [:]
+		var suspended: [String: AsyncStream<Void>.Continuation] = [:]
         var offline = false
         var unreachable: Set<String> = []
         /// Answers to lose on the way back, by route.

@@ -339,6 +339,8 @@ extension OfflineLibraryTests {
 	@Test func backgroundRestorationMustValidateOnForegroundEvenWithoutAnInbox() async {
 		let rig = await PhoneRig.restored()
 		rig.revoke()
+		await rig.model.refreshDownloads(active:false)
+		#expect(rig.model.client != nil)
 		await rig.activate()
 		#expect(rig.model.client == nil)
 		#expect(rig.store.load() == nil)
@@ -1052,16 +1054,20 @@ private struct TimingOutArtwork: HTTPTransport {
 				if key == "offlineCleanupRequired" {
 					restart.set(bool(forKey:"locallySignedOut"),forKey:"locallySignedOut")
 					restart.set(value,forKey:key)
+					for (k,v) in dictionaryRepresentation() where k.hasPrefix("episodeSaves.") || k == "cleanupAccount" { restart.set(v,forKey:k) }
 				}
 			}
 		}
 		let defaults = Snapshot(suiteName:UUID().uuidString)!
 		let rig = PhoneRig(signedIn:household(),defaults:defaults)
 		await rig.start()
+		let key = "episodeSaves.\(StubChurn.baseURL.absoluteString).sam"
+		defaults.set(Data([1]),forKey:key)
 		rig.model.signOut()
 		let next = PhoneRig(signedIn:household(),defaults:defaults.restart)
 		await next.model.start()
 		#expect(next.model.client == nil)
+		#expect(defaults.restart.data(forKey:key) == nil)
 	}
 
 	@Test func offlineLogoutSurvivesFailedKeychainDelete() async {

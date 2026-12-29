@@ -242,12 +242,7 @@ struct PhoneTabs: View {
         .asksForRatings(above: sizeClass == .regular ? 24 : 72)
         .saysWhenWatchLaterFails(model.watchLater)
         // Download progress, here and on every card, while the app is open.
-        .task {
-            while !Task.isCancelled {
-                await model.refreshDownloads()
-                try? await Task.sleep(for: .seconds(10))
-            }
-        }
+        .watchesDownloads()
     }
 
     /// A tab someone tapped. Links and notifications name their own section.

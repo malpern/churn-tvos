@@ -284,11 +284,11 @@ final class OfflineLibrary {
     // MARK: Downloading
 
     /// Asks Churn for the stream at download quality and saves it.
-    func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, automaticWiFi: Bool = false,
-                  stillRequested: () -> Bool = { true }, didStart: () -> Void = {}) async {
-        let previous = shelf.title(itemId)
-        if case .downloading = previous?.state { return }
-        guard !removing.contains(itemId), previous?.removalRequested != true,
+	func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, automaticWiFi: Bool = false,
+				  stillRequested: () -> Bool = { true }, didStart: () -> Void = {}) async {
+		let previous = shelf.title(itemId)
+		if case .downloading = previous?.state { return }
+		guard !removing.contains(itemId), previous?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
         let requiresWiFi = automaticWiFi || previous?.automaticWiFi == true
         let client = requiresWiFi ? client.wifiOnly : client
@@ -315,11 +315,11 @@ final class OfflineLibrary {
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)
             if let prompt = storageWarning(for: request, protecting: playingID) {
-                if automaticWiFi {
-                    automaticProblems.insert(itemId)
-                    problems[itemId] = String(localized: "Free up space, then try again.")
-                    return
-                }
+				if automaticWiFi {
+					automaticProblems.insert(itemId)
+					problems[itemId] = String(localized: "Free up space, then try again.")
+					return
+				}
                 if let current = storagePrompt {
                     if current.request.itemID != itemId {
                         recordFailure(itemId, message: prompt.failureMessage)
@@ -331,12 +331,12 @@ final class OfflineLibrary {
             }
             var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
             title.downloadID = attempt
-            title.automaticWiFi = requiresWiFi
-            if requiresWiFi {
-                title.pendingArtwork = true
-                title.pendingCaptions = CaptionPreference.best(item.subtitles) != nil
-            }
-            let wifiOnly = requiresWiFi || !allowsCellular
+			title.automaticWiFi = requiresWiFi
+			if requiresWiFi {
+				title.pendingArtwork = true
+				title.pendingCaptions = CaptionPreference.best(item.subtitles) != nil
+			}
+			let wifiOnly = requiresWiFi || !allowsCellular
             title.wifiOnly = wifiOnly
             try shelf.add(title)
             let description = Self.taskDescription(for: title)
@@ -533,11 +533,11 @@ final class OfflineLibrary {
         problems[id] = nil
     }
 
-    /// Revoke lookups immediately, even if session reconnection delays removal.
-    func invalidatePreparations() {
-        downloadGeneration += 1
-        preparing.removeAll()
-    }
+	/// Revoke lookups immediately, even if session reconnection delays removal.
+	func invalidatePreparations() {
+		downloadGeneration += 1
+		preparing.removeAll()
+	}
 
     /// Signing out takes the household's downloads with it.
     func removeAll() async {

@@ -133,17 +133,17 @@ final class DemoServer: HTTPTransport {
         case (_, "meta"):
             json = ["api": ["versions": [1], "current": 1], "features": ["device-pairing", "playback-client-tvos"]]
         // CHURN_DEMO_HOUSE_TV=1: a made-up TV that Churn can open its app on.
-        case ("GET", "iphone-downloads"):
-            json = ["phones": [["id": "demo", "name": "iPhone"]]]
-        case ("POST", "iphone-downloads"):
-            json = [:] as [String: Any]
-        case ("POST", "iphone-downloads/inbox"):
-            let accepted = (body["received"] as? [String])?.contains("demo") == true
-            let queued = state.withLock { s in
-                if accepted { s.pendingMovie = false }
-                return s.pendingMovie
-            }
-            json = ["phoneId": "demo", "requests": queued ? [["id": "demo", "itemId": "j1"]] : []]
+		case ("GET", "iphone-downloads"):
+			json = ["phones": [["id": "demo", "name": "iPhone"]]]
+		case ("POST", "iphone-downloads"):
+			json = [:] as [String: Any]
+		case ("POST", "iphone-downloads/inbox"):
+			let accepted = (body["received"] as? [String])?.contains("demo") == true
+			let queued = state.withLock { s in
+				if accepted { s.pendingMovie = false }
+				return s.pendingMovie
+			}
+			json = ["phoneId": "demo", "requests": queued ? [["id": "demo", "itemId": "j1"]] : []]
         case (_, "apple-tvs"):
             json = ["tvs": PlayOnTV.demoHouseTV ? [["id": "media_player.bedroom", "name": "Bedroom"]] : []]
         case let ("POST", p) where p.hasPrefix("apple-tvs/"):
@@ -190,20 +190,20 @@ final class DemoServer: HTTPTransport {
             }
             json = detail
         case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):
-            if p == "library/shows/jellyfin/j3", ProcessInfo.processInfo.environment["CHURN_DEMO_MISSING"] != nil {
-                var show = Self.show
-                show["sonarrId"] = 1
-                show["defaultSeason"] = 3
-                show["seasons"] = [["seasonNumber": 3, "name": "Season 3", "episodeCount": 5, "availableCount": 0]]
-                let got = state.withLock { $0.episodes }
-                show["episodes"] = ["Tomorrow", "Next", "Doors", "Violet", "Children"].enumerated().map { index, title in
-                    let key = "1-3-\(index+1)"
-                    var ep: [String: Any] = ["key": key, "seasonNumber": 3, "episodeNumber": index+1, "title": title, "availability": "missing", "airDate": "2025-10-16T02:00:00Z"]
-                    if got[key] != nil { ep["download"] = ["status": "downloading", "progress": 20] }
-                    return ep
-                }
-                json = show
-            } else { json = Self.show }
+			if p == "library/shows/jellyfin/j3", ProcessInfo.processInfo.environment["CHURN_DEMO_MISSING"] != nil {
+				var show = Self.show
+				show["sonarrId"] = 1
+				show["defaultSeason"] = 3
+				show["seasons"] = [["seasonNumber": 3, "name": "Season 3", "episodeCount": 5, "availableCount": 0]]
+				let got = state.withLock { $0.episodes }
+				show["episodes"] = ["Tomorrow", "Next", "Doors", "Violet", "Children"].enumerated().map { index, title in
+					let key = "1-3-\(index+1)"
+					var ep: [String: Any] = ["key": key, "seasonNumber": 3, "episodeNumber": index+1, "title": title, "availability": "missing", "airDate": "2025-10-16T02:00:00Z"]
+					if got[key] != nil { ep["download"] = ["status": "downloading", "progress": 20] }
+					return ep
+				}
+				json = show
+			} else { json = Self.show }
         case let ("POST", p) where p.hasPrefix("library/shows/sonarr/") && p.hasSuffix("/releases/grab"):
             if p.hasPrefix("library/shows/sonarr/1/"), ProcessInfo.processInfo.environment["CHURN_DEMO_MISSING"] == "reject" {
                 return try respond(url, status: 502, ["error": ["code": "download_unconfirmed",

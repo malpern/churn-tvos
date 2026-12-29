@@ -31,21 +31,21 @@ final class PhoneModel {
         case ready
     }
 
-    var phase: Phase = .launching {
-        didSet {
-            if phase == .address {
-                pairingTask?.cancel()
-                pairingTask = nil
-            }
-        }
-    }
+	var phase: Phase = .launching {
+		didSet {
+			if phase == .address {
+				pairingTask?.cancel()
+				pairingTask = nil
+			}
+		}
+	}
     var address: String
     var message: String?
-    struct PhoneConfirmation: Identifiable {
-        let session: Int
-        let id = UUID()
-        let text: String
-    }
+	struct PhoneConfirmation: Identifiable {
+		let session: Int
+		let id = UUID()
+		let text: String
+	}
 
     private(set) var client: ChurnClient?
     private(set) var user: AuthUser?
@@ -177,14 +177,14 @@ final class PhoneModel {
     @ObservationIgnored private let tvPlayer: any TVPlaying
     @ObservationIgnored private var tvTask: Task<Void, Never>?
 
-    private let phoneDestination: Bool
+	private let phoneDestination: Bool
 
-    init(services: PhoneServices = .live(), phoneDestination: Bool? = nil) {
-        #if os(iOS)
-        self.phoneDestination = phoneDestination ?? (UIDevice.current.userInterfaceIdiom == .phone)
-        #else
-        self.phoneDestination = false
-        #endif
+	init(services: PhoneServices = .live(), phoneDestination: Bool? = nil) {
+		#if os(iOS)
+		self.phoneDestination = phoneDestination ?? (UIDevice.current.userInterfaceIdiom == .phone)
+		#else
+		self.phoneDestination = false
+		#endif
         store = services.store
         transport = services.transport
         defaults = services.defaults
@@ -277,7 +277,7 @@ final class PhoneModel {
 	private var offlineLaunch = false
 	private var removalTask: Task<Void, Never>?
 
-	private var locallySignedOut: Bool { !demo && defaults.bool(forKey:"locallySignedOut") }
+	private var locallySignedOut: Bool { !demo && (defaults.bool(forKey:"locallySignedOut") || defaults.string(forKey:"cleanupAccount") != nil) }
 
 	private func forgetPairing() {
 		if !demo { defaults.set(true,forKey:"locallySignedOut") }
@@ -312,20 +312,20 @@ final class PhoneModel {
             phase = .signIn(Demo.baseURL)
             return
         }
-        #if os(iOS)
-        guard await finishCleanup(generation), phase == .launching else { return }
-        #endif
-        let pairing: Household?
-        do { pairing = locallySignedOut ? nil : try store.lookupPairing() }
-        catch PairingAccessError.locked { waitingForUnlock = true; return }
-        catch {
-            waitingForUnlock = false
-            message = String(localized:"Churn couldn’t read your saved sign-in. Sign in again to continue. Your downloads are still on this device.")
-            phase = .address
-            return
-        }
-        waitingForUnlock = false
-        if let saved = pairing, let person = saved.current {
+		#if os(iOS)
+		guard await finishCleanup(generation), phase == .launching else { return }
+		#endif
+		let pairing: Household?
+		do { pairing = locallySignedOut ? nil : try store.lookupPairing() }
+		catch PairingAccessError.locked { waitingForUnlock = true; return }
+		catch {
+			waitingForUnlock = false
+			message = String(localized:"Churn couldn’t read your saved sign-in. Sign in again to continue. Your downloads are still on this device.")
+			phase = .address
+			return
+		}
+		waitingForUnlock = false
+		if let saved = pairing, let person = saved.current {
             personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true)
             return
@@ -379,16 +379,16 @@ final class PhoneModel {
     /// already signed in stays where they are.
     func accept(_ invitation: Invitation) {
         guard !demo else { return }
-        let pairing: Household?
-        do { pairing = locallySignedOut ? nil : try store.lookupPairing() }
-        catch PairingAccessError.locked {
-            deviceProblem = String(localized:"Unlock your device and open the link again.")
-            return
-        } catch {
-            deviceProblem = String(localized:"Churn couldn’t read your saved sign-in. Sign in again in Churn.")
-            return
-        }
-        guard phase != .ready, !needsDownloadDecision, pairing?.current == nil else {
+		let pairing: Household?
+		do { pairing = locallySignedOut ? nil : try store.lookupPairing() }
+		catch PairingAccessError.locked {
+			deviceProblem = String(localized:"Unlock your device and open the link again.")
+			return
+		} catch {
+			deviceProblem = String(localized:"Churn couldn’t read your saved sign-in. Sign in again in Churn.")
+			return
+		}
+		guard phase != .ready, !needsDownloadDecision, pairing?.current == nil else {
             deviceProblem = String(localized: "This \(ThisDevice.name) is already signed in to Churn. To change who it's for, sign out first, then open the link again.")
             return
         }
@@ -638,25 +638,25 @@ final class PhoneModel {
         let baseURL = client.baseURL
         let signedIn = client.signedIn(with: approved.token)
         var user = approved.user
-        if user == nil {
-            let attempt = pairingAttempt
-            let identity = try await signedIn.session()
-            try Task.checkCancellation()
-            guard attempt == pairingAttempt else { throw CancellationError() }
-            user = identity.authenticated ? identity.user : nil
-        }
+		if user == nil {
+			let attempt = pairingAttempt
+			let identity = try await signedIn.session()
+			try Task.checkCancellation()
+			guard attempt == pairingAttempt else { throw CancellationError() }
+			user = identity.authenticated ? identity.user : nil
+		}
         var household = Household(baseURL: baseURL)
         guard let userId = user?.id, !userId.isEmpty else {
             throw ChurnError.http(status: 502, code: nil, message: String(localized:"Churn couldn’t confirm the account. Please sign in again."))
         }
         household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
-        #if os(iOS)
-        if !canUseDownloads(baseURL,userId,restoring:false) { return }
-        #endif
-        if !demo {
-            try store.save(household)
-            defaults.removeObject(forKey:"locallySignedOut")
-        }
+		#if os(iOS)
+		if !canUseDownloads(baseURL,userId,restoring:false) { return }
+		#endif
+		if !demo {
+			try store.save(household)
+			defaults.removeObject(forKey:"locallySignedOut")
+		}
         personId = userId
         // This Mac's own Churn is "localhost" only here, never to the person's
         // other devices, which share the address through iCloud.
@@ -666,8 +666,21 @@ final class PhoneModel {
         await open(signedIn, checking: false)
     }
 
+	private func discardQueue(_ account:String) {
+		let receipts = "phoneMovieReceipts."+account
+		for key in ["episodeSaves."+account,"pendingReady."+account,receipts+".failed",receipts+".inbox"] {
+			defaults.removeObject(forKey:key)
+		}
+	}
+
 	#if os(iOS)
 	private func finishCleanup(_ opening: Int) async -> Bool {
+		if !demo, let account = defaults.string(forKey:"cleanupAccount") {
+			defaults.set(true,forKey:"locallySignedOut")
+			defaults.set(true,forKey:"offlineCleanupRequired")
+			discardQueue(account)
+			defaults.removeObject(forKey:"cleanupAccount")
+		}
 		if !demo, defaults.bool(forKey: "offlineCleanupRequired") {
 			await beginDownloadRemoval().value
 			guard opening == signOuts else { return false }
@@ -698,32 +711,29 @@ final class PhoneModel {
 	}
 
     /// - Parameter checking: ask Churn whether the saved token still works.
-    private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
-        let opening = signOuts
-        await removalTask?.value
-        guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
-        #if os(iOS)
-        if let personId, !canUseDownloads(client.baseURL,personId,restoring:true) { return }
-        guard await finishCleanup(opening), loadLibrary || !Task.isCancelled else { return }
-        #endif
-        offlineLaunch = false
-        needsForegroundValidation = !loadLibrary
+	private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
+		let opening = signOuts
+		await removalTask?.value
+		guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
+		#if os(iOS)
+		if let personId, !canUseDownloads(client.baseURL,personId,restoring:true) { return }
+		guard await finishCleanup(opening), loadLibrary || !Task.isCancelled else { return }
+		#endif
+		offlineLaunch = false
+		needsForegroundValidation = !loadLibrary
         if checking {
             do {
                 let session = try await client.session()
                 guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
                 guard try accept(session,client) else { return }
             } catch let error as ChurnError where error.isUnauthorized {
-                guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
-                if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
-                if !demo, let personId {
-                    let account = client.baseURL.absoluteString + "." + personId
-                    for key in ["episodeSaves."+account,"pendingReady."+account,
-                                "phoneMovieReceipts."+account+".failed","phoneMovieReceipts."+account+".inbox"] {
-                        defaults.removeObject(forKey:key)
-                    }
-                }
-                signOut()
+				guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
+				if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
+				if !demo, let personId {
+					let account = client.baseURL.absoluteString + "." + personId
+					discardQueue(account)
+				}
+				signOut()
                 message = String(localized: "This \(ThisDevice.name) was signed out of Churn. Sign in again.")
                 phase = .signIn(client.baseURL)
                 if loadLibrary { await removalTask?.value }
@@ -799,22 +809,22 @@ final class PhoneModel {
             nearby.start()
         }
         tvPlayer.start()
-    }
+	}
 
-    private func finishFirstLook(loaded: Bool = false) {
-        // A background restore may read the library but never consumes
-        // foreground actions. Offline copies stay available while we wait.
-        guard !libraryLoaded else { return }
-        triedForeground = true
-        if !loaded || needsForegroundValidation || offlineLaunch {
-            let waiting = whenReady
-            whenReady = []
-            for item in waiting where !item.playback || playing == nil {
-                if !item.local() { whenReady.append(item) }
-                else if !item.playback { whenReady.removeAll { !$0.playback } }
-            }
-            return
-        }
+	private func finishFirstLook(loaded: Bool = false) {
+		// A background restore may read the library but never consumes
+		// foreground actions. Offline copies stay available while we wait.
+		guard !libraryLoaded else { return }
+		triedForeground = true
+		if !loaded || needsForegroundValidation || offlineLaunch {
+			let waiting = whenReady
+			whenReady = []
+			for item in waiting where !item.playback || playing == nil {
+				if !item.local() { whenReady.append(item) }
+				else if !item.playback { whenReady.removeAll { !$0.playback } }
+			}
+			return
+		}
         libraryLoaded = true
         let waiting = whenReady
         whenReady = []
@@ -1285,6 +1295,11 @@ final class PhoneModel {
 	func signOut() { endSession(keepDownloads: false) }
 
 	private func endSession(keepDownloads: Bool) {
+		#if os(iOS)
+		if !demo, !keepDownloads, let client, let personId {
+			defaults.set(client.baseURL.absoluteString+"."+personId,forKey:"cleanupAccount")
+		}
+		#endif
 		if !demo { defaults.set(true,forKey:"locallySignedOut") }
 		pairingTask?.cancel()
 		pairingTask = nil
@@ -1308,6 +1323,7 @@ final class PhoneModel {
 		failedRequests = [:]
 		freshMovieRequests.removeAll()
 		movieInbox = []
+		if !demo && !keepDownloads { defaults.removeObject(forKey:"cleanupAccount") }
 		// Keep unsent acknowledgements scoped to this server and account.
 		// Logout can fail offline. Only the inbox response confirms receipt.
 		demoReceipts = []
@@ -1425,13 +1441,13 @@ final class PhoneModel {
         let requests = try? await client.requested()
         guard generation == signOuts else { return }
         if let requests { requested = requests }
-        if response?.state == .ok, requests != nil {
-            lastLibraryCheck = .now
-            completed()
-            #if os(iOS)
-            if !demo { defaults.set(lastLibraryCheck, forKey: receiptKey + ".lastCheck") }
-            #endif
-        }
+		if response?.state == .ok, requests != nil {
+			lastLibraryCheck = .now
+			completed()
+			#if os(iOS)
+			if !demo { defaults.set(lastLibraryCheck, forKey: receiptKey + ".lastCheck") }
+			#endif
+		}
         syncWithChurn(refreshedLibrary: response?.state == .ok && requests != nil)
         // Until Churn's downloads are known, a title still downloading would
         // look arrived; wait for them.
@@ -1705,23 +1721,23 @@ final class PhoneModel {
 
     func checkBackgroundArrivals(skipIdleLibrary: Bool = false, completed: () -> Void = {}) async -> Bool {
         guard let client, phase == .ready else { return false }
-        let current = signOuts
-        let latest = try? await client.downloads()
-        // Hold the snapshot until its owner is known.
-        guard current == signOuts, !Task.isCancelled,
-              await validateRestoredSession(foreground:false), current == signOuts, !Task.isCancelled else { return false }
-        if let latest {
+		let current = signOuts
+		let latest = try? await client.downloads()
+		// Hold the snapshot until its owner is known.
+		guard current == signOuts, !Task.isCancelled,
+			  await validateRestoredSession(foreground:false), current == signOuts, !Task.isCancelled else { return false }
+		if let latest {
             _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
                                           at: .now, lastCheck: lastLibraryCheck)
             downloads = latest
             downloadsKnown = true
         }
-        if skipIdleLibrary, pendingNotices.isEmpty, activeCount == 0, downloads.items.isEmpty,
-           Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge {
-            return false
-        }
-        await refreshLibrary(foreground: false) { if latest != nil { completed() } }
-        guard current == signOuts, !Task.isCancelled else { return false }
+		if skipIdleLibrary, pendingNotices.isEmpty, activeCount == 0, downloads.items.isEmpty,
+		   Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge {
+			return false
+		}
+		await refreshLibrary(foreground: false) { if latest != nil { completed() } }
+		guard current == signOuts, !Task.isCancelled else { return false }
         // Before the system suspends the app again.
         await widgetsSaved()
         return activeCount > 0
@@ -1785,12 +1801,12 @@ final class PhoneModel {
 		let validated = await validateRestoredSession()
 		guard generation == signOuts else { return }
         guard phase == .ready else { return }
-        if validated {
-            if !demo && alreadyActive && needsPushRegistration { push.register() }
-            await checkWaitingDevices()
-        }
-        guard generation == signOuts, phase == .ready, !libraryLoaded || Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
-        let session = signOuts
+		if validated {
+			if !demo && alreadyActive && needsPushRegistration { push.register() }
+			await checkWaitingDevices()
+		}
+		guard generation == signOuts, phase == .ready, !libraryLoaded || Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
+		let session = signOuts
         await refresh()
         if session == signOuts && !Task.isCancelled { finishFirstLook() }
     }
@@ -1811,11 +1827,11 @@ final class PhoneModel {
     func checkWaitingDevices() async {
         guard phase == .ready, !offlineLaunch, !needsForegroundValidation, !signingInDevice, let client, !demo else { return }
         guard !asksElsewhere() else { return waitingDevice = nil }
-        let generation = signOuts
-        var currentSession: Bool {
-            generation == signOuts && !needsForegroundValidation && !offlineLaunch && phase == .ready && !signingInDevice
-        }
-        guard let waiting = try? await client.waitingDevices(), currentSession else { return }
+		let generation = signOuts
+		var currentSession: Bool {
+			generation == signOuts && !needsForegroundValidation && !offlineLaunch && phase == .ready && !signingInDevice
+		}
+		guard let waiting = try? await client.waitingDevices(), currentSession else { return }
         for device in waiting where ownCodes.remove(device.code) != nil {
             answeredDevices.insert(device.code)
             try? await client.denyDevice(device)
@@ -1934,11 +1950,12 @@ final class PhoneModel {
         return String(localized: "Churn couldn't sign in \(name). Try again from it.")
     }
 
-    func refreshDownloads() async {
-        let generation = signOuts
-        if offlineLaunch || needsForegroundValidation {
-            guard await validateRestoredSession(), generation == signOuts else { return }
-        }
+	func refreshDownloads(active:Bool = true) async {
+		guard active, !Task.isCancelled else { return }
+		let generation = signOuts
+		if offlineLaunch || needsForegroundValidation {
+			guard await validateRestoredSession(), generation == signOuts else { return }
+		}
         await checkWaitingDevices()
         guard generation == signOuts, let client, let latest = try? await client.downloads(),
               generation == signOuts, !offlineLaunch, !needsForegroundValidation else { return }
@@ -2112,31 +2129,31 @@ final class PhoneModel {
     }
 
     /// Saves a movie or episode on this iPhone.
-    @discardableResult func download(_ itemId: String, seriesId: String?) -> Task<Void,Never>? {
-        guard let client else { return nil }
-        return manualTransfer(client,itemId) {
-            await self.offline.download(itemId, seriesId: seriesId, client: client, protecting: self.playing?.itemId)
-        }
+	@discardableResult func download(_ itemId: String, seriesId: String?) -> Task<Void,Never>? {
+		guard let client else { return nil }
+		return manualTransfer(client,itemId) {
+			await self.offline.download(itemId, seriesId: seriesId, client: client, protecting: self.playing?.itemId)
+		}
     }
 
     func makeRoom(for prompt: OfflineStoragePrompt) {
         guard let client else { return }
-        _ = manualTransfer(client,prompt.request.itemID) {
-            await self.offline.makeRoom(prompt, client: client, protecting: self.playing?.itemId)
-        }
-    }
+		_ = manualTransfer(client,prompt.request.itemID) {
+			await self.offline.makeRoom(prompt, client: client, protecting: self.playing?.itemId)
+		}
+	}
 
-    private func manualTransfer(_ client: ChurnClient, _ id:String, run: @escaping @MainActor () async -> Void) -> Task<Void,Never> {
-        let session = signOuts
-        return Task {
-            guard session == signOuts, phase == .ready, self.client == client else { return }
-            if needsForegroundValidation || offlineLaunch {
-                let valid = await validateRestoredSession()
-                guard session == signOuts, self.client == client else { return }
-                guard valid else { offline.validationFailed(id); return }
-            }
-            await run()
-        }
+	private func manualTransfer(_ client: ChurnClient, _ id:String, run: @escaping @MainActor () async -> Void) -> Task<Void,Never> {
+		let session = signOuts
+		return Task {
+			guard session == signOuts, phase == .ready, self.client == client else { return }
+			if needsForegroundValidation || offlineLaunch {
+				let valid = await validateRestoredSession()
+				guard session == signOuts, self.client == client else { return }
+				guard valid else { offline.validationFailed(id); return }
+			}
+			await run()
+		}
     }
 
     // MARK: Playing on an Apple TV
