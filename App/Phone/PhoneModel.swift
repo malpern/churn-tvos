@@ -806,7 +806,9 @@ final class PhoneModel {
         if !loaded || needsForegroundValidation || offlineLaunch {
             let waiting = whenReady
             whenReady = []
-            for item in waiting where !item.local() { whenReady.append(item) }
+            for item in waiting.reversed() where !item.playback || playing == nil {
+                if !item.local() { whenReady.insert(item,at:0) }
+            }
             return
         }
         libraryLoaded = true
@@ -1174,7 +1176,7 @@ final class PhoneModel {
                 guard offline.problems[id] == nil else { continue }
                 let wifiClient = client.wifiOnly
                 await offline.download(id, seriesId: nil, client: wifiClient, protecting: playing?.itemId, automaticWiFi: true, stillRequested: {
-                    inTime(deadline) && session == signOuts && downloadWiFi && movieInbox.contains { $0.id == entry.id }
+                    inTime(deadline) && session == signOuts && downloadWiFi && movies.contains { $0.id == id } && movieInbox.contains { $0.id == entry.id }
                 }) {
                     if session == signOuts { acknowledge(entry) }
                 }
@@ -1489,45 +1491,49 @@ final class PhoneModel {
             }
         }
         prune()
-        let pending = pendingNotices.values.map(\.arrival)
-        let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.prefix(200).map(\.key)
-        if !keys.isEmpty {
-            // Use the existing server contract and local fallback when unreachable.
-            let mine: Set<String>?
-            do { mine = demo ? Set(keys) : try await client.authorizedClaim(keys) }
-            catch { return }
+        for claimed in [true,false] {
+            guard generation == signOuts, !Task.isCancelled else { return }
+            let pending = pendingNotices.values.filter { $0.claimed == claimed }.map(\.arrival)
+            guard !pending.isEmpty else { continue }
+            let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.prefix(200).map(\.key)
+            if !keys.isEmpty {
+                // Use the existing server contract and local fallback when unreachable.
+                let mine: Set<String>?
+                do { mine = demo ? Set(keys) : try await client.authorizedClaim(keys) }
+                catch { return }
+                guard generation == signOuts else { return }
+                guard let mine else {
+                    for key in keys { pendingNotices[key] = nil }
+                    needsForegroundValidation = true
+                    return
+                }
+                // Persist a confirmed grant even when the refresh just expired.
+                prune()
+                for arrival in pending where keys.contains(arrival.key) {
+                    let key = arrival.key
+                    guard pendingNotices[key]?.arrival.requestedAt == arrival.requestedAt else { continue }
+                    if mine.contains(key) { pendingNotices[key]?.claimed = true }
+                    else { pendingNotices[key] = nil }
+                }
+            }
+            guard !Task.isCancelled else { return }
+            let delivery = Task { () -> Set<String> in
+                guard generation == signOuts, !Task.isCancelled else { return [] }
+                prune()
+                let ready = pending.filter {
+                    pendingNotices[$0.key]?.claimed == true && pendingNotices[$0.key]?.arrival.requestedAt == $0.requestedAt
+                }
+                guard !ready.isEmpty else { return [] }
+                return await notices.post(ready) { self.image($0) }
+            }
+            noticeDelivery = delivery
+            let delivered = await withTaskCancellationHandler { await delivery.value } onCancel: { delivery.cancel() }
             guard generation == signOuts else { return }
-            guard let mine else {
-                pendingNotices = [:]
-                needsForegroundValidation = true
-                return
-            }
-            // Persist a confirmed grant even when the refresh just expired.
-            prune()
-            for arrival in pending where keys.contains(arrival.key) {
-                let key = arrival.key
-                guard pendingNotices[key]?.arrival.requestedAt == arrival.requestedAt else { continue }
-                if mine.contains(key) { pendingNotices[key]?.claimed = true }
-                else { pendingNotices[key] = nil }
-            }
-        }
-        guard !Task.isCancelled else { return }
-        let delivery = Task { () -> Set<String> in
-            guard generation == signOuts, !Task.isCancelled else { return [] }
-            prune()
-            let ready = pending.filter {
-                pendingNotices[$0.key]?.claimed == true && pendingNotices[$0.key]?.arrival.requestedAt == $0.requestedAt
-            }
-            guard !ready.isEmpty else { return [] }
-            return await notices.post(ready) { self.image($0) }
-        }
-        noticeDelivery = delivery
-        let delivered = await withTaskCancellationHandler { await delivery.value } onCancel: { delivery.cancel() }
-        guard generation == signOuts else { return }
-        noticeDelivery = nil
-        for arrival in pending where delivered.contains(arrival.key) {
-            if pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt {
-                pendingNotices[arrival.key] = nil
+            noticeDelivery = nil
+            for arrival in pending where delivered.contains(arrival.key) {
+                if pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt {
+                    pendingNotices[arrival.key] = nil
+                }
             }
         }
     }
