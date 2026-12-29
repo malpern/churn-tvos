@@ -576,8 +576,9 @@ private final class WaitingForStop: HTTPTransport {
         library.openingDownload(first.id, key: opening)
         #expect(await library.syncPosition(stop, client: client))
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
-        library.finishedOpening(first.id, key: opening)
-        #expect(await eventually(.seconds(2)) { library.title(first.id) == nil })
+        let retry = try #require(library.finishedOpening(first.id, key: opening))
+        await retry.value
+        #expect(library.title(first.id) == nil)
     }
 
     @Test func anotherPairingCannotReplaceAnUnsentCompletion() async throws {

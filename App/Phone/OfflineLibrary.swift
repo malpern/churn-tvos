@@ -517,23 +517,26 @@ final class OfflineLibrary {
 
     func openingDownload(_ id: String, key: UUID) { opening[id] = key }
 
-    func finishedOpening(_ id: String, key: UUID) {
-        guard opening[id] == key else { return }
+    @discardableResult
+    func finishedOpening(_ id: String, key: UUID) -> Task<Void, Never>? {
+        guard opening[id] == key else { return nil }
         opening[id] = nil
-        resolveDeferredWork(id)
+        return resolveDeferredWork(id)
     }
 
-    private func resolveDeferredWork(_ id: String) {
-        guard opening[id] == nil, !activePlayback.contains(id) else { return }
+    @discardableResult
+    private func resolveDeferredWork(_ id: String) -> Task<Void, Never>? {
+        guard opening[id] == nil, !activePlayback.contains(id) else { return nil }
         let retry = deferredSync.removeValue(forKey: id)
         if let accepted = acknowledged.removeValue(forKey: id), shelf.title(id) == accepted {
             applyAcknowledgement(accepted)
         } else if let (title, client, generation) = retry {
-            Task {
+            return Task {
                 guard generation == downloadGeneration else { return }
                 _ = await syncPosition(title, client: client)
             }
         }
+        return nil
     }
 
     @discardableResult
