@@ -503,6 +503,44 @@ private final class WaitingForStop: HTTPTransport {
         #expect(body["playbackMethod"] as? String == "transcode")
     }
 
+    @Test func closingBeforeAdvancementResumesDeferredSync() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        let stop = try #require(library.shelf.unsent.first)
+        let opening = UUID()
+        library.openingDownload(first.id, key: opening)
+        #expect(await library.syncPosition(stop, client: client))
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        library.finishedOpening(first.id, key: opening)
+        #expect(await eventually(.seconds(2)) { library.title(first.id) == nil })
+    }
+
+    @Test func anotherPairingCannotReplaceAnUnsentCompletion() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: Ticks.ticks(8), client: client)
+        let stop = try #require(library.shelf.unsent.first)
+        let lee = client.signedIn(with: "token-lee")
+        library.selectPairing(lee)
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: lee,
+                                  offline: library, churnPosition: 42, coordinate: { _, _ in })
+        #expect(session.resumePosition(stop, server: 42) == 42)
+        let key = library.beginViewing(first.id)
+        await library.reportPlayback(first, viewing: key, kind: .start, report: first.stopReport, client: lee)
+        library.finishEpisode(first, viewing: key, ticks: 14, client: lee)
+        await library.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: lee)
+        #expect(library.title(first.id) == stop)
+        #expect(rig.server.requested("POST playback/items/j1/start"))
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+    }
+
     @Test func failedReopenAppliesPendingAcknowledgementOnlyOnce() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }

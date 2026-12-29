@@ -328,8 +328,8 @@ final class ItemSession {
         failed(String(localized: "Churn couldn’t save your new position. Check the available storage and try again."))
     }
 
-    private func resumePosition(_ download: OfflineTitle?, server: Int?) -> Int? {
-        guard let download, download.isReady else { return server }
+    func resumePosition(_ download: OfflineTitle?, server: Int?) -> Int? {
+        guard let download, download.isReady, offline.ownsPosition(download, client: client) else { return server }
         if download.finishedViewing != nil { return 0 }
         return OfflineStart.positionTicks(local: download, churn: server)
     }

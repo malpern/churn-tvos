@@ -457,6 +457,7 @@ final class OfflineLibrary {
     func removeAll() async {
         storagePrompt = nil
         downloadGeneration += 1
+        deferredSync.removeAll()
         acknowledged.removeAll()
         streaming.removeAll()
         owners.removeAll()
@@ -486,6 +487,17 @@ final class OfflineLibrary {
     @ObservationIgnored var onlineForPlayback: @Sendable () -> Bool = { NetworkWatch.shared.isOnline }
     #endif
     @ObservationIgnored private var streaming: Set<String> = []
+    func ownsPosition(_ title: OfflineTitle, client: ChurnClient?) -> Bool {
+        guard let owner = title.positionPairing else { return true }
+        return owner == (client.flatMap(pairing) ?? selectedPairing)
+    }
+
+    private func protectedPosition(_ id: String, owner: Data?) -> Bool {
+        guard let current = shelf.title(id), current.unsent, let original = current.positionPairing else { return false }
+        return original != owner
+    }
+
+    @ObservationIgnored private var deferredSync: [String: (OfflineTitle, ChurnClient, Int)] = [:]
     @ObservationIgnored private var acknowledged: [String: OfflineTitle] = [:]
     @ObservationIgnored private var opening: [String: UUID] = [:]
 
@@ -494,8 +506,14 @@ final class OfflineLibrary {
     func finishedOpening(_ id: String, key: UUID) {
         guard opening[id] == key else { return }
         opening[id] = nil
+        let retry = deferredSync.removeValue(forKey: id)
         if let accepted = acknowledged.removeValue(forKey: id), !activePlayback.contains(id) {
             applyAcknowledgement(accepted)
+        } else if let (title, client, generation) = retry, !activePlayback.contains(id) {
+            Task {
+                guard generation == downloadGeneration else { return }
+                _ = await syncPosition(title, client: client)
+            }
         }
     }
 
@@ -527,7 +545,7 @@ final class OfflineLibrary {
 
     func finishEpisode(_ title: OfflineTitle, viewing: UUID, ticks: Int, client: ChurnClient) {
         guard title.isEpisode, ticks > 0, matches(title, viewing: viewing), let owner = pairing(client) else { return }
-        guard owners[viewing] == nil || owners[viewing] == owner else { return }
+        guard owners[viewing] == nil || owners[viewing] == owner, !protectedPosition(title.id, owner: owner) else { return }
         activePlayback.remove(title.id)
         try? shelf.update(title.id) {
             $0.positionTicks = ticks
@@ -579,8 +597,9 @@ final class OfflineLibrary {
             owners[viewing] = owner
         }
         // Only an actual replay start can replace a pending completion.
-        let replay = kind == .start && activePlayback.contains(title.id) && shelf.title(title.id)?.finishedViewing != nil
-        if !replay, let current = shelf.title(title.id), let finished = current.finishedViewing, matches(title, viewing: viewing) {
+        let preserve = protectedPosition(title.id, owner: owners[viewing])
+        let replay = !preserve && kind == .start && activePlayback.contains(title.id) && shelf.title(title.id)?.finishedViewing != nil
+        if !preserve, !replay, let current = shelf.title(title.id), let finished = current.finishedViewing, matches(title, viewing: viewing) {
             if kind == .stop {
                 activePlayback.remove(title.id)
                 if finished == viewing, online, let client { _ = await syncPosition(current, client: client) }
@@ -592,7 +611,7 @@ final class OfflineLibrary {
         // Save before waiting on an earlier request, even if the network seems up.
         // A replay start is emitted only after the player has moved.
         let position = UUID()
-        if matches(title, viewing: viewing) {
+        if !preserve, matches(title, viewing: viewing) {
             // Empty data marks an unknown pairing, distinct from legacy shelf rows.
             let owner = owners[viewing] ?? Data()
             var updated = shelf
@@ -656,9 +675,12 @@ final class OfflineLibrary {
 
     private func sendPosition(_ title: OfflineTitle, client: ChurnClient, generation: Int) async -> Bool {
         // Refresh converts an unsent position to a stop only after playback closes.
-        guard !activePlayback.contains(title.id), opening[title.id] == nil,
-              title.unsent, shelf.title(title.id) == title else { return true }
+        guard !activePlayback.contains(title.id), title.unsent, shelf.title(title.id) == title else { return true }
         if let owner = title.positionPairing, owner != pairing(client) { return true }
+        if opening[title.id] != nil {
+            deferredSync[title.id] = (title, client, generation)
+            return true
+        }
         // An earlier write may have failed. Never deliver a newer position
         // while an older one could return after the next launch.
         do { try shelf.save() } catch { return false }
