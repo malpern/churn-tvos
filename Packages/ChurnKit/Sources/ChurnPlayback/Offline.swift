@@ -45,6 +45,32 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     /// have no verified owner until the next viewing.
     public var positionOwner: String?
 
+    public struct ViewerPosition: Codable, Sendable, Hashable {
+        public let ticks: Int
+        public let unsent: Bool
+    }
+    private var otherPositions: [String: ViewerPosition]?
+
+    /// Separate viewers' unsent reports before removing shared media.
+    public mutating func takeOtherPositions() -> [String: ViewerPosition] {
+        defer { otherPositions = nil }
+        return otherPositions ?? [:]
+    }
+
+    /// The video is shared. Each viewer resumes independently.
+    public mutating func useViewer(_ owner: String?) {
+        guard positionOwner != owner else { return }
+        var others = otherPositions ?? [:]
+        if let positionOwner {
+            others[positionOwner] = ViewerPosition(ticks: positionTicks, unsent: unsent)
+        }
+        let local = owner.flatMap { others.removeValue(forKey: $0) }
+        positionOwner = owner
+        positionTicks = local?.ticks ?? 0
+        unsent = local?.unsent ?? false
+        otherPositions = others
+    }
+
     public init(item: PlaybackItem, seriesId: String?, addedAt: Date) {
         id = item.id
         name = item.name

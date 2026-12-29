@@ -48,7 +48,7 @@ final class OfflineLibrary {
     @ObservationIgnored private var viewer: (person: String, client: ChurnClient)?
     private(set) var playbackGeneration = UUID()
 
-    func selectViewer(client: ChurnClient, person: String, transport: any HTTPTransport) {
+    func selectViewer(client: ChurnClient, person: String, transport: any HTTPTransport, existingSingleViewer: Bool = false) {
         let server = client.baseURL
         let owner = SHA256.hash(data: Data((server.absoluteString + "\0" + person).utf8))
             .map { String(format: "%02x", $0) }.joined()
@@ -56,6 +56,15 @@ final class OfflineLibrary {
         invalidatePlayback()
         viewer = (person, ChurnClient(baseURL: server, token: client.token, transport: PlaybackTransport(base: transport)))
         completionOwner = owner
+        for title in shelf.titles where title.positionOwner != owner {
+            try? shelf.update(title.id) {
+                if $0.positionOwner == nil, existingSingleViewer {
+                    $0.positionOwner = owner
+                } else {
+                    $0.useViewer(owner)
+                }
+            }
+        }
         stops = []
         stopFiles = []
         unreadableItems = []
@@ -133,12 +142,18 @@ final class OfflineLibrary {
         }
     }
 
-    private func writeStop(_ title: OfflineTitle) throws {
-        guard let owner = completionOwner else { throw CancellationError() }
-        if !historyScanned {
+    private func writeStop(_ title: OfflineTitle, otherViewer: String? = nil) throws {
+        guard let owner = otherViewer ?? completionOwner, owner.utf8.count == 64,
+              owner.allSatisfy({ $0.isHexDigit }) else { throw CancellationError() }
+        if !historyScanned || otherViewer != nil {
             // No sequence can be assigned until the original folder is readable.
             try FileManager.default.createDirectory(at: recoveryDirectory, withIntermediateDirectories: true)
-            let order = String(format: "%020lld", Int64(Date.now.timeIntervalSince1970 * 1_000_000))
+            let orders = try FileManager.default.contentsOfDirectory(atPath: recoveryDirectory.path).compactMap { name -> Int? in
+                let parts = name.split(separator: "-")
+                guard parts.count == 4, parts[0] == owner else { return nil }
+                return Int(parts[1])
+            }
+            let order = String(format: "%020lld", Int64((orders.max() ?? -1) + 1))
             let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
             let file = recoveryDirectory.appending(path: "\(owner)-\(order)-\(itemKey(title.id))-\(nonce)")
             try JSONEncoder().encode(title).write(to: file, options: .atomic)
@@ -367,7 +382,6 @@ final class OfflineLibrary {
         // A crash after recording completion may leave the old ready row on disk.
         // Replays use the stream until that copy is removed or replaced.
         guard let title = shelf.title(id), title.isReady, title.removalRequested != true,
-              title.positionOwner == nil || title.positionOwner == completionOwner,
               !stops.contains(where: { $0.matchesDownload(title) }), let url = fileURL(title.path),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
@@ -431,6 +445,7 @@ final class OfflineLibrary {
                 return
             }
             var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
+            title.positionOwner = completionOwner
             title.downloadID = attempt
             let wifiOnly = !allowsCellular
             title.wifiOnly = wifiOnly
@@ -636,7 +651,19 @@ final class OfflineLibrary {
         title.positionTicks = positionTicks
         title.unsent = true
         // Don't discard the only record of an offline viewing if storage is full.
-        do { try appendStop(title) } catch { return }
+        do {
+            let others = title.takeOtherPositions()
+            for (owner, position) in others where position.unsent {
+                var report = title
+                report.positionOwner = owner
+                report.positionTicks = position.ticks
+                // This is a resume report, never a request to remove a download.
+                report.state = .downloading(progress: 0)
+                report.downloadID = UUID()
+                try writeStop(report, otherViewer: owner)
+            }
+            try appendStop(title)
+        } catch { return }
         completedDownloads.insert(DownloadKey(title))
         // Don't leave a second, older position behind if the file can't be deleted.
         try? shelf.played(title.id, positionTicks: positionTicks, sent: true)
@@ -819,6 +846,7 @@ final class OfflineLibrary {
     func played(_ id: String, positionTicks: Int, sent: Bool) {
         let owner = completionOwner
         try? shelf.update(id) {
+            $0.useViewer(owner)
             $0.positionTicks = positionTicks
             $0.unsent = !sent
             $0.positionOwner = owner

@@ -204,7 +204,7 @@ final class PhoneModel {
         }
         if let saved = store.load(), let person = saved.current {
             personId = person.userId
-            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true)
+            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true, existingSingleViewer: saved.people.count == 1)
             return
         }
         // The Mac's first run explains itself before anything is looked up.
@@ -495,7 +495,7 @@ final class PhoneModel {
     }
 
     /// - Parameter checking: ask Churn whether the saved token still works.
-    private func open(_ client: ChurnClient, checking: Bool) async {
+    private func open(_ client: ChurnClient, checking: Bool, existingSingleViewer: Bool = false) async {
         if checking {
             do {
                 let session = try await client.session()
@@ -511,7 +511,10 @@ final class PhoneModel {
                 // Offline: keep the sign-in and show what there is.
             }
         }
-        if let personId { offline.selectViewer(client: client, person: personId, transport: transport) }
+        if let personId {
+            offline.selectViewer(client: client, person: personId, transport: transport,
+                                 existingSingleViewer: existingSingleViewer)
+        }
         self.client = client
         // Churn updates the Live Activity by push between the app's own looks.
         activity.tokenChanged = { token in
@@ -713,7 +716,7 @@ final class PhoneModel {
         if phase == .launching {
             guard !demo, let saved = store.load(), let person = saved.current else { return false }
             personId = person.userId
-            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false)
+            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false, existingSingleViewer: saved.people.count == 1)
         }
         guard let client, phase == .ready else { return false }
         if let latest = try? await client.downloads() {
