@@ -93,7 +93,7 @@ final class OfflineLibrary {
         // Only a server acknowledgement permits recovery of an interrupted
         // deletion. A missing or evicted video by itself says nothing about sync.
         for title in shelf.unsent where title.isReady {
-            if let receipt = receipt(for: title), FileManager.default.fileExists(atPath: receipt.path) {
+            if hasReceipt(title) {
                 applyAcknowledgement(title)
             }
         }
@@ -500,7 +500,7 @@ final class OfflineLibrary {
     #endif
     @ObservationIgnored private var streaming: Set<String> = []
     func ownsPosition(_ title: OfflineTitle, client: ChurnClient?) -> Bool {
-        guard let owner = title.positionPairing else { return true }
+        guard let owner = title.positionPairing else { return client == nil && selectedPairing == nil }
         return owner == ((client == nil ? selectedPairing : client.flatMap(pairing)) ?? Data())
     }
 
@@ -726,12 +726,14 @@ final class OfflineLibrary {
     private func sendPosition(_ title: OfflineTitle, client: ChurnClient, generation: Int) async -> Bool {
         // Refresh converts an unsent position to a stop only after playback closes.
         guard !activePlayback.contains(title.id), title.unsent, shelf.title(title.id) == title else { return true }
-        if let owner = title.positionPairing, owner != pairing(client) { return true }
+        // An older shelf has no trustworthy indication of who watched.
+        // Keep its resume point local until an actual new viewing replaces it.
+        guard let owner = title.positionPairing, owner == pairing(client) else { return true }
         if acknowledged[title.id] == title {
             resolveDeferredWork(title.id)
             return true
         }
-        if let receipt = receipt(for: title), FileManager.default.fileExists(atPath: receipt.path) {
+        if hasReceipt(title) {
             if opening[title.id] == nil { applyAcknowledgement(title) }
             else { acknowledged[title.id] = title }
             return true
@@ -745,10 +747,23 @@ final class OfflineLibrary {
         if !shelf.persistedUnsent.contains(title) {
             do { try shelf.save() } catch { return false }
         }
+        // Reserve and flush the byte before issuing the stop. Keep its file
+        // open across the request, including if the directory becomes unavailable.
+        let reservation: FileHandle?
+        do { reservation = try reserveReceipt(title) } catch { return false }
+        defer { try? reservation?.close() }
         guard (try? await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)) != nil,
               generation == downloadGeneration else { return false }
         guard shelf.title(title.id) == title else { return true }
-        if let file = receipt(for: title) { try? Data().write(to: file, options: .atomic) }
+        if let reservation {
+            do {
+                try reservation.write(contentsOf: Data([1]))
+                try reservation.synchronize()
+            } catch {
+                acknowledged[title.id] = title
+                return true
+            }
+        }
         acknowledged[title.id] = title
         resolveDeferredWork(title.id)
         return true
@@ -758,13 +773,32 @@ final class OfflineLibrary {
         title.finishedViewing.map { directory.appending(path: "ack-" + $0.uuidString) }
     }
 
+    private func hasReceipt(_ title: OfflineTitle) -> Bool {
+        guard let file = receipt(for: title) else { return false }
+        return (try? Data(contentsOf: file)) == Data([1])
+    }
+
+    private func reserveReceipt(_ title: OfflineTitle) throws -> FileHandle? {
+        guard let file = receipt(for: title) else { return nil }
+        // A reservation alone never authorizes removal.
+        // Do not overwrite an acknowledgement we could not read.
+        do {
+            let existing = try Data(contentsOf: file)
+            guard existing == Data([0]) else { throw CocoaError(.fileReadCorruptFile) }
+        } catch CocoaError.fileReadNoSuchFile {}
+        try Data([0]).write(to: file, options: .atomic)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.synchronize()
+        return handle
+    }
+
     private func applyAcknowledgement(_ title: OfflineTitle) {
         guard shelf.title(title.id) == title else { return }
         if let receipt = receipt(for: title), title.positionPairing != nil && title.isEpisode && title.isReady {
             // An atomic shelf write can fail even after the video is gone.
             // Keep the receipt until the removal itself has reached disk.
-            if !FileManager.default.fileExists(atPath: receipt.path) {
-                do { try Data().write(to: receipt, options: .atomic) }
+            if !hasReceipt(title) {
+                do { try Data([1]).write(to: receipt, options: .atomic) }
                 catch {
                     // Retry the receipt locally while storage is unavailable.
                     acknowledged[title.id] = title
@@ -783,7 +817,12 @@ final class OfflineLibrary {
     func played(_ id: String, positionTicks: Int, sent: Bool) {
         var updated = shelf
         do {
-            try updated.played(id, positionTicks: positionTicks, sent: sent)
+            try updated.update(id) {
+                $0.positionTicks = positionTicks
+                $0.unsent = !sent
+                $0.pendingStop = nil
+                if !sent { $0.positionPairing = selectedPairing }
+            }
             shelf = updated
         } catch {
             // Acknowledgements count only after the persisted unsent flag clears.
