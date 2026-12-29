@@ -981,8 +981,9 @@ final class PhoneModel {
         }
     }
 
-    private func refreshInbox(_ client: ChurnClient, session: Int) async -> Bool {
-        let receipts = Array((pendingReceipts).prefix(50))
+    func refreshInbox(_ client: ChurnClient, session: Int) async -> Bool {
+        guard session == signOuts, !Task.isCancelled else { return false }
+        let receipts = Array(pendingReceipts.prefix(50))
         do {
             let entries = try await client.phoneInbox(received: receipts)
             guard session == signOuts else { return false }

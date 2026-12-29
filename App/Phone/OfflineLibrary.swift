@@ -803,6 +803,9 @@ final class OfflineLibrary {
         for title in pending.prefix(3) {
             func eligible() -> Bool { !Task.isCancelled && allowed() && matchesSavedTransfer(title) }
             guard eligible() else { return }
+            // Sort interrupted attempts behind untouched titles even after
+            // relaunch. They remain immediately eligible on the next pass.
+            try? shelf.update(title.id) { $0.retryExtrasAfter = now }
             if title.pendingCaptions == true {
                 do {
                     let item = try await client.playback(itemId: title.id, quality: Self.quality)

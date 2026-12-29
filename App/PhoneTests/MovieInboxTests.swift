@@ -606,6 +606,38 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(shelf.captions("j2")?.contains("Hello") == true)
     }
 
+    @Test(.timeLimit(.minutes(1))) func interruptedLookupRotatesAcrossRelaunch() async throws {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.start()
+        let shelf = rig.model.offline
+        let client = try #require(rig.model.client?.wifiOnly)
+        for id in ["j1","j2"] {
+            var reply = Fixture.playback(id)
+            var item = try #require(reply["item"] as? [String: Any])
+            item["subtitles"] = [["index":2,"title":"English","language":"eng","url":"/api/v1/playback/items/"+id+"/subtitles/2"]]
+            reply["item"] = item
+            rig.churn.answer("GET playback/items/"+id, reply)
+            await shelf.download(id,seriesId:nil,client:client,automaticWiFi:true)
+        }
+        let first = try #require(shelf.shelf.titles.first?.id)
+        let next = first == "j1" ? "j2" : "j1"
+        do {
+            let started = rig.churn.suspend("GET playback/items/"+first)
+            let task = Task { await shelf.resumeExtras(client) { true } }
+            for await _ in started { break }
+            task.cancel()
+            await task.value
+        }
+        rig.churn.answer("GET playback/items/"+next+"/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+        let reopened = OfflineLibrary(directory: rig.folder, sessions:nil, artwork:rig.churn)
+        let started = rig.churn.suspend("GET playback/items/"+first)
+        let task = Task { await reopened.resumeExtras(client) { true } }
+        for await _ in started { break }
+        task.cancel()
+        await task.value
+        #expect(reopened.captions(next)?.contains("Hello") == true)
+    }
+
     @Test func scheduledArrivalsStopOnlyAfterSuccessfulEmptyResult() async {
         let rig = PhoneRig(signedIn: household())
         rig.churn.lose("GET activity")
@@ -754,8 +786,10 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(!ran)
     }
 
-    @Test(.timeLimit(.minutes(1))) func oldInboxDoesNotBlockNewAccount() async {
+    @Test(.timeLimit(.minutes(1))) func oldInboxDoesNotBlockNewAccount() async throws {
         let rig = await PhoneRig.ready()
+        let oldSession = rig.model.signOuts
+        let oldClient = try #require(rig.model.client)
         let gate = AsyncStream<Void>.makeStream()
         defer { gate.continuation.finish() }
         let started = rig.churn.suspend(inbox, until:gate.stream)
@@ -776,6 +810,11 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.churn.answer(inbox, ["phoneId":"next","requests":[["id":"new","itemId":"j1"]]])
         await rig.model.checkQueuedDownloads()
         #expect(rig.model.movieInbox.first?.id == "new")
+        let before = rig.churn.requests.count
+        rig.defaults.set(["private-receipt"], forKey:"phoneMovieReceipts.\(StubChurn.baseURL.absoluteString).other")
+        #expect(!(await rig.model.refreshInbox(oldClient, session:oldSession)))
+        #expect(!rig.churn.requests.dropFirst(before).contains(inbox))
+        #expect(rig.churn.body(of:inbox)?["received"] as? [String] != ["private-receipt"])
         gate.continuation.finish()
         await old.value
         #expect(rig.model.movieInbox.first?.id == "new")
