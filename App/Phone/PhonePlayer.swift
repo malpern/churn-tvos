@@ -270,6 +270,7 @@ final class ItemSession {
     private var waitingForMovement = false
     private var endedDuringStartup = false
     private let viewing = UUID()
+    private let generation: Int
     private var next: NextEpisode?
     private var segments: Segments?
     /// Once closed: what to ask this person about, if they watched most of it.
@@ -300,6 +301,7 @@ final class ItemSession {
         self.request = request
         self.client = client
         self.offline = offline
+        generation = offline.downloadGeneration
         self.churnPosition = churnPosition
         self.tmdbId = tmdbId
         self.coordinate = coordinate
@@ -396,14 +398,14 @@ final class ItemSession {
         let time = BackgroundTime()
         defer { time.end() }
         do {
-            guard !closed else { return }
+            guard !closed, generation == offline.downloadGeneration else { return }
             offline.openingDownload(request.itemId, key: viewing)
             defer { offline.finishedOpening(request.itemId, key: viewing) }
             let source: Source
             // A download may hold only the film's own sound.
             let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
             if !wantsCommentary, let saved = saved() { source = saved } else { source = try await streamed() }
-            guard !closed else { return }
+            guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             let playerItem = source.item
             playerItem.externalMetadata = source.metadata
             // One player for the whole run: a new one would end Picture in
@@ -419,7 +421,7 @@ final class ItemSession {
             coordinate(player, request)
 
             try await Self.waitUntilReady(playerItem)
-            guard !closed else { return }
+            guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             // Seek before play(), so playback starts at the resume point.
             let start = StartPosition.seconds(requested: request.startSeconds, saved: source.positionTicks,
                                               runtimeTicks: source.runtimeTicks)
@@ -428,7 +430,7 @@ final class ItemSession {
                 await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
                                   toleranceBefore: tolerance, toleranceAfter: tolerance)
             }
-            guard !closed else { return }
+            guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             observe(player, playerItem)
             skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
             if let client, let tmdbId { noticeButton = NoticeButton(in: controller, tmdbId: tmdbId, client: client) }
@@ -445,14 +447,14 @@ final class ItemSession {
                 if offline.title(request.itemId)?.unsent == true {
                     waitingForMovement = true
                     defer { waitingForMovement = false }
-                    while !closed && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {
+                    while !closed && offline.isOpening(request.itemId, key: viewing) && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {
                         if playerItem.status == .failed { throw playerItem.error ?? ChurnError.invalidAddress }
                         guard !replay.timedOut(at: .now, paused: paused) else {
                             throw ChurnError.http(status: 0, code: "timeout", message: String(localized: "The video didn't load."))
                         }
                         try await Task.sleep(for: .milliseconds(paused ? 250 : 50))
                     }
-                    guard !closed else { return }
+                    guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
                 }
                 if let savedTitle, !offline.sameCopy(savedTitle) {
                     player.pause()
@@ -465,7 +467,7 @@ final class ItemSession {
             offline.finishedOpening(request.itemId, key: viewing)
             await reporter?.start(position: position, now: now)
         } catch {
-            guard !closed else { return }
+            guard !closed, generation == offline.downloadGeneration else { return }
             failed(error.localizedDescription)
         }
     }
@@ -531,7 +533,7 @@ final class ItemSession {
     private func reachedEnd() {
         guard !closed else { return }
         // An end notification or Skip Credits can beat the first replay sample.
-        if waitingForMovement, savedTitle.map(offline.sameCopy) ?? streamingDownloadedItem {
+        if waitingForMovement, offline.isOpening(request.itemId, key: viewing), savedTitle.map(offline.sameCopy) ?? streamingDownloadedItem {
             endedDuringStartup = true
             offline.beginViewing(request.itemId, key: viewing, stream: streamingDownloadedItem)
             offline.finishedOpening(request.itemId, key: viewing)

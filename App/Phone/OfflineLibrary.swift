@@ -25,7 +25,7 @@ final class OfflineLibrary {
     @ObservationIgnored private let deleteItem: (URL) throws -> Void
     @ObservationIgnored private var preparing: [String: UUID] = [:]
     @ObservationIgnored private var removing: Set<String> = []
-    @ObservationIgnored private var downloadGeneration = 0
+    @ObservationIgnored private(set) var downloadGeneration = 0
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let events = SessionEvents()
     @ObservationIgnored private var hlsSession: AVAssetDownloadURLSession?
@@ -466,6 +466,7 @@ final class OfflineLibrary {
     func removeAll() async {
         storagePrompt = nil
         downloadGeneration += 1
+        opening.removeAll()
         deferredSync.removeAll()
         acknowledged.removeAll()
         streaming.removeAll()
@@ -511,6 +512,8 @@ final class OfflineLibrary {
     @ObservationIgnored private var acknowledged: [String: OfflineTitle] = [:]
     @ObservationIgnored private var opening: [String: UUID] = [:]
 
+    func isOpening(_ id: String, key: UUID) -> Bool { opening[id] == key }
+
     func openingDownload(_ id: String, key: UUID) { opening[id] = key }
 
     func finishedOpening(_ id: String, key: UUID) {
@@ -522,7 +525,7 @@ final class OfflineLibrary {
     private func resolveDeferredWork(_ id: String) {
         guard opening[id] == nil, !activePlayback.contains(id) else { return }
         let retry = deferredSync.removeValue(forKey: id)
-        if let accepted = acknowledged.removeValue(forKey: id) {
+        if let accepted = acknowledged.removeValue(forKey: id), shelf.title(id) == accepted {
             applyAcknowledgement(accepted)
         } else if let (title, client, generation) = retry {
             Task {
@@ -613,7 +616,7 @@ final class OfflineLibrary {
         let generation = downloadGeneration
         _ = await ordered(id) { [self] in
             guard generation == downloadGeneration else { return false }
-            guard kind == .stop || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
+            guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
             return (try? await client.report(itemId: id, kind, report)) != nil
         }
     }

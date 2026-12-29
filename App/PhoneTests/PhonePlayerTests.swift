@@ -106,6 +106,26 @@ import UIKit
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func signingOutWhileAStreamIsOpeningAbandonsPlayback() async throws {
+        let rig = try LibraryRig()
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: client,
+                                  offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
+        let controller = AVPlayerViewController()
+        let start = Task { await session.start(in: controller) }
+        try #require(await eventually { transport.waiting != nil })
+        await rig.offline.removeAll()
+        transport.release()
+        await start.value
+        await session.close()?.value
+        #expect(controller.player == nil)
+        #expect(!rig.server.requests.contains { $0.hasPrefix("POST playback/") })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func cookiePlaybackDoesNotChangePairedDownloads() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -862,6 +882,32 @@ private final class WaitingForStop: HTTPTransport {
         #expect(restored.title("j1") == nil)
         #expect(await restored.syncPosition(pending, client: client))
         #expect(rig.server.requests.count == 1)
+    }
+
+    @Test func queuedStreamStartMustPrecedeItsStop() async throws {
+        let rig = try LibraryRig()
+        defer { rig.stop() }
+        let library = rig.offline
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let slow = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let report = PlaybackReport(positionTicks: 42, playSessionId: "stream", mediaSourceId: nil, isPaused: true, playbackMethod: "direct")
+        let old = library.beginViewing("j1", stream: true)
+        let previous = Task { await library.reportStream("j1", viewing: old, kind: .stop, report: report, client: slow) }
+        try #require(await eventually { transport.waiting != nil })
+        let key = library.beginViewing("j1", stream: true)
+        let before = library.reportTicket("j1")
+        let start = Task { await library.reportStream("j1", viewing: key, kind: .start, report: report, client: client) }
+        try #require(await eventually { library.reportTicket("j1") != before })
+        let ticket = library.reportTicket("j1")
+        let stop = Task { await library.reportStream("j1", viewing: key, kind: .stop, report: report, client: client) }
+        try #require(await eventually { library.reportTicket("j1") != ticket })
+        transport.release()
+        await previous.value
+        await start.value
+        await stop.value
+        #expect(rig.server.requests == ["POST playback/items/j1/stop", "POST playback/items/j1/start", "POST playback/items/j1/stop"])
     }
 
     @Test func expiredStreamCallbacksCannotOvertakeTheNextStream() async throws {
