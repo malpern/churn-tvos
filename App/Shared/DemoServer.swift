@@ -190,8 +190,26 @@ final class DemoServer: HTTPTransport {
             }
             json = detail
         case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):
-            json = Self.show
+            if ProcessInfo.processInfo.environment["CHURN_DEMO_MISSING"] != nil {
+                var show = Self.show
+                show["series"] = ["title": "South Park"]
+                show["sonarrId"] = 1
+                show["defaultSeason"] = 28
+                show["seasons"] = [["seasonNumber": 28, "name": "Season 28", "episodeCount": 5, "availableCount": 0]]
+                let got = state.withLock { $0.episodes }
+                show["episodes"] = ["Twisted Christian", "The Woman In The Hat", "Sora Not Sorry", "Turkey Trot", "The Crap Out"].enumerated().map { index, title in
+                    let key = "1-28-\(index+1)"
+                    var ep: [String: Any] = ["key": key, "seasonNumber": 28, "episodeNumber": index+1, "title": title, "availability": "missing", "airDate": "2025-10-16T02:00:00Z"]
+                    if got[key] != nil { ep["download"] = ["status": "downloading", "progress": 20] }
+                    return ep
+                }
+                json = show
+            } else { json = Self.show }
         case let ("POST", p) where p.hasPrefix("library/shows/sonarr/") && p.hasSuffix("/releases/grab"):
+            if ProcessInfo.processInfo.environment["CHURN_DEMO_MISSING"] == "reject" {
+                return try respond(url, status: 502, ["error": ["code": "download_unconfirmed",
+                    "message": "Churn couldn’t confirm this download. Check Downloads before trying another copy."]])
+            }
             json = grabEpisodes(sonarrId: Int(p.split(separator: "/")[3]) ?? 0, body)
         case let (_, p) where p.hasPrefix("library/shows/sonarr/") && p.contains("/releases"):
             json = showReleases(query)

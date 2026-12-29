@@ -89,6 +89,37 @@ private struct SavedDownloadsView: View {
 
     var body: some View {
         List {
+            if !model.episodeSaves.isEmpty {
+                Section("Episodes") {
+                    ForEach(model.episodeSaves) { request in
+                        let issue = request.itemID.flatMap { offline.problems[$0] }
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: "\(request.name) · S\(request.season) E\(request.number)")
+                                if let issue {
+                                    Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
+                                } else {
+                                    Text(model.downloadWiFi ? "Waiting for Library" : "Waiting for Wi-Fi")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if issue != nil, let id = request.itemID {
+                                Button("Retry") {
+                                    offline.retryQueuedDownload(id)
+                                    Task { await model.checkQueuedDownloads() }
+                                }
+                            }
+                            Button("Cancel iPhone Download", systemImage: "xmark.circle") {
+                                model.cancelSave(request.id)
+                            }
+                            .labelStyle(.iconOnly)
+                            .disabled(model.startingEpisode == request.id)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
             if !model.movieInbox.isEmpty {
                 Section("From Mac") {
                     ForEach(model.movieInbox) { request in
@@ -106,8 +137,8 @@ private struct SavedDownloadsView: View {
                             Spacer()
                             if offline.problems[request.itemId] != nil {
                                 Button("Retry") {
-                                    offline.retryQueuedMovie(request.itemId)
-                                    Task { await model.checkMovieInbox() }
+                                    offline.retryQueuedDownload(request.itemId)
+                                    Task { await model.checkQueuedDownloads() }
                                 }
                             }
                             Button("Cancel", systemImage: "xmark.circle") {
@@ -147,7 +178,7 @@ private struct SavedDownloadsView: View {
         // On a large screen, rows as wide as you'd read, not the whole screen.
         .frame(maxWidth: layout.readableWidth ?? .infinity)
         .overlay {
-            if offline.shelf.titles.isEmpty && model.movieInbox.isEmpty {
+            if offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty {
                 ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
                                        description: Text("Download movies and episodes to watch them without a connection."))
             }

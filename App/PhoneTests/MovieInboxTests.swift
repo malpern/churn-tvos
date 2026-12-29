@@ -15,21 +15,21 @@ import Testing
         ]])
         rig.churn.answer("GET playback/items/j1", Fixture.playback())
         await offline.allowCellular(true, client: model.client)
-        await model.checkMovieInbox()
+        await model.checkQueuedDownloads()
         #expect(model.movieInbox.count == 3)
         #expect(!rig.churn.requested("GET playback/items/j1"))
         model.downloadWiFi = true
-        await model.checkMovieInbox()
+        await model.checkQueuedDownloads()
         let movie = try #require(offline.title("j1"))
         #expect(movie.wifiOnly == true)
-        #expect(movie.fromMac == true)
+        #expect(movie.automaticWiFi == true)
         #expect(!rig.churn.requested("GET playback/items/j3"))
         #expect(!rig.churn.requested("GET playback/items/unknown"))
         #expect(rig.churn.body(of: inbox)?["received"] as? [String] == ["one"])
         offline.onCellular = true
         await offline.allowCellular(true, client: model.client)
         #expect(offline.title("j1")?.downloadID == movie.downloadID)
-        await model.checkMovieInbox()
+        await model.checkQueuedDownloads()
         #expect(offline.title("j1")?.downloadID == movie.downloadID)
         model.signOut()
         #expect(model.movieInbox.isEmpty)
@@ -41,7 +41,7 @@ import Testing
         let client = try #require(model.client)
         rig.churn.answer("GET playback/items/j1", Fixture.playback())
         await model.offline.allowCellular(true, client: client)
-        await model.offline.download("j1", seriesId: nil, client: client, fromMac: true)
+        await model.offline.download("j1", seriesId: nil, client: client, automaticWiFi: true)
         model.offline.finished("j1", error: ChurnError.invalidAddress)
         #expect(!model.offline.hasTransferOrCopy("j1"))
         await model.offline.download("j1", seriesId: nil, client: client)
@@ -52,7 +52,7 @@ import Testing
     @Test func cancellationWhileWaitingNeverStartsTheMovie() async throws {
         let rig = await PhoneRig.ready()
         rig.churn.answer(inbox, ["phoneId": "phone", "requests": [["id": "one", "itemId": "j1"]]])
-        await rig.model.checkMovieInbox()
+        await rig.model.checkQueuedDownloads()
         let entry = try #require(rig.model.movieInbox.first)
         await rig.model.dismissTransfer(entry)
         #expect(rig.model.movieInbox.isEmpty)
@@ -71,5 +71,82 @@ import Testing
         let body = rig.churn.body(of: "POST iphone-downloads")
         #expect(body?["phoneId"] as? String == "one")
         #expect(body?["itemIds"] as? [String] == ["j1", "j2"])
+    }
+}
+
+@MainActor @Suite struct EpisodeSaveTests {
+    private let library = "GET library/shows/jellyfin/j3"
+    private let grab = "POST library/shows/sonarr/7/releases/grab"
+
+    private func show(_ id: Int = 7, ready: Bool = false, number: Int = 1) -> [String: Any] {
+        var episode: [String: Any] = ["key": "e", "title": "Pilot", "seasonNumber": 28, "episodeNumber": number,
+                                      "airDate": "2020-01-01", "availability": ready ? "jellyfin" : "missing"]
+        if ready { episode["jellyfinId"] = "ep" }
+        return ["sonarrId": id, "series": ["title": "Show"],
+                "seasons": [["seasonNumber": 28, "name": "Season 28", "episodeCount": 1, "availableCount": ready ? 1 : 0]],
+                "episodes": [episode]]
+    }
+
+    private func request(rejected: Bool = false) async throws -> PhoneRig {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer(library, show())
+        let release: [String: Any] = ["id": "one", "title": "Show.S28E01.1080p.WEB-DL.x264", "canGrab": true,
+                                      "seeders": 40, "sizeBytes": 2000000000, "mappedEpisodeCount": 1, "searchSeasonNumber": 28]
+        rig.churn.answer("GET library/shows/sonarr/7/releases", ["state": "ready", "fetchedAt": "2026-12-06T11:00:00.000Z",
+                                                                  "groups": [["tier": 2, "label": "1080p", "releases": [release]]]])
+        rig.churn.answer(grab, status: rejected ? 502 : 204, [:] as [String: String])
+        let getting = try #require(rig.model.showGetting(.jellyfin("j3")))
+        await getting.load()
+        let episode = try #require(getting.detail?.episodes.first)
+        await rig.model.getAndSave(episode, getting: getting, seriesId: "j3")
+        try #require(rig.churn.requested(grab))
+        return rig
+    }
+
+    @Test func savesOnlyTheRequestedEpisodeAfterImportOnWiFi() async throws {
+        let rig = try await request()
+        let model = rig.model
+        let pending = try #require(model.episodeSaves.first)
+        model.restoreEpisodeSaves()
+        #expect(model.episodeSaves.first?.id == pending.id)
+        rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
+        rig.churn.answer(library, show(ready: true))
+        await model.checkQueuedDownloads()
+        model.downloadWiFi = true
+        for detail in [show(), show(8, ready: true), show(ready: true, number: 2)] {
+            rig.churn.answer(library, detail)
+            await model.checkQueuedDownloads()
+        }
+        #expect(!rig.churn.requested("GET playback/items/ep"))
+        await model.offline.allowCellular(true, client: model.client)
+        rig.churn.answer(library, show(ready: true))
+        await model.checkQueuedDownloads()
+        let title = try #require(model.offline.title("ep"))
+        #expect(title.wifiOnly == true)
+        #expect(model.episodeSaves.isEmpty)
+        model.restoreEpisodeSaves()
+        await model.checkQueuedDownloads()
+        #expect(rig.churn.requests.filter { $0 == "GET playback/items/ep" }.count == 1)
+    }
+
+    @Test func rejectedRequestNeverQueuesAPhoneCopy() async throws {
+        let rig = try await request(rejected: true)
+        #expect(rig.model.episodeSaves.isEmpty)
+    }
+
+    @Test func cancellingThePhoneCopyLeavesLibraryAlone() async throws {
+        let rig = try await request()
+        let pending = try #require(rig.model.episodeSaves.first)
+        rig.model.cancelSave(pending.id)
+        rig.model.restoreEpisodeSaves()
+        #expect(rig.model.episodeSaves.isEmpty)
+        #expect(!rig.churn.requests.contains { $0.hasPrefix("DELETE") })
+    }
+
+    @Test func signingOutClearsTheQueue() async throws {
+        let rig = try await request()
+        #expect(rig.model.episodeSaves.count == 1)
+        rig.model.signOut()
+        #expect(rig.model.episodeSaves.isEmpty)
     }
 }

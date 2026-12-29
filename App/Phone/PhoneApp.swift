@@ -53,13 +53,13 @@ struct PhoneApp: App {
                 guard !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone,
                       model.phase == .ready, scenePhase == .active else { return }
                 while !Task.isCancelled {
-                    await model.checkMovieInbox()
+                    await model.checkQueuedDownloads()
                     try? await Task.sleep(for: .seconds(30))
                 }
             }
             .onChange(of: model.downloadWiFi) { _, wifi in
                 if wifi, !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone {
-                    Task { await model.checkMovieInbox() }
+                    Task { await model.checkQueuedDownloads() }
                 }
             }
             .task {
@@ -102,7 +102,7 @@ struct PhoneApp: App {
                 model.downloadWiFi = !model.demoMode && Self.permitsDownloads(path)
                 break
             }
-            await model.checkMovieInbox()
+            await model.checkQueuedDownloads()
         }
         ReadyNotifications.shared.scheduleCheck(waiting: waiting || wantsPhoneChecks)
     }

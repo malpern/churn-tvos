@@ -536,6 +536,9 @@ final class PhoneModel {
         // can't send a header, so the token goes as Churn's session cookie.
         if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
         loadArrivals()
+        #if os(iOS)
+        restoreEpisodeSaves()
+        #endif
         phase = .ready
         if !demo {
             push.register()
@@ -568,11 +571,95 @@ final class PhoneModel {
     var downloadWiFi = false
     private let receiptKey = "phoneMovieReceipts"
 
-    func checkMovieInbox() async {
+    struct EpisodeSave: Codable, Identifiable {
+        let id: UUID
+        let show: Int
+        let seriesId: String?
+        let name: String
+        let season: Int
+        let number: Int
+        var itemID: String?
+
+        func matches(_ episode: ShowEpisode, showID: Int?) -> Bool {
+            show == showID && season == episode.seasonNumber && number == episode.episodeNumber
+        }
+    }
+
+    private var episodeKey: String? {
+        guard !demo, let personId, let client else { return nil }
+        return "episodeSaves.\(client.baseURL.absoluteString).\(personId)"
+    }
+
+    private(set) var episodeSaves: [EpisodeSave] = [] {
+        didSet {
+            guard let episodeKey else { return }
+            if episodeSaves.isEmpty { defaults.removeObject(forKey: episodeKey) }
+            else { defaults.set(try? JSONEncoder().encode(episodeSaves), forKey: episodeKey) }
+        }
+    }
+    private(set) var startingEpisode: UUID?
+
+    func restoreEpisodeSaves() {
+        let data = episodeKey.flatMap { defaults.data(forKey: $0) }
+        episodeSaves = data.flatMap { try? JSONDecoder().decode([EpisodeSave].self, from: $0) } ?? []
+    }
+
+    func getAndSave(_ episode: ShowEpisode, getting: ShowGetting, seriesId: String?) async {
+        guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
+        let session = signOuts
+        await getting.getEpisode(episode) {
+            guard session == signOuts, !episodeSaves.contains(where: { $0.matches(episode, showID: show) }) else { return }
+            episodeSaves.append(EpisodeSave(id: UUID(), show: show, seriesId: seriesId, name: name,
+                                            season: episode.seasonNumber, number: episode.episodeNumber))
+        }
+    }
+
+    func cancelSave(_ id: UUID) {
+        episodeSaves.removeAll { $0.id == id }
+    }
+
+    private func startEpisodeSaves(_ client: ChurnClient, session: Int) async {
+        guard downloadWiFi else { return }
+        var details: [String: ShowDetail] = [:]
+        var checked = Set<String>()
+        for request in episodeSaves {
+            guard session == signOuts, downloadWiFi, !Task.isCancelled else { return }
+            // A request from search may predate the show's first library entry.
+            // A title is only a lookup hint. Require the same server show ID.
+            let candidates = request.seriesId.map { [$0] } ?? shows.filter {
+                $0.name.localizedCaseInsensitiveCompare(request.name) == .orderedSame
+            }.map(\.id)
+            for series in candidates {
+                if checked.insert(series).inserted {
+                    details[series] = try? await client.show(jellyfinId: series)
+                }
+                guard session == signOuts, downloadWiFi, !Task.isCancelled else { return }
+                guard let detail = details[series], detail.sonarrId == request.show,
+                      let episode = detail.episodes.first(where: { request.matches($0, showID: detail.sonarrId) && $0.playable }),
+                      let id = episode.jellyfinId,
+                      let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { continue }
+                if episodeSaves[index].itemID != id { episodeSaves[index].itemID = id }
+                if !offline.hasTransferOrCopy(id) {
+                    guard offline.problems[id] == nil, offline.storagePrompt == nil,
+                          offline.title(id)?.removalRequested != true else { break }
+                    startingEpisode = request.id
+                    await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId, automaticWiFi: true)
+                    startingEpisode = nil
+                }
+                guard session == signOuts else { return }
+                if offline.hasTransferOrCopy(id) { cancelSave(request.id) }
+                break
+            }
+        }
+    }
+
+    func checkQueuedDownloads() async {
         guard phase == .ready, let client, !checkingInbox else { return }
         let session = signOuts
         checkingInbox = true
         defer { checkingInbox = false }
+        await startEpisodeSaves(client, session: session)
+        guard session == signOuts, !Task.isCancelled else { return }
         let receipts = defaults.stringArray(forKey: receiptKey) ?? []
         guard let entries = try? await client.phoneInbox(received: receipts), session == signOuts else { return }
         defaults.removeObject(forKey: receiptKey)
@@ -585,7 +672,7 @@ final class PhoneModel {
                 guard offline.title(id)?.removalRequested != true else { continue }
                 guard downloadWiFi, movies.contains(where: { $0.id == id }),
                       offline.problems[id] == nil, offline.storagePrompt == nil else { continue }
-                await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, fromMac: true)
+                await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true)
             }
             guard session == signOuts else { return }
             if offline.hasTransferOrCopy(id) { acknowledge(entry) }
@@ -607,13 +694,14 @@ final class PhoneModel {
     func dismissTransfer(_ entry: MovieTransfer) async {
         guard !checkingInbox, movieInbox.contains(where: { $0.id == entry.id }) else { return }
         acknowledge(entry)
-        await checkMovieInbox()
+        await checkQueuedDownloads()
     }
     #endif
 
     func signOut() {
         phoneConfirmation = nil
         #if os(iOS)
+        episodeSaves = []
         downloadPhoneCode = nil
         movieInbox = []
         defaults.removeObject(forKey: receiptKey)
