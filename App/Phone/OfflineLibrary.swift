@@ -17,6 +17,8 @@ final class OfflineLibrary {
     static let quality = PlaybackQuality.medium
 
     private(set) var shelf: OfflineShelf
+    // Keep unsent stops separate from Downloads so they survive removing the video.
+    private var finished: OfflineShelf
     /// Downloads Churn wouldn't start, by item, until tried again.
     private(set) var problems: [String: String] = [:]
     private(set) var storagePrompt: OfflineStoragePrompt?
@@ -89,6 +91,7 @@ final class OfflineLibrary {
         self.deleteItem = deleteItem ?? { try FileManager.default.removeItem(at: $0) }
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
+        finished = OfflineShelf(directory: directory.appending(path: "finished"))
         events.library = self
         if let name {
             let id = Bundle.main.bundleIdentifier ?? "churn"
@@ -455,6 +458,43 @@ final class OfflineLibrary {
         storagePrompt = nil
         downloadGeneration += 1
         for title in shelf.titles { await remove(title.id) }
+        for title in finished.titles { _ = try? finished.remove(title.id) }
+    }
+
+    var pendingPositions: [OfflineTitle] { finished.unsent + shelf.unsent }
+
+    func finishEpisode(_ played: OfflineTitle, positionTicks: Int) {
+        guard var title = shelf.title(played.id), title.isReady, title.isEpisode,
+              title.matchesDownload(played), title.path == played.path, positionTicks > 0 else { return }
+        title.path = nil
+        title.bytes = nil
+        title.positionTicks = positionTicks
+        title.unsent = true
+        // Don't discard the only record of an offline viewing if storage is full.
+        var pending = finished
+        do { try pending.add(title) } catch { return }
+        finished = pending
+        completeRemoval(title.id)
+    }
+
+    func reported(_ title: OfflineTitle, kind: PlaybackReport.Kind, positionTicks: Int, sent: Bool) {
+        if let stop = finished.title(title.id), stop.matchesDownload(title) {
+            if kind == .stop, sent, positionTicks == stop.positionTicks {
+                _ = try? finished.remove(title.id)
+            }
+            return
+        }
+        guard shelf.title(title.id)?.matchesDownload(title) == true else { return }
+        if finished.title(title.id) != nil { _ = try? finished.remove(title.id) }
+        played(title.id, positionTicks: positionTicks, sent: sent)
+    }
+
+    func acknowledge(_ title: OfflineTitle) {
+        if finished.title(title.id) == title {
+            _ = try? finished.remove(title.id)
+        } else if shelf.title(title.id) == title {
+            played(title.id, positionTicks: title.positionTicks, sent: true)
+        }
     }
 
     /// Where playback stopped on this iPhone, and whether Churn has it yet.
@@ -779,5 +819,11 @@ private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSession
         } else {
             on(task) { $0.finished($1, error: error) }
         }
+    }
+}
+
+private extension OfflineTitle {
+    func matchesDownload(_ other: OfflineTitle) -> Bool {
+        id == other.id && downloadID == other.downloadID && addedAt == other.addedAt
     }
 }

@@ -1036,9 +1036,10 @@ final class PhoneModel {
     // MARK: Watching
 
     private func sendOfflinePositions(_ client: ChurnClient) async {
-        for title in offline.shelf.unsent {
+        for title in offline.pendingPositions {
+            guard offline.pendingPositions.contains(title) else { continue }
             guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return }
-            offline.played(title.id, positionTicks: title.positionTicks, sent: true)
+            offline.acknowledge(title)
         }
     }
 

@@ -246,6 +246,7 @@ final class ItemSession {
     var failed: (String) -> Void = { _ in }
 
     private var player: AVPlayer?
+    private var savedTitle: OfflineTitle?
     private var next: NextEpisode?
     private var segments: Segments?
     /// Once closed: what to ask this person about, if they watched most of it.
@@ -301,6 +302,7 @@ final class ItemSession {
     private func saved() -> Source? {
         let id = request.itemId
         guard let url = offline.playableURL(id), let title = offline.title(id) else { return nil }
+        savedTitle = title
         let (client, offline) = (client, offline)
         let reporter = PlaybackReporter(playSessionId: title.playSessionId, mediaSourceId: title.mediaSourceId,
                                         playbackMethod: title.playbackMethod.rawValue) { kind, report in
@@ -308,7 +310,7 @@ final class ItemSession {
             if let client, NetworkWatch.shared.isOnline {
                 sent = (try? await client.report(itemId: id, kind, report)) != nil
             }
-            await offline.played(id, positionTicks: report.positionTicks, sent: sent)
+            await offline.reported(title, kind: kind, positionTicks: report.positionTicks, sent: sent)
         }
         return Source(item: AVPlayerItem(asset: AVURLAsset(url: url)),
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
@@ -453,7 +455,12 @@ final class ItemSession {
 
     private func reachedEnd() {
         guard !closed else { return }
+        let ticks = Ticks.ticks(max(0, position))
         close()
+        if UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let next,
+           next.id != savedTitle.id, offline.playableURL(next.id) != nil {
+            offline.finishEpisode(savedTitle, positionTicks: ticks)
+        }
         ended(next)
     }
 

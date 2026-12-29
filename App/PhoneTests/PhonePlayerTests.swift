@@ -13,6 +13,94 @@ import UIKit
 @MainActor
 @Suite(.serialized) struct PhonePlayerTests {
     @Test(.timeLimit(.minutes(1)))
+    func advancingOfflineRemovesOnlyTheFinishedIPhoneDownload() async throws {
+        let rig = try Rig(segments: ["outro": ["startSec": 0, "endSec": 8]], savedEpisodes: true)
+        defer { rig.stop() }
+        let file = try #require(rig.offline.playableURL("j1"))
+        let session = try await rig.play(PlayRequest(itemId: "j1", title: "Show"), disconnected: true)
+        let button = try #require(session.skipButton?.button)
+        try #require(await eventually { !button.isHidden })
+        button.sendActions(for: .primaryActionTriggered)
+        try #require(await eventually { rig.player.session?.request.itemId == "j2" && (rig.player.session?.position ?? 0) > 0 })
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        #expect((rig.offline.title("j1") == nil) == phone)
+        #expect(FileManager.default.fileExists(atPath: file.path) == !phone)
+        #expect(rig.offline.playableURL("j2") != nil)
+        guard phone else { return }
+
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        #expect(reopened.title("j1") == nil)
+        let stop = try #require(reopened.pendingPositions.first { $0.id == "j1" })
+        #expect(stop.positionTicks >= Ticks.ticks(7.9))
+        let model = PhoneModel(services: PhoneServices(transport: rig.server, store: MemoryPairingStore(household()),
+                                                       defaults: freshDefaults(), cookies: MemoryCookieJar(),
+                                                       notices: FakeNotices(), activity: FakeActivity(),
+                                                       offline: reopened, spotlight: nil))
+        await model.start()
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+        #expect(!reopened.pendingPositions.contains { $0.id == "j1" })
+        #expect(reopened.playableURL("j2") != nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func lastSavedEpisodeStaysWhenThereIsNoNextEpisode() async throws {
+        let rig = try Rig(segments: ["outro": ["startSec": 0, "endSec": 8]], savedEpisodes: true)
+        defer { rig.stop() }
+        await rig.offline.remove("j2")
+        let session = try await rig.play()
+        let button = try #require(session.skipButton?.button)
+        try #require(await eventually { !button.isHidden })
+        button.sendActions(for: .primaryActionTriggered)
+        try #require(await eventually { rig.closed == 1 })
+        #expect(rig.offline.playableURL("j1") != nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aNaturalEndWithTheNextDownloadRemovedKeepsTheEpisode() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        _ = try await rig.play()
+        await rig.offline.remove("j2")
+        try #require(await eventually(.seconds(15)) { rig.player.session?.request.itemId == "j2" })
+        #expect(rig.offline.playableURL("j1") != nil)
+    }
+
+    @Test func signingOutClearsPendingCompletions() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: Ticks.ticks(8))
+        await rig.offline.removeAll()
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        #expect(reopened.pendingPositions.isEmpty)
+    }
+
+    @Test func latePlaybackEventsCannotRemoveAReplacementOrLoseTheFinalStop() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        var old = title
+        old.downloadID = UUID()
+        rig.offline.finishEpisode(old, positionTicks: 80)
+        #expect(rig.offline.playableURL("j1") != nil)
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        rig.offline.reported(title, kind: .progress, positionTicks: 40, sent: true)
+        rig.offline.reported(old, kind: .stop, positionTicks: 80, sent: true)
+        #expect(rig.offline.pendingPositions.first?.positionTicks == 80)
+        rig.offline.reported(title, kind: .stop, positionTicks: 80, sent: true)
+        #expect(rig.offline.pendingPositions.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingEarlyKeepsTheDownload() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        _ = try await rig.play()
+        rig.player.stop()
+        #expect(rig.offline.playableURL("j1") != nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func skipIntroJumpsToItsEndAndGoesAway() async throws {
         let rig = try Rig(segments: ["intro": ["startSec": 0, "endSec": 3]])
         defer { rig.stop() }
@@ -187,13 +275,13 @@ private final class Rig {
     let player: PhonePlayer
     private(set) var closed = 0
     private let window: UIWindow
-    private let folder = freshFolder()
-    private let offline: OfflineLibrary
+    let folder = freshFolder()
+    let offline: OfflineLibrary
     var controller: AVPlayerViewController? { player.controller }
 
-    init(segments: [String: [String: Double]] = [:], next: String? = nil) throws {
+    init(segments: [String: [String: Double]] = [:], next: String? = nil, savedEpisodes: Bool = false) throws {
         let film = try #require(Bundle(for: PlayerFixture.self).url(forResource: "OfflineFixture", withExtension: "mp4"))
-        offline = OfflineLibrary(directory: folder, sessions: nil, artwork: server)
+        var shelf = OfflineShelf(directory: folder)
         for id in ["j1", "j2"] {
             var item: [String: Any] = [
                 "id": id, "name": "Film \(id)", "type": "Movie", "streamUrl": film.absoluteString,
@@ -203,11 +291,27 @@ private final class Rig {
                 item["segments"] = segments
                 if let next { item["nextEpisode"] = ["id": next, "name": "Next", "seasonNumber": 1, "episodeNumber": 2] }
             }
+            if savedEpisodes {
+                item["type"] = "Episode"
+                item["seriesName"] = "Show"
+                item["seasonNumber"] = 1
+                item["episodeNumber"] = id == "j1" ? 1 : 2
+                let playback = try JSONDecoder().decode(PlaybackItem.self, from: JSONSerialization.data(withJSONObject: item))
+                var title = OfflineTitle(item: playback, seriesId: "show", addedAt: .now)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let url = folder.appending(path: id + ".mp4")
+                try FileManager.default.copyItem(at: film, to: url)
+                title.path = OfflineLibrary.homeRelative(url)
+                title.downloadID = UUID()
+                title.state = .ready
+                try shelf.add(title)
+            }
             server.answer("GET playback/items/\(id)", ["state": "ok", "item": item] as [String: Any])
             for kind in ["start", "progress", "stop"] {
                 server.answer("POST playback/items/\(id)/\(kind)", [:] as [String: Any])
             }
         }
+        offline = OfflineLibrary(directory: folder, sessions: nil, artwork: server)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIViewController()
@@ -223,9 +327,9 @@ private final class Rig {
         try await play(PlayRequest(itemId: id, title: "Film"))
     }
 
-    func play(_ request: PlayRequest) async throws -> ItemSession {
+    func play(_ request: PlayRequest, disconnected: Bool = false) async throws -> ItemSession {
         player.present(request,
-                       client: ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: server),
+                       client: disconnected ? nil : ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: server),
                        offline: offline) { _ in nil }
         let session = try #require(player.session)
         let failed = session.failed
