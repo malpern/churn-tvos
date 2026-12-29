@@ -110,7 +110,7 @@ struct SendMovies: View {
 			guard session == model.signOuts else { return }
 			let duplicate = phones?.filter { $0.name == phone.name }.count ?? 0
 			let name = duplicate > 1 ? "\(phone.name) · \(phone.id.prefix(8))" : phone.name
-			navigator.phoneConfirmation = .init(text: String(localized: "Queued for \(name)"))
+			navigator.phoneConfirmation = .init(session:session, text: String(localized: "Queued for \(name)"))
 			dismiss()
 		} catch {
 			guard session == model.signOuts else { return }

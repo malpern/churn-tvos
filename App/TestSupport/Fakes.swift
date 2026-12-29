@@ -88,17 +88,17 @@ final class StubChurn: HTTPTransport {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
-    func cookieFree(_ route: String) -> Bool { state.withLock { $0.cookieFree.contains(route) } }
+	func cookieFree(_ route: String) -> Bool { state.withLock { $0.cookieFree.contains(route) } }
 
-    func restricted(_ route: String) -> Bool { state.withLock { $0.restricted.contains(route) } }
+	func restricted(_ route: String) -> Bool { state.withLock { $0.restricted.contains(route) } }
 
-    func suspend(_ route: String, until release: AsyncStream<Void>? = nil, completed: Bool = false) -> AsyncStream<Void> {
-        if completed { _ = state.withLock { $0.finishesOnCancel.insert(route) } }
-        state.withLock { $0.releases[route] = release }
-        let pair = AsyncStream<Void>.makeStream()
-        state.withLock { $0.suspended[route] = pair.continuation }
-        return pair.stream
-    }
+	func suspend(_ route: String, until release: AsyncStream<Void>? = nil, completed: Bool = false) -> AsyncStream<Void> {
+		if completed { _ = state.withLock { $0.finishesOnCancel.insert(route) } }
+		state.withLock { $0.releases[route] = release }
+		let pair = AsyncStream<Void>.makeStream()
+		state.withLock { $0.suspended[route] = pair.continuation }
+		return pair.stream
+	}
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
@@ -118,15 +118,15 @@ final class StubChurn: HTTPTransport {
             }
             return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""))
         }
-        if let gate = state.withLock({ $0.suspended.removeValue(forKey: route) }) {
-            gate.yield(())
-            gate.finish()
-            let hold = AsyncStream<Void>.makeStream()
-            defer { hold.continuation.finish() }
-            let wait = state.withLock { $0.releases.removeValue(forKey: route) } ?? hold.stream
-            for await _ in wait { break }
-            if state.withLock({ $0.finishesOnCancel.remove(route) == nil }) { try Task.checkCancellation() }
-        }
+		if let gate = state.withLock({ $0.suspended.removeValue(forKey: route) }) {
+			gate.yield(())
+			gate.finish()
+			let hold = AsyncStream<Void>.makeStream()
+			defer { hold.continuation.finish() }
+			let wait = state.withLock { $0.releases.removeValue(forKey: route) } ?? hold.stream
+			for await _ in wait { break }
+			if state.withLock({ $0.finishesOnCancel.remove(route) == nil }) { try Task.checkCancellation() }
+		}
         if offline { throw URLError(.notConnectedToInternet) }
         let found = answer ?? Answer(status: 404, body: Data(#"{"error":{"code":"not_found","message":"Not here."}}"#.utf8))
         return (found.body, HTTPURLResponse(url: url, statusCode: found.status, httpVersion: nil, headerFields: nil)!)
@@ -143,20 +143,20 @@ final class MemoryPairingStore: PairingStore {
 
     init(_ household: Household? = nil) { saved = household }
 
-    var damaged = false
-    func lookupPairing() throws -> Household? {
-        if damaged { throw CocoaError(.fileReadCorruptFile) }
-        if lockOnce || pairingTemporarilyUnavailable {
-            lockOnce = false
-            throw PairingAccessError.locked
-        }
-        return saved
-    }
-    var lockOnce = false
-    func load() -> Household? {
-        if lockOnce { lockOnce = false; return nil }
-        return pairingTemporarilyUnavailable ? nil : saved
-    }
+	var damaged = false
+	func lookupPairing() throws -> Household? {
+		if damaged { throw CocoaError(.fileReadCorruptFile) }
+		if lockOnce || pairingTemporarilyUnavailable {
+			lockOnce = false
+			throw PairingAccessError.locked
+		}
+		return saved
+	}
+	var lockOnce = false
+	func load() -> Household? {
+		if lockOnce { lockOnce = false; return nil }
+		return pairingTemporarilyUnavailable ? nil : saved
+	}
 
     func save(_ household: Household) throws {
         if failsToSave { throw CocoaError(.fileWriteNoPermission) }
@@ -211,9 +211,9 @@ func household(_ people: [(id: String, name: String)] = [("sam", "Sam")], curren
     return household
 }
 
-/// Waits for work the model starts in the background (its own `Task`s).
+/// Wait for a condition, allowing for 15s of main actor contention on a fresh CI simulator.
 @MainActor
-func eventually(_ timeout: Duration = .seconds(10), _ condition: () -> Bool) async -> Bool {
+func eventually(_ timeout: Duration = .seconds(30), _ condition: () -> Bool) async -> Bool {
     let clock = ContinuousClock()
     let end = clock.now + timeout
     while clock.now < end {

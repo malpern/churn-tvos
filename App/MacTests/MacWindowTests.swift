@@ -21,7 +21,7 @@ import Testing
 
     @Test func onlyTheSendingWindowPresentsConfirmation() {
         let first = MacNavigator(), second = MacNavigator()
-        first.phoneConfirmation = .init(text: "Queued")
+        first.phoneConfirmation = .init(session:0, text: "Queued")
         #expect([first, second].compactMap { $0.phoneConfirmation?.text } == ["Queued"])
         #expect(second.phoneConfirmation == nil)
     }

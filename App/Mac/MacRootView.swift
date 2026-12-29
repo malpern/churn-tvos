@@ -5,21 +5,21 @@ import SwiftUI
 struct MacRootView: View {
     @Environment(PhoneModel.self) private var model
 
-    var body: some View {
-        Group {
-            if model.waitingForUnlock {
-                VStack(spacing: 14) {
-                    Label("Unlock your keychain to open Churn.", systemImage: "lock")
-                    Button("Try Again") { Task { await model.start() } }
-                }.frame(minWidth: 560, minHeight: 480)
-            } else {
-                content
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if model.waitingForUnlock { Task { await model.start() } }
-        }
-    }
+	var body: some View {
+		Group {
+			if model.waitingForUnlock {
+				VStack(spacing: 14) {
+					Label("Unlock your keychain to open Churn.", systemImage: "lock")
+					Button("Try Again") { Task { await model.start() } }
+				}.frame(minWidth: 560, minHeight: 480)
+			} else {
+				content
+			}
+		}
+		.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+			if model.waitingForUnlock { Task { await model.start() } }
+		}
+	}
 
     #if SHARES_FILMS
     @Environment(Cinema.self) private var cinema
@@ -244,19 +244,19 @@ struct MacMainView: View {
         }
         .searchable(text: $navigator.query, placement: .toolbar, prompt: Text("Movies, shows and people"))
         .searchFocused($searchFocused)
-        .overlay(alignment: .bottom) {
-            if let event = navigator.phoneConfirmation {
-                let text = event.text
-                Label(text, systemImage: "checkmark.circle.fill")
-                    .padding().background(.regularMaterial, in: Capsule()).padding()
-                    .allowsHitTesting(false)
-                    .task(id: event.id) {
-                        if #available(macOS 14, *) { AccessibilityNotification.Announcement(text).post() }
-                        try? await Task.sleep(for: .seconds(3))
-                        if !Task.isCancelled, navigator.phoneConfirmation?.id == event.id { navigator.phoneConfirmation = nil }
-                    }
-            }
-        }
+		.overlay(alignment: .bottom) {
+			if let event = navigator.phoneConfirmation, event.session == model.signOuts {
+				let text = event.text
+				Label(text, systemImage: "checkmark.circle.fill")
+					.padding().background(.regularMaterial, in: Capsule()).padding()
+					.allowsHitTesting(false)
+					.task(id: event.id) {
+						if #available(macOS 14, *) { AccessibilityNotification.Announcement(text).post() }
+						try? await Task.sleep(for: .seconds(3))
+						if !Task.isCancelled, navigator.phoneConfirmation?.id == event.id { navigator.phoneConfirmation = nil }
+					}
+			}
+		}
         // ⌘F: ready to type, even with the toolbar hidden.
         .onChange(of: navigator.focusFind) {
             NSApp.keyWindow?.toolbar?.isVisible = true

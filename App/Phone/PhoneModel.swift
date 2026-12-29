@@ -42,6 +42,7 @@ final class PhoneModel {
     var address: String
     var message: String?
     struct PhoneConfirmation: Identifiable {
+        let session: Int
         let id = UUID()
         let text: String
     }
@@ -993,14 +994,19 @@ final class PhoneModel {
 					let key = "episode." + request.id.uuidString
 					guard failedRequests[key] == nil, offline.problems[id] == nil, offline.storagePrompt == nil,
 						  offline.title(id)?.removalRequested != true else { break }
+					func current() -> Bool {
+						session == signOuts && episodeSaves.contains {
+							$0.id == request.id && $0.itemID == id && $0.seriesId == series && $0.expires > .now
+						}
+					}
 					startingEpisodes.insert(request.id)
 					await offline.download(id, seriesId: series, client: client, protecting: playing?.itemId,
 										   automaticWiFi: true, stillRequested: {
-						inTime(deadline) && session == signOuts && downloadWiFi && episodeSaves.contains { $0.id == request.id && $0.expires > .now }
+						inTime(deadline) && downloadWiFi && current()
 					}) {
-						if session == signOuts { cancelSave(request.id) }
+						if current() { cancelSave(request.id) }
 					}
-					if session == signOuts, episodeSaves.contains(where: { $0.id == request.id }), let issue = offline.problems[id] {
+					if current(), let issue = offline.problems[id] {
 						failedRequests[key] = issue
 					}
 					startingEpisodes.remove(request.id)
@@ -1603,6 +1609,7 @@ final class PhoneModel {
 
 	func phoneRefresh(until deadline: ContinuousClock.Instant,
 					  path: @escaping @MainActor @Sendable () async -> Bool = { false },
+					  alertReserve:Duration = .seconds(3),
 					  alertTimeout: @escaping @Sendable (ContinuousClock.Instant) async -> Void = { end in
 						  try? await Task.sleep(until:end,clock:.continuous)
 					  }) async {
@@ -1617,7 +1624,7 @@ final class PhoneModel {
 		guard phase == .ready, generation == signOuts, !Task.isCancelled else { return }
 		// A path timeout only defers phone transfers. Library arrivals have
 		// their own notification lifecycle, including the server claim.
-		async let alerts: Void = boundedArrivals(until: deadline.advanced(by: .seconds(3)), generation: generation, wait:alertTimeout)
+		async let alerts: Void = boundedArrivals(until: deadline.advanced(by: alertReserve), generation: generation, wait:alertTimeout)
 		if inTime(deadline) {
 			await prepareNetwork(until: deadline, path: path)
 			if generation == signOuts, inTime(deadline) { await checkQueuedDownloads(until: deadline) }
@@ -2095,24 +2102,26 @@ final class PhoneModel {
     /// Saves a movie or episode on this iPhone.
     @discardableResult func download(_ itemId: String, seriesId: String?) -> Task<Void,Never>? {
         guard let client else { return nil }
-        return manualTransfer(client) {
+        return manualTransfer(client,itemId) {
             await self.offline.download(itemId, seriesId: seriesId, client: client, protecting: self.playing?.itemId)
         }
     }
 
     func makeRoom(for prompt: OfflineStoragePrompt) {
         guard let client else { return }
-        _ = manualTransfer(client) {
+        _ = manualTransfer(client,prompt.request.itemID) {
             await self.offline.makeRoom(prompt, client: client, protecting: self.playing?.itemId)
         }
     }
 
-    private func manualTransfer(_ client: ChurnClient, run: @escaping @MainActor () async -> Void) -> Task<Void,Never> {
+    private func manualTransfer(_ client: ChurnClient, _ id:String, run: @escaping @MainActor () async -> Void) -> Task<Void,Never> {
         let session = signOuts
         return Task {
             guard session == signOuts, phase == .ready, self.client == client else { return }
             if needsForegroundValidation || offlineLaunch {
-                guard await validateRestoredSession(), session == signOuts, self.client == client else { return }
+                let valid = await validateRestoredSession()
+                guard session == signOuts, self.client == client else { return }
+                guard valid else { offline.validationFailed(id); return }
             }
             await run()
         }

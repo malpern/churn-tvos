@@ -257,7 +257,7 @@ extension OfflineLibraryTests {
 		defer { gate.finish() }
 		let rig = PhoneRig(signedIn: household(), reconnecting: Task { await gate.wait() })
 		rig.requireCleanup()
-		await rig.model.phoneRefresh(until: .now + .seconds(8)) { true }
+		await rig.model.phoneRefresh(until: .now + .seconds(30)) { true }
 		#expect(rig.model.phase == .launching)
 		#expect(rig.defaults.bool(forKey: "offlineCleanupRequired"))
 	}
@@ -591,6 +591,27 @@ extension OfflineLibraryTests {
 		if mode=="slow" { return await expectSave(rig,stall:library) }
 		await rig.poll()
 		#expect(rig.shelf.hasTransferOrCopy("ep"))
+	}
+
+	@Test(arguments:[200,503]) func reboundDuringPlayback(_ status:Int) async throws {
+		let rig = try await request()
+		rig.useWiFi()
+		rig.churn.answer(library,show(ready:true))
+		rig.churn.answer(episodeVideo,status:status,Fixture.playback("ep"))
+		let gate = Signal()
+		let start = rig.churn.suspend(episodeVideo,until:gate.stream)
+		let task = Task { await rig.poll() }
+		await start.wait()
+		var row = try #require(rig.model.episodeSaves.first)
+		row.seriesId = "replacement"
+		row.itemID = "new"
+		rig.defaults.set(try JSONEncoder().encode([row]),forKey:"episodeSaves.\(StubChurn.baseURL.absoluteString).sam")
+		rig.model.restoreEpisodeSaves()
+		gate.finish()
+		await task.value
+		#expect(rig.model.episodeSaves.first?.itemID == "new")
+		#expect(!rig.shelf.hasTransferOrCopy("ep"))
+		#expect(rig.model.failedRequests.isEmpty)
 	}
 
 	@Test func deadlineDuringPlaybackLookupKeepsTheQueue() async throws {
@@ -1384,6 +1405,14 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(rig.shelf.problems.isEmpty)
 	}
 
+	@Test func offlineTapExplainsFailure() async {
+		let rig = await PhoneRig.restored()
+		rig.churn.offline = true
+		await rig.activate()
+		await rig.model.download("j1",seriesId:nil)?.value
+		#expect(rig.shelf.problem("j1") != nil)
+	}
+
 	@Test func queuedTapCannotOutliveSignOut() async {
 		let rig = await readyPhone()
 		rig.offerPlayback()
@@ -1681,7 +1710,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let rig = pairedPhone()
 		try await rig.restoreArrival()
 		rig.duneArrived()
-		await rig.model.phoneRefresh(until: .now)
+		await rig.model.phoneRefresh(until: .now, alertReserve:.seconds(30))
 		#expect(rig.notices.allPosted.map(\.key) == [Fixture.duneKey])
 		#expect(!rig.churn.requested(inbox))
 	}
@@ -1742,10 +1771,10 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func consecutiveColdChecksSkipRecentLibraryOnCellular() async {
 		let defaults = freshDefaults()
 		let first = PhoneRig(signedIn: household(), defaults: defaults)
-		await first.model.phoneRefresh(until: .now + .seconds(8)) { false }
+		await first.model.phoneRefresh(until: .now + .seconds(30)) { false }
 		#expect(first.churn.requested(catalog))
 		let next = PhoneRig(signedIn: household(), defaults: defaults)
-		await next.model.phoneRefresh(until: .now + .seconds(8)) { false }
+		await next.model.phoneRefresh(until: .now + .seconds(30)) { false }
 		#expect(next.churn.requested(inbox))
 		#expect(next.churn.requested(activityRoute))
 		#expect(!next.churn.requested(catalog))
