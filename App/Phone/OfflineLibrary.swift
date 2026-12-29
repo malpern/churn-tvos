@@ -281,7 +281,8 @@ final class OfflineLibrary {
         if case .downloading = shelf.title(itemId)?.state { return }
         guard !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
-        let requiresWiFi = automaticWiFi || shelf.title(itemId)?.automaticWiFi == true
+        let retryingWiFi = shelf.title(itemId)?.automaticWiFi == true
+        let requiresWiFi = automaticWiFi || retryingWiFi
         let client = requiresWiFi ? client.wifiOnly : client
         let attempt = UUID()
         preparing[itemId] = attempt
@@ -334,7 +335,7 @@ final class OfflineLibrary {
             if requiresWiFi, let startAutomaticTransfer {
                 do { try startAutomaticTransfer(url, wifiOnly) }
                 catch {
-                    _ = try shelf.remove(itemId)
+                    if !retryingWiFi { _ = try shelf.remove(itemId) }
                     throw error
                 }
                 didStart()
@@ -356,8 +357,8 @@ final class OfflineLibrary {
                     task.taskDescription = description
                     task.resume()
                     didStart()
-                } else if automaticWiFi || fileSession != nil || hlsSession != nil {
-                    _ = try shelf.remove(itemId)
+                } else if requiresWiFi || fileSession != nil || hlsSession != nil {
+                    if !retryingWiFi { _ = try shelf.remove(itemId) }
                     throw URLError(.cannotCreateFile)
                 }
             }

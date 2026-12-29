@@ -583,6 +583,32 @@ private final class PausedArtwork: HTTPTransport {
         #expect(!rig.model.offline.hasTransferOrCopy("j1"))
     }
 
+    @Test func idleRefreshFindsCompletedRemoteRequest() async {
+        let rig = PhoneRig(signedIn: household())
+        await rig.model.restoreBackgroundSession()
+        rig.churn.answer("GET activity", ["items":[] as [Any]])
+        rig.churn.answer("GET library", ["state":"ok", "items":StubChurn.library + [Fixture.duneInLibrary]])
+        rig.model.lastLibraryCheck = .distantPast
+        await rig.model.phoneRefresh(until: .now.advanced(by: .seconds(10)))
+        #expect(rig.churn.requested("GET library/requested"))
+        #expect(rig.model.movies.contains { $0.name == "Dune" })
+    }
+
+    @Test(.timeLimit(.minutes(1))) func delayedInboxLeavesTimeForAcceptedMovies() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer(inbox, ["phoneId":"p", "requests":[["id":"one","itemId":"j1"]]])
+        await rig.model.checkQueuedDownloads()
+        rig.model.downloadWiFi = true
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        let started = rig.churn.suspend(inbox)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+        await rig.model.checkQueuedDownloads(until: deadline) { instant in
+            if instant == deadline { try? await Task.sleep(until: deadline, clock: .continuous) }
+            else { for await _ in started { break } }
+        }
+        #expect(rig.model.offline.hasTransferOrCopy("j1"))
+    }
+
     @Test func foregroundFinishesInterruptedFirstLook() async {
         let rig = PhoneRig(signedIn: household())
         await rig.model.restoreBackgroundSession()
@@ -595,6 +621,7 @@ private final class PausedArtwork: HTTPTransport {
 
     @Test func idlePhoneChecksInboxAndActivityWithoutLoadingLibrary() async {
         let rig = PhoneRig(signedIn: household())
+        rig.model.lastLibraryCheck = .now
         await rig.model.restoreBackgroundSession()
         await rig.model.phoneRefresh(until: .now.advanced(by: .seconds(10)))
         #expect(rig.churn.requested(inbox))

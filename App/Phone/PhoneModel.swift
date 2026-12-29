@@ -798,25 +798,25 @@ final class PhoneModel {
         checkingInbox = true
         defer { checkingInbox = false }
         guard let deadline else {
-            await processQueues(client, session: session, deadline: nil)
+            await processQueues(client, session: session, deadline: nil, waitUntil: waitUntil)
             return
         }
         guard ContinuousClock.now < deadline else { return }
         await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.processQueues(client, session: session, deadline: deadline) }
+            group.addTask { await self.processQueues(client, session: session, deadline: deadline, waitUntil: waitUntil) }
             group.addTask { await waitUntil(deadline) }
             await group.next()
             group.cancelAll()
         }
     }
 
-    private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
+    private func processQueues(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?, waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
         await offline.waitForTransfers()
         guard inTime(deadline), session == signOuts else { return }
         // A slow inbox must not prevent episode saves, or vice versa.
         let wifiClient = client.wifiOnly
         async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
-        async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
+        async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline, waitUntil: waitUntil)
         let known = episodeSaves.filter { $0.seriesId != nil && $0.needsLookup != true }
         let unknown = episodeSaves.filter { $0.seriesId == nil || $0.needsLookup == true }
         async let resolving: Void = startEpisodeSaves(wifiClient, session: session, deadline: deadline,
@@ -855,9 +855,22 @@ final class PhoneModel {
 
     private var freshMovieRequests = Set<String>()
 
-    private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?) async {
-        guard session == signOuts, inTime(deadline), await refreshInbox(client, session: session),
-              session == signOuts, inTime(deadline) else { return }
+    private func checkMovieSaves(_ client: ChurnClient, session: Int, deadline: ContinuousClock.Instant?, waitUntil: @escaping @Sendable (ContinuousClock.Instant) async -> Void) async {
+        guard session == signOuts, inTime(deadline) else { return }
+        let proceed: Bool
+        if let deadline, !movieInbox.isEmpty {
+            // Keep most of the remaining time for work already accepted.
+            let limit = ContinuousClock.now + ContinuousClock.now.duration(to: deadline) / 4
+            proceed = await withTaskGroup(of: Bool.self) { group in
+                group.addTask { await self.refreshInbox(client, session: session) }
+                group.addTask { await waitUntil(limit); return true }
+                defer { group.cancelAll() }
+                return await group.next() ?? false
+            }
+        } else {
+            proceed = await refreshInbox(client, session: session)
+        }
+        guard proceed, session == signOuts, inTime(deadline) else { return }
         let available = Set(movies.map(\.id))
         let known = movieInbox.filter { available.contains($0.itemId) }
         let unknown = movieInbox.filter { !available.contains($0.itemId) }
@@ -1206,7 +1219,8 @@ final class PhoneModel {
             downloads = latest
             downloadsKnown = true
         }
-        if skipIdleLibrary, activeCount == 0, downloads.items.isEmpty { return false }
+        if skipIdleLibrary, activeCount == 0, downloads.items.isEmpty,
+           Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge { return false }
         await refreshLibrary(foreground: false)
         guard current == signOuts, !Task.isCancelled else { return false }
         // Before the system suspends the app again.

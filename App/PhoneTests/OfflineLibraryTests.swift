@@ -34,6 +34,22 @@ import Testing
         return url
     }
 
+    @Test func failedRetryPreservesWiFiOnlyUntilRemoval() async {
+        var starts = [Bool]()
+        let shelf = OfflineLibrary(directory: folder, sessions: nil, artwork: churn, startAutomaticTransfer: { _, wifi in
+            starts.append(wifi)
+            if starts.count == 2 { throw URLError(.cannotCreateFile) }
+        })
+        churn.answer("GET playback/items/j1", Fixture.playback())
+        await shelf.allowCellular(true, client: client)
+        await shelf.download("j1", seriesId: nil, client: client, automaticWiFi:true)
+        shelf.finished("j1", error: URLError(.networkConnectionLost))
+        await shelf.download("j1", seriesId:nil, client:client)
+        #expect(shelf.title("j1")?.automaticWiFi == true)
+        await shelf.download("j1", seriesId:nil, client:client)
+        #expect(starts == [true,true,true])
+    }
+
     @Test func aDownloadIsListedAsItStarts() async {
         await started()
         #expect(library.title("j1")?.name == "Arrival")
