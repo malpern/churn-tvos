@@ -330,7 +330,6 @@ final class ItemSession {
         let stream = try await ChurnStream.open(request.itemId, quality: NetworkWatch.shared.quality,
                                                 audio: request.audio, client: client)
         let item = stream.item
-        let itemId = item.id
         let replay = OfflineTitle(item: item, seriesId: nil, addedAt: .now)
         let reporter = PlaybackReporter(item: item) { kind, report in
             await offline.sendStream(replay, kind: kind, report: report, client: client, generation: generation)

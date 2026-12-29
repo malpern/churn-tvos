@@ -115,13 +115,55 @@ import UIKit
         #expect(rig.offline.pendingPositions.count == 1)
     }
 
+    @Test func aPermanentRejectionDoesNotBlockTheNextViewing() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        rig.server.answer("POST playback/items/j1/stop", status: 404, ["error": ["code": "playback_item_not_found"]])
+        _ = try await rig.play()
+        #expect(rig.offline.pendingPositions.isEmpty)
+        #expect(await eventually { rig.server.requested("POST playback/items/j1/start") })
+    }
+
+    @Test(arguments: [true, false])
+    func restartCompletesOnlyTheInterruptedRemoval(replaced: Bool) async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        var title = try #require(rig.offline.title("j1"))
+        let file = try #require(rig.offline.playableURL("j1"))
+        let bytes = try Data(contentsOf: file)
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        try bytes.write(to: file)
+        if replaced { title.downloadID = UUID() }
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.add(title)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        #expect(await reopened.deliverCompletion(for: "j1", client: client))
+        #expect((reopened.title("j1") != nil) == replaced)
+        #expect(FileManager.default.fileExists(atPath: file.path) == replaced)
+    }
+
+    @Test func removingDuringPlaybackStillEndsTheOriginalSession() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let session = try await rig.play()
+        try #require(await eventually { rig.server.requested("POST playback/items/j1/start") })
+        await rig.offline.remove("j1")
+        await session.close()?.value
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+        #expect(rig.offline.title("j1") == nil)
+    }
+
     @Test func rejectedCompletionDoesNotBlockOtherTitles() async throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
         let title = try #require(rig.offline.title("j1"))
         rig.offline.finishEpisode(title, positionTicks: Ticks.ticks(8))
         rig.offline.played("j2", positionTicks: 10, sent: false)
-        rig.server.answer("POST playback/items/j1/stop", status: 404, [:] as [String: Any])
+        rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
         let model = PhoneModel(services: PhoneServices(transport: rig.server, store: MemoryPairingStore(household()),
                                                        defaults: freshDefaults(), cookies: MemoryCookieJar(),
                                                        notices: FakeNotices(), activity: FakeActivity(),

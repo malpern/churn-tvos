@@ -626,10 +626,17 @@ final class OfflineLibrary {
             guard let viewer, viewer.client == client, client.token != nil,
                   !Task.isCancelled, generation == playbackGeneration,
                   let session = try? await viewer.client.session(), session.authenticated,
-                  session.user?.id == viewer.person, generation == playbackGeneration,
-                  (try? await viewer.client.report(itemId: id, .stop, stop.stopReport)) != nil,
-                  generation == playbackGeneration else { return false }
-            acknowledge(stop)
+                  session.user?.id == viewer.person, generation == playbackGeneration else { return false }
+            var rejected = false
+            do {
+                try await viewer.client.report(itemId: id, .stop, stop.stopReport)
+            } catch ChurnError.http(let status, _, _) where [400, 404, 410, 422].contains(status) {
+                // Keep a rejected record out of the retry queue. Authentication,
+                // rate limits and upstream failures remain retryable.
+                rejected = true
+            } catch { return false }
+            guard generation == playbackGeneration else { return false }
+            acknowledge(stop, rejected: rejected)
             guard firstStop(id) != stop else { return false }
         }
         return generation == playbackGeneration
@@ -661,7 +668,7 @@ final class OfflineLibrary {
                     if kind == .stop { return await drain(title.id, client: client) }
                     return false
                 }
-                if await drain(title.id, client: client), shelf.title(title.id)?.matchesDownload(title) == true {
+                if await drain(title.id, client: client), generation == playbackGeneration {
                     sent = (try? await client.report(itemId: title.id, kind, report)) != nil
                 }
             }
@@ -682,16 +689,27 @@ final class OfflineLibrary {
         played(title.id, positionTicks: positionTicks, sent: sent)
     }
 
-    func acknowledge(_ title: OfflineTitle) {
+    func acknowledge(_ title: OfflineTitle, rejected: Bool = false) {
         if firstStop(title.id) == title {
-            // A failed unlink can leave the download and its earlier seek on disk.
-            // Retire that seek before dropping the completion that hides it.
-            if shelf.title(title.id)?.matchesDownload(title) == true {
-                do { try shelf.played(title.id, positionTicks: title.positionTicks, sent: true) }
-                catch { return }
+            // A crash can interrupt removal after the stop was persisted.
+            // Never remove a replacement, even when it has the same item ID.
+            if let current = shelf.title(title.id), current.matchesDownload(title) {
+                if current.isReady { completeRemoval(title.id) }
+                if shelf.title(title.id)?.matchesDownload(title) == true {
+                    do { try shelf.played(title.id, positionTicks: title.positionTicks, sent: true) }
+                    catch { return }
+                }
             }
             guard let index = stops.firstIndex(of: title) else { return }
-            do { try FileManager.default.removeItem(at: stopFiles[index]) } catch { return }
+            let file = stopFiles[index]
+            do {
+                if rejected {
+                    try FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent()
+                        .appending(path: "rejected-" + file.lastPathComponent))
+                } else {
+                    try FileManager.default.removeItem(at: file)
+                }
+            } catch { return }
             stopFiles.remove(at: index)
             stops.remove(at: index)
         } else if shelf.title(title.id) == title {
