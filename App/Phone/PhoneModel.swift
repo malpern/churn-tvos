@@ -588,6 +588,7 @@ final class PhoneModel {
            !defaults.bool(forKey:"offlineCleanupRequired"),
            owner != [baseURL.absoluteString,userId] {
             message = String(localized:"Churn can’t verify that the downloads on this device belong to this account. Remove them to sign in again, or cancel to keep them. Your shared library won’t change.")
+            if restoring { forgetPairing() }
             needsDownloadDecision = true
             phase = .launching
             clearAccountSurfaces()
@@ -659,7 +660,8 @@ final class PhoneModel {
                 let session = try await client.session()
                 guard opening == signOuts else { return }
                 guard session.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
-                guard session.user == nil || session.user?.id == personId else { requireNewSignIn(client); return }
+                guard let id = session.user?.id, !id.isEmpty else { throw URLError(.badServerResponse) }
+                guard id == personId else { requireNewSignIn(client); return }
                 user = session.user
                 downloadsOn = session.downloads ?? true
             } catch let error as ChurnError where error.isUnauthorized {
@@ -682,12 +684,11 @@ final class PhoneModel {
                 self.personId = nil
                 resetForegroundActions()
                 signOuts += 1
-                #if os(iOS)
-                await beginDownloadRemoval().value
-                guard opening + 1 == signOuts else { return }
-                #endif
                 message = String(localized: "This \(ThisDevice.name) was signed out of Churn. Sign in again.")
                 phase = .signIn(client.baseURL)
+                #if os(iOS)
+                await beginDownloadRemoval().value
+                #endif
                 return
             } catch {
                 // Offline: keep local copies, but revalidate before account writes.
@@ -1364,7 +1365,8 @@ final class PhoneModel {
         // signed in, and whether this Churn downloads, once it answers.
         if foreground, user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
             guard generation == signOuts else { return }
-            guard session.user == nil || session.user?.id == personId else { requireNewSignIn(client); return }
+            guard let id = session.user?.id, !id.isEmpty else { needsForegroundValidation = true; return }
+            guard id == personId else { requireNewSignIn(client); return }
             user = session.user
             downloadsOn = session.downloads ?? true
         }
@@ -1682,7 +1684,8 @@ final class PhoneModel {
             let result = try await client.session()
             guard current == signOuts else { return false }
             guard result.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
-            guard result.user == nil || result.user?.id == personId else { requireNewSignIn(client); return false }
+            guard let id = result.user?.id, !id.isEmpty else { needsForegroundValidation = true; return false }
+            guard id == personId else { requireNewSignIn(client); return false }
             user = result.user
             downloadsOn = result.downloads ?? true
             offlineLaunch = false
