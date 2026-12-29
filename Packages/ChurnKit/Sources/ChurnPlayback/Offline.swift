@@ -51,6 +51,17 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     }
     private var otherPositions: [String: ViewerPosition]?
 
+    /// Replacing the file does not start a new viewing.
+    public mutating func inheritPositions(from previous: OfflineTitle) {
+        guard previous.id == id else { return }
+        otherPositions = previous.otherPositions
+        if previous.unsent {
+            positionOwner = previous.positionOwner
+            positionTicks = previous.positionTicks
+            unsent = true
+        }
+    }
+
     /// Separate viewers' unsent reports before removing shared media.
     public mutating func takeOtherPositions() -> [String: ViewerPosition] {
         defer { otherPositions = nil }

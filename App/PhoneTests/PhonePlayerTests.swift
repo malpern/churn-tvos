@@ -264,7 +264,8 @@ import UIKit
         rig.offline.selectSam(rig.server)
         let second = try #require(rig.offline.title("j2"))
         rig.offline.finishEpisode(second, positionTicks: 70)
-        #expect(rig.offline.playableURL("j2") != nil)
+        #expect(rig.offline.title("j2")?.isReady == true)
+        #expect(rig.offline.playableURL("j2") == nil)
         rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
         let session = try await rig.play()
         let directory = rig.folder.appending(path: "finished")
@@ -808,6 +809,68 @@ import UIKit
         for position in rig.offline.pendingPositions { _ = await rig.offline.retryPosition(position, client: client) }
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 60)
         #expect(rig.offline.pendingPositions.isEmpty)
+    }
+
+    @Test func aReplacementDownloadInheritsBothPendingPositions() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let file = try #require(rig.offline.playableURL("j1"))
+        rig.offline.played("j1", positionTicks: 10, sent: false)
+        let lee = ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server)
+        rig.offline.selectViewer(client: lee, person: "lee", transport: rig.server)
+        rig.offline.played("j1", positionTicks: 20, sent: false)
+        try FileManager.default.removeItem(at: file)
+        rig.server.answer("GET playback/items/j1", Fixture.playback("j1"))
+        await rig.offline.download("j1", seriesId: "show", client: lee)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect(reopened.pendingPositions.map(\.positionTicks) == [10])
+        reopened.selectViewer(client: lee, person: "lee", transport: rig.server)
+        #expect(reopened.pendingPositions.map(\.positionTicks) == [20])
+    }
+
+    @Test func lateHistoryAccessDoesNotExposeAnInterruptedRemoval() throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        let file = try #require(rig.offline.playableURL("j1"))
+        let bytes = try Data(contentsOf: file)
+        rig.offline.finishEpisode(title, positionTicks: 80)
+        try bytes.write(to: file)
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.add(title)
+        try rig.blockCompletionWrites()
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        #expect(reopened.playableURL("j1") == nil)
+        let directory = rig.folder.appending(path: "finished")
+        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.moveItem(at: rig.folder.appending(path: "leftover"), to: directory)
+        #expect(reopened.playableURL("j1") == nil)
+        #expect(reopened.playableURL("j2") != nil)
+    }
+
+    @Test func unwritableHistoryCannotRollBackAStreamedStop() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let file = try #require(rig.offline.playableURL("j1"))
+        try FileManager.default.removeItem(at: file)
+        rig.offline.played("j1", positionTicks: 10, sent: false)
+        for name in ["finished", "pending-playback"] {
+            try Data().write(to: rig.folder.appending(path: name))
+        }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let local = await rig.offline.prepareStream("j1", client: client)
+        #expect(local == 10)
+        var replay = try #require(rig.offline.title("j1"))
+        replay.positionTicks = 70
+        await rig.offline.sendStream(replay, wasReplay: true, kind: .stop, report: replay.stopReport,
+                                     client: client, generation: rig.offline.playbackGeneration)
+        for name in ["finished", "pending-playback"] {
+            try FileManager.default.removeItem(at: rig.folder.appending(path: name))
+        }
+        for position in rig.offline.pendingPositions { _ = await rig.offline.retryPosition(position, client: client) }
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 70)
     }
 
     @Test func failedShelfWriteDoesNotExposeAnotherViewersPosition() throws {

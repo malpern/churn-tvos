@@ -406,7 +406,7 @@ final class OfflineLibrary {
     func playableURL(_ id: String) -> URL? {
         // A crash after recording completion may leave the old ready row on disk.
         // Replays use the stream until that copy is removed or replaced.
-        guard let title = shelf.title(id), title.isReady, title.removalRequested != true,
+        guard let title = shelf.title(id), title.isReady, title.removalRequested != true, loadStops(for: id),
               !stops.contains(where: { $0.isReady && $0.matchesDownload(title) }), let url = fileURL(title.path),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
@@ -438,6 +438,7 @@ final class OfflineLibrary {
     /// Asks Churn for the stream at download quality and saves it.
     func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil) async {
         if case .downloading = shelf.title(itemId)?.state { return }
+        if shelf.title(itemId) != nil, !loadStops(for: itemId) { return }
         guard !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
         let attempt = UUID()
@@ -475,7 +476,10 @@ final class OfflineLibrary {
             title.downloadID = attempt
             let wifiOnly = !allowsCellular
             title.wifiOnly = wifiOnly
-            try shelf.add(title)
+            if let previous = shelf.title(itemId) { title.inheritPositions(from: previous) }
+            var replacement = shelf
+            try replacement.add(title)
+            shelf = replacement
             let description = Self.taskDescription(for: title)
             switch item.playbackMethod {
             case .hls:
@@ -819,12 +823,21 @@ final class OfflineLibrary {
                 _ = await deliverCompletion(for: replay.id, client: client)
                 return
             } catch {
-                // If neither folder is writable, still try the live report.
+                // The shelf may remain writable even if neither queue directory
+                // is accessible. Supersede the older seek before allowing retries.
+                if let saved = shelf.title(replay.id), saved.positionOwner == completionOwner {
+                    played(replay.id, positionTicks: report.positionTicks, sent: false)
+                }
             }
         }
         _ = await ordered(replay.id) { [self] in
             guard await drain(replay.id, client: client), !completed(replay) else { return false }
-            return (try? await client.report(itemId: replay.id, kind, report)) != nil
+            let sent = (try? await client.report(itemId: replay.id, kind, report)) != nil
+            if sent, kind == .stop, generation == playbackGeneration, let saved = shelf.title(replay.id),
+               saved.positionOwner == completionOwner, saved.unsent, saved.positionTicks == report.positionTicks {
+                acknowledge(saved)
+            }
+            return sent
         }
     }
 
