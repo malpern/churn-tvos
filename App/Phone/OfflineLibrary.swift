@@ -455,13 +455,23 @@ final class OfflineLibrary {
     func removeAll() async {
         storagePrompt = nil
         downloadGeneration += 1
+        owners.removeAll()
+        viewings.removeAll()
+        activePlayback.removeAll()
         for title in shelf.titles { await remove(title.id) }
     }
 
     // Only the latest viewing of this exact copy may schedule or confirm removal.
+    @ObservationIgnored private var owners: [UUID: Data] = [:]
     @ObservationIgnored private var viewings: [String: UUID] = [:]
     @ObservationIgnored private var activePlayback: Set<String> = []
     @ObservationIgnored private var reports: [String: (UUID, Task<Bool, Never>)] = [:]
+
+    @ObservationIgnored private var selectedPairing: Data?
+
+    func selectPairing(_ client: ChurnClient?) {
+        selectedPairing = client.flatMap(pairing)
+    }
 
     private func pairing(_ client: ChurnClient) -> Data? {
         guard let token = client.token, !token.isEmpty else { return nil }
@@ -481,15 +491,16 @@ final class OfflineLibrary {
 
     @discardableResult
     func beginViewing(_ id: String, key: UUID = UUID()) -> UUID {
+        retireViewing(id)
         viewings[id] = key
+        owners[key] = selectedPairing
         activePlayback.insert(id)
         return key
     }
 
-    func playbackAdvanced(_ id: String, viewing: UUID) {
-        guard viewings[id] == viewing, activePlayback.contains(id),
-              shelf.title(id)?.finishedViewing != nil else { return }
-        try? shelf.update(id) { $0.finishedViewing = nil }
+    private func retireViewing(_ id: String) {
+        if let old = viewings.removeValue(forKey: id) { owners[old] = nil }
+        activePlayback.remove(id)
     }
 
     private func matches(_ title: OfflineTitle, viewing: UUID) -> Bool {
@@ -500,6 +511,7 @@ final class OfflineLibrary {
 
     func finishEpisode(_ title: OfflineTitle, viewing: UUID, ticks: Int, client: ChurnClient) {
         guard title.isEpisode, ticks > 0, matches(title, viewing: viewing), let owner = pairing(client) else { return }
+        guard owners[viewing] == nil || owners[viewing] == owner else { return }
         activePlayback.remove(title.id)
         try? shelf.update(title.id) {
             $0.positionTicks = ticks
@@ -527,7 +539,16 @@ final class OfflineLibrary {
     func reportPlayback(_ title: OfflineTitle, viewing: UUID, kind: PlaybackReport.Kind,
                         report: PlaybackReport, client: ChurnClient?, online: Bool = true) async {
         guard viewings[title.id] == viewing else { return }
-        if let current = shelf.title(title.id), let finished = current.finishedViewing, matches(title, viewing: viewing) {
+        defer {
+            if kind == .stop, viewings[title.id] == viewing { retireViewing(title.id) }
+        }
+        if let owner = client.flatMap(pairing) {
+            guard owners[viewing] == nil || owners[viewing] == owner else { return }
+            owners[viewing] = owner
+        }
+        // Only an actual replay start can replace a pending completion.
+        let replay = kind == .start && activePlayback.contains(title.id) && shelf.title(title.id)?.finishedViewing != nil
+        if !replay, let current = shelf.title(title.id), let finished = current.finishedViewing, matches(title, viewing: viewing) {
             if kind == .stop {
                 activePlayback.remove(title.id)
                 if finished == viewing, online, let client { _ = await syncPosition(current, client: client) }
@@ -537,11 +558,13 @@ final class OfflineLibrary {
         guard activePlayback.contains(title.id) else { return }
         if kind == .stop { activePlayback.remove(title.id) }
         // Save before waiting on an earlier request, even if the network seems up.
-        // Starting alone is not evidence that the viewer got past the opening.
+        // A replay start is emitted only after the player has moved.
         let position = UUID()
-        if kind != .start, matches(title, viewing: viewing) {
-            let owner = client.flatMap(pairing)
+        if kind != .start || replay, matches(title, viewing: viewing) {
+            // Empty data marks an unknown pairing, distinct from legacy shelf rows.
+            let owner = owners[viewing] ?? Data()
             try? shelf.update(title.id) {
+                $0.finishedViewing = nil
                 $0.positionTicks = report.positionTicks
                 $0.positionPairing = owner
                 $0.positionID = position

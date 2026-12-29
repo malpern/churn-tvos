@@ -327,9 +327,9 @@ private final class WaitingForStop: HTTPTransport {
         let moved = start.advanced(to: 1.25, playing: true)
         try #require(moved)
         let replay = library.beginViewing(first.id)
-        library.playbackAdvanced(first.id, viewing: replay)
         var resumed = first
         resumed.positionTicks = Ticks.ticks(1.25)
+        await library.reportPlayback(first, viewing: replay, kind: .start, report: resumed.stopReport, client: client, online: false)
         await library.reportPlayback(first, viewing: replay, kind: .stop, report: resumed.stopReport, client: client, online: false)
         #expect(await library.syncPosition(stop, client: client))
         #expect(library.title("j1")?.positionTicks == resumed.positionTicks)
@@ -416,6 +416,19 @@ private final class WaitingForStop: HTTPTransport {
         #expect(library.title("j1")?.unsent == false)
     }
 
+    @Test func unpairedViewingStaysLocalAfterRestart() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        let key = rig.offline.beginViewing(first.id)
+        await rig.offline.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: nil)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let pending = try #require(reopened.shelf.unsent.first)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        #expect(await reopened.syncPosition(pending, client: client))
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+    }
+
     @Test func offlineStopIsSavedBeforeAnEarlierRequestReturns() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -433,7 +446,12 @@ private final class WaitingForStop: HTTPTransport {
         transport.waiting?.resume()
         await start.value
         await stop.value
-        #expect(library.title("j1")?.unsent == true)
+        let pending = try #require(library.shelf.unsent.first)
+        let owner = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        #expect(await library.syncPosition(pending, client: owner.signedIn(with: "token-lee")))
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        #expect(await library.syncPosition(pending, client: owner))
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
     }
 
     @Test func failedCommentaryLeavesPendingCompletionAlone() async throws {
@@ -502,14 +520,19 @@ private final class WaitingForStop: HTTPTransport {
         library.finishEpisode(first, viewing: key, ticks: Ticks.ticks(8), client: client)
         let stop = try #require(library.shelf.unsent.first)
         let replay = library.beginViewing("j1")
-        library.playbackAdvanced("j1", viewing: replay)
+        var position = first
+        position.positionTicks = 42
+        await library.reportPlayback(first, viewing: replay, kind: .start, report: position.stopReport, client: client, online: false)
         let recovered = try #require(OfflineShelf(directory: rig.folder).unsent.first)
-        #expect(recovered.positionTicks == stop.positionTicks)
+        #expect(recovered.positionTicks == 42)
         #expect(recovered.finishedViewing == nil)
         library.finishEpisode(first, viewing: key, ticks: Ticks.ticks(8), client: client)
         #expect(await library.syncPosition(stop, client: client))
         #expect(library.playableURL("j1") != nil)
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        #expect(await reopened.syncPosition(recovered, client: client))
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
     }
 }
 

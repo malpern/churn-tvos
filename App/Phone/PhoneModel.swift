@@ -35,7 +35,9 @@ final class PhoneModel {
     var address: String
     var message: String?
 
-    private(set) var client: ChurnClient?
+    private(set) var client: ChurnClient? {
+        didSet { offline.selectPairing(client) }
+    }
     private(set) var user: AuthUser?
     /// What Churn said about getting new titles; nil until it has.
     private var downloadsOn: Bool?
