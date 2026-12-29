@@ -21,8 +21,21 @@ private let catalog = "GET library"
 private let claim = "POST ready-alerts/claim"
 private let video = "GET playback/items/j1"
 private let activityRoute = "GET activity"
-private func signalPair() -> (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) {
-    AsyncStream<Void>.makeStream()
+private struct Signal: Sendable {
+    private let pair = AsyncStream<Void>.makeStream()
+    var stream:AsyncStream<Void> { pair.stream }
+    func finish() { pair.continuation.finish() }
+    func wait() async { await stream.wait() }
+    func check(_ task:Task<Void,Never>,seconds:Int,source:SourceLocation = #_sourceLocation) async {
+        let timer = Task {
+            try? await Task.sleep(for:.seconds(seconds))
+            if !Task.isCancelled { Issue.record("Wait exceeded budget",sourceLocation:source) }
+            finish()
+        }
+        await task.value
+        timer.cancel()
+        await timer.value
+    }
 }
 
 @MainActor private extension PhoneRig {
@@ -33,6 +46,7 @@ private func signalPair() -> (stream: AsyncStream<Void>, continuation: AsyncStre
     func start() async { await model.start() }
     func activate() async { await model.becameActive() }
     func refresh() async { await model.refresh() }
+    func background(_ seconds:Int) async { await model.phoneRefresh(until:.now + .seconds(seconds)) }
     func poll() async { await model.checkQueuedDownloads() }
     func checkAlerts() async { _ = await model.checkBackgroundArrivals() }
     func restore() async { await model.restoreBackgroundSession() }
@@ -68,15 +82,15 @@ private func signalPair() -> (stream: AsyncStream<Void>, continuation: AsyncStre
         await restore()
     }
     func switchAccount() async {
-        let ready = signalPair()
-        model.onceReady { ready.continuation.finish() }
+        let ready = Signal()
+        model.onceReady { ready.finish() }
         var person = StubChurn.sam
         person["id"] = "other"
         churn.answer(auth, ["authenticated":true,"user":person])
         churn.answer("POST tv/pair/start", Fixture.pairing())
         churn.answer("GET tv/pair/ABC123", ["status":"approved","token":"next","user":person])
         model.signIn(presenting: FakeApprovalPage())
-        for await _ in ready.stream {}
+        await ready.wait()
         #expect(store.saved?.current?.userId == "other")
     }
     func captions(_ id:String) throws {
@@ -236,9 +250,9 @@ extension OfflineLibraryTests {
     }
 
     @Test func delayedCleanupWaitsForForegroundWhenTimeIsLimited() async {
-        let gate = signalPair()
-        defer { gate.continuation.finish() }
-        let rig = PhoneRig(signedIn: household(), reconnecting: Task { for await _ in gate.stream {} })
+        let gate = Signal()
+        defer { gate.finish() }
+        let rig = PhoneRig(signedIn: household(), reconnecting: Task { await gate.wait() })
         rig.requireCleanup()
         await rig.model.phoneRefresh(until: .now + .seconds(8)) { true }
         #expect(rig.model.phase == .launching)
@@ -291,10 +305,10 @@ extension OfflineLibraryTests {
         try rig.captions("j1")
         rig.churn.answer("GET playback/items/j1/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
         let poll = Task { await rig.poll() }
-        for await _ in art.started.stream { break }
+        await art.started.wait()
         let transfer = try #require(rig.shelf.title("j1")?.downloadID)
         poll.cancel()
-        art.resume.continuation.finish()
+        art.resume.finish()
         await poll.value
         await rig.poll()
         #expect(rig.shelf.title("j1")?.downloadID == transfer)
@@ -310,10 +324,10 @@ extension OfflineLibraryTests {
         rig.offerMovie(phone:"phone")
         rig.offerPlayback()
         let poll = Task { await rig.poll() }
-        for await _ in art.started.stream { break }
+        await art.started.wait()
         let removed = rig.model.movieInbox.isEmpty
         await rig.shelf.remove("j1")
-        art.resume.continuation.finish()
+        art.resume.finish()
         await poll.value
         #expect(removed)
         #expect(rig.churn.body(of: inbox)?["received"] as? [String] == ["one"])
@@ -557,9 +571,9 @@ extension OfflineLibraryTests {
         #expect(rig.shelf.hasTransferOrCopy(id))
     }
 
-    @Test(arguments: [true, false]) func followsReimportAfterSeriesIdentifierChanges(sameShow: Bool) async throws {
+    @Test(arguments: ["same","other","gone"]) func followsReimportAfterSeriesIdentifierChanges(mode:String) async throws {
         let rig = try await request()
-        rig.churn.answer(library, sameShow ? show() : show(8, ready: true))
+        rig.churn.answer(library,status:mode=="gone" ? 404 : 200, mode=="same" ? show() : show(8,ready:true))
         rig.churn.answer(catalog, ["state": "ok", "items": [["id": "replacement", "type": "Series", "name": "Show"]]])
         rig.churn.answer("GET library/shows/jellyfin/replacement", show(ready: true))
         rig.churn.answer("GET playback/items/ep", Fixture.playback("ep"))
@@ -617,12 +631,12 @@ extension OfflineLibraryTests {
 }
 
 private final class PausedArtwork: HTTPTransport {
-    let started = signalPair()
-    let resume = signalPair()
+    let started = Signal()
+    let resume = Signal()
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        started.continuation.yield(())
-        for await _ in resume.stream { break }
+        started.finish()
+        await resume.wait()
         throw URLError(.cancelled)
     }
 }
@@ -637,21 +651,21 @@ private struct TimingOutArtwork: HTTPTransport {
     let inbox = "POST iphone-downloads/inbox"
 
     @Test func revokedSessionWaitsForReconnectionBeforeRemovingCopies() async {
-        let gate = signalPair()
-        let signal = signalPair()
-        let rig = PhoneRig(signedIn: household(), reconnecting: Task { for await _ in gate.stream {} })
-        rig.shelf.onReconnectWait = { signal.continuation.finish() }
+        let gate = Signal()
+        let signal = Signal()
+        let rig = PhoneRig(signedIn: household(), reconnecting: Task { await gate.wait() })
+        rig.shelf.onReconnectWait = { signal.finish() }
         rig.revoke()
         var ended = false
         let launch = Task {
             await rig.start()
             ended = true
-            signal.continuation.finish()
+            signal.finish()
         }
-        for await _ in signal.stream {}
+        await signal.wait()
         #expect(!ended)
         #expect(rig.store.saved == nil)
-        gate.continuation.finish()
+        gate.finish()
         await launch.value
         #expect(ended)
         #expect(rig.model.client == nil)
@@ -682,27 +696,27 @@ private struct TimingOutArtwork: HTTPTransport {
     }
 
     @Test func foregroundJoinsDelayedBackgroundOpening() async {
-        let gate = signalPair()
-        let wait = Task { for await _ in gate.stream {} }
+        let gate = Signal()
+        let wait = Task { await gate.wait() }
         let rig = PhoneRig(signedIn: household(), reconnecting: wait)
         rig.requireCleanup()
         var ready = false
         rig.model.onceReady { ready = true }
-        let entered = signalPair()
-        rig.shelf.onReconnectWait = { entered.continuation.finish() }
+        let entered = Signal()
+        rig.shelf.onReconnectWait = { entered.finish() }
         let background = Task { await rig.restore() }
-        for await _ in entered.stream {}
-        let started = signalPair()
+        await entered.wait()
+        let started = Signal()
         var activated = false
         let activation = Task {
-            started.continuation.finish()
+            started.finish()
             await rig.activate()
             activated = true
         }
-        for await _ in started.stream {}
+        await started.wait()
         #expect(!activated)
         #expect(!ready)
-        gate.continuation.finish()
+        gate.finish()
         await rig.start()
         await background.value
         await activation.value
@@ -714,12 +728,12 @@ private struct TimingOutArtwork: HTTPTransport {
     @Test func signedOutDuringFailedResumeStopsAllLookups() async {
         let rig = await PhoneRig.restored()
         // A revoked pairing now stops before indexing. Sign out during resume after a valid lookup.
-        let indexed = signalPair()
-        rig.spotlight.didUpdate = { indexed.continuation.finish() }
+        let indexed = Signal()
+        rig.spotlight.didUpdate = { indexed.finish() }
         let suspended = rig.churn.suspend("GET library/resume")
         let refresh = Task { await rig.refresh() }
         for await _ in suspended { break }
-        for await _ in indexed.stream {}
+        await indexed.wait()
         await Task.yield()
         rig.model.signOut()
         refresh.cancel()
@@ -752,31 +766,32 @@ private struct TimingOutArtwork: HTTPTransport {
 
     @Test func provisionalRestore() async {
         let rig = pairedPhone()
-        let gate = signalPair()
+        let gate = Signal()
         let started = rig.churn.suspend(auth,until:gate.stream)
-        let task = Task { _ = await rig.model.checkScheduledArrivals() }
+        let task = Task { await rig.background(30) }
         await started.wait()
         let active = Task { await rig.start() }
         await Task.yield()
         #expect(rig.model.phase != .ready)
-        gate.continuation.finish()
-        await task.value
+        task.cancel()
+        await gate.check(task,seconds:3)
         await active.value
+        #expect(rig.model.phase == .ready)
     }
 
     @Test func refreshJoinsForegroundValidation() async {
         let rig = pairedPhone()
-        let gate = signalPair()
+        let gate = Signal()
         let started = rig.churn.suspend(auth, until: gate.stream)
         let foreground = Task { await rig.start() }
         await started.wait()
-        let entered = signalPair()
+        let entered = Signal()
         let refresh = Task {
-            entered.continuation.finish()
+            entered.finish()
             await rig.model.phoneRefresh(until:.now + .seconds(30)) { true }
         }
-        for await _ in entered.stream {}
-        gate.continuation.finish()
+        await entered.wait()
+        gate.finish()
         await foreground.value
         await refresh.value
         #expect(rig.churn.requested(inbox))
@@ -831,13 +846,13 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(await rig.model.checkScheduledArrivals())
         rig.churn.answer(activityRoute, ["items":[] as [Any]])
         #expect(!(await rig.model.checkScheduledArrivals()))
-        let gate = signalPair()
+        let gate = Signal()
         rig.churn.lose(auth)
         let started = rig.churn.suspend(auth,until:gate.stream)
         let task = Task { await rig.model.checkScheduledArrivals() }
         await started.wait()
         await rig.refresh()
-        gate.continuation.finish()
+        gate.finish()
         #expect(await task.value)
     }
 
@@ -1005,12 +1020,12 @@ private struct TimingOutArtwork: HTTPTransport {
         let rig = PhoneRig()
         rig.churn.answer("POST tv/pair/start",Fixture.pairing())
         rig.churn.answer("GET tv/pair/ABC123",["status":"approved","token":"t"])
-        let gate = signalPair()
+        let gate = Signal()
         let started = rig.churn.suspend(auth,until:gate.stream,completed:true)
         let attempt = Task { await rig.model.signInHere(StubChurn.baseURL) { _ in } }
         await started.wait()
         rig.model.changeServer()
-        gate.continuation.finish()
+        gate.finish()
         #expect(await attempt.value == false)
         #expect(rig.store.saved == nil)
         #expect(rig.model.phase == .address)
@@ -1124,21 +1139,21 @@ private struct TimingOutArtwork: HTTPTransport {
     }
 
     @Test func invitationDuringRevocationKeepsNewFlow() async {
-        let gate = signalPair()
-        let signal = signalPair()
-        let rig = PhoneRig(signedIn:household(),reconnecting:Task { for await _ in gate.stream {} })
-        rig.shelf.onReconnectWait = { signal.continuation.finish() }
+        let gate = Signal()
+        let signal = Signal()
+        let rig = PhoneRig(signedIn:household(),reconnecting:Task { await gate.wait() })
+        rig.shelf.onReconnectWait = { signal.finish() }
         rig.revoke()
-        let launch=Task { await rig.start(); signal.continuation.finish() }
-        for await _ in signal.stream {}
-        let hold = signalPair()
+        let launch=Task { await rig.start(); signal.finish() }
+        await signal.wait()
+        let hold = Signal()
         _ = rig.churn.suspend("POST tv/pair/start",until:hold.stream)
         rig.model.accept(ownerInvite)
         #expect(await eventually { rig.churn.requested("POST tv/pair/start") })
-        gate.continuation.finish()
+        gate.finish()
         await launch.value
         #expect(rig.model.phase == .finding)
-        hold.continuation.finish()
+        hold.finish()
     }
 
     @Test(arguments:[true,false]) func missingRestoredUserWaitsForIdentity(background:Bool) async {
@@ -1300,7 +1315,7 @@ private struct TimingOutArtwork: HTTPTransport {
     @Test func idleRefreshDiscoversARequestFromAnotherDevice() async {
         let rig = await PhoneRig.restored()
         rig.churn.answer(activityRoute, ["items":[Fixture.downloading()]])
-        await rig.model.phoneRefresh(until: .now + .seconds(10))
+        await rig.background(10)
         #expect(rig.model.activeCount == 1)
     }
 
@@ -1308,8 +1323,8 @@ private struct TimingOutArtwork: HTTPTransport {
         let rig = await readyPhone(wifi:true)
         rig.offerMovie()
         rig.offerPlayback()
-        let gate = signalPair()
-        defer { gate.continuation.finish() }
+        let gate = Signal()
+        defer { gate.finish() }
         let suspended = rig.churn.suspend(video, until: gate.stream)
         let poll = Task { await rig.poll() }
         for await _ in suspended { break }
@@ -1321,7 +1336,7 @@ private struct TimingOutArtwork: HTTPTransport {
             rig.churn.answer(catalog,["state":"ok","items":[] as [String]])
             await rig.refresh()
         }
-        gate.continuation.finish()
+        gate.finish()
         await poll.value
         #expect(!rig.shelf.hasTransferOrCopy("j1"))
     }
@@ -1331,7 +1346,7 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.churn.answer(activityRoute, ["items":[] as [Any]])
         rig.churn.answer(catalog, ["state":"ok", "items":StubChurn.library + [Fixture.duneInLibrary]])
         rig.model.lastLibraryCheck = .distantPast
-        await rig.model.phoneRefresh(until: .now + .seconds(10))
+        await rig.background(10)
         #expect(rig.churn.requested("GET library/requested"))
         #expect(rig.model.movies.contains { $0.name == "Dune" })
     }
@@ -1356,18 +1371,18 @@ private struct TimingOutArtwork: HTTPTransport {
     }
 
     @Test func manualLookupCannotFinishWhileSignOutWaits() async throws {
-        let gate = signalPair()
-        defer { gate.continuation.finish() }
-        let rig = PhoneRig(signedIn:household(), reconnecting: Task { for await _ in gate.stream {} })
+        let gate = Signal()
+        defer { gate.finish() }
+        let rig = PhoneRig(signedIn:household(), reconnecting: Task { await gate.wait() })
         await rig.start()
         let client = try #require(rig.model.client)
-        let release = signalPair()
+        let release = Signal()
         rig.churn.answer(video,Fixture.playback())
         let started = rig.churn.suspend(video,until:release.stream)
         let task = Task { await rig.shelf.download("j1",seriesId:nil,client:client) }
         await started.wait()
         rig.model.signOut()
-        release.continuation.finish()
+        release.finish()
         await task.value
         #expect(rig.shelf.title("j1") == nil)
     }
@@ -1393,20 +1408,13 @@ private struct TimingOutArtwork: HTTPTransport {
     @Test func expirationReleasesWidgetWaiter() async {
         let rig = pairedPhone()
         rig.churn.answer("GET library/resume",["state":"ok","items":[Fixture.resume("j1")]])
-        let gate = signalPair()
+        let gate = Signal()
         let started = rig.churn.suspend("GET library/images/j1",until:gate.stream)
         await rig.start()
         await started.wait()
         let waiter = Task { await rig.model.widgetsSaved() }
         waiter.cancel()
-        let watchdog = Task {
-            try? await Task.sleep(for:.seconds(3))
-            if !Task.isCancelled { Issue.record("Widget waiter ignored expiration") }
-            gate.continuation.finish()
-        }
-        await waiter.value
-        watchdog.cancel()
-        await watchdog.value
+        await gate.check(waiter,seconds:3)
         await rig.model.widgetsSaved()
     }
 
@@ -1425,18 +1433,11 @@ private struct TimingOutArtwork: HTTPTransport {
 
     @Test func suspendedArrivalIsBoundedAndRemainsScheduled() async {
         let rig = await readyPhone()
-        let gate = signalPair()
+        let gate = Signal()
         let started = rig.churn.suspend(activityRoute,until:gate.stream)
         let refresh = Task { await rig.model.phoneRefresh(until:.now) }
         await started.wait()
-        let timeout = Task {
-            try? await Task.sleep(for:.seconds(6))
-            if !Task.isCancelled { Issue.record("arrival exceeded its reserved budget") }
-            gate.continuation.finish()
-        }
-        await refresh.value
-        timeout.cancel()
-        await timeout.value
+        await gate.check(refresh,seconds:6)
         #expect(rig.model.shouldScheduleRefresh)
     }
 
@@ -1444,45 +1445,45 @@ private struct TimingOutArtwork: HTTPTransport {
         let rig = pairedPhone()
         try await rig.restoreArrival()
         rig.duneArrived()
-        let gate = signalPair()
-        let started = signalPair()
+        let gate = Signal()
+        let started = Signal()
         rig.notices.deliveryFailed = !signOut
         rig.notices.prepare = {
-            started.continuation.finish()
-            for await _ in gate.stream {}
+            started.finish()
+            await gate.wait()
         }
         let refresh = Task { await rig.checkAlerts() }
-        for await _ in started.stream {}
+        await started.wait()
         if signOut { rig.model.signOut() }
-        gate.continuation.finish()
+        gate.finish()
         await refresh.value
         #expect(rig.notices.allPosted.isEmpty)
         #expect(rig.model.activeCount == 0)
         #expect(rig.model.hasArrivalWork == !signOut)
     }
 
-    @Test(arguments:[200,401,403]) func onlyRevocationSuppressesClaim(status:Int) async throws {
+    @Test(arguments:[200,401,403]) func seenOrRevokedClaim(status:Int) async throws {
         let rig = pairedPhone()
         try await rig.restoreArrival()
         rig.duneArrived()
-        let gate = signalPair()
+        let gate = Signal()
         rig.churn.answer(claim,status:status,["keys":[Fixture.duneKey]])
         let started = rig.churn.suspend(claim,until:gate.stream)
         let task = Task { await rig.checkAlerts() }
         await started.wait()
-        if status == 200 { rig.model.didOpenArrivals() }
-        gate.continuation.finish()
+        if status == 200 { rig.model.saw(try #require(rig.model.arrivals.unseenReady.first)) }
+        gate.finish()
         await task.value
         await rig.refresh()
-        #expect(rig.notices.allPosted.count == (status == 200 ? 1 : 0))
+        #expect(rig.notices.allPosted.isEmpty)
         #expect(!rig.model.hasArrivalWork)
     }
 
     @Test func tabletLogoutSkipsPhoneDestination() async {
         let rig = PhoneRig(signedIn:household(),phoneDestination:false)
         await rig.start()
-        let gate = signalPair()
-        defer { gate.continuation.finish() }
+        let gate = Signal()
+        defer { gate.finish() }
         let started = rig.churn.suspend("DELETE sign-in-alerts",until:gate.stream)
         rig.model.signOut()
         await started.wait()
@@ -1498,7 +1499,7 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.churn.answer(catalog, response)
         rig.churn.answer(claim, status:granted ? 200 : 503, ["keys":[Fixture.duneKey]])
         let started = rig.churn.suspend(claim,completed:granted || denied)
-        let task = Task { await rig.model.phoneRefresh(until:.now + .seconds(90)) }
+        let task = Task { await rig.background(90) }
         await started.wait()
         task.cancel()
         await task.value
@@ -1512,52 +1513,45 @@ private struct TimingOutArtwork: HTTPTransport {
     }
 
     @Test func backgroundRevocationDoesNotWaitForCleanup() async {
-        let gate = signalPair()
-        let rig = PhoneRig(signedIn:household(),reconnecting:Task { for await _ in gate.stream {} })
+        let gate = Signal()
+        let rig = PhoneRig(signedIn:household(),reconnecting:Task { await gate.wait() })
         await rig.restore()
         rig.revoke()
-        let began = signalPair()
-        rig.shelf.onReconnectWait = { began.continuation.finish() }
+        let began = Signal()
+        rig.shelf.onReconnectWait = { began.finish() }
         var returned = false
         let refresh = Task {
             await rig.checkAlerts()
             returned = true
-            began.continuation.finish()
+            began.finish()
         }
-        for await _ in began.stream {}
+        await began.wait()
         #expect(rig.store.saved == nil)
         refresh.cancel()
-        let timeout = Task {
-            try? await Task.sleep(for:.seconds(2))
-            if !Task.isCancelled { gate.continuation.finish(); Issue.record("refresh still waiting for cleanup") }
-        }
-        await refresh.value
-        timeout.cancel()
-        gate.continuation.finish()
-        await timeout.value
+        await gate.check(refresh,seconds:2)
         #expect(returned)
     }
 
     @Test func slowPostersYieldToTextDelivery() async {
         for _ in 0..<2 {
-            let gate = signalPair()
-            let started = signalPair()
+            let gate = Signal()
+            let started = Signal()
             let bytes = await ReadyNotifications.posterBytes {
-                started.continuation.finish()
-                for await _ in gate.stream {}
+                started.finish()
+                await gate.wait()
                 return Data([1])
             } expire: {
-                for await _ in started.stream {}
+                await started.wait()
             }
             #expect(bytes == nil)
-            gate.continuation.finish()
+            gate.finish()
         }
     }
 
     @Test func logoutDoesNotWaitForPushCleanup() async {
         let rig = await readyPhone()
-        let gate = signalPair()
-        defer { gate.continuation.finish() }
+        let gate = Signal()
+        defer { gate.finish() }
         let push = rig.churn.suspend("DELETE live-activity",until:gate.stream)
         rig.churn.lose("POST auth/logout")
         rig.churn.answer("POST auth/logout",status:204,[:] as [String:String])
@@ -1599,8 +1593,8 @@ private struct TimingOutArtwork: HTTPTransport {
         let rig = await readyPhone()
         let oldSession = rig.model.signOuts
         let oldClient = try #require(rig.model.client)
-        let gate = signalPair()
-        defer { gate.continuation.finish() }
+        let gate = Signal()
+        defer { gate.finish() }
         let started = rig.churn.suspend(inbox, until:gate.stream)
         let old = Task { await rig.poll() }
         await started.wait()
@@ -1615,7 +1609,7 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(!(await rig.model.refreshInbox(oldClient, session:oldSession)))
         #expect(!rig.churn.requests.dropFirst(before).contains(inbox))
         #expect(rig.churn.body(of:inbox)?["received"] as? [String] != ["private-receipt"])
-        gate.continuation.finish()
+        gate.finish()
         await old.value
         #expect(rig.model.movieInbox.first?.id == "new")
     }
@@ -1654,7 +1648,7 @@ private struct TimingOutArtwork: HTTPTransport {
         let rig = pairedPhone()
         rig.inboxOutage()
         rig.revoke()
-        await rig.model.phoneRefresh(until:.now + .seconds(8))
+        await rig.background(8)
         #expect(rig.model.phase != .ready)
         #expect(rig.store.saved == nil)
         #expect(rig.model.client == nil)
@@ -1697,7 +1691,7 @@ private struct TimingOutArtwork: HTTPTransport {
         rig.churn.answer(activityRoute,["items":[] as [Any]])
         rig.inboxOutage()
         rig.revoke()
-        await rig.model.phoneRefresh(until:.now + .seconds(8))
+        await rig.background(8)
         #expect(rig.libraryReads == before)
         #expect(rig.store.saved == nil)
     }
@@ -1738,7 +1732,7 @@ private struct TimingOutArtwork: HTTPTransport {
         let rig = pairedPhone()
         rig.model.lastLibraryCheck = .now
         await rig.restore()
-        await rig.model.phoneRefresh(until: .now + .seconds(10))
+        await rig.background(10)
         #expect(rig.churn.requested(inbox))
         #expect(!rig.churn.requested(catalog))
         #expect(rig.churn.requested(activityRoute))

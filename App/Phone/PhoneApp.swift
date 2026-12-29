@@ -241,7 +241,7 @@ struct PhoneTabs: View {
             if size != .regular, tab == .movies || tab == .shows { tab = .home }
         }
         .onChange(of: tab == .downloads && downloadSection == .onItsWay, initial: true) { _, showingArrivals in
-            if showingArrivals { model.didOpenArrivals() }
+            if showingArrivals { notifications.clear() }
         }
         // Clear of a phone's tab bar.
         .asksForRatings(above: sizeClass == .regular ? 24 : 72)

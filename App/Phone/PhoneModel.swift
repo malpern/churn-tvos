@@ -935,7 +935,7 @@ final class PhoneModel {
         if lookup { await refreshQueuedLibrary(client, session: session, ids: requests.map { $0.id.uuidString }) }
         guard session == signOuts, inTime(deadline) else { return }
         var details: [String: ShowDetail] = [:]
-        var checked = Set<String>()
+        var checked = Set<String>(), missing = Set<String>()
         for request in backgroundOrder(requests, queue: lookup ? "lookup" : "episodes", background: deadline != nil) {
             guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
             // A request from search may predate the show's first library entry.
@@ -946,7 +946,9 @@ final class PhoneModel {
             for series in candidates {
                 if let deadline, ContinuousClock.now >= deadline { return }
                 if checked.insert(series).inserted {
-                    details[series] = try? await client.show(jellyfinId: series)
+                    do { details[series] = try await client.show(jellyfinId: series) }
+                    catch ChurnError.http(404,_,_) { missing.insert(series) }
+                    catch {}
                 }
                 guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
                 guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }) else { break }
@@ -956,7 +958,7 @@ final class PhoneModel {
                     break
                 }
                 guard let episode, episode.playable, let id = episode.jellyfinId else {
-                    if !lookup { episodeSaves[index].needsLookup = details[series] != nil }
+                    if !lookup { episodeSaves[index].needsLookup = details[series] != nil || missing.contains(series) }
                     continue
                 }
                 episodeSaves[index].needsLookup = nil
@@ -1414,8 +1416,10 @@ final class PhoneModel {
         }
     }
 
-    func didOpenArrivals() {
-        notices.clear()
+    func saw(_ arrival: Arrival) {
+        guard arrival.readyAt != nil, pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt else { return }
+        pendingNotices[arrival.key] = nil
+        noticeDelivery?.cancel()
     }
 
     private func persist<T: Collection & Encodable>(_ items:T, _ key:String?) {
@@ -1583,12 +1587,9 @@ final class PhoneModel {
         let generation = signOuts
         if phase != .ready {
             guard inTime(deadline) else { return }
-            if restoringSession {
-                await joinRestoration(until: deadline)
-                guard inTime(deadline) else { return }
-            } else {
-                await restoreBackgroundSession()
-            }
+            beginRestoration()
+            await joinRestoration(until: deadline)
+            guard inTime(deadline) else { return }
         }
         guard phase == .ready, generation == signOuts, !Task.isCancelled else { return }
         // A path timeout only defers phone transfers. Library arrivals have
@@ -1642,7 +1643,11 @@ final class PhoneModel {
     }
 
     func restoreBackgroundSession() async {
-        if let backgroundOpening { return await backgroundOpening.value }
+        beginRestoration()
+        await backgroundOpening?.value
+    }
+
+    private func beginRestoration() {
         guard phase == .launching, !restoringSession, !needsDownloadCleanup, !needsDownloadDecision,
               !demo, !locallySignedOut, let saved = store.load(), let person = saved.current else { return }
         restoringSession = true
@@ -1654,7 +1659,6 @@ final class PhoneModel {
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: true, loadLibrary: false)
         }
         backgroundOpening = opening
-        await opening.value
     }
 
     func checkBackgroundArrivals(skipIdleLibrary: Bool = false, completed: () -> Void = {}) async -> Bool {
