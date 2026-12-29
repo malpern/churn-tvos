@@ -15,9 +15,10 @@ BODY = (f"No problems found.\n<!-- churn-review:v2 provider=codex pr=3 head={HEA
 
 
 class Verification(unittest.TestCase):
-    def verify(self, bodies, login="malpern", fork=False):
-        repo = "malpern/churn-tvos"
-        pr = dict(number=3, user=dict(login="malpern"), base=dict(ref="main"),
+    def verify(self, bodies, login="malpern", fork=False, author="malpern", base="main",
+               repository="malpern/churn-tvos", kind="User"):
+        repo = repository
+        pr = dict(number=3, user=dict(login=author), base=dict(ref=base),
                   head=dict(sha=HEAD, repo=dict(full_name="other/fork" if fork else repo)))
         with tempfile.TemporaryDirectory() as tmp:
             event = Path(tmp) / "event.json"
@@ -34,7 +35,7 @@ class Verification(unittest.TestCase):
                                         input=body.replace("tampered", "original").encode(), capture_output=True, check=True)
                 return body + "\n\n<!-- signature " + base64.b64encode(result.stdout).decode() + " -->"
 
-            comments = [dict(user=dict(login=login, type="User"), body=sign(b)) for b in bodies]
+            comments = [dict(user=dict(login=login, type=kind), body=sign(b)) for b in bodies]
             fake = ("import subprocess, time\n"
                     f"subprocess.check_output = lambda *a, **kw: {json.dumps([comments])!r}\n"
                     "time.sleep = lambda seconds: None\n")
@@ -47,13 +48,17 @@ class Verification(unittest.TestCase):
             self.assertEqual(self.verify([BODY.replace("codex", provider)]), 0)
 
     def test_requires_one_complete_current_report(self):
-        for bodies in ([], [BODY + "unsigned"], [BODY + "tampered"], [BODY, BODY], [BODY.replace(HEAD, "b"*40)], [BODY.replace("attempt=2", "attempt=1")],
+        for bodies in ([], [BODY + "unsigned"], [BODY + "tampered"], [BODY, BODY], [BODY.replace(HEAD, "b"*40)],
+                       [BODY.replace("run=7", "run=8")], [BODY.replace("pr=3", "pr=5")], [BODY.replace("attempt=2", "attempt=1")],
                        [BODY.replace("No problems found.", "1 problems: 1 important.")], [BODY.split("\n\n")[0]]):
             self.assertNotEqual(self.verify(bodies), 0)
 
     def test_rejects_forks_and_other_authors(self):
         self.assertNotEqual(self.verify([BODY], fork=True), 0)
-        self.assertNotEqual(self.verify([BODY], login="other"), 0)
+        for change in [dict(login="other"), dict(author="other"), dict(base="other"),
+                       dict(repository="other/repo"), dict(kind="Bot")]:
+            with self.subTest(**change):
+                self.assertNotEqual(self.verify([BODY], **change), 0)
 
 
 if __name__ == "__main__":

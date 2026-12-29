@@ -18,6 +18,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 23
     steps:
+      # This is one of two required review checks. Repository ruleset
+      # 30761719 also requires "Mini / signed review" directly on the head.
+      # Only the external worker posts that status after checking the pinned
+      # workflow blob and verifying publication. Editing or deleting this job
+      # cannot cause the worker to issue that approval. The release command
+      # independently verifies the workflow blob, job, attempt and signature.
       # The owner's independent reviewer polls for this job. It accepts only
       # the installed workflow version and sends no credentials to Actions.
       # No checkout, private runner, workflow dispatch or write token here.
