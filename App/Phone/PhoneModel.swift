@@ -588,6 +588,9 @@ final class PhoneModel {
     /// Asks Churn for a code. A Mac at home that was just switched on answers
     /// before it can sign anyone in, so there it's worth asking again.
     private func startPairing(_ client: ChurnClient, askPhones: Bool = false) async throws -> PairingStart {
+		#if os(iOS)
+		guard await finishCleanup(signOuts), !Task.isCancelled else { throw CancellationError() }
+		#endif
         var tries = HomeChurn.macName(client.baseURL) == nil ? 1 : 20
         while true {
             do {
@@ -651,7 +654,7 @@ final class PhoneModel {
         }
         household.add(PairedPerson(userId: userId, name: user?.name ?? "", token: approved.token))
 		#if os(iOS)
-		if !canUseDownloads(baseURL,userId,restoring:false) { return }
+		guard await finishCleanup(signOuts), !Task.isCancelled, canUseDownloads(baseURL,userId,restoring:false) else { return }
 		#endif
 		if !demo {
 			try store.save(household)
@@ -679,7 +682,6 @@ final class PhoneModel {
 			defaults.set(true,forKey:"locallySignedOut")
 			defaults.set(true,forKey:"offlineCleanupRequired")
 			discardQueue(account)
-			defaults.removeObject(forKey:"cleanupAccount")
 		}
 		if !demo, defaults.bool(forKey: "offlineCleanupRequired") {
 			await beginDownloadRemoval().value
@@ -695,6 +697,7 @@ final class PhoneModel {
 			}
 			needsDownloadCleanup = false
 			message = nil
+			defaults.removeObject(forKey:"cleanupAccount")
 			defaults.removeObject(forKey: "offlineCleanupRequired")
 		}
 		return true
@@ -731,6 +734,9 @@ final class PhoneModel {
 				if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
 				if !demo, let personId {
 					let account = Self.scope(client.baseURL.absoluteString,personId)
+					#if os(iOS)
+					defaults.set(account,forKey:"cleanupAccount")
+					#endif
 					discardQueue(account)
 				}
 				signOut()
@@ -1010,20 +1016,24 @@ final class PhoneModel {
 			let candidates = lookup
 				? shows.filter { $0.id != request.seriesId && request.matchesShow($0) }.map(\.id)
 				: request.seriesId.map { [$0] } ?? []
-			for series in candidates {
+			for candidate in candidates.map(Optional.some) + (lookup ? [nil] : []) {
 				if let deadline, ContinuousClock.now >= deadline { return }
-				if checked.insert(series).inserted {
-					do { details[series] = try await client.show(jellyfinId: series) }
-					catch ChurnError.http(404,_,_) { missing.insert(series) }
-					catch {}
-				}
+				let detail:ShowDetail?
+				if let series=candidate {
+					if checked.insert(series).inserted {
+						do { details[series] = try await client.show(jellyfinId: series) }
+						catch ChurnError.http(404,_,_) { missing.insert(series) }
+						catch {}
+					}
+					detail=details[series]
+				} else { detail=try? await client.show(sonarrId:request.show) }
 				guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
 				guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }),
 					  episodeSaves[index].seriesId == request.seriesId,
 					  !lookup || request.seriesId == nil || episodeSaves[index].needsLookup == true else { break }
 				let key="episode."+request.id.uuidString
 				guard !startingEpisodes.contains(request.id) else { break }
-				let episode = details[series]?.episodes.first { request.matches($0, showID: details[series]?.sonarrId) }
+				let episode = detail?.episodes.first { request.matches($0, showID: detail?.sonarrId) }
 				if episode?.download?.status == "failed" {
 					episodeSaves[index].itemID=nil
 					failedRequests[key]=String(localized:"Churn couldn’t get this episode. Retry the shared download.")
@@ -1033,6 +1043,7 @@ final class PhoneModel {
 					cancelSave(request.id)
 					break
 				}
+				guard let series=candidate else { break }
 				guard let episode, episode.playable, let id = episode.jellyfinId else {
 					if !lookup && (details[series] != nil || missing.contains(series)) { episodeSaves[index].needsLookup = true }
 					continue
@@ -1042,8 +1053,8 @@ final class PhoneModel {
 				if episodeSaves[index].itemID != id {
 					if let old = episodeSaves[index].itemID {
 						offline.clearAutomaticProblem(old)
-						failedRequests["episode." + request.id.uuidString] = nil
 					}
+					failedRequests[key]=nil
 					offline.clearAutomaticProblem(id)
 					episodeSaves[index].itemID = id
 				}
@@ -1358,7 +1369,6 @@ final class PhoneModel {
 		failedRequests = [:]
 		freshMovieRequests.removeAll()
 		movieInbox = []
-		if !demo && !keepDownloads { defaults.removeObject(forKey:"cleanupAccount") }
 		// Keep unsent acknowledgements scoped to this server and account.
 		// Logout can fail offline. Only the inbox response confirms receipt.
 		demoReceipts = []

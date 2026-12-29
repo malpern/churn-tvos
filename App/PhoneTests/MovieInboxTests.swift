@@ -476,7 +476,7 @@ extension OfflineLibraryTests {
 	}
 
 	@Test(arguments:["cancelled","failed","expired","account"]) func abandonedEpisode(_ reason:String) async throws {
-		let rig = try await request()
+		let rig = try await request(fromSearch:true)
 		rig.useWiFi()
 		if reason == "account" {
 			var person = StubChurn.sam
@@ -492,14 +492,13 @@ extension OfflineLibraryTests {
 		rig.model.restoreEpisodeSaves()
 		#expect(rig.model.episodeSaves.isEmpty)
 		} else {
-			rig.churn.answer(library,show(status:reason))
+			rig.churn.answer("GET library/shows/sonarr/7",show(status:reason))
 			await rig.poll()
 			if reason=="failed" {
 				let next=PhoneRig(signedIn:household(),defaults:rig.defaults)
 				await next.start()
 				let request=try #require(next.model.episodeSaves.first)
-				#expect(next.model.failedRequests["episode."+request.id.uuidString] != nil)
-				rig.churn.answer("GET library/shows/sonarr/7",show(status:reason))
+				try #require(next.model.failedRequests["episode."+request.id.uuidString] != nil)
 				rig.churn.answer("POST library/shows/sonarr/7/releases/refresh",["state":"searching","groups":[]] as [String:Any])
 				let gate=Signal()
 				let started=rig.churn.suspend(grab,until:gate.stream)
@@ -550,7 +549,7 @@ extension OfflineLibraryTests {
 		rig.churn.answer(library, show(ready: true))
 		await model.checkQueuedDownloads()
 		model.downloadWiFi = true
-		for detail in [show(status:"warning"), show(), show(8, ready: true), show(ready: true, number: 2)] {
+		for detail in [show(status:"failed"),show(status:"warning"), show(), show(8, ready: true), show(ready: true, number: 2)] {
 			rig.churn.answer(library, detail)
 			await model.checkQueuedDownloads()
 		}
@@ -1278,9 +1277,11 @@ private struct TimingOutArtwork: HTTPTransport {
 		let hold = Signal()
 		_ = rig.churn.suspend("POST tv/pair/start",until:hold.stream)
 		rig.model.accept(ownerInvite)
-		#expect(await eventually { rig.churn.requested("POST tv/pair/start") })
+		#expect(rig.model.phase == .finding)
+		#expect(rig.defaults.string(forKey:"cleanupAccount") != nil)
 		gate.finish()
 		await launch.value
+		#expect(await eventually { rig.churn.requested("POST tv/pair/start") })
 		#expect(rig.model.phase == .finding)
 		hold.finish()
 	}
