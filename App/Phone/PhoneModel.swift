@@ -499,7 +499,7 @@ final class PhoneModel {
     }
 
     /// - Parameter checking: ask Churn whether the saved token still works.
-    private func open(_ client: ChurnClient, checking: Bool) async {
+    private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
         if checking {
             do {
                 let session = try await client.session()
@@ -557,10 +557,16 @@ final class PhoneModel {
             nearby.start()
         }
         tvPlayer.start()
+        guard loadLibrary else { return }
         let signedOutBefore = signOuts
         await refresh()
         // Signed out while that look ran: what waits now is for the next sign-in.
         guard signOuts == signedOutBefore else { return }
+        finishFirstLook()
+    }
+
+    private func finishFirstLook() {
+        guard !libraryLoaded else { return }
         libraryLoaded = true
         let waiting = whenReady
         whenReady = []
@@ -701,6 +707,10 @@ final class PhoneModel {
                 guard let episode = detail.episodes.first(where: { request.matches($0, showID: detail.sonarrId) && $0.playable }),
                       let id = episode.jellyfinId else { break }
                 if episodeSaves[index].itemID != id {
+                    if let old = episodeSaves[index].itemID {
+                        offline.clearAutomaticProblem(old)
+                        failedRequests["episode." + request.id.uuidString] = nil
+                    }
                     episodeSaves[index].itemID = id
                 }
                 if !offline.hasTransferOrCopy(id) {
@@ -748,13 +758,14 @@ final class PhoneModel {
         await offline.waitForTransfers()
         guard inTime(deadline), session == signOuts else { return }
         // A slow inbox must not prevent episode saves, or vice versa.
-        async let extras: Void = resumeExtras(client, session: session, deadline: deadline)
+        let wifiClient = ChurnClient(baseURL: client.baseURL, token: client.token, transport: WiFiTransport(base: transport))
+        async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
         async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
         if downloadWiFi, !episodeSaves.isEmpty {
             if episodeSaves.contains(where: { $0.seriesId == nil || $0.needsLookup == true }) {
                 await refreshQueuedLibrary(client, session: session)
             }
-            await startEpisodeSaves(client, session: session, deadline: deadline)
+            await startEpisodeSaves(wifiClient, session: session, deadline: deadline)
         }
         await movies
         await extras
@@ -807,7 +818,8 @@ final class PhoneModel {
                 guard offline.problems[id] == nil else { continue }
                 startingMovie = entry.id
                 defer { startingMovie = nil }
-                await offline.download(id, seriesId: nil, client: client, protecting: playing?.itemId, automaticWiFi: true, stillRequested: { inTime(deadline) && session == signOuts && downloadWiFi }) {
+                let wifiClient = ChurnClient(baseURL: client.baseURL, token: client.token, transport: WiFiTransport(base: transport))
+                await offline.download(id, seriesId: nil, client: wifiClient, protecting: playing?.itemId, automaticWiFi: true, stillRequested: { inTime(deadline) && session == signOuts && downloadWiFi }) {
                     if session == signOuts { acknowledge(entry) }
                 }
                 if session == signOuts, movieInbox.contains(where: { $0.id == entry.id }), let issue = offline.problems[id] {
@@ -1036,7 +1048,7 @@ final class PhoneModel {
         if phase == .launching {
             guard !demo, let saved = store.load(), let person = saved.current else { return }
             personId = person.userId
-            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false)
+            await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false, loadLibrary: false)
         }
     }
 
@@ -1048,7 +1060,10 @@ final class PhoneModel {
             downloads = latest
             downloadsKnown = true
         }
+        let current = signOuts
         await refresh()
+        guard current == signOuts else { return false }
+        finishFirstLook()
         // Before the system suspends the app again.
         await widgetsSaved()
         return activeCount > 0

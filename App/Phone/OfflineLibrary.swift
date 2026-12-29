@@ -755,7 +755,8 @@ final class OfflineLibrary {
     private func saveArtwork(_ title: OfflineTitle, client: ChurnClient) async {
         let id = title.id
         let url = client.imageURL(itemId: id, maxWidth: 400)
-        guard let (data, response) = try? await artworkTransport.send(URLRequest(url: url)),
+        let source: any HTTPTransport = title.automaticWiFi == true ? WiFiTransport(base: artworkTransport) : artworkTransport
+        guard let (data, response) = try? await source.send(URLRequest(url: url)),
               response.statusCode == 200, matchesSavedTransfer(title) else { return }
         let destination = directory.appending(path: "art/\(id).jpg")
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -860,5 +861,18 @@ private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSession
         } else {
             on(task) { $0.finished($1, error: error) }
         }
+    }
+}
+
+/// Also constrain side files and automatic playback lookups on redirects
+/// and when the interface changes after the path monitor's last update.
+struct WiFiTransport: HTTPTransport {
+    let base: any HTTPTransport
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        var request = request
+        request.allowsCellularAccess = false
+        request.allowsExpensiveNetworkAccess = false
+        request.allowsConstrainedNetworkAccess = false
+        return try await base.send(request)
     }
 }

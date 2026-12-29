@@ -17,6 +17,7 @@ final class StubChurn: HTTPTransport {
         var seen: [String] = []
         var queries: [String] = []
         var bodies: [String: Data] = [:]
+        var restricted = Set<String>()
         var delays: [String: Duration] = [:]
         var offline = false
         var unreachable: Set<String> = []
@@ -84,6 +85,8 @@ final class StubChurn: HTTPTransport {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
+    func restricted(_ route: String) -> Bool { state.withLock { $0.restricted.contains(route) } }
+
     func delay(_ route: String, by duration: Duration) { state.withLock { $0.delays[route] = duration } }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -92,6 +95,9 @@ final class StubChurn: HTTPTransport {
         let route = "\(request.httpMethod ?? "GET") \(path)"
         let (answer, offline) = state.withLock { s -> (Answer?, Bool) in
             s.seen.append(route)
+            if !request.allowsCellularAccess && !request.allowsExpensiveNetworkAccess && !request.allowsConstrainedNetworkAccess {
+                s.restricted.insert(route)
+            }
             s.queries.append(url.query() ?? "")
             if let body = request.httpBody { s.bodies[route] = body }
             if let left = s.losing[route], left > 0 {

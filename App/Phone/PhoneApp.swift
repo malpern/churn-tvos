@@ -95,25 +95,21 @@ struct PhoneApp: App {
 
     @MainActor
     private func refreshInBackground() async {
-        // On a cold launch the window may not exist. Restore before
-        // evaluating wantsPhoneChecks and before any library network work.
-        // Reserve a retry before even the first network call on a cold launch.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
         ReadyNotifications.shared.scheduleCheck(waiting: true)
         await model.restoreBackgroundSession()
-        let waiting = await model.checkBackgroundArrivals()
-        if !wantsPhoneChecks {
+        guard wantsPhoneChecks else {
+            let waiting = await model.checkBackgroundArrivals()
             ReadyNotifications.shared.scheduleCheck(waiting: waiting)
             return
         }
-        guard !Task.isCancelled else { return }
-        if wantsPhoneChecks {
-            // On a background launch the window's path monitor may not exist.
-            for await path in NWPathMonitor() {
-                model.downloadWiFi = !model.demoMode && Self.permitsDownloads(path)
-                break
-            }
-            await model.checkQueuedDownloads(until: .now.advanced(by: .seconds(8)))
+        async let arrivals = model.checkBackgroundArrivals()
+        for await path in NWPathMonitor() {
+            model.downloadWiFi = Self.permitsDownloads(path)
+            break
         }
+        await model.checkQueuedDownloads(until: deadline)
+        _ = await arrivals
     }
 }
 

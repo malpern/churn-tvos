@@ -97,7 +97,9 @@ struct SendMovies: View {
         do {
             try await client.queueMovies(ids, on: phone.id)
             guard session == model.signOuts else { return }
-            navigator.phoneConfirmation = .init(text: String(localized: "Queued for \(phone.name)"))
+            let duplicate = phones?.filter { $0.name == phone.name }.count ?? 0
+            let name = duplicate > 1 ? "\(phone.name) · \(phone.id.prefix(8))" : phone.name
+            navigator.phoneConfirmation = .init(text: String(localized: "Queued for \(name)"))
             dismiss()
         } catch {
             problem = error.localizedDescription

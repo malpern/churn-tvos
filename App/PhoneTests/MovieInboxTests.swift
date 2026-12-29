@@ -121,6 +121,7 @@ import Testing
         await poll.value
         await rig.model.checkQueuedDownloads()
         #expect(rig.model.offline.title("j1")?.downloadID == transfer)
+        #expect(rig.churn.restricted("GET playback/items/j1/subtitles/2"))
         #expect(rig.model.offline.captions("j1")?.contains("Hello") == true)
     }
 
@@ -239,6 +240,23 @@ import Testing
         #expect(rig.model.offline.hasTransferOrCopy("ep"))
     }
 
+    @Test func replacementEpisodeGetsItsOwnAttempt() async throws {
+        let rig = try await request()
+        rig.model.downloadWiFi = true
+        rig.churn.answer(library, show(ready: true))
+        rig.churn.answer("GET playback/items/ep", status: 503, [:] as [String: String])
+        await rig.model.checkQueuedDownloads()
+        try #require(!rig.model.failedRequests.isEmpty)
+        var replacement = show(ready: true)
+        var episodes = try #require(replacement["episodes"] as? [[String: Any]])
+        episodes[0]["jellyfinId"] = "replacement"
+        replacement["episodes"] = episodes
+        rig.churn.answer(library, replacement)
+        rig.churn.answer("GET playback/items/replacement", Fixture.playback("replacement"))
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.hasTransferOrCopy("replacement"))
+    }
+
     @Test func followsReimportAfterSeriesIdentifierChanges() async throws {
         let rig = try await request()
         rig.churn.answer(library, show(8, ready: true))
@@ -314,6 +332,7 @@ private final class PausedArtwork: HTTPTransport {
         let rig = PhoneRig(signedIn: household())
         rig.churn.answer(inbox, ["phoneId": "p", "requests": [["id": "one", "itemId": "j1"]]])
         await rig.model.restoreBackgroundSession()
+        #expect(!rig.churn.requested("GET library"))
         await rig.model.checkQueuedDownloads()
         #expect(rig.model.phase == .ready)
         #expect(rig.model.movieInbox.first?.id == "one")
