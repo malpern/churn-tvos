@@ -1107,6 +1107,47 @@ import UIKit
         #expect(reopened.pendingPositions.map(\.positionTicks) == [80, 20])
     }
 
+    @Test(arguments: [true, false])
+    func removalDuringDelayedDeliveryKeepsFinalStop(removeFirst: Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let first = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(first, positionTicks: 10)
+        var replacement = first
+        replacement.downloadID = UUID()
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.add(replacement)
+        let transport = DelayedStop(server: rig.server)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let replay = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: transport)
+        replay.selectViewer(client: client, person: "sam", transport: transport)
+        let sending = Task { await replay.deliverCompletion(for: "j1", client: client) }
+        defer { transport.release() }
+        try #require(await eventually { transport.waiting != nil })
+        let earlier = replay.reportTicket("j1")
+        let progress = Task {
+            await replay.sendPlayback(replacement, kind: .progress, report: replacement.stopReport,
+                                      client: client, generation: replay.playbackGeneration)
+        }
+        try #require(await eventually { replay.reportTicket("j1") != earlier })
+        let ticket = replay.reportTicket("j1")
+        if removeFirst { await replay.remove("j1") }
+        replacement.positionTicks = 80
+        let stop = Task {
+            await replay.sendPlayback(replacement, kind: .stop, report: replacement.stopReport,
+                                      client: removeFirst ? client : nil, generation: replay.playbackGeneration)
+        }
+        try #require(await eventually { replay.reportTicket("j1") != ticket })
+        if !removeFirst { await replay.remove("j1") }
+        transport.release()
+        _ = await sending.value
+        await progress.value
+        await stop.value
+        #expect(await replay.deliverCompletion(for: "j1", client: client))
+        #expect(transport.positions.last == 80)
+        if removeFirst { #expect(!rig.server.requested("POST playback/items/j1/progress")) }
+    }
+
     @Test func finishingWhileAnEarlierStopIsSendingSuppressesTheWaitingProgress() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }

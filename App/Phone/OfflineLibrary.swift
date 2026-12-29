@@ -909,9 +909,10 @@ final class OfflineLibrary {
     func sendPlayback(_ title: OfflineTitle, kind: PlaybackReport.Kind, report: PlaybackReport,
                       client: ChurnClient?, generation: UUID) async {
         guard generation == playbackGeneration else { return }
-        if kind == .stop, let completionOwner, title.positionOwner == completionOwner,
-           shelf.title(title.id)?.matchesDownload(title) != true, !completed(title) {
-            // The user removed the video while the player was still reading it.
+        // Removal can happen either before queueing or during a network wait.
+        func saveRemovedStop() -> Bool {
+            guard kind == .stop, let completionOwner, title.positionOwner == completionOwner,
+                  shelf.title(title.id)?.matchesDownload(title) != true, !completed(title) else { return false }
             var final = title
             final.path = nil
             final.bytes = nil
@@ -922,11 +923,13 @@ final class OfflineLibrary {
             _ = final.takeOtherPositions()
             do {
                 try appendStop(final)
-                if let client { _ = await deliverCompletion(for: title.id, client: client) }
-                return
-            } catch {
-                // The live report can still succeed if the disk is full.
-            }
+                completedDownloads.insert(DownloadKey(title))
+                return true
+            } catch { return false }
+        }
+        if saveRemovedStop() {
+            if let client { _ = await deliverCompletion(for: title.id, client: client) }
+            return
         }
         _ = await ordered(title.id) { [self] in
             var sent = false
@@ -942,6 +945,10 @@ final class OfflineLibrary {
                 }
             }
             guard generation == playbackGeneration else { return false }
+            if !sent || firstStop(title.id) != nil, saveRemovedStop() {
+                if sent, let client { return await drain(title.id, client: client) }
+                return false
+            }
             reported(title, kind: kind, positionTicks: report.positionTicks, sent: sent)
             return sent
         }
