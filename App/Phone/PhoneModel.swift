@@ -658,7 +658,8 @@ final class PhoneModel {
             do {
                 let session = try await client.session()
                 guard opening == signOuts else { return }
-                guard session.authenticated, session.user == nil || session.user?.id == personId else { throw ChurnError.http(status: 401, code: nil, message: nil) }
+                guard session.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
+                guard session.user == nil || session.user?.id == personId else { requireNewSignIn(client); return }
                 user = session.user
                 downloadsOn = session.downloads ?? true
             } catch let error as ChurnError where error.isUnauthorized {
@@ -759,12 +760,12 @@ final class PhoneModel {
         tvPlayer.start()
     }
 
-    private func finishFirstLook() {
+    private func finishFirstLook(loaded: Bool = false) {
         // A background restore may read the library but never consumes
         // foreground actions. Offline copies stay available while we wait.
         guard !libraryLoaded else { return }
         triedForeground = true
-        if needsForegroundValidation || offlineLaunch {
+        if !loaded || needsForegroundValidation || offlineLaunch {
             let waiting = whenReady
             whenReady = []
             for item in waiting where !item.local() { whenReady.append(item) }
@@ -1225,7 +1226,18 @@ final class PhoneModel {
         }
     }
 
-    func signOut() {
+    // Older pairings could store a generated ID when the server omitted
+    // the person. A mismatch proves neither revocation nor shelf ownership.
+    private func requireNewSignIn(_ session: ChurnClient) {
+        if let cookie = session.sessionCookie { cookies.deleteCookie(cookie) }
+        endSession(keepDownloads: true)
+        message = String(localized: "Sign in again to verify your Churn account. Your downloads are still on this device.")
+        phase = .signIn(session.baseURL)
+    }
+
+    func signOut() { endSession(keepDownloads: false) }
+
+    private func endSession(keepDownloads: Bool) {
         waitingForUnlock = false
         needsDownloadDecision = false
         wakeSessionWaiters()
@@ -1237,7 +1249,7 @@ final class PhoneModel {
         message = nil
         foregroundOpening = nil
         #if os(iOS)
-        if !demo { defaults.set(true, forKey: "offlineCleanupRequired") }
+        if !demo && !keepDownloads { defaults.set(true, forKey: "offlineCleanupRequired") }
         queueTask?.cancel()
         queueTask = nil
         recentLookups = [:]
@@ -1290,7 +1302,8 @@ final class PhoneModel {
         watchLater.clear()
         defaults.removeObject(forKey: "usedPlayOnTV")
         needsForegroundValidation = false
-        beginDownloadRemoval()
+        if keepDownloads { offline.invalidatePreparations() }
+        else { beginDownloadRemoval() }
         forgetPairing()
         if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil
@@ -1351,7 +1364,7 @@ final class PhoneModel {
         // signed in, and whether this Churn downloads, once it answers.
         if foreground, user == nil || downloadsOn == nil, items != nil, let session = try? await client.session(), session.authenticated {
             guard generation == signOuts else { return }
-            guard session.user == nil || session.user?.id == personId else { signOut(); return }
+            guard session.user == nil || session.user?.id == personId else { requireNewSignIn(client); return }
             user = session.user
             downloadsOn = session.downloads ?? true
         }
@@ -1385,7 +1398,7 @@ final class PhoneModel {
         guard generation == signOuts else { return }
         await updateActivity()
         if foreground, generation == signOuts, response?.state == .ok, !Task.isCancelled {
-            finishFirstLook()
+            finishFirstLook(loaded: true)
         }
     }
 
@@ -1668,7 +1681,8 @@ final class PhoneModel {
         do {
             let result = try await client.session()
             guard current == signOuts else { return false }
-            guard result.authenticated, result.user == nil || result.user?.id == personId else { throw ChurnError.http(status: 401, code: nil, message: nil) }
+            guard result.authenticated else { throw ChurnError.http(status: 401, code: nil, message: nil) }
+            guard result.user == nil || result.user?.id == personId else { requireNewSignIn(client); return false }
             user = result.user
             downloadsOn = result.downloads ?? true
             offlineLaunch = false

@@ -857,6 +857,33 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.notices.allPosted.map(\.key) == [Fixture.duneKey])
     }
 
+    @Test func provisionalIdentityKeepsSavedVideos() async throws {
+        let provisional = UUID().uuidString
+        let rig = PhoneRig(signedIn: household([(provisional,"")], current: provisional))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "old", transport: rig.churn)
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        await rig.model.offline.download("j1", seriesId:nil, client:client)
+        try #require(rig.model.offline.title("j1") != nil)
+        rig.churn.answer("GET auth/session", ["authenticated": true, "user": StubChurn.sam])
+        await rig.model.start()
+        #expect(rig.model.phase != .ready)
+        #expect(rig.model.offline.title("j1") != nil)
+        #expect(!rig.defaults.bool(forKey:"offlineCleanupRequired"))
+        #expect(rig.defaults.stringArray(forKey:"offlineOwner") == nil)
+    }
+
+    @Test func deferredActionSurvivesLibraryFailure() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.answer("GET library", status:503, [:])
+        var runs = 0
+        rig.model.onceReady { runs += 1 }
+        await rig.model.start()
+        #expect(runs == 0)
+        rig.churn.answer("GET library", ["state":"ok","items":[Fixture.duneInLibrary]])
+        await rig.model.refresh()
+        #expect(runs == 1)
+    }
+
     @Test func lockedPhoneRestoresAfterUnlock() async {
         let rig = PhoneRig(signedIn: household())
         rig.store.pairingTemporarilyUnavailable = true

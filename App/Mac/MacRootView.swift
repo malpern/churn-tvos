@@ -5,11 +5,27 @@ import SwiftUI
 struct MacRootView: View {
     @Environment(PhoneModel.self) private var model
 
+    var body: some View {
+        Group {
+            if model.waitingForUnlock {
+                VStack(spacing: 14) {
+                    Label("Unlock your keychain to open Churn.", systemImage: "lock")
+                    Button("Try Again") { Task { await model.start() } }
+                }.frame(minWidth: 560, minHeight: 480)
+            } else {
+                content
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if model.waitingForUnlock { Task { await model.start() } }
+        }
+    }
+
     #if SHARES_FILMS
     @Environment(Cinema.self) private var cinema
 
     /// The first run until someone is watching, then the library.
-    var body: some View {
+    private var content: some View {
         Group {
             if model.phase == .launching {
                 Color.black.ignoresSafeArea()
@@ -26,7 +42,7 @@ struct MacRootView: View {
         .animation(.smooth, value: cinema.inSetup)
     }
     #else
-    var body: some View {
+    private var content: some View {
         Group {
             if model.phase == .ready {
                 MacMainView()

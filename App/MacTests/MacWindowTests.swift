@@ -9,6 +9,23 @@ import Testing
 /// window of its own that is never on screen.
 @MainActor
 @Suite struct MacWindowTests {
+    @Test func lockedKeychainCanRetry() async {
+        let store = MemoryPairingStore(household())
+        store.pairingTemporarilyUnavailable = true
+        let model = PhoneModel(services: PhoneServices(
+            transport: StubChurn(), store: store, defaults: freshDefaults(),
+            cookies: MemoryCookieJar(), notices: FakeNotices(), activity: FakeActivity(),
+            offline: OfflineLibrary(directory: freshFolder(), sessions: nil, artwork: StubChurn()),
+            builtInServer: nil, demo: false, wait: { _ in try Task.checkCancellation() }))
+        await model.start()
+        #expect(model.waitingForUnlock)
+        store.pairingTemporarilyUnavailable = false
+        await model.start()
+        #expect(!model.waitingForUnlock)
+        #expect(model.phase == .ready)
+        #expect(store.deletes == 0)
+    }
+
     /// ⌘F asked for the cursor and nothing gave it, so typing moved the
     /// sidebar's selection instead of searching.
     @Test func findPutsTheCursorInTheSearchField() async throws {
