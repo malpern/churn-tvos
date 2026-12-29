@@ -755,6 +755,53 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.offline.hasTransferOrCopy("j1"))
     }
 
+    @Test(.timeLimit(.minutes(1))) func manualLookupCannotFinishWhileSignOutWaits() async throws {
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let rig = PhoneRig(signedIn:household(), reconnecting: Task { for await _ in gate.stream {} })
+        await rig.model.start()
+        let client = try #require(rig.model.client)
+        let release = AsyncStream<Void>.makeStream()
+        rig.churn.answer("GET playback/items/j1",Fixture.playback())
+        let started = rig.churn.suspend("GET playback/items/j1",until:release.stream)
+        let task = Task { await rig.model.offline.download("j1",seriesId:nil,client:client) }
+        for await _ in started { break }
+        rig.model.signOut()
+        release.continuation.finish()
+        await task.value
+        #expect(rig.model.offline.title("j1") == nil)
+    }
+
+    @Test func repeatedStaleSnapshotCannotReviveCancellation() async throws {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer(inbox,["phoneId":"p","requests":[["id":"one","itemId":"j1"]]])
+        await rig.model.checkQueuedDownloads()
+        let request = try #require(rig.model.movieInbox.first)
+        await rig.model.dismissTransfer(request)
+        rig.model.downloadWiFi = true
+        for _ in 0..<3 { await rig.model.checkQueuedDownloads() }
+        #expect(!rig.churn.requested("GET playback/items/j1"))
+        #expect(rig.model.movieInbox.isEmpty)
+        #expect(rig.churn.body(of:inbox)?["received"] as? [String] == ["one"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func suspendedArrivalIsBoundedAndRemainsScheduled() async {
+        let rig = await PhoneRig.ready()
+        let gate = AsyncStream<Void>.makeStream()
+        let started = rig.churn.suspend("GET activity",until:gate.stream)
+        let refresh = Task { await rig.model.phoneRefresh(until:.now) }
+        for await _ in started { break }
+        let timeout = Task {
+            try? await Task.sleep(for:.seconds(6))
+            if !Task.isCancelled { Issue.record("arrival exceeded its reserved budget") }
+            gate.continuation.finish()
+        }
+        await refresh.value
+        timeout.cancel()
+        await timeout.value
+        #expect(rig.model.shouldScheduleRefresh)
+    }
+
     @Test func expiredPathBudgetStillDeliversArrival() async throws {
         let rig = PhoneRig(signedIn: household())
         var list = ArrivalList()

@@ -528,10 +528,16 @@ final class OfflineLibrary {
         problems[id] = nil
     }
 
+    /// Revoke lookups immediately, even if session reconnection delays removal.
+    func invalidatePreparations() {
+        downloadGeneration += 1
+        preparing.removeAll()
+    }
+
     /// Signing out takes the household's downloads with it.
     func removeAll() async {
         storagePrompt = nil
-        downloadGeneration += 1
+        invalidatePreparations()
         restarting.removeAll()
         automaticProblems.removeAll()
         problems.removeAll()

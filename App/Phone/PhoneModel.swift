@@ -989,7 +989,8 @@ final class PhoneModel {
             guard session == signOuts else { return false }
             // Cancellations made during the request still need their own receipt.
             let pending = pendingReceipts
-            pendingReceipts = pending.filter { !receipts.contains($0) }
+            let outstanding = Set(entries.requests.map(\.id))
+            pendingReceipts = pending.filter { !receipts.contains($0) || outstanding.contains($0) }
             downloadPhoneCode = String(entries.phoneId.prefix(8))
             let incoming = entries.requests.filter { !pending.contains($0.id) }
             for request in incoming where !movieInbox.contains(where: { $0.id == request.id }) {
@@ -1045,6 +1046,7 @@ final class PhoneModel {
 
     @discardableResult
     private func beginDownloadRemoval() -> Task<Void, Never> {
+        offline.invalidatePreparations()
         let previous = removalTask
         let task = Task { [offline] in
             await previous?.value
@@ -1294,12 +1296,28 @@ final class PhoneModel {
         guard phase == .ready, generation == signOuts, !Task.isCancelled else { return }
         // A path timeout only defers phone transfers. Library arrivals have
         // their own notification lifecycle, including the server claim.
-        async let alerts = checkBackgroundArrivals(skipIdleLibrary: true)
+        async let alerts: Void = boundedArrivals(until: deadline.advanced(by: .seconds(3)), generation: generation)
         if inTime(deadline) {
             await prepareNetwork(until: deadline, path: path)
             if generation == signOuts, inTime(deadline) { await checkQueuedDownloads(until: deadline) }
         }
         _ = await alerts
+    }
+
+    /// Reserve three seconds beyond queue work for arrival claims.
+    private func boundedArrivals(until deadline: ContinuousClock.Instant, generation: Int) async {
+        guard generation == signOuts, inTime(deadline) else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.refreshAlerts(generation, until: deadline) }
+            group.addTask { try? await Task.sleep(until: deadline, clock: .continuous) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    private func refreshAlerts(_ generation: Int, until deadline: ContinuousClock.Instant) async {
+        guard generation == signOuts, inTime(deadline) else { return }
+        _ = await checkBackgroundArrivals(skipIdleLibrary: true)
     }
 
     private func prepareNetwork(until deadline: ContinuousClock.Instant,
