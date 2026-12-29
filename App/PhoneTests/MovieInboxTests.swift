@@ -407,6 +407,52 @@ private final class PausedArtwork: HTTPTransport {
 @MainActor @Suite struct PhoneQueueRecoveryTests {
     let inbox = "POST iphone-downloads/inbox"
 
+    @Test func blockedRemovalKeepsTheNextPairingForRetry() async throws {
+        var denied = true
+        let rig = PhoneRig(signedIn: household(), deleteItem: { url in
+            if denied { throw CocoaError(.fileWriteNoPermission) }
+            try FileManager.default.removeItem(at: url)
+        })
+        defer { try? FileManager.default.removeItem(at: rig.folder) }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "old", transport: rig.churn)
+        rig.churn.answer("GET playback/items/j1", Fixture.playback())
+        await rig.model.offline.download("j1", seriesId: nil, client: client)
+        let folder = rig.folder.appending(path: "old.movpkg", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        rig.model.offline.willSave("j1", at: folder)
+        rig.defaults.set(true, forKey: "offlineCleanupRequired")
+        for _ in 0..<2 {
+            await rig.model.start()
+            #expect(rig.store.saved != nil)
+            #expect(rig.model.phase == .launching)
+            #expect(rig.model.client == nil)
+        }
+        denied = false
+        await rig.model.start()
+        #expect(rig.model.phase == .ready)
+        #expect(rig.model.offline.title("j1") == nil)
+    }
+
+    @Test func foregroundJoinsDelayedBackgroundOpening() async {
+        let gate = AsyncStream<Void>.makeStream()
+        let wait = Task { for await _ in gate.stream {} }
+        let rig = PhoneRig(signedIn: household(), reconnecting: wait)
+        rig.defaults.set(true, forKey: "offlineCleanupRequired")
+        var ready = false
+        rig.model.onceReady { ready = true }
+        let background = Task { await rig.model.restoreBackgroundSession() }
+        await Task.yield()
+        let activation = Task { await rig.model.becameActive() }
+        let release = Task { await Task.yield(); gate.continuation.finish() }
+        await rig.model.start()
+        await release.value
+        await background.value
+        await activation.value
+        #expect(ready)
+        #expect(rig.churn.requested("GET auth/session"))
+        #expect(rig.churn.requested("GET library"))
+    }
+
     @Test func foregroundFinishesInterruptedFirstLook() async {
         let rig = PhoneRig(signedIn: household())
         await rig.model.restoreBackgroundSession()

@@ -200,12 +200,18 @@ final class PhoneModel {
     // MARK: Signing in
 
     private var restoringSession = false
+    private(set) var needsDownloadCleanup = false
+    @ObservationIgnored private var backgroundOpening: Task<Void, Never>?
+    @ObservationIgnored private var foregroundOpening: Task<Void, Never>?
     private var needsForegroundValidation = false
     private var removalTask: Task<Void, Never>?
 
     func start() async {
-        if phase == .ready, needsForegroundValidation {
-            await validateRestoredSession()
+        let generation = signOuts
+        await backgroundOpening?.value
+        guard generation == signOuts else { return }
+        if phase == .ready, needsForegroundValidation || foregroundOpening != nil {
+            await becameActive()
             return
         }
         guard phase == .launching, !restoringSession else { return }
@@ -519,13 +525,16 @@ final class PhoneModel {
             await offline.removeAll()
             guard opening == signOuts else { return }
             guard offline.shelf.titles.isEmpty else {
-                store.delete()
+                needsDownloadCleanup = true
+                self.client = nil
                 self.user = nil
                 self.personId = nil
-                message = String(localized: "Churn is still removing previous downloads. Try signing in again in a moment.")
-                phase = .signIn(client.baseURL)
+                message = String(localized: "Churn needs to finish removing the previous account’s downloads before opening your library.")
+                phase = .launching
                 return
             }
+            needsDownloadCleanup = false
+            message = nil
             defaults.removeObject(forKey: "offlineCleanupRequired")
         }
         #endif
@@ -938,6 +947,9 @@ final class PhoneModel {
     #endif
 
     func signOut() {
+        needsDownloadCleanup = false
+        message = nil
+        foregroundOpening = nil
         #if os(iOS)
         defaults.set(true, forKey: "offlineCleanupRequired")
         episodeSaves = []
@@ -1136,13 +1148,19 @@ final class PhoneModel {
     }
 
     func restoreBackgroundSession() async {
-        if phase == .launching && !restoringSession {
-            guard !demo, let saved = store.load(), let person = saved.current else { return }
-            restoringSession = true
-            defer { restoringSession = false }
+        if let backgroundOpening { return await backgroundOpening.value }
+        guard phase == .launching, !restoringSession, !needsDownloadCleanup,
+              !demo, let saved = store.load(), let person = saved.current else { return }
+        restoringSession = true
+        let generation = signOuts
+        let opening = Task {
+            defer { backgroundOpening = nil; restoringSession = false }
+            guard generation == signOuts, phase == .launching else { return }
             personId = person.userId
             await open(ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport), checking: false, loadLibrary: false)
         }
+        backgroundOpening = opening
+        await opening.value
     }
 
     func checkBackgroundArrivals() async -> Bool {
@@ -1189,11 +1207,26 @@ final class PhoneModel {
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
+        let generation = signOuts
+        await backgroundOpening?.value
+        guard generation == signOuts, phase == .ready else { return }
+        if let foregroundOpening { return await foregroundOpening.value }
+        let opening = Task {
+            defer { if generation == signOuts { foregroundOpening = nil } }
+            guard generation == signOuts else { return }
+            await activate(generation)
+        }
+        foregroundOpening = opening
+        await opening.value
+    }
+
+    private func activate(_ generation: Int) async {
         await validateRestoredSession()
+        guard generation == signOuts else { return }
         guard phase == .ready else { return }
         if !demo && needsPushRegistration { push.register() }
         await checkWaitingDevices()
-        guard phase == .ready, !libraryLoaded || Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
+        guard generation == signOuts, phase == .ready, !libraryLoaded || Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
         let session = signOuts
         await refresh()
         if session == signOuts && !Task.isCancelled { finishFirstLook() }

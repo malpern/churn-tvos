@@ -129,7 +129,8 @@ private struct SavedDownloadsView: View {
                 Section("From Mac") {
                     ForEach(Array(model.movieInbox.enumerated()), id: \.element.id) { index, request in
                         let movie = model.movies.first { $0.id == request.itemId }
-                        let label = movie?.name ?? String(localized: "Movie \(index + 1) · Waiting for Library")
+                        let title = movie.map { item in item.name + (item.year.map { " (\($0))" } ?? "") }
+                        let label = title ?? String(localized: "Movie \(index + 1) · Waiting for Library")
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(verbatim: label)

@@ -83,6 +83,7 @@ struct PhoneRig {
     let model: PhoneModel
 
     init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
+         deleteItem: ((URL) throws -> Void)? = nil, reconnecting: Task<Void, Never>? = nil,
          artwork: (any HTTPTransport)? = nil, defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
          wait: @escaping @Sendable (Duration) async throws -> Void = { _ in
              try Task.checkCancellation()
@@ -95,7 +96,7 @@ struct PhoneRig {
         let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: artwork ?? churn,
                                      startAutomaticTransfer: { _, wifiOnly in
                                          precondition(wifiOnly)
-                                     })
+                                     }, deleteItem: deleteItem, reconnecting: reconnecting)
         model = PhoneModel(services: PhoneServices(
             transport: churn, store: store, defaults: defaults, cloud: cloud, cookies: cookies, notices: notices,
             activity: activity, offline: offline, spotlight: spotlight,

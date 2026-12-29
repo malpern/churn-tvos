@@ -88,7 +88,8 @@ final class OfflineLibrary {
     init(directory: URL, sessions name: String?, artwork: any HTTPTransport,
          startAutomaticTransfer: ((URL, Bool) throws -> Void)? = nil,
          fileConfiguration: URLSessionConfiguration? = nil, availableBytes: (() -> Int64?)? = nil,
-         deleteItem: ((URL) throws -> Void)? = nil, defaults: UserDefaults? = nil) {
+         deleteItem: ((URL) throws -> Void)? = nil, reconnecting: Task<Void, Never>? = nil, defaults: UserDefaults? = nil) {
+        self.reconnecting = reconnecting
         self.defaults = defaults
         allowsCellular = defaults?.bool(forKey: Self.cellularKey) ?? false
         self.directory = directory
@@ -109,7 +110,7 @@ final class OfflineLibrary {
                 assetDownloadDelegate: events, delegateQueue: .main)
             wifiFileSession = URLSession(configuration: Self.wifiOnly(Self.configuration("\(id).\(name).files.wifi")),
                                          delegate: events, delegateQueue: .main)
-            reconnecting = Task { await reconnect() }
+            self.reconnecting = Task { await reconnect() }
         } else if let fileConfiguration {
             fileSession = URLSession(configuration: fileConfiguration, delegate: events, delegateQueue: .main)
             wifiFileSession = URLSession(configuration: Self.wifiOnly(fileConfiguration), delegate: events, delegateQueue: .main)
