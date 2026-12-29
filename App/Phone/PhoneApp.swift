@@ -85,7 +85,7 @@ struct PhoneApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             // Closed with something on its way: look now and then for it.
-            if phase == .background { ReadyNotifications.shared.scheduleCheck(waiting: model.activeCount > 0 || wantsPhoneChecks) }
+            if phase == .background, model.phase != .launching { ReadyNotifications.shared.scheduleCheck(waiting: model.activeCount > 0 || wantsPhoneChecks) }
             if phase == .active { Task { await model.becameActive() } }
         }
         .backgroundTask(.appRefresh(ReadyNotifications.refreshTask)) {
@@ -97,15 +97,12 @@ struct PhoneApp: App {
     private func refreshInBackground() async {
         let deadline = ContinuousClock.now.advanced(by: .seconds(8))
         ReadyNotifications.shared.scheduleCheck(waiting: model.shouldScheduleRefresh)
-        defer {
-            ReadyNotifications.shared.scheduleCheck(waiting: model.activeCount > 0 ||
-                (UIDevice.current.userInterfaceIdiom == .phone && model.hasPhoneRegistration))
-        }
         guard UIDevice.current.userInterfaceIdiom == .phone, !UnitTests.running, !model.demoMode else {
-            await model.restoreBackgroundSession()
-            _ = await model.checkBackgroundArrivals()
+            let waiting = await model.checkScheduledArrivals()
+            ReadyNotifications.shared.scheduleCheck(waiting: waiting)
             return
         }
+        defer { ReadyNotifications.shared.scheduleCheck(waiting: model.shouldScheduleRefresh) }
         await model.phoneRefresh(until: deadline) {
             for await path in NWPathMonitor() { return Self.permitsDownloads(path) }
             return false

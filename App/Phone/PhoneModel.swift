@@ -1231,7 +1231,22 @@ final class PhoneModel {
     /// was launched for this, then looks once. Returns whether anything is
     /// still on its way.
     #if os(iOS)
-    var shouldScheduleRefresh: Bool { activeCount > 0 || hasPhoneRegistration }
+    var shouldScheduleRefresh: Bool {
+        activeCount > 0 || hasPhoneRegistration || (phase == .launching && !demo && !defaults.bool(forKey: "offlineCleanupRequired"))
+    }
+
+    /// Keep an existing scheduling request until a complete check says it is safe to stop.
+    func checkScheduledArrivals() async -> Bool {
+        let generation = signOuts
+        await restoreBackgroundSession()
+        guard phase == .ready, signOuts == generation else { return shouldScheduleRefresh }
+        let previous = lastLibraryCheck
+        let waiting = await checkBackgroundArrivals()
+        guard signOuts == generation else { return shouldScheduleRefresh }
+        return waiting || Task.isCancelled || !lastActivitySucceeded || lastLibraryCheck == previous
+    }
+
+    @ObservationIgnored private var lastActivitySucceeded = false
 
     var hasPhoneRegistration: Bool {
         !demo && !defaults.bool(forKey: "offlineCleanupRequired") && (phase == .ready || store.load()?.current != nil)
@@ -1300,6 +1315,9 @@ final class PhoneModel {
         let current = signOuts
         let latest = try? await client.downloads()
         guard current == signOuts, !Task.isCancelled else { return false }
+        #if os(iOS)
+        lastActivitySucceeded = latest != nil
+        #endif
         if let latest {
             _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
                                           at: .now, lastCheck: lastLibraryCheck)

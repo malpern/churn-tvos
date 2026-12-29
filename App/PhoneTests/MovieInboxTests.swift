@@ -561,6 +561,44 @@ private final class PausedArtwork: HTTPTransport {
         #expect(count == 1)
     }
 
+    @Test func scheduledArrivalsStopOnlyAfterSuccessfulEmptyResult() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.lose("GET activity")
+        #expect(await rig.model.checkScheduledArrivals())
+        rig.churn.answer("GET activity", ["items":[] as [Any]])
+        #expect(!(await rig.model.checkScheduledArrivals()))
+    }
+
+    @Test func scheduledRefreshSurvivesUnavailablePairingStore() async {
+        let rig = PhoneRig()
+        await rig.model.restoreBackgroundSession()
+        #expect(rig.model.phase == .launching)
+        #expect(rig.model.shouldScheduleRefresh)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func interruptedSubtitleRetryCanResumeImmediately() async throws {
+        let rig = await PhoneRig.ready()
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, ["phoneId": "phone", "requests": [["id": "one", "itemId": "j1"]]])
+        var reply = Fixture.playback()
+        var item = try #require(reply["item"] as? [String: Any])
+        item["subtitles"] = [["index": 2, "title":"English", "language":"eng", "url":"/api/v1/playback/items/j1/subtitles/2"]]
+        reply["item"] = item
+        rig.churn.answer("GET playback/items/j1", reply)
+        await rig.model.checkQueuedDownloads()
+        let shelf = rig.model.offline
+        try #require(shelf.title("j1")?.pendingCaptions == true)
+        let client = try #require(rig.model.client?.wifiOnly)
+        let started = rig.churn.suspend("GET playback/items/j1")
+        let task = Task { await shelf.resumeExtras(client) { true } }
+        for await _ in started { break }
+        task.cancel()
+        await task.value
+        rig.churn.answer("GET playback/items/j1/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+        await shelf.resumeExtras(client) { true }
+        #expect(shelf.captions("j1")?.contains("Hello") == true)
+    }
+
     @Test func arrivalKeepsRefreshScheduledWhenPairingIsUnavailable() async throws {
         let rig = PhoneRig(signedIn: household())
         var list = ArrivalList()
