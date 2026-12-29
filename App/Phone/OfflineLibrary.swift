@@ -19,7 +19,11 @@ final class OfflineLibrary {
 
     private(set) var shelf: OfflineShelf
     // Keep unsent stops separate from Downloads so they survive removing the video.
-    private var finished: OfflineShelf
+    private var stops: [OfflineTitle] = []
+    @ObservationIgnored private var stopsFile: URL?
+    #if os(iOS)
+    @ObservationIgnored var onlineForPlayback: @Sendable () -> Bool = { NetworkWatch.shared.isOnline }
+    #endif
     @ObservationIgnored private var deliveries: [OfflineTitle: Task<Bool, Never>] = [:]
     @ObservationIgnored private var completionOwner: String?
 
@@ -34,7 +38,30 @@ final class OfflineLibrary {
         playbackGeneration = UUID()
         viewer = (person, ChurnClient(baseURL: server, token: client.token, transport: PlaybackTransport(base: transport)))
         completionOwner = owner
-        finished = OfflineShelf(directory: directory.appending(path: "finished").appending(path: owner))
+        let file = directory.appending(path: "finished").appending(path: owner)
+        stopsFile = file
+        stops = (try? JSONDecoder().decode([OfflineTitle].self, from: Data(contentsOf: file))) ?? []
+    }
+
+    // Keep memory and disk in the same order, including when storage is full.
+    private func saveStops(_ updated: [OfflineTitle]) throws {
+        guard let stopsFile else { throw CancellationError() }
+        try FileManager.default.createDirectory(at: stopsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(updated).write(to: stopsFile, options: .atomic)
+        stops = updated
+    }
+
+    private func firstStop(_ id: String) -> OfflineTitle? {
+        stops.first { $0.id == id }
+    }
+
+    func queueReplayStop(_ replay: OfflineTitle, positionTicks: Int, generation: UUID) throws -> Bool {
+        guard generation == playbackGeneration, firstStop(replay.id) != nil else { return false }
+        var stop = replay
+        stop.positionTicks = positionTicks
+        stop.unsent = true
+        try saveStops(stops + [stop])
+        return true
     }
     /// Downloads Churn wouldn't start, by item, until tried again.
     private(set) var problems: [String: String] = [:]
@@ -108,7 +135,6 @@ final class OfflineLibrary {
         self.deleteItem = deleteItem ?? { try FileManager.default.removeItem(at: $0) }
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
-        finished = OfflineShelf(directory: directory.appending(path: "finished"))
         events.library = self
         if let name {
             let id = Bundle.main.bundleIdentifier ?? "churn"
@@ -474,18 +500,20 @@ final class OfflineLibrary {
     func removeAll() async {
         storagePrompt = nil
         downloadGeneration += 1
-        for title in finished.titles { _ = try? finished.remove(title.id) }
         playbackGeneration = UUID()
         viewer = nil
         completionOwner = nil
         for task in deliveries.values { task.cancel() }
         deliveries.removeAll()
+        stopsFile = nil
+        stops = []
+        try? FileManager.default.removeItem(at: directory.appending(path: "finished"))
         for title in shelf.titles { await remove(title.id) }
     }
 
     var pendingPositions: [OfflineTitle] {
-        finished.unsent + shelf.unsent.filter { title in
-            finished.title(title.id)?.matchesDownload(title) != true
+        stops + shelf.unsent.filter { title in
+            firstStop(title.id)?.matchesDownload(title) != true
         }
     }
 
@@ -497,19 +525,25 @@ final class OfflineLibrary {
         title.positionTicks = positionTicks
         title.unsent = true
         // Don't discard the only record of an offline viewing if storage is full.
-        var pending = finished
-        do { try pending.add(title) } catch { return }
-        finished = pending
+        do { try saveStops(stops + [title]) } catch { return }
         // Don't leave a second, older position behind if the file can't be deleted.
         try? shelf.played(title.id, positionTicks: positionTicks, sent: true)
         completeRemoval(title.id)
     }
 
-    func isCompletion(_ title: OfflineTitle) -> Bool { finished.title(title.id) == title }
+    func isCompletion(_ title: OfflineTitle) -> Bool { stops.contains(title) }
 
     /// A refresh and a replay can both need the previous stop at the same time.
     func deliverCompletion(for id: String, client: ChurnClient) async -> Bool {
-        guard let stop = finished.title(id) else { return true }
+        let generation = playbackGeneration
+        while let stop = firstStop(id) {
+            guard generation == playbackGeneration, await deliver(stop, client: client) else { return false }
+        }
+        return generation == playbackGeneration
+    }
+
+    private func deliver(_ stop: OfflineTitle, client: ChurnClient) async -> Bool {
+        let id = stop.id
         guard let viewer, viewer.client == client, client.token != nil else { return false }
         let generation = playbackGeneration
         if let delivery = deliveries[stop] { return await delivery.value }
@@ -520,7 +554,7 @@ final class OfflineLibrary {
                   (try? await viewer.client.report(itemId: id, .stop, stop.stopReport)) != nil,
                   generation == playbackGeneration else { return false }
             acknowledge(stop)
-            return finished.title(id) == nil
+            return firstStop(id) != stop
         }
         deliveries[stop] = delivery
         let sent = await delivery.value
@@ -533,7 +567,7 @@ final class OfflineLibrary {
         guard generation == playbackGeneration else { return }
         var sent = false
         if let client {
-            if finished.title(title.id)?.matchesDownload(title) == true {
+            if firstStop(title.id)?.matchesDownload(title) == true {
                 if kind == .stop { _ = await deliverCompletion(for: title.id, client: client) }
                 return
             }
@@ -547,7 +581,7 @@ final class OfflineLibrary {
     }
 
     func reported(_ title: OfflineTitle, kind: PlaybackReport.Kind, positionTicks: Int, sent: Bool) {
-        if let stop = finished.title(title.id), stop.matchesDownload(title) {
+        if let stop = firstStop(title.id), stop.matchesDownload(title) {
             if kind == .stop, sent, positionTicks == stop.positionTicks {
                 acknowledge(stop)
             }
@@ -558,16 +592,17 @@ final class OfflineLibrary {
     }
 
     func acknowledge(_ title: OfflineTitle) {
-        if finished.title(title.id) == title {
+        if firstStop(title.id) == title {
             // A failed unlink can leave the download and its earlier seek on disk.
             // Retire that seek before dropping the completion that hides it.
             if shelf.title(title.id)?.matchesDownload(title) == true {
                 do { try shelf.played(title.id, positionTicks: title.positionTicks, sent: true) }
                 catch { return }
             }
-            var pending = finished
-            do { try pending.remove(title.id) } catch { return }
-            finished = pending
+            guard let index = stops.firstIndex(of: title) else { return }
+            var pending = stops
+            pending.remove(at: index)
+            try? saveStops(pending)
         } else if shelf.title(title.id) == title {
             played(title.id, positionTicks: title.positionTicks, sent: true)
         }

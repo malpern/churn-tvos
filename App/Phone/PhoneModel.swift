@@ -1037,14 +1037,15 @@ final class PhoneModel {
     // MARK: Watching
 
     private func sendOfflinePositions(_ client: ChurnClient) async {
+        var blocked = Set<String>()
         for title in offline.pendingPositions {
             guard self.client == client else { return }
-            guard offline.pendingPositions.contains(title) else { continue }
+            guard !blocked.contains(title.id), offline.pendingPositions.contains(title) else { continue }
             if offline.isCompletion(title) {
-                guard await offline.deliverCompletion(for: title.id, client: client) else { return }
+                if await !offline.deliverCompletion(for: title.id, client: client) { blocked.insert(title.id) }
                 continue
             }
-            guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return }
+            guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { continue }
             offline.acknowledge(title)
         }
     }

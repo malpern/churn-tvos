@@ -306,9 +306,10 @@ final class ItemSession {
         guard let url = offline.playableURL(id), let title = offline.title(id) else { return nil }
         savedTitle = title
         let (client, offline, generation) = (client, offline, generation)
+        let online = offline.onlineForPlayback
         let reporter = PlaybackReporter(playSessionId: title.playSessionId, mediaSourceId: title.mediaSourceId,
                                         playbackMethod: title.playbackMethod.rawValue) { kind, report in
-            await offline.sendPlayback(title, kind: kind, report: report, client: NetworkWatch.shared.isOnline ? client : nil, generation: generation)
+            await offline.sendPlayback(title, kind: kind, report: report, client: online() ? client : nil, generation: generation)
         }
         return Source(item: AVPlayerItem(asset: AVURLAsset(url: url)),
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
@@ -330,7 +331,12 @@ final class ItemSession {
                                                 audio: request.audio, client: client)
         let item = stream.item
         let itemId = item.id
+        let replay = OfflineTitle(item: item, seriesId: nil, addedAt: .now)
         let reporter = PlaybackReporter(item: item) { kind, report in
+            if kind == .stop, try await offline.queueReplayStop(replay, positionTicks: report.positionTicks, generation: generation) {
+                _ = await offline.deliverCompletion(for: itemId, client: client)
+                return
+            }
             guard await offline.playbackGeneration == generation,
                   await offline.deliverCompletion(for: itemId, client: client),
                   await offline.playbackGeneration == generation else { return }

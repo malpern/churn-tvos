@@ -75,6 +75,8 @@ import UIKit
         defer { rig.stop() }
         let title = try #require(rig.offline.title("j1"))
         rig.offline.finishEpisode(title, positionTicks: Ticks.ticks(8))
+        rig.offline.selectViewer(client: ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server),
+                                 person: "lee", transport: rig.server)
         await rig.offline.removeAll()
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         reopened.selectSam(rig.server)
@@ -113,6 +115,42 @@ import UIKit
         #expect(rig.offline.pendingPositions.count == 1)
     }
 
+    @Test func rejectedCompletionDoesNotBlockOtherTitles() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: Ticks.ticks(8))
+        rig.offline.played("j2", positionTicks: 10, sent: false)
+        rig.server.answer("POST playback/items/j1/stop", status: 404, [:] as [String: Any])
+        let model = PhoneModel(services: PhoneServices(transport: rig.server, store: MemoryPairingStore(household()),
+                                                       defaults: freshDefaults(), cookies: MemoryCookieJar(),
+                                                       notices: FakeNotices(), activity: FakeActivity(),
+                                                       offline: rig.offline, spotlight: nil))
+        await model.start()
+        #expect(rig.offline.pendingPositions.map(\.id) == ["j1"])
+        #expect(rig.server.requested("POST playback/items/j2/stop"))
+    }
+
+    @Test func streamedReplaySurvivesARejectedCompletion() async throws {
+        let rig = try Rig(savedEpisodes: true)
+        defer { rig.stop() }
+        let title = try #require(rig.offline.title("j1"))
+        rig.offline.finishEpisode(title, positionTicks: Ticks.ticks(8))
+        rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
+        let session = try await rig.play()
+        await session.close()?.value
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectSam(rig.server)
+        try #require(reopened.pendingPositions.count == 2)
+        let replay = try #require(reopened.pendingPositions.last)
+        #expect(replay.positionTicks < Ticks.ticks(8))
+        rig.server.answer("POST playback/items/j1/stop", [:] as [String: Any])
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        #expect(await reopened.deliverCompletion(for: "j1", client: client))
+        #expect(reopened.pendingPositions.isEmpty)
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == replay.positionTicks)
+    }
+
     @Test func failedAcknowledgementKeepsTheCompletionPending() async throws {
         let rig = try Rig(savedEpisodes: true)
         defer { rig.stop() }
@@ -134,7 +172,7 @@ import UIKit
         let leftover = rig.folder.appending(path: "leftover")
         try rig.blockCompletionWrites()
         await rig.offline.removeAll()
-        try FileManager.default.removeItem(at: directory)
+        if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
         try FileManager.default.moveItem(at: leftover, to: directory)
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         reopened.selectSam(rig.server)
@@ -444,6 +482,7 @@ private final class Rig {
     }
 
     func play(_ request: PlayRequest, disconnected: Bool = false) async throws -> ItemSession {
+        offline.onlineForPlayback = { !disconnected }
         player.present(request,
                        client: disconnected ? nil : ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: server),
                        offline: offline) { _ in nil }
