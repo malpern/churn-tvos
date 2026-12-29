@@ -678,6 +678,43 @@ private final class PausedArtwork: HTTPTransport {
         #expect(reads() == before + 2)
     }
 
+    @Test func recentLibraryStillChecksForRevocationOnAnIdlePhone() async {
+        let defaults = freshDefaults()
+        let first = PhoneRig(signedIn: household(), defaults: defaults)
+        await first.model.start()
+        let rig = PhoneRig(signedIn: household(), defaults: defaults)
+        rig.churn.answer("GET activity",["items":[] as [Any]])
+        rig.churn.answer(inbox,status:503, [:] as [String:String])
+        rig.churn.answer("GET auth/session",status:401, [:] as [String:String])
+        await rig.model.phoneRefresh(until:.now.advanced(by:.seconds(8)))
+        #expect(!rig.churn.requested("GET library"))
+        #expect(rig.store.saved == nil)
+    }
+
+    @Test func failedLookupCanRetryOnNextPass() async {
+        let rig = await PhoneRig.ready()
+        rig.model.downloadWiFi = true
+        rig.churn.answer(inbox, ["phoneId":"p","requests":[["id":"one","itemId":"new"]]])
+        rig.churn.lose("GET library")
+        await rig.model.checkQueuedDownloads()
+        rig.churn.answer("GET library", ["state":"ok","items":[["id":"new","type":"Movie","name":"New"]]])
+        rig.churn.answer("GET playback/items/new",Fixture.playback("new"))
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.offline.hasTransferOrCopy("new"))
+    }
+
+    @Test func fullInboxSnapshotRetiresExpiredRequests() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer(inbox, ["phoneId":"p","requests":[["id":"one","itemId":"j1"]]])
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.movieInbox.count == 1)
+        rig.churn.answer(inbox, ["phoneId":"p","requests":[] as [[String:String]]])
+        rig.model.downloadWiFi = true
+        await rig.model.checkQueuedDownloads()
+        #expect(rig.model.movieInbox.isEmpty)
+        #expect(!rig.churn.requested("GET playback/items/j1"))
+    }
+
     @Test func foregroundFinishesInterruptedFirstLook() async {
         let rig = PhoneRig(signedIn: household())
         await rig.model.restoreBackgroundSession()

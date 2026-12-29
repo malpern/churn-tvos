@@ -10,6 +10,8 @@ public struct MovieTransfer: Decodable, Identifiable, Sendable {
     public let itemId: String
 }
 
+/// A complete snapshot after expiry and acknowledgements. No pagination.
+/// Only an unsuccessful request leaves the previous snapshot in force.
 public struct PhoneInbox: Decodable, Sendable {
     public let phoneId: String
     public let requests: [MovieTransfer]

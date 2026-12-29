@@ -802,6 +802,7 @@ final class PhoneModel {
         let session = signOuts
         checkingInbox = true
         checkedLibraryThisPass = false
+        successfulLookup = false
         defer { checkingInbox = false }
         guard let deadline else {
             await processQueues(client, session: session, deadline: nil, waitUntil: waitUntil)
@@ -839,6 +840,7 @@ final class PhoneModel {
         }
     }
 
+    @ObservationIgnored private var successfulLookup = false
     @ObservationIgnored private var checkedLibraryThisPass = false
     @ObservationIgnored private var libraryWaiters: [CheckedContinuation<Void, Never>]?
 
@@ -849,24 +851,27 @@ final class PhoneModel {
             (0..<Self.libraryMaxAge).contains(now.timeIntervalSince($0.value))
         }
         guard ids.contains(where: { recent[$0] == nil }) else { return }
-        for id in ids { recent[id] = now }
-        if !demo { defaults.set(recent, forKey: key) }
         if libraryWaiters != nil {
             await withCheckedContinuation { libraryWaiters?.append($0) }
-            return
-        }
-        guard !checkedLibraryThisPass else { return }
-        checkedLibraryThisPass = true
-        libraryWaiters = []
-        defer {
+        } else if !checkedLibraryThisPass {
+            checkedLibraryThisPass = true
+            libraryWaiters = []
+            let original = library
+            if let response = try? await client.wifiOnly.library(), response.state == .ok,
+               session == signOuts, library == original, !Task.isCancelled {
+                library = response.items
+                successfulLookup = true
+            }
             let waiting = libraryWaiters ?? []
             libraryWaiters = nil
             for waiter in waiting { waiter.resume() }
         }
-        let original = library
-        if let response = try? await client.wifiOnly.library(), response.state == .ok, session == signOuts, library == original, !Task.isCancelled {
-            library = response.items
+        guard successfulLookup, session == signOuts, !Task.isCancelled, !demo else { return }
+        recent = (defaults.dictionary(forKey: key) as? [String:Date] ?? [:]).filter {
+            (0..<Self.libraryMaxAge).contains(now.timeIntervalSince($0.value)) || $0.value > now
         }
+        for id in ids { recent[id] = Date.now }
+        defaults.set(recent, forKey: key)
     }
 
     private(set) var failedRequests: [String: String] = [:] {
@@ -956,8 +961,8 @@ final class PhoneModel {
                 freshMovieRequests.insert(request.id)
             }
             freshMovieRequests.formIntersection(incoming.map(\.id))
-            // A partial inbox cannot cancel an explicit retry requirement.
-            // IDs are unique. A replacement therefore gets its own attempt.
+            // The server returns the entire outstanding queue for this phone
+            // after receipts and expiry. An absent request is no longer active.
             movieInbox = incoming
             return true
         } catch let error as ChurnError where error.isUnauthorized {
@@ -1268,7 +1273,10 @@ final class PhoneModel {
             downloadsKnown = true
         }
         if skipIdleLibrary, activeCount == 0, downloads.items.isEmpty,
-           Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge { return false }
+           Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge {
+            if needsForegroundValidation { await validateRestoredSession(foreground:false) }
+            return false
+        }
         await refreshLibrary(foreground: false)
         guard current == signOuts, !Task.isCancelled else { return false }
         // Before the system suspends the app again.
