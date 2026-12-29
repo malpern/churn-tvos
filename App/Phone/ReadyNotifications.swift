@@ -30,17 +30,26 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
         _ = try? await center.requestAuthorization(options: [.alert, .sound])
     }
 
-    func post(_ arrivals: [Arrival], image: (String?) -> URL?) async {
-        guard !arrivals.isEmpty,
-              await center.notificationSettings().authorizationStatus == .authorized else { return }
+    func post(_ arrivals: [Arrival], image: (String?) -> URL?) async -> Set<String> {
+        guard !arrivals.isEmpty, !Task.isCancelled else { return [] }
+        let status = await center.notificationSettings().authorizationStatus
+        guard !Task.isCancelled else { return [] }
+        guard status == .authorized else { return Set(arrivals.map(\.key)) }
+        var delivered = Set<String>()
         for arrival in arrivals {
+            if Task.isCancelled { break }
             let notice = ReadyNotice(arrival)
             let content = Self.content(notice)
             if let url = image(notice.imageUrl), let poster = await Self.poster(url, id: notice.id) {
                 content.attachments = [poster]
             }
-            try? await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
+            if Task.isCancelled { break }
+            do {
+                try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
+                delivered.insert(arrival.key)
+            } catch { continue }
         }
+        return delivered
     }
 
     /// Arrivals respect Focus. Reserve Time Sensitive delivery for VPN warnings.

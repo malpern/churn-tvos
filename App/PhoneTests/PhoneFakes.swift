@@ -11,7 +11,7 @@ final class FakeNotices: ReadyNoticing {
     private(set) var checks: [Bool] = []
 
     func askIfNeeded() async { asked += 1 }
-    func post(_ arrivals: [Arrival], image: (String?) -> URL?) async { posted.append(arrivals) }
+    func post(_ arrivals: [Arrival], image: (String?) -> URL?) async -> Set<String> { posted.append(arrivals); return Set(arrivals.map(\.key)) }
     func clear() { clears += 1 }
     func scheduleCheck(waiting: Bool) { checks.append(waiting) }
 

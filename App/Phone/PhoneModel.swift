@@ -619,6 +619,10 @@ final class PhoneModel {
         // can't send a header, so the token goes as Churn's session cookie.
         if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
         loadArrivals()
+        if let noticeKey, let data = defaults.data(forKey: noticeKey),
+           let pending = try? JSONDecoder().decode([String: PendingNotice].self, from: data) {
+            pendingNotices = pending
+        }
         #if os(iOS)
         if !demo, !loadLibrary, let saved = defaults.object(forKey: receiptKey + ".lastCheck") as? Date,
            saved <= .now {
@@ -1061,6 +1065,8 @@ final class PhoneModel {
 
     func signOut() {
         wakeSessionWaiters()
+        pendingNotices = [:]
+        postingNotices = false
         needsDownloadCleanup = false
         message = nil
         foregroundOpening = nil
@@ -1198,18 +1204,57 @@ final class PhoneModel {
             ? arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
             : []
         arrivals.prune(at: .now)
+        // Record undelivered notices before advancing the arrival list.
+        for arrival in new { pendingNotices[arrival.key] = PendingNotice(arrival: arrival) }
         saveArrivals()
-        if !new.isEmpty {
-            // Churn may have pushed some of these already.
-            let mine = demo ? Set(new.map(\.key)) : await client.claimReady(new.map(\.key))
-            guard generation == signOuts else { return }
-            await notices.post(new.filter { mine.contains($0.key) }) { image($0) }
-            guard generation == signOuts else { return }
-        }
+        await deliverNotices(client, generation: generation)
+        guard generation == signOuts else { return }
         await updateActivity()
         if foreground, generation == signOuts, response?.state == .ok, !Task.isCancelled {
             finishFirstLook()
         }
+    }
+
+    private struct PendingNotice: Codable {
+        let arrival: Arrival
+        var claimed = false
+    }
+    private var noticeKey: String? {
+        guard !demo, let client, let personId else { return nil }
+        return "pendingReady.\(client.baseURL.absoluteString).\(personId)"
+    }
+    private var pendingNotices: [String: PendingNotice] = [:] {
+        didSet {
+            guard let noticeKey else { return }
+            if pendingNotices.isEmpty { defaults.removeObject(forKey: noticeKey) }
+            else if let data = try? JSONEncoder().encode(pendingNotices) { defaults.set(data, forKey: noticeKey) }
+        }
+    }
+    private var postingNotices = false
+
+    private func deliverNotices(_ client: ChurnClient, generation: Int) async {
+        guard !postingNotices, !pendingNotices.isEmpty, !Task.isCancelled else { return }
+        postingNotices = true
+        defer { if generation == signOuts { postingNotices = false } }
+        let pending = pendingNotices.values.map(\.arrival).filter { arrival in
+            arrivals.items.contains { $0.key == arrival.key && $0.requestedAt == arrival.requestedAt && !$0.seen }
+        }
+        let valid = Set(pending.map(\.key))
+        pendingNotices = pendingNotices.filter { valid.contains($0.key) }
+        let keys = pending.filter { pendingNotices[$0.key]?.claimed == false }.map(\.key)
+        if !keys.isEmpty {
+            let mine = demo ? Set(keys) : await client.claimReady(keys)
+            guard generation == signOuts else { return }
+            for key in keys {
+                if mine.contains(key) { pendingNotices[key]?.claimed = true }
+                else { pendingNotices[key] = nil }
+            }
+        }
+        guard !Task.isCancelled else { return }
+        let ready = pending.filter { pendingNotices[$0.key]?.claimed == true }
+        let delivered = await notices.post(ready) { image($0) }
+        guard generation == signOuts else { return }
+        for key in delivered { pendingNotices[key] = nil }
     }
 
     /// The Lock Screen and Dynamic Island's On Its Way.
@@ -1260,7 +1305,7 @@ final class PhoneModel {
     /// still on its way.
     #if os(iOS)
     var shouldScheduleRefresh: Bool {
-        activeCount > 0 || hasPhoneRegistration || (phase == .launching && !demo && !defaults.bool(forKey: "offlineCleanupRequired"))
+        activeCount > 0 || !pendingNotices.isEmpty || hasPhoneRegistration || (phase == .launching && !demo && !defaults.bool(forKey: "offlineCleanupRequired"))
     }
 
     /// Keep an existing scheduling request until a complete check says it is safe to stop.
@@ -1271,7 +1316,7 @@ final class PhoneModel {
         let previous = lastLibraryCheck
         let waiting = await checkBackgroundArrivals()
         guard signOuts == generation else { return shouldScheduleRefresh }
-        return waiting || Task.isCancelled || !lastActivitySucceeded || lastLibraryCheck == previous
+        return waiting || !pendingNotices.isEmpty || Task.isCancelled || !lastActivitySucceeded || lastLibraryCheck == previous
     }
 
     @ObservationIgnored private var lastActivitySucceeded = false
@@ -1373,7 +1418,7 @@ final class PhoneModel {
             downloads = latest
             downloadsKnown = true
         }
-        if skipIdleLibrary, activeCount == 0, downloads.items.isEmpty,
+        if skipIdleLibrary, pendingNotices.isEmpty, activeCount == 0, downloads.items.isEmpty,
            Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge {
             await validateRestoredSession(foreground:false)
             return false
@@ -1401,7 +1446,7 @@ final class PhoneModel {
         } catch let error as ChurnError where error.isUnauthorized {
             guard current == signOuts else { return }
             signOut()
-            await removalTask?.value
+            if foreground { await removalTask?.value }
         } catch {
             // Keep local copies accessible offline. Validate again on return.
         }

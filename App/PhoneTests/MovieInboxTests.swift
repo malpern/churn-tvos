@@ -802,6 +802,55 @@ private struct TimingOutArtwork: HTTPTransport {
         #expect(rig.model.shouldScheduleRefresh)
     }
 
+    @Test(.timeLimit(.minutes(1))) func cancelledClaimSurvivesRelaunchExactlyOnce() async throws {
+        let defaults = freshDefaults()
+        let rig = PhoneRig(signedIn: household(), defaults: defaults)
+        var list = ArrivalList()
+        list.add(try decode(Fixture.dune), at: .now)
+        defaults.set(try JSONEncoder().encode(list), forKey: "arrivals.sam")
+        await rig.model.restoreBackgroundSession()
+        let response = ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]] as [String:Any]
+        rig.churn.answer("GET library", response)
+        let started = rig.churn.suspend("POST ready-alerts/claim")
+        let task = Task { await rig.model.phoneRefresh(until:.now.advanced(by:.seconds(90))) }
+        for await _ in started { break }
+        task.cancel()
+        await task.value
+        #expect(rig.notices.allPosted.isEmpty)
+        let next = PhoneRig(signedIn:household(),defaults:defaults)
+        next.churn.answer("GET library", response)
+        await next.model.start()
+        await next.model.refresh()
+        #expect(next.notices.allPosted.map(\.key) == [Fixture.duneKey])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func backgroundRevocationDoesNotWaitForCleanup() async {
+        let gate = AsyncStream<Void>.makeStream()
+        let rig = PhoneRig(signedIn:household(),reconnecting:Task { for await _ in gate.stream {} })
+        await rig.model.restoreBackgroundSession()
+        rig.churn.answer("GET auth/session",status:401, [:] as [String:String])
+        let began = AsyncStream<Void>.makeStream()
+        rig.model.offline.onReconnectWait = { began.continuation.finish() }
+        var returned = false
+        let refresh = Task {
+            _ = await rig.model.checkBackgroundArrivals()
+            returned = true
+            began.continuation.finish()
+        }
+        for await _ in began.stream {}
+        #expect(rig.store.saved == nil)
+        refresh.cancel()
+        let timeout = Task {
+            try? await Task.sleep(for:.seconds(2))
+            if !Task.isCancelled { gate.continuation.finish(); Issue.record("refresh still waiting for cleanup") }
+        }
+        await refresh.value
+        timeout.cancel()
+        gate.continuation.finish()
+        await timeout.value
+        #expect(returned)
+    }
+
     @Test func expiredPathBudgetStillDeliversArrival() async throws {
         let rig = PhoneRig(signedIn: household())
         var list = ArrivalList()
