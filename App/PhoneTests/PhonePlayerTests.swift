@@ -313,6 +313,20 @@ private final class WaitingForStop: HTTPTransport {
 
 @MainActor
 @Suite struct CompletionHistoryTests {
+    @Test func pausingBeforeTheFirstFrameDoesNotTimeOutTheReplay() {
+        let start = ContinuousClock.now
+        var replay = ItemSession.ReplayStart(previous: 0, started: start)
+        let paused = replay.timedOut(at: start + .seconds(60), paused: true)
+        let resumed = replay.timedOut(at: start + .seconds(61), paused: false)
+        let moved = replay.advanced(to: 0.2, playing: true)
+        #expect(!paused)
+        #expect(!resumed)
+        #expect(moved)
+        var buffering = ItemSession.ReplayStart(previous: 0, started: start)
+        let stalled = buffering.timedOut(at: start + .seconds(31), paused: false)
+        #expect(stalled)
+    }
+
     @Test func backwardSeekDuringStartupDoesNotDiscardReplay() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }

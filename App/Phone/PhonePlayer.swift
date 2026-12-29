@@ -248,6 +248,16 @@ final class ItemSession {
     private var player: AVPlayer?
     struct ReplayStart {
         var previous: Double
+        var started = ContinuousClock.now
+        var wasPaused = false
+
+        mutating func timedOut(at now: ContinuousClock.Instant, paused: Bool) -> Bool {
+            defer { wasPaused = paused }
+            // Count only uninterrupted attempts to play. The app can be
+            // suspended for the entire interval between two observations.
+            if paused || wasPaused { started = now }
+            return now >= started + .seconds(30)
+        }
 
         mutating func advanced(to position: Double, playing: Bool) -> Bool {
             defer { previous = position }
@@ -416,13 +426,12 @@ final class ItemSession {
                 // Ready to play doesn't guarantee that the first frame decodes.
                 // Protect a pending completion until the replay actually moves.
                 if offline.title(request.itemId)?.unsent == true {
-                    let deadline = ContinuousClock.now + .seconds(30)
                     while !closed && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {
                         if playerItem.status == .failed { throw playerItem.error ?? ChurnError.invalidAddress }
-                        guard ContinuousClock.now < deadline else {
+                        guard !replay.timedOut(at: .now, paused: paused) else {
                             throw ChurnError.http(status: 0, code: "timeout", message: String(localized: "The video didn't load."))
                         }
-                        try await Task.sleep(for: .milliseconds(50))
+                        try await Task.sleep(for: .milliseconds(paused ? 250 : 50))
                     }
                     guard !closed else { return }
                 }
