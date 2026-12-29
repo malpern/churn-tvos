@@ -864,6 +864,8 @@ final class PhoneUITests: XCTestCase {
         field.typeText("padington")
         XCTAssertTrue(app.staticTexts["Closest in Your Library"].waitForExistence(timeout: 10))
         attach(app, "search-closest")
+        // iPad can drop keyboard focus after the first result appears.
+        field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9) + "severence")
         let offer = app.buttons["Did you mean Severance?"]
         XCTAssertTrue(offer.waitForExistence(timeout: 10))
