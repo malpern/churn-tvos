@@ -743,18 +743,46 @@ private final class WaitingForStop: HTTPTransport {
         let unsigned = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
         library.selectPairing(paired)
         let first = try #require(library.title("j1"))
-        library.played(first.id, positionTicks: 42, sent: false)
+        var initial = first
+        initial.positionTicks = 42
+        await library.reportPlayback(first, viewing: library.beginViewing(first.id), kind: .stop,
+                                     report: initial.stopReport, client: paired, online: false)
         let key = library.beginViewing(first.id)
         await library.reportPlayback(first, viewing: key, kind: .start, report: first.stopReport, client: unsigned)
         #expect(!rig.server.requested("POST playback/items/j1/start"))
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         let latest = try #require(reopened.shelf.unsent.first)
-        #expect(latest.positionTicks == 0)
+        #expect(latest.positionTicks == 42)
         #expect(latest.positionID != nil)
         #expect(await reopened.syncPosition(latest, client: unsigned))
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
         #expect(await reopened.syncPosition(latest, client: paired))
-        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 0)
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
+    }
+
+    @Test func secondViewerDelaysButDoesNotLoseAnAcknowledgement() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
+        let pending = try #require(library.shelf.unsent.first)
+        let sync = Task { await library.syncPosition(pending, client: client) }
+        try #require(await eventually { transport.waiting != nil })
+        let key = UUID()
+        library.openingDownload(first.id, key: key)
+        transport.release()
+        #expect(await sync.value)
+        let lee = ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server)
+        library.selectPairing(lee)
+        library.beginViewing(first.id, key: key)
+        library.finishedOpening(first.id, key: key)
+        #expect(library.playableURL(first.id) != nil)
+        await library.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: lee)
+        #expect(library.title(first.id) == nil)
     }
 
     @Test func unpairedViewingStaysLocalAfterRestart() async throws {
@@ -805,7 +833,12 @@ private final class WaitingForStop: HTTPTransport {
                                activity: FakeActivity(), offline: library, spotlight: nil))
         await model.start()
         #expect(rig.server.requested("POST playback/items/j2/stop"))
+        #expect(library.playableURL("j2") == nil)
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.moveItem(at: rig.folder.appending(path: "saved"), to: path)
+        await model.refresh()
         #expect(library.title("j2") == nil)
+        #expect(rig.server.requests.filter { $0 == "POST playback/items/j2/stop" }.count == 1)
     }
 
     @Test func savedCompletionCanSyncWhenStorageIsFull() async throws {
@@ -822,6 +855,7 @@ private final class WaitingForStop: HTTPTransport {
         #expect(await reopened.syncPosition(pending, client: client))
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
         #expect(reopened.playableURL("j1") == nil)
+        #expect(reopened.title(first.id) == pending)
         try FileManager.default.removeItem(at: path)
         try FileManager.default.moveItem(at: rig.folder.appending(path: "saved"), to: path)
         let restored = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)

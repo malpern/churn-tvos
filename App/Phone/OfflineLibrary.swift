@@ -448,7 +448,9 @@ final class OfflineLibrary {
     private func deleteDownload(_ id: String) throws {
         guard let title = shelf.title(id) else { return }
         try deleteVideo(title)
-        try shelf.remove(id)
+        var remaining = shelf
+        try remaining.remove(id)
+        shelf = remaining
         if !streaming.contains(id) { retireViewing(id) }
         acknowledged[id] = nil
         removeDownloadDetails(id)
@@ -497,7 +499,7 @@ final class OfflineLibrary {
     @ObservationIgnored private var streaming: Set<String> = []
     func ownsPosition(_ title: OfflineTitle, client: ChurnClient?) -> Bool {
         guard let owner = title.positionPairing else { return true }
-        return owner == (client.flatMap(pairing) ?? selectedPairing ?? Data())
+        return owner == ((client == nil ? selectedPairing : client.flatMap(pairing)) ?? Data())
     }
 
     private func protectedPosition(_ id: String, owner: Data?) -> Bool {
@@ -514,10 +516,15 @@ final class OfflineLibrary {
     func finishedOpening(_ id: String, key: UUID) {
         guard opening[id] == key else { return }
         opening[id] = nil
+        resolveDeferredWork(id)
+    }
+
+    private func resolveDeferredWork(_ id: String) {
+        guard opening[id] == nil, !activePlayback.contains(id) else { return }
         let retry = deferredSync.removeValue(forKey: id)
-        if let accepted = acknowledged.removeValue(forKey: id), !activePlayback.contains(id) {
+        if let accepted = acknowledged.removeValue(forKey: id) {
             applyAcknowledgement(accepted)
-        } else if let (title, client, generation) = retry, !activePlayback.contains(id) {
+        } else if let (title, client, generation) = retry {
             Task {
                 guard generation == downloadGeneration else { return }
                 _ = await syncPosition(title, client: client)
@@ -598,7 +605,10 @@ final class OfflineLibrary {
         guard viewings[id] == viewing, activePlayback.contains(id) else { return }
         if kind == .stop { activePlayback.remove(id) }
         defer {
-            if kind == .stop, viewings[id] == viewing { retireViewing(id) }
+            if kind == .stop, viewings[id] == viewing {
+                retireViewing(id)
+                resolveDeferredWork(id)
+            }
         }
         let generation = downloadGeneration
         _ = await ordered(id) { [self] in
@@ -612,9 +622,13 @@ final class OfflineLibrary {
                         report: PlaybackReport, client: ChurnClient?, online: Bool = true,
                         replayFailed: @MainActor () -> Void = {}) async {
         defer {
-            if kind == .stop, viewings[title.id] == viewing { retireViewing(title.id) }
+            if kind == .stop, viewings[title.id] == viewing {
+                retireViewing(title.id)
+                resolveDeferredWork(title.id)
+            }
         }
         guard canReport(title, viewing: viewing) else { return }
+        if let client, pairing(client) == nil, owners[viewing] != nil { return }
         if let owner = client.flatMap(pairing) {
             guard owners[viewing] == nil || owners[viewing] == owner else { return }
             owners[viewing] = owner
@@ -719,11 +733,10 @@ final class OfflineLibrary {
         }
         guard (try? await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)) != nil,
               generation == downloadGeneration else { return false }
-        if opening[title.id] != nil {
-            acknowledged[title.id] = title
-        } else if !activePlayback.contains(title.id) {
-            applyAcknowledgement(title)
-        }
+        guard shelf.title(title.id) == title else { return true }
+        if let file = receipt(for: title) { try? Data().write(to: file, options: .atomic) }
+        acknowledged[title.id] = title
+        resolveDeferredWork(title.id)
         return true
     }
 
