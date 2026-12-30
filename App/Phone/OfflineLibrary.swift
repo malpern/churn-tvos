@@ -315,7 +315,7 @@ final class OfflineLibrary {
 
         let generation = downloadGeneration
         if let previous = shelf.title(itemId) {
-            await syncLocalPositions(client)
+            guard await syncLocalPositions(client) else { return }
             guard preparing[itemId] == attempt else { return }
             if previous.unsent, previous.positionPairing?.isEmpty == false { _ = await syncPosition(previous, client: client) }
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
@@ -740,14 +740,15 @@ final class OfflineLibrary {
         catch { pendingWrites[file] = saved }
     }
 
-    func syncLocalPositions(_ client: ChurnClient) async {
+    @discardableResult func syncLocalPositions(_ client: ChurnClient) async -> Bool {
         let pinned = sessionCookie(client)
         guard !shelf.unreadable, defaults?.bool(forKey: "pendingShelfSignOut") != true,
-              let owner = reportingOwner(client, cookie: pinned) else { return }
+              let owner = reportingOwner(client, cookie: pinned) else { return true }
         let generation = downloadGeneration
         for (file, record) in pendingWrites where record.owner == owner { try? writeResume(record, to: file) }
-        await syncRetired(client, owner: owner, generation: generation, pinned: pinned)
-        guard generation == downloadGeneration, resumeOwner(client) == owner else { return }
+        guard await syncRetired(client, owner: owner, generation: generation, pinned: pinned) else { return false }
+        var authorized = true
+        guard generation == downloadGeneration, resumeOwner(client) == owner else { return true }
         for title in shelf.titles where title.signedOut != true {
             guard let file = cookieFile(title, owner: owner),
                   let saved = savedResume(file), saved.owner == owner, !saved.synchronized,
@@ -755,14 +756,17 @@ final class OfflineLibrary {
             _ = await ordered(title.id) { [self] in
                 guard generation == downloadGeneration, sameCopy(title), owner == resumeOwner(client),
                       !activePlayback.contains(title.id), opening[title.id] == nil,
-                      pendingWrites[file] == nil, let current = savedResume(file), current.id == saved.id, !current.synchronized,
-                      (try? await client.report(itemId: title.id, .stop, report, viewing: saved.id,
-                                                expectedCookie: pinned)) != nil,
-                      generation == downloadGeneration, sameCopy(title) else { return false }
+                      pendingWrites[file] == nil, let current = savedResume(file), current.id == saved.id, !current.synchronized else { return false }
+                do { try await client.report(itemId: title.id, .stop, report, viewing: saved.id, expectedCookie: pinned) }
+                catch ChurnError.http(401,_,_) { authorized = false; return false }
+                catch { return false }
+                guard generation == downloadGeneration, sameCopy(title) else { return false }
                 confirmResume(file, owner: owner, id: saved.id)
                 return true
             }
+            if !authorized { return false }
         }
+        return true
     }
 
     func hasUnsentPosition(_ id: String, client: ChurnClient?) -> Bool {
@@ -966,9 +970,7 @@ final class OfflineLibrary {
             let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
             do { saved = try retire(id, resume) }
             catch {
-                if let prior = retiredStop(id,owner), prior.resume.id != viewing {
-                    try? markObsolete(prior.resume.id)
-                }
+                // Keep the durable stop until the replacement commits.
                 pendingRetired[file] = RetiredStop(item:id, resume:resume)
                 problems[id] = OfflineStorage.failureMessage(error)
                 replayFailed()
@@ -1453,12 +1455,13 @@ final class OfflineLibrary {
         }
     }
 
-    private func syncRetired(_ client: ChurnClient, owner: Data, generation: Int, pinned: HTTPCookie?) async {
+    private func syncRetired(_ client: ChurnClient, owner: Data, generation: Int, pinned: HTTPCookie?) async -> Bool {
+        var authorized = true
         let manager = FileManager.default
         for stop in pendingRetired.values where stop.resume.owner == owner {
             try? retire(stop.item, stop.resume)
         }
-        guard safeOutbox, let files = try? manager.contentsOfDirectory(at: outbox, includingPropertiesForKeys: nil) else { return }
+        guard safeOutbox, let files = try? manager.contentsOfDirectory(at: outbox, includingPropertiesForKeys: nil) else { return true }
         for file in files {
             guard safeOutbox, (try? manager.destinationOfSymbolicLink(atPath:file.path)) == nil, let data = try? Data(contentsOf: file),
                   let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
@@ -1504,11 +1507,14 @@ final class OfflineLibrary {
                     } else {
                         try await client.report(itemId: id, .stop, report, viewing: stop.resume.id, expectedCookie: pinned)
                     }
-                } catch { return false }
+                } catch ChurnError.http(401,_,_) { authorized = false; return false }
+                catch { return false }
                 guard generation == downloadGeneration, (try? Data(contentsOf: file)) == data else { return false }
                 return acknowledgeRetired(stop, file: file, client: client)
             }
+            if !authorized { return false }
         }
+        return true
     }
 
     private func acknowledgeRetired(_ stop: RetiredStop, file: URL, client: ChurnClient) -> Bool {
