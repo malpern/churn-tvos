@@ -173,6 +173,13 @@ final class PhoneModel {
     /// True when a panel of this Mac's own asks who may come in, so the window
     /// doesn't ask the same thing behind it.
     @ObservationIgnored var asksElsewhere: @MainActor () -> Bool = { false }
+    @ObservationIgnored var appIsActive: @MainActor () -> Bool = {
+        #if os(iOS)
+        UIApplication.shared.applicationState == .active
+        #else
+        NSApp.isActive
+        #endif
+    }
     @ObservationIgnored private let push: any RemotePushing
     @ObservationIgnored private let nearby: any NearbyFinding
     @ObservationIgnored private let home: any HomeFinding
@@ -2014,7 +2021,7 @@ final class PhoneModel {
 	}
 
 	@discardableResult
-	private func validateRestoredSession(foreground: Bool = true) async -> Bool {
+	private func validateRestoredSession(foreground: Bool = true, reopening: Bool = false) async -> Bool {
 		guard let client else { return false }
 
 		let current = signOuts
@@ -2025,6 +2032,9 @@ final class PhoneModel {
 			if foreground {
 				offlineLaunch = false
 				mustVerify = false
+				if servicesActive, !demo, reopening || (result.registrationRequired == true && appIsActive()) {
+					push.register()
+				}
 				activateServices(client)
 			} else if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
 			return true
@@ -2061,14 +2071,10 @@ final class PhoneModel {
 	}
 
 	private func activate(_ generation: Int) async {
-		let alreadyActive = servicesActive
-		let validated = await validateRestoredSession()
+		let validated = await validateRestoredSession(reopening:true)
 		guard generation == signOuts else { return }
         guard phase == .ready else { return }
 		if validated {
-			// After an unclean restart the server suspends pushes until
-			// each signed-in app renews, even if it previously succeeded.
-			if !demo && alreadyActive { push.register() }
 			await checkWaitingDevices()
 		}
 		guard generation == signOuts, phase == .ready, !libraryLoaded || Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
@@ -2199,6 +2205,7 @@ final class PhoneModel {
             let auth = try await client.session()
             guard !Task.isCancelled, generation == signOuts, !locallySignedOut, store.load() == saved else { return }
             guard auth.authenticated, auth.user?.id == recipient else { throw URLError(.userAuthenticationRequired) }
+            if auth.registrationRequired == true, phase == .ready, appIsActive() { push.register() }
             answeredDevices.insert(device.code)
             if waitingDevice?.code == device.code { waitingDevice = nil }
             if allow { try await client.approveDevice(device) } else { try await client.denyDevice(device) }

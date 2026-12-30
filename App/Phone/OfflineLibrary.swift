@@ -2066,15 +2066,15 @@ final class OfflineLibrary {
 
     /// The track in the viewer's language goes with the download, so captions
     /// can be turned on with no connection, whether or not they're on now.
-	private func saveCaptions(_ item: PlaybackItem, for title: OfflineTitle, client: ChurnClient) async throws {
+	private func saveCaptions(_ item: PlaybackItem, for title: OfflineTitle, client: ChurnClient, retry: Int? = nil) async throws {
 		guard let track = CaptionPreference.best(item.subtitles) else {
-			if title.pendingCaptions == true, matchesSavedTransfer(title) {
+			if title.pendingCaptions == true, matchesSavedTransfer(title, retry: retry) {
 				try shelf.update(title.id) { $0.pendingCaptions = nil }
 			}
 			return
 		}
 		let text = try await client.subtitles(track)
-		guard matchesSavedTransfer(title) else { return }
+		guard matchesSavedTransfer(title, retry: retry) else { return }
         guard let destination = localFile("captions", item.id, "vtt") else { return }
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
 		if (try? Data(text.utf8).write(to: destination, options: .atomic)) != nil, title.pendingCaptions == true {
@@ -2082,12 +2082,12 @@ final class OfflineLibrary {
 		}
     }
 
-	private func saveArtwork(_ title: OfflineTitle, client: ChurnClient) async throws {
+	private func saveArtwork(_ title: OfflineTitle, client: ChurnClient, retry: Int? = nil) async throws {
         let id = title.id
         let url = client.imageURL(itemId: id, maxWidth: 400)
 		let source: any HTTPTransport = title.wifiOnly == true || title.automaticWiFi == true ? WiFiTransport(base: artworkTransport) : artworkTransport
 		let (data, response) = try await source.send(URLRequest(url: url))
-		guard response.statusCode == 200, matchesSavedTransfer(title) else { return }
+		guard response.statusCode == 200, matchesSavedTransfer(title, retry: retry) else { return }
         guard let destination = localFile("art", id, "jpg") else { return }
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
 		if (try? data.write(to: destination, options: .atomic)) != nil, title.pendingArtwork == true {
@@ -2096,6 +2096,8 @@ final class OfflineLibrary {
 	}
 
 	func resumeExtras(_ client: ChurnClient, now: Date = .now, automatic:@MainActor ()->Bool = {true}, allowed: @MainActor () -> Bool) async {
+		let retry = downloadGeneration
+		guard selectedPairing == nil || pairing(client) == selectedPairing else { return }
 		let pending = shelf.titles.filter {
 			($0.automaticWiFi != true || automatic()) && ($0.pendingArtwork == true || $0.pendingCaptions == true) &&
 				($0.retryExtrasAfter ?? .distantPast) <= now && hasTransferOrCopy($0.id) && preparing[$0.id] == nil
@@ -2107,7 +2109,7 @@ final class OfflineLibrary {
 			 .dataNotAllowed, .internationalRoamingOff].contains(error.code)
 		}
 		for title in pending.prefix(3) {
-			func eligible() -> Bool { !Task.isCancelled && allowed() && (title.automaticWiFi != true || automatic()) && matchesSavedTransfer(title) }
+			func eligible() -> Bool { !Task.isCancelled && allowed() && (title.automaticWiFi != true || automatic()) && matchesSavedTransfer(title, retry: retry) }
 			guard eligible() else { return }
 			// Resume interrupted transfers after untouched titles.
 			try? shelf.update(title.id) { $0.retryExtrasAfter = now }
@@ -2115,7 +2117,7 @@ final class OfflineLibrary {
 				do {
 					let item = try await client.playback(itemId: title.id, quality: Self.quality)
 					if item.id == title.id, eligible() {
-						try await saveCaptions(item, for: title, client: client)
+						try await saveCaptions(item, for: title, client: client, retry: retry)
 					}
 				} catch is CancellationError { return }
 				catch let error as URLError where interrupted(error) { return }
@@ -2123,7 +2125,7 @@ final class OfflineLibrary {
 			}
 			guard eligible() else { return }
 			if title.pendingArtwork == true {
-				do { try await saveArtwork(title, client: client) }
+				do { try await saveArtwork(title, client: client, retry: retry) }
 				catch is CancellationError { return }
 				catch let error as URLError where interrupted(error) { return }
 				catch { /* Retry unavailable artwork later. */ }
@@ -2135,9 +2137,14 @@ final class OfflineLibrary {
 		}
     }
 
-    private func matchesSavedTransfer(_ title: OfflineTitle) -> Bool {
-        let current = shelf.title(title.id)
-        return preparing[title.id] == title.downloadID && current?.downloadID == title.downloadID && current?.removalRequested != true
+    private func matchesSavedTransfer(_ title: OfflineTitle, retry: Int? = nil) -> Bool {
+        guard let current = shelf.title(title.id), current.downloadID == title.downloadID,
+              current.removalRequested != true, current.signedOut != true else { return false }
+        // A later captions/artwork retry runs after preparation has finished.
+        if let retry {
+            return retry == downloadGeneration && preparing[title.id] == nil && hasTransferOrCopy(title.id)
+        }
+        return preparing[title.id] == title.downloadID
     }
 }
 

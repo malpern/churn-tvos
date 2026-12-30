@@ -113,7 +113,10 @@ private struct Signal: Sendable {
 	}
 
 	func saveMovie(_ id:String = "j1") async throws {
-		await seedVideo(id:id)
+		if let client = model.client {
+			churn.answer("GET playback/items/"+id,Fixture.playback(id))
+			await shelf.download(id, seriesId:nil, client:client)
+		} else { await seedVideo(id:id) }
 		let source = folder.appending(path: UUID().uuidString + ".mp4")
 		try Data([1]).write(to:source)
 		shelf.fileArrived(id, at:source, response:HTTPURLResponse(url:StubChurn.baseURL,statusCode:200,httpVersion:nil,headerFields:nil))

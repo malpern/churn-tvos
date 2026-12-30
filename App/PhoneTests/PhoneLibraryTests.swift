@@ -355,6 +355,25 @@ import Testing
         #expect(rig.notices.allPosted.count == 1)
     }
 
+    @Test func signingOutDuringTheClaimSuppressesThePreviousAccountsNotice() async throws {
+        let defaults = freshDefaults()
+        try savedArrival(in: defaults)
+        let rig = PhoneRig(signedIn: household(), defaults: defaults)
+        rig.churn.answer("GET library", ["state":"ok", "items":StubChurn.library + [Fixture.duneInLibrary]])
+        let route = "POST ready-alerts/claim"
+        rig.churn.answer(route, ["keys":[Fixture.duneKey]])
+        await rig.model.start()
+        let release = AsyncStream<Void>.makeStream()
+        _ = rig.churn.suspend(route, until:release.stream)
+        let refresh = Task { await rig.model.refreshDownloads() }
+        let requested = await eventually { rig.churn.requested(route) }
+        rig.model.signOut()
+        release.continuation.finish()
+        await refresh.value
+        #expect(requested)
+        #expect(rig.notices.allPosted.isEmpty)
+    }
+
     @Test func whatChurnAlreadyPushedIsNotSaidAgain() async throws {
         let defaults = freshDefaults()
         try savedArrival(in: defaults)
