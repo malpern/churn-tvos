@@ -567,7 +567,7 @@ final class ItemSession {
         }
         if UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let client, let next,
            next.id != savedTitle.id, offline.next(after: savedTitle.id)?.id == next.id {
-            offline.finishEpisode(savedTitle, viewing: viewing, ticks: Ticks.ticks(max(0, position)), client: client)
+            offline.finishEpisode(savedTitle, viewing: viewing, ticks: Ticks.ticks(max(0, position)), client: client, awaitingClose: true)
         }
         close()
         ended(next)

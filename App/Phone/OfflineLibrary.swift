@@ -553,6 +553,7 @@ final class OfflineLibrary {
         downloadGeneration += 1
         opening.removeAll()
         deferredSync.removeAll()
+        legacyStops.removeAll()
         acknowledged.removeAll()
         streaming.removeAll()
         cookieOwners.removeAll()
@@ -713,6 +714,7 @@ final class OfflineLibrary {
         return !original.isEmpty && original != owner
     }
 
+    @ObservationIgnored private var legacyStops: [String: OfflineTitle] = [:]
     @ObservationIgnored private var deferredSync: [String: (OfflineTitle, ChurnClient, Int)] = [:]
     @ObservationIgnored private var acknowledged: [String: OfflineTitle] = [:]
     private struct Opening {
@@ -752,6 +754,10 @@ final class OfflineLibrary {
     private func resolveDeferredWork(_ id: String) -> Task<Void, Never>? {
         guard opening[id] == nil, !activePlayback.contains(id) else { return nil }
         let retry = deferredSync.removeValue(forKey: id)
+        if let old = legacyStops.removeValue(forKey: id), shelf.title(id) == old {
+            _ = applyLegacyStop(old)
+            return nil
+        }
         if let accepted = acknowledged.removeValue(forKey: id), shelf.title(id) == accepted {
             applyAcknowledgement(accepted)
         } else if let (title, client, generation) = retry {
@@ -794,7 +800,7 @@ final class OfflineLibrary {
             copy.addedAt == title.addedAt && copy.path == title.path
     }
 
-    func finishEpisode(_ title: OfflineTitle, viewing: UUID, ticks: Int, client: ChurnClient) {
+    func finishEpisode(_ title: OfflineTitle, viewing: UUID, ticks: Int, client: ChurnClient, awaitingClose: Bool = false) {
         guard title.isEpisode, ticks > 0, matches(title, viewing: viewing), let owner = pairing(client) else { return }
         guard owners[viewing] == nil || owners[viewing] == owner, !protectedPosition(title.id, owner: owner) else { return }
         let previous = shelf.title(title.id).flatMap { receipt(for: $0) }
@@ -815,7 +821,7 @@ final class OfflineLibrary {
         if let previous, previous != shelf.title(title.id).flatMap({ receipt(for: $0) }) {
             try? FileManager.default.removeItem(at: previous)
         }
-        activePlayback.remove(title.id)
+        if !awaitingClose { activePlayback.remove(title.id) }
     }
 
     func reportTicket(_ id: String) -> UUID? { reports[id]?.0 }
@@ -1098,18 +1104,11 @@ final class OfflineLibrary {
                 do { try await client.report(itemId: title.id, .stop, title.stopReport, viewing: viewing) }
                 catch { return continueOnStorageError }
                 guard generation == downloadGeneration, shelf.title(title.id) == title else { return true }
-                var updated = shelf
-                do {
-                    try updated.update(title.id) {
-                        $0.finishedViewing = nil
-                        $0.unsent = false
-                        $0.positionTicks = 0
-                        $0.pendingStop = nil
-                    }
-                } catch { return continueOnStorageError }
-                shelf = updated
-                if let file = receipt(for: title) { try? FileManager.default.removeItem(at: file) }
-                return true
+                if opening[title.id] != nil || activePlayback.contains(title.id) {
+                    legacyStops[title.id] = title
+                    return true
+                }
+                return applyLegacyStop(title) || continueOnStorageError
             }
             // A rejected episode or unsupported endpoint must not starve
             // ordinary stops. Authentication failures affect the entire queue.
@@ -1128,6 +1127,21 @@ final class OfflineLibrary {
         }
         acknowledged[title.id] = title
         resolveDeferredWork(title.id)
+        return true
+    }
+
+    private func applyLegacyStop(_ title: OfflineTitle) -> Bool {
+        var updated = shelf
+        do {
+            try updated.update(title.id) {
+                $0.finishedViewing = nil
+                $0.unsent = false
+                $0.positionTicks = 0
+                $0.pendingStop = nil
+            }
+        } catch { return false }
+        shelf = updated
+        if let file = receipt(for: title) { try? FileManager.default.removeItem(at: file) }
         return true
     }
 
@@ -1186,6 +1200,14 @@ final class OfflineLibrary {
         let item: String
         let resume: CookieResume
         var completed: Bool?
+        var source: String?
+    }
+
+    // An outbox copy made before removal is redundant while the original
+    // download is still on the shelf, even if its viewing has since changed.
+    private func stillOnShelf(_ stop: RetiredStop) -> Bool {
+        guard let source = stop.source, let current = shelf.title(stop.item) else { return false }
+        return source == cookieFolder(current)?.lastPathComponent
     }
 
     @ObservationIgnored private var pendingRetired: [URL: RetiredStop] = [:]
@@ -1196,7 +1218,7 @@ final class OfflineLibrary {
         if let pending = pendingRetired[retiredFile(id,owner)] { return pending }
         guard let data = try? Data(contentsOf: retiredFile(id,owner)),
               let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
-              stop.item == id, stop.resume.owner == owner else { return nil }
+              stop.item == id, stop.resume.owner == owner, !stillOnShelf(stop) else { return nil }
         return stop
     }
 
@@ -1219,8 +1241,9 @@ final class OfflineLibrary {
     }
 
     @discardableResult
-    private func retire(_ item: String, _ resume: CookieResume, completed: Bool = false) throws -> Data {
-        let data = try JSONEncoder().encode(RetiredStop(item: item, resume: resume, completed: completed))
+    private func retire(_ item: String, _ resume: CookieResume, completed: Bool = false, source: OfflineTitle? = nil) throws -> Data {
+        let data = try JSONEncoder().encode(RetiredStop(item: item, resume: resume, completed: completed,
+                                                       source: source.flatMap(cookieFolder)?.lastPathComponent))
         try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
         let file = retiredFile(item, resume.owner)
         try data.write(to: file, options: .atomic)
@@ -1236,7 +1259,7 @@ final class OfflineLibrary {
             let owner = Data(SHA256.hash(data: Data("paired".utf8) + pairing))
             let id = title.finishedViewing ?? title.positionID ?? UUID()
             try retire(title.id, CookieResume(id: id, owner: owner, ticks: title.positionTicks,
-                                             report: title.pendingStop ?? title.stopReport), completed: title.finishedViewing != nil)
+                                             report: title.pendingStop ?? title.stopReport), completed: title.finishedViewing != nil, source: title)
         }
         guard let folder = cookieFolder(title) else { return }
         let manager = FileManager.default
@@ -1249,7 +1272,7 @@ final class OfflineLibrary {
         for file in files {
             let record = try JSONDecoder().decode(CookieResume.self, from: Data(contentsOf: file))
             guard !record.synchronized else { continue }
-            try retire(title.id, record)
+            try retire(title.id, record, source: title)
         }
     }
 
@@ -1268,6 +1291,10 @@ final class OfflineLibrary {
                 guard generation == downloadGeneration, resumeOwner(client) == owner, pendingRetired[file] == nil,
                       !activePlayback.contains(id), opening[id] == nil,
                       (try? Data(contentsOf: file)) == data else { return false }
+                if stillOnShelf(stop) {
+                    try? manager.removeItem(at: file)
+                    return false
+                }
                 if let newer = replacement(for: stop) {
                     // Never send the old stop while its replacement is waiting on disk.
                     if pendingWrites[newer] == nil { try? manager.removeItem(at: file) }

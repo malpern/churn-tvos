@@ -357,6 +357,7 @@ private struct PairingReportCheck: HTTPTransport {
 private final class WaitingForStop: HTTPTransport {
     let server: StubChurn
     private(set) var waiting: CheckedContinuation<Void, Never>?
+    var passPut = false
     private var blocked = false
     private var released = false
 
@@ -368,6 +369,7 @@ private final class WaitingForStop: HTTPTransport {
     init(_ server: StubChurn) { self.server = server }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if passPut && request.httpMethod == "PUT" { return try await server.send(request) }
         guard !blocked else {
             Issue.record("Unexpected additional request to the delayed transport")
             throw URLError(.badServerResponse)
@@ -566,6 +568,59 @@ private final class WaitingForStop: HTTPTransport {
         #expect(body["playSessionId"] as? String == "commentary")
         #expect(body["mediaSourceId"] as? String == "second")
         #expect(body["playbackMethod"] as? String == "transcode")
+    }
+
+    @Test func refreshBeforeReporterCloses() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let library = rig.offline
+        let title = try #require(library.title("j1"))
+        let slow = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:transport)
+        let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:rig.server)
+        let key = library.beginViewing(title.id, client:client)
+        let start = Task { await library.reportPlayback(title, viewing:key, kind:.start, report:title.stopReport, client:slow) }
+        try #require(await eventually { transport.waiting != nil })
+        library.finishEpisode(title,viewing:key,ticks:42,client:client,awaitingClose:true)
+        let pending = try #require(library.shelf.unsent.first)
+        let refresh = Task { await library.syncPosition(pending,client:client) }
+        transport.release()
+        await start.value
+        _ = await refresh.value
+        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
+        await library.reportPlayback(title,viewing:key,kind:.stop,report:title.stopReport,client:client)
+        #expect(library.title(title.id) == nil)
+    }
+
+    @Test(arguments:[false,true]) func openingDuringLegacyStop(replay:Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        transport.passPut = true
+        defer { transport.release() }
+        rig.server.answer("PUT playback/items/j1/stop",status:405,[:])
+        let library = rig.offline
+        let title = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:transport)
+        library.finishEpisode(title,viewing:library.beginViewing(title.id),ticks:42,client:client)
+        let pending = try #require(library.shelf.unsent.first)
+        let refresh = Task { await library.syncPosition(pending,client:client) }
+        try #require(await eventually { transport.waiting != nil })
+        let key = UUID()
+        library.openingDownload(title.id,key:key,client:client)
+        transport.release()
+        _ = await refresh.value
+        #expect(library.title(title.id) == pending)
+        if replay { library.beginViewing(title.id,key:key,client:client) }
+        library.finishedOpening(title.id,key:key)
+        if replay {
+            var newer = title
+            newer.positionTicks = 18
+            await library.reportPlayback(title,viewing:key,kind:.start,report:newer.stopReport,client:client,online:false)
+        }
+        #expect(library.title(title.id)?.positionTicks == (replay ? 18 : 0))
+        #expect(library.title(title.id)?.finishedViewing == nil)
     }
 
     @Test func closingBeforeAdvancementResumesDeferredSync() async throws {
@@ -942,7 +997,7 @@ private final class WaitingForStop: HTTPTransport {
         #expect(warned)
     }
 
-    @Test func failedRemovalPreservesUnsentHistory() async throws {
+    @Test(arguments:[true,false]) func failedRemovalPreservesUnsentHistory(replay:Bool) async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
@@ -953,6 +1008,21 @@ private final class WaitingForStop: HTTPTransport {
         let pending = library.shelf.unsent
         await library.remove(first.id)
         #expect(library.title(first.id)?.isReady == true)
+        if replay {
+            let folder = rig.folder.appending(path:"pending-stops")
+            try FileManager.default.setAttributes([.posixPermissions:0o500],ofItemAtPath:folder.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path) }
+            var newer = first
+            newer.positionTicks = 83
+            let key = library.beginViewing(first.id,client:client)
+            await library.reportPlayback(first,viewing:key,kind:.start,report:newer.stopReport,client:client,online:false)
+            let restored = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+            #expect(restored.retiredPosition(first.id,client:client) == nil)
+            #expect(restored.title(first.id)?.positionTicks == 83)
+            await restored.syncLocalPositions(client)
+            #expect(!rig.server.requested("PUT playback/items/j1/stop"))
+            return
+        }
         try FileManager.default.removeItem(at: #require(rig.offline.playableURL(first.id)))
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         await reopened.download(first.id, seriesId: nil, client: client.signedIn(with: "other"))
