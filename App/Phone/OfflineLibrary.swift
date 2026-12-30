@@ -563,6 +563,9 @@ final class OfflineLibrary {
         } catch {
             if shelf.title(id)?.signedOut == true { return }
             if shelf.title(id)?.isReady == true {
+                if shelf.title(id)?.removalRequested == true {
+                    try? shelf.update(id) { $0.removalRequested = nil }
+                }
                 problems[id] = String(localized: "Churn couldn't remove the video. Try again.")
                 return
             }

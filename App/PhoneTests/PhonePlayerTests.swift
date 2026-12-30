@@ -1206,6 +1206,20 @@ private final class WaitingForStop: HTTPTransport {
 		#expect(rig.offline.title("j1") == nil)
 	}
 
+	@Test func failedRemovalOfFlaggedCopyKeepsPlaybackAndRetry() async throws {
+		var shelf = OfflineShelf(directory: rig.folder)
+		try shelf.update("j1") { $0.removalRequested = true }
+		let copy = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
+			deleteItem: { _ in throw CocoaError(.fileWriteNoPermission) })
+		copy.reconcile(copy.shelf.titles, running: [])
+		#expect(copy.problems["j1"] != nil)
+		let reopened = rig.reopened
+		let video = try #require(reopened.playableURL("j1"))
+		try FileManager.default.removeItem(at:video)
+		await reopened.download("j1",seriesId:"show",client:rig.sam)
+		#expect(rig.server.requested("GET playback/items/j1"))
+	}
+
 	@Test func failedRemovalThenAutoDelete() async throws {
 		let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
 									 deleteItem: { _ in throw CocoaError(.fileWriteNoPermission) })
