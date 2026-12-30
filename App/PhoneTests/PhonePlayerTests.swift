@@ -967,6 +967,45 @@ private final class WaitingForStop: HTTPTransport {
         #expect(!rig.churn.requested("GET playback/items/j1"))
     }
 
+    @Test(arguments: [true, false])
+    func manualRemovalKeepsOnlyTheViewersReport(paired: Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: paired ? "token-sam" : nil, transport: rig.server)
+        let library = rig.offline
+        library.sessionCookie = { $0.signedIn(with: "first").sessionCookie }
+        var title = try #require(library.title("j1"))
+        title.positionTicks = 55
+        await library.reportPlayback(title, viewing: library.beginViewing(title.id, client: client), kind: .stop,
+                                     report: title.stopReport, client: client, online: false)
+        await library.remove(title.id)
+        #expect(library.title(title.id) == nil)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.sessionCookie = { $0.signedIn(with: "first").sessionCookie }
+        await reopened.syncLocalPositions(ChurnClient(baseURL: StubChurn.baseURL, token: "different", transport: rig.server))
+        let route = "POST playback/items/j1/stop"
+        #expect(!rig.server.requested(route))
+        await reopened.syncLocalPositions(client)
+        await reopened.syncLocalPositions(client)
+        #expect(rig.server.requests.filter { $0 == route }.count == 1)
+        #expect(rig.server.body(of: route)?["positionTicks"] as? Int == 55)
+    }
+
+    @Test func failedOutboxCleanupRetainsSignOutMarker() throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let defaults = freshDefaults()
+        let directory = rig.folder.appending(path: "pending-stops")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
+                                     deleteItem: { _ in throw CocoaError(.fileWriteUnknown) }, defaults: defaults)
+        library.prepareSignOut()
+        #expect(defaults.bool(forKey: "pendingShelfSignOut"))
+        _ = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server, defaults: defaults)
+        #expect(!defaults.bool(forKey: "pendingShelfSignOut"))
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+    }
+
     @Test func unreadableShelfSurvivesPendingSignOut() throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -1058,10 +1097,14 @@ private final class WaitingForStop: HTTPTransport {
             let key = reopened.beginViewing(first.id, stream: true, client: client)
             await reopened.reportStream(first.id, viewing: key, kind: .start, report: first.stopReport, client: client)
             #expect(session.resumePosition(reopened.title(first.id), server:10) == 55)
+            rig.server.lose("POST playback/items/j1/stop")
             await reopened.reportStream(first.id, viewing: key, kind: .stop, report: first.stopReport, client: client)
         }
-        await reopened.syncLocalPositions(client)
-        #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
+        let retry = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        retry.sessionCookie = reopened.sessionCookie
+        #expect(retry.retiredPosition("j1", client: client) == (stream ? 77 : 55))
+        await retry.syncLocalPositions(client)
+        #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == (stream ? 2 : 1))
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == (stream ? 77 : 55))
         if !stream {
             let copy = try #require(reopened.title(first.id))

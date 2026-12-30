@@ -234,7 +234,7 @@ final class OfflineLibrary {
     }
 
     var downloadingCount: Int {
-        shelf.titles.count { if case .downloading = $0.state { true } else { false } }
+        shelf.titles.count { if case .downloading = $0.state, $0.signedOut != true { true } else { false } }
     }
 
     /// The saved video, if it's ready to play.
@@ -499,6 +499,7 @@ final class OfflineLibrary {
 
     private func deleteDownload(_ id: String) throws {
         guard let title = shelf.title(id) else { return }
+        if title.signedOut != true { try preserveReports(title) }
         try deleteVideo(title)
         var remaining = shelf
         try remaining.remove(id)
@@ -529,6 +530,7 @@ final class OfflineLibrary {
         defaults?.set(true, forKey: "pendingShelfSignOut")
         do {
             try shelf.markSignedOut()
+            try deleteIfPresent(outbox)
             defaults?.removeObject(forKey: "pendingShelfSignOut")
         } catch {
             // In memory the old downloads are already inaccessible.
@@ -545,7 +547,6 @@ final class OfflineLibrary {
         owners.removeAll()
         viewings.removeAll()
         activePlayback.removeAll()
-        try? FileManager.default.removeItem(at: outbox)
     }
 
     func removeAll() async {
@@ -620,6 +621,7 @@ final class OfflineLibrary {
 
 
     private func resumeOwner(_ client: ChurnClient?) -> Data? {
+        guard defaults?.bool(forKey: "pendingShelfSignOut") != true else { return nil }
         guard let client else { return selectedPairing == nil ? Data("device".utf8) : nil }
         guard let owner = pairing(client) else { return cookieOwner(client) }
         guard selectedPairing == nil || selectedPairing == owner else { return nil }
@@ -837,9 +839,15 @@ final class OfflineLibrary {
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
             guard let owner, owner == resumeOwner(client) else { return false }
             let file = retiredFile(id, owner)
-            let old = try? Data(contentsOf: file)
-            guard (try? await client.report(itemId: id, kind, report, expectedCookie: pinned)) != nil else { return false }
-            if kind == .stop, generation == downloadGeneration, let old, (try? Data(contentsOf: file)) == old {
+            var saved: Data?
+            if kind == .stop, FileManager.default.fileExists(atPath: file.path) {
+                let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
+                do { saved = try retire(id, resume) }
+                catch { problems[id] = OfflineStorage.failureMessage(error) }
+            }
+            guard (try? await client.report(itemId: id, kind, report, viewing: saved == nil ? nil : viewing,
+                                            expectedCookie: pinned)) != nil else { return false }
+            if let saved, generation == downloadGeneration, (try? Data(contentsOf: file)) == saved {
                 try? FileManager.default.removeItem(at: file)
             }
             return true
@@ -1116,9 +1124,24 @@ final class OfflineLibrary {
         return outbox.appending(path: key)
     }
 
+    @discardableResult
+    private func retire(_ item: String, _ resume: CookieResume) throws -> Data {
+        let data = try JSONEncoder().encode(RetiredStop(item: item, resume: resume))
+        try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
+        try data.write(to: retiredFile(item, resume.owner), options: .atomic)
+        return data
+    }
+
     // Keep each viewer's latest stop independently of an evicted or completed
     // video. Only the credential that wrote it can send it.
     private func preserveReports(_ title: OfflineTitle) throws {
+        if title.unsent, acknowledged[title.id] != title, !hasReceipt(title),
+           let pairing = title.positionPairing, !pairing.isEmpty {
+            let owner = Data(SHA256.hash(data: Data("paired".utf8) + pairing))
+            let id = title.finishedViewing ?? title.positionID ?? UUID()
+            try retire(title.id, CookieResume(id: id, owner: owner, ticks: title.positionTicks,
+                                             report: title.pendingStop ?? title.stopReport))
+        }
         guard let folder = cookieFolder(title) else { return }
         let manager = FileManager.default
         for (file, record) in pendingWrites where file.deletingLastPathComponent().path == folder.path {
@@ -1130,9 +1153,7 @@ final class OfflineLibrary {
         for file in files {
             let record = try JSONDecoder().decode(CookieResume.self, from: Data(contentsOf: file))
             guard !record.synchronized else { continue }
-            try manager.createDirectory(at: outbox, withIntermediateDirectories: true)
-            let stop = RetiredStop(item: title.id, resume: record)
-            try JSONEncoder().encode(stop).write(to: retiredFile(title.id, record.owner), options: .atomic)
+            try retire(title.id, record)
         }
     }
 
@@ -1148,8 +1169,9 @@ final class OfflineLibrary {
                 guard generation == downloadGeneration, resumeOwner(client) == owner,
                       !activePlayback.contains(id), opening[id] == nil,
                       (try? Data(contentsOf: file)) == data else { return false }
-                if let current = shelf.title(id), let url = cookieFile(current, owner: owner),
-                   let record = savedResume(url), record.id == stop.resume.id {
+                if let current = shelf.title(id),
+                   current.positionID == stop.resume.id || current.finishedViewing == stop.resume.id ||
+                   cookieFile(current, owner: owner).flatMap(savedResume)?.id == stop.resume.id {
                     // The replacement failed before retiring the original copy.
                     try? manager.removeItem(at: file)
                     return false
@@ -1190,7 +1212,7 @@ final class OfflineLibrary {
             }
             // Unlike manual removal, leave the completed copy and its receipt
             // intact on failure. A refresh or relaunch retries just the deletion.
-            do { try preserveReports(title); try deleteDownload(title.id) } catch { return }
+            do { try deleteDownload(title.id) } catch { return }
         } else {
             played(title.id, positionTicks: title.positionTicks, sent: true)
             if shelf.title(title.id) == title, title.unsent {
