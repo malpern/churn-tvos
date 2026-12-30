@@ -1333,12 +1333,16 @@ final class OfflineLibrary {
 
     // Keep each viewer's latest stop independently of an evicted or completed
     // video. Only the credential that wrote it can send it.
-    private func preserveReports(_ title: OfflineTitle) throws {
-        if let obsolete = title.supersededStop {
+    private func markObsolete(_ obsolete: UUID?) throws {
+        if let obsolete {
             // Supersession must outlive the row when the old file resisted deletion.
             try FileManager.default.createDirectory(at: retiredAcknowledgements, withIntermediateDirectories: true)
             try Data([1]).write(to: retiredAcknowledgements.appending(path: obsolete.uuidString), options: .atomic)
         }
+    }
+
+    private func preserveReports(_ title: OfflineTitle) throws {
+        try markObsolete(title.supersededStop)
         if title.unsent, acknowledged[title.id] != title, !hasReceipt(title),
            let pairing = title.positionPairing, !pairing.isEmpty {
             let owner = Data(SHA256.hash(data: Data("paired".utf8) + pairing))
@@ -1365,6 +1369,7 @@ final class OfflineLibrary {
                 try manager.moveItem(at:file, to:quarantine.appending(path:UUID().uuidString))
                 continue
             }
+            try markObsolete(record.supersedes)
             guard !record.synchronized, title.supersededResumes?.contains(record.id) != true else { continue }
             try retire(title.id, record, source: title)
         }
@@ -1443,7 +1448,7 @@ final class OfflineLibrary {
                     do { try shelf.update(id) { $0.positionTicks = ticks } }
                     catch { return false }
                 }
-            } else if savedResume(destination)?.report == nil {
+            } else if savedResume(destination)?.report == nil || savedResume(destination)?.synchronized == true {
                 let acknowledged = CookieResume(id: stop.resume.id, owner: owner, ticks: ticks,
                                                 report: report, synchronized: true)
                 do { try writeResume(acknowledged, to: destination) }

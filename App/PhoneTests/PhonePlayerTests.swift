@@ -1529,6 +1529,28 @@ private final class WaitingForStop: HTTPTransport {
         #expect(recovered.shelf.titles.isEmpty)
     }
 
+    @Test func noFrameAfterRemovingPendingCompletion() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token:"sam", transport:rig.server)
+        let title = try #require(library.title("j1"))
+        library.finishEpisode(title,viewing:library.beginViewing(title.id),ticks:42,client:client)
+        await library.remove(title.id)
+        let session = ItemSession(request:PlayRequest(itemId:"j1",title:"Show"), client:client,
+                                  offline:library, churnPosition:nil, coordinate:{ _,_ in })
+        let controller = AVPlayerViewController()
+        var opened = false
+        await session.start(in:controller) { _ in
+            opened = true
+            Task { @MainActor in session.close() }
+        }
+        await session.closingReport?.value
+        #expect(opened)
+        #expect(!rig.server.requested("POST playback/items/j1/start"))
+        #expect(library.retiredPosition(title.id,client:client) == 0)
+    }
+
     @Test func noFrameDoesNotReplaceCookieResume() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -1585,7 +1607,7 @@ private final class WaitingForStop: HTTPTransport {
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
     }
 
-    @Test(arguments: ["stream","progress","disk","original"])
+    @Test(arguments: ["stream","progress","disk","original","readonly","twice"])
     func rotatedCookieDoesNotTrapEvictedCopy(mode: String) async throws {
         let stream = mode == "stream"
         let rig = try LibraryRig(savedEpisodes: true)
@@ -1604,13 +1626,39 @@ private final class WaitingForStop: HTTPTransport {
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         reopened.sessionCookie = { $0.signedIn(with: "first").sessionCookie }
-        if mode == "disk" {
+        if mode == "twice" {
+            for ticks in [71,82] {
+                first.positionTicks = ticks
+                let key = reopened.beginViewing(first.id, stream:true, client:client)
+                await reopened.reportStream(first.id,viewing:key,kind:.stop,report:first.stopReport,client:client)
+            }
+            let current = try #require(reopened.title(first.id))
+            #expect(reopened.localResume(current,client:client) == 82)
+            return
+        }
+        if mode == "disk" || mode == "readonly" {
+
             let url = rig.folder.appending(path: "replacement.mp4")
             try Data([1]).write(to: url)
             reopened.fileArrived(first.id, at: url, response: HTTPURLResponse(url: StubChurn.baseURL, statusCode: 200, httpVersion: nil, headerFields: nil))
             reopened.finished(first.id, error: nil)
             try #require(reopened.playableURL(first.id) != nil)
             var copy = try #require(reopened.title(first.id))
+            if mode == "readonly" {
+                let folder = rig.folder.appending(path:"pending-stops")
+                try FileManager.default.setAttributes([.posixPermissions:0o500],ofItemAtPath:folder.path)
+                defer { try? FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path) }
+                copy.positionTicks = 88
+                await reopened.reportPlayback(copy,viewing:reopened.beginViewing(copy.id,client:client),
+                                              kind:.stop,report:copy.stopReport,client:client)
+                await reopened.remove(copy.id)
+                let next = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+                next.sessionCookie = reopened.sessionCookie
+                await next.syncLocalPositions(client)
+                #expect(next.retiredPosition(copy.id,client:client) == nil)
+                #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
+                return
+            }
             let id = try #require(copy.downloadID)
             let folder = rig.folder.appending(path:"resume-" + id.uuidString)
             try Data([1]).write(to:folder)

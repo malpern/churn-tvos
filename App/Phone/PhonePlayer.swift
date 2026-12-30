@@ -266,7 +266,6 @@ final class ItemSession {
     }
 
     private var savedTitle: OfflineTitle?
-    private var streamingDownloadedItem = false
     private var waitingForMovement = false
     private var endedDuringStartup = false
     private let viewing = UUID()
@@ -372,7 +371,6 @@ final class ItemSession {
         let (offline, viewing) = (offline, viewing)
         // Cookie commentary shares only its own local resume record.
         let download = offline.title(itemId)
-        streamingDownloadedItem = download?.isReady == true
         let reporter = PlaybackReporter(item: item) { [weak self] kind, report in
             if let download, download.isReady {
                 await offline.reportPlayback(download, viewing: viewing, kind: kind, report: report, client: client) {
@@ -464,27 +462,25 @@ final class ItemSession {
             Task { await captions.start() }
             var replay = ReplayStart(previous: position)
             play(player)
-            if savedTitle != nil || streamingDownloadedItem {
-                // Ready to play doesn't guarantee that the first frame decodes.
-                // Protect a pending completion until the replay actually moves.
-                if offline.hasUnsentPosition(request.itemId, client: client) {
-                    waitingForMovement = true
-                    defer { waitingForMovement = false }
-                    while !closed && offline.isOpening(request.itemId, key: viewing) && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {
-                        if playerItem.status == .failed { throw playerItem.error ?? ChurnError.invalidAddress }
-                        guard !replay.timedOut(at: .now, paused: paused) else {
-                            throw ChurnError.http(status: 0, code: "timeout", message: String(localized: "The video didn't load."))
-                        }
-                        try await Task.sleep(for: .milliseconds(paused ? 250 : 50))
+            // Ready to play doesn't guarantee that the first frame decodes.
+            // Protect a pending completion until the replay actually moves.
+            if offline.hasUnsentPosition(request.itemId, client: client) {
+                waitingForMovement = true
+                defer { waitingForMovement = false }
+                while !closed && offline.isOpening(request.itemId, key: viewing) && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {
+                    if playerItem.status == .failed { throw playerItem.error ?? ChurnError.invalidAddress }
+                    guard !replay.timedOut(at: .now, paused: paused) else {
+                        throw ChurnError.http(status: 0, code: "timeout", message: String(localized: "The video didn't load."))
                     }
-                    guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
+                    try await Task.sleep(for: .milliseconds(paused ? 250 : 50))
                 }
-                if let savedTitle, !offline.sameCopy(savedTitle) {
-                    player.pause()
-                    close()
-                    ended(nil)
-                    return
-                }
+                guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
+            }
+            if let savedTitle, !offline.sameCopy(savedTitle) {
+                player.pause()
+                close()
+                ended(nil)
+                return
             }
             guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             offline.beginViewing(request.itemId, key: viewing, stream: savedTitle == nil, client: client)
@@ -560,9 +556,9 @@ final class ItemSession {
     private func reachedEnd() {
         guard !closed else { return }
         // An end notification or Skip Credits can beat the first replay sample.
-        if waitingForMovement, offline.isOpening(request.itemId, key: viewing), savedTitle.map(offline.sameCopy) ?? streamingDownloadedItem {
+        if waitingForMovement, offline.isOpening(request.itemId, key: viewing), savedTitle.map(offline.sameCopy) ?? true {
             endedDuringStartup = true
-            offline.beginViewing(request.itemId, key: viewing, stream: streamingDownloadedItem, client: client)
+            offline.beginViewing(request.itemId, key: viewing, stream: savedTitle == nil, client: client)
             offline.finishedOpening(request.itemId, key: viewing)
         }
         let destination = savedTitle == nil ? next : savedTitle.flatMap { offline.next(after: $0.id) }
