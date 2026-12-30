@@ -69,9 +69,9 @@ import UIKit
             let first = try library.firstEpisode()
             let client = transport.paired
             library.finish(first,client,Ticks.ticks(8))
-            let stop = try #require(library.shelf.unsent.first)
+            let stop = try library.pendingStop()
             let sync = Task { await library.syncPosition(stop, client: client) }
-            try #require(await eventually { transport.waiting != nil })
+            try await transport.waitForRequest()
             _ = try await rig.play(PlayRequest(itemId: "j1", title: "Show", audio: 1))
             try #require(await eventually {
                 library.title("j1")?.finishedViewing == nil && library.title("j1")?.positionID != stop.positionID
@@ -99,7 +99,7 @@ import UIKit
             let stop = Task {
                 await library.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: client)
             }
-            try #require(await eventually { transport.waiting != nil })
+            try await transport.waitForRequest()
             _ = try await rig.play()
             #expect(!rig.server.requested("POST playback/items/j1/start"))
             transport.release()
@@ -397,6 +397,7 @@ private final class WaitingForStop: HTTPTransport {
     var paired: ChurnClient { ChurnClient(baseURL: StubChurn.baseURL, token:"token-sam", transport:self) }
     let server: StubChurn
     private(set) var waiting: CheckedContinuation<Void, Never>?
+    func waitForRequest() async throws { try #require(await eventually { self.waiting != nil }) }
     var passPut = false
     private var blocked = false
     private var released = false
@@ -456,7 +457,7 @@ private final class WaitingForStop: HTTPTransport {
 								  offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
 		let controller = AVPlayerViewController()
 		let start = Task { await session.start(in: controller) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		await rig.offline.removeAll()
 		transport.release()
 		await start.value
@@ -467,7 +468,7 @@ private final class WaitingForStop: HTTPTransport {
 
 	@Test(.timeLimit(.minutes(1)))
 	func cookiePlaybackDoesNotChangePairedDownloads() async throws {
-		let first = try #require(rig.offline.title("j1"))
+		let first = try rig.offline.firstEpisode()
 		let paired = rig.paired
 		rig.offline.finishEpisode(first, viewing: rig.offline.beginViewing(first.id), ticks: 42, client: paired)
 		let pending = rig.offline.title(first.id)
@@ -509,7 +510,7 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		let client = rig.paired
 		library.finish(first,client,Ticks.ticks(8))
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		let path = rig.folder.appending(path: "offline.json")
 		let backup = rig.folder.appending(path: "saved")
 		try FileManager.default.moveItem(at: path, to: backup)
@@ -534,7 +535,7 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		let client = rig.paired
 		library.finish(first,client,Ticks.ticks(8))
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try library.pendingStop()
 		rig.server.forget("GET playback/items/j1")
 		let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", audio: 1),
 								  client: client, offline: library, churnPosition: nil, coordinate: { _, _ in })
@@ -569,7 +570,7 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		let client = rig.paired
 		library.finish(first,client,Ticks.ticks(8))
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try library.pendingStop()
 		var start = ItemSession.ReplayStart(previous: 6)
 		let jumped = start.advanced(to: 1, playing: false)
 		#expect(!jumped)
@@ -593,7 +594,7 @@ private final class WaitingForStop: HTTPTransport {
 		rig.server.lose("POST playback/items/j1/stop")
 		await library.reportPlayback(first, viewing: library.beginViewing(first.id), kind: .stop, report: commentary, client: client)
 		let reopened = rig.reopened
-		let retry = try #require(reopened.shelf.unsent.first)
+		let retry = try reopened.pendingStop()
 		#expect(await reopened.syncPosition(retry, client: client))
 		let body = try #require(rig.server.body(of: "POST playback/items/j1/stop"))
 		#expect(body["playSessionId"] as? String == "commentary")
@@ -609,9 +610,9 @@ private final class WaitingForStop: HTTPTransport {
 		let client = rig.sam
 		let key = library.beginViewing(title.id, client:client)
 		let start = Task { await library.reportPlayback(title, viewing:key, kind:.start, report:title.stopReport, client:slow) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		library.finishEpisode(title,viewing:key,ticks:42,client:client,awaitingClose:true)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		let refresh = Task { await library.syncPosition(pending,client:client) }
 		transport.release()
 		await start.value
@@ -629,9 +630,9 @@ private final class WaitingForStop: HTTPTransport {
 		let title = try library.firstEpisode()
 		let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:transport)
 		library.finish(title,client,42)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		let refresh = Task { await library.syncPosition(pending,client:client) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		let key = UUID()
 		library.openingDownload(title.id,key:key,client:client)
 		transport.release()
@@ -652,7 +653,7 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		let client = rig.paired
 		library.finish(first,client,Ticks.ticks(8))
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try library.pendingStop()
 		let opening = UUID()
 		library.openingDownload(first.id, key: opening)
 		#expect(await library.syncPosition(stop, client: client))
@@ -666,7 +667,7 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		let client = rig.paired
 		library.finish(first,client,Ticks.ticks(8))
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try library.pendingStop()
 		let lee = client.signedIn(with: "token-lee")
 		library.selectPairing(lee)
 		let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: lee,
@@ -687,9 +688,9 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		let client = transport.paired
 		library.finish(first,client,Ticks.ticks(8))
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try library.pendingStop()
 		let sync = Task { await library.syncPosition(stop, client: client) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		let opening = UUID()
 		library.openingDownload(first.id, key: opening)
 		transport.release()
@@ -707,9 +708,9 @@ private final class WaitingForStop: HTTPTransport {
 		let client = transport.paired
 		let key = library.beginViewing(first.id)
 		library.finishEpisode(first, viewing: key, ticks: 42, client: client)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		let sync = Task { await library.syncPosition(pending, client: client) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		let opening = UUID()
 		library.openingDownload(first.id, key: opening)
 		transport.release()
@@ -748,7 +749,7 @@ private final class WaitingForStop: HTTPTransport {
 		let progress = Task {
 			await library.reportPlayback(first, viewing: key, kind: .progress, report: first.stopReport, client: slow)
 		}
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		let last = PlaybackReport(positionTicks: 42, playSessionId: "old", mediaSourceId: nil,
 								  isPaused: true, playbackMethod: "direct")
 		let prior = library.reportTicket(first.id)
@@ -788,7 +789,7 @@ private final class WaitingForStop: HTTPTransport {
 		old.downloadID = UUID()
 		library.selectPairing(rig.paired)
 		library.played("j1", positionTicks: 42, sent: false)
-		let latest = try #require(library.shelf.unsent.first)
+		let latest = try library.pendingStop()
 		let key = library.beginViewing(old.id)
 		let client = rig.paired
 		await library.reportPlayback(old, viewing: key, kind: .stop, report: old.stopReport, client: client)
@@ -807,7 +808,7 @@ private final class WaitingForStop: HTTPTransport {
 		let start = Task {
 			await library.reportPlayback(first, viewing: key, kind: .start, report: first.stopReport, client: client)
 		}
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		let normal = rig.paired
 		let oldReport = Task {
 			await library.reportPlayback(first, viewing: key, kind: .progress, report: progress.stopReport, client: normal)
@@ -838,7 +839,7 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		let client = rig.paired
 		library.finish(first,client,Ticks.ticks(8))
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try library.pendingStop()
 		let replay = library.beginViewing(first.id)
 		await library.reportPlayback(first, viewing: replay, kind: .stop, report: first.stopReport, client: nil)
 		#expect(OfflineShelf(directory: rig.folder).title(first.id) == stop)
@@ -857,8 +858,8 @@ private final class WaitingForStop: HTTPTransport {
 		let progress = Task {
 			await library.reportPlayback(first, viewing: key, kind: .progress, report: first.stopReport, client: client)
 		}
-		try #require(await eventually { transport.waiting != nil })
-		let pending = try #require(library.shelf.unsent.first)
+		try await transport.waitForRequest()
+		let pending = try library.pendingStop()
 		let sync = Task { await library.syncPosition(pending, client: refresh) }
 		await Task.yield()
 		transport.release()
@@ -884,7 +885,7 @@ private final class WaitingForStop: HTTPTransport {
 		await library.reportPlayback(first, viewing: key, kind: .start, report: first.stopReport, client: unsigned)
 		#expect(!rig.server.requested("POST playback/items/j1/start"))
 		let reopened = rig.reopened
-		let latest = try #require(reopened.shelf.unsent.first)
+		let latest = try reopened.pendingStop()
 		#expect(latest.positionTicks == 42)
 		#expect(latest.positionID != nil)
 		#expect(await reopened.syncPosition(latest, client: unsigned))
@@ -899,9 +900,9 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		let client = transport.paired
 		library.finish(first,client,42)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		let sync = Task { await library.syncPosition(pending, client: client) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		let key = UUID()
 		library.openingDownload(first.id, key: key)
 		transport.release()
@@ -916,7 +917,7 @@ private final class WaitingForStop: HTTPTransport {
 	}
 
 	@Test func unpairedViewingStaysLocalAfterRestart() async throws {
-		let first = try #require(rig.offline.title("j1"))
+		let first = try rig.offline.firstEpisode()
 		let key = rig.offline.beginViewing(first.id)
 		var current = first
 		for kind in [PlaybackReport.Kind.start, .progress, .stop] {
@@ -924,7 +925,7 @@ private final class WaitingForStop: HTTPTransport {
 			await rig.offline.reportPlayback(first, viewing: key, kind: kind, report: current.stopReport, client: nil)
 		}
 		let reopened = rig.reopened
-		let pending = try #require(reopened.shelf.unsent.first)
+		let pending = try reopened.pendingStop()
 		#expect(pending.positionTicks == 42)
 		#expect(reopened.ownsPosition(pending, client: nil))
 		let cookie = rig.cookieClient
@@ -967,7 +968,7 @@ private final class WaitingForStop: HTTPTransport {
 		let replacing = Task { await library.download("j1", seriesId: "show", client: client) }
 		try #require(await eventually { slow.waiting != nil })
 		library.played("j1", positionTicks: 42, sent: false)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		slow.release()
 		await replacing.value
 		#expect(library.shelf.unsent.first == pending)
@@ -1137,7 +1138,7 @@ private final class WaitingForStop: HTTPTransport {
 		let sentinel = isolated.appending(path:resume ? "646576696365" : "j1.jpg")
 		try Data([1]).write(to:sentinel)
 		if resume {
-			var title = try #require(rig.offline.title("j1"))
+			var title = try rig.offline.firstEpisode()
 			title.positionTicks = 77
 			await rig.offline.reportPlayback(title, viewing:rig.offline.beginViewing("j1",client:nil),
 				kind:.stop,report:title.stopReport,client:nil,online:false)
@@ -1328,7 +1329,7 @@ private final class WaitingForStop: HTTPTransport {
 		defer { transport.release() }
 		let slow = transport.paired
 		let sync = Task { await library.syncLocalPositions(slow) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		let key = UUID()
 		library.openingDownload(title.id, key: key, client: client)
 		transport.release()
@@ -1373,7 +1374,7 @@ private final class WaitingForStop: HTTPTransport {
 		let key = library.beginViewing(title.id, stream: true, client: client)
 		await library.remove(title.id)
 		let start = Task { await library.reportStream(title.id, viewing:key, kind:.start, report:title.stopReport, client:slow) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		let previous = library.reportTicket(title.id)
 		title.positionTicks = 77
 		let stop = Task { await library.reportPlayback(title, viewing:key, kind:.stop, report:title.stopReport, client:client) }
@@ -1482,7 +1483,7 @@ private final class WaitingForStop: HTTPTransport {
 		library.prepareSignOut()
 		#expect(defaults.bool(forKey: "pendingShelfSignOut"))
 		let client = ChurnClient(baseURL: StubChurn.baseURL, token: "new", transport: rig.server)
-		let title = try #require(rig.offline.title("j1"))
+		let title = try rig.offline.firstEpisode()
 		let key = library.beginViewing(title.id, stream: true, client: client)
 		await library.reportStream(title.id, viewing: key, kind: .stop, report: title.stopReport, client: client)
 		#expect(rig.server.requested("POST playback/items/j1/stop"))
@@ -1796,12 +1797,12 @@ private final class WaitingForStop: HTTPTransport {
 	}
 
 	@Test func missingVideoAloneDoesNotAcknowledgeACompletion() async throws {
-		let first = try #require(rig.offline.title("j1"))
+		let first = try rig.offline.firstEpisode()
 		let client = rig.paired
 		rig.offline.finishEpisode(first, viewing: rig.offline.beginViewing(first.id), ticks: 42, client: client)
 		try FileManager.default.removeItem(at: #require(rig.offline.playableURL(first.id)))
 		let reopened = rig.reopened
-		let stop = try #require(reopened.shelf.unsent.first)
+		let stop = try reopened.pendingStop()
 		await reopened.download(first.id, seriesId: first.seriesId, client: client.signedIn(with: "another"))
 		let replacement = try #require(reopened.title(first.id))
 		#expect(replacement.downloadID != stop.downloadID)
@@ -1831,7 +1832,7 @@ private final class WaitingForStop: HTTPTransport {
 		#expect(controller.player?.currentItem == nil)
 		session.close()
 		await session.closingReport?.value
-		let first = try #require(rig.offline.title("j1"))
+		let first = try rig.offline.firstEpisode()
 		#expect(rig.offline.localResume(first, client: client) == nil)
 	}
 
@@ -1876,7 +1877,7 @@ private final class WaitingForStop: HTTPTransport {
 		defer { session.invalidateAndCancel() }
 		let cookies = try #require(session.configuration.httpCookieStorage)
 		let client = ChurnClient(baseURL: StubChurn.baseURL, transport: URLSessionTransport(session: session))
-		let first = try #require(rig.offline.title("j1"))
+		let first = try rig.offline.firstEpisode()
 		cookies.setCookie(try #require(client.signedIn(with: "sam-cookie").sessionCookie))
 		var current = first
 		current.positionTicks = 42
@@ -1908,7 +1909,7 @@ private final class WaitingForStop: HTTPTransport {
 		let stop = Task {
 			await library.reportPlayback(first, viewing: key, kind: .stop, report: final.stopReport, client: client)
 		}
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		await library.reportPlayback(first, viewing: key, kind: .progress, report: first.stopReport, client: client)
 		#expect(library.localResume(first, client: client) == 42)
 		transport.release()
@@ -1977,7 +1978,7 @@ private final class WaitingForStop: HTTPTransport {
 		let slow = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:transport)
 		library.selectPairing(slow)
 		let first = Task { await library.download("j1",seriesId:nil,client:slow) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		library.selectPairing(ChurnClient(baseURL:StubChurn.baseURL,token:"lee",transport:rig.server))
 		transport.release()
 		await first.value
@@ -1992,7 +1993,7 @@ private final class WaitingForStop: HTTPTransport {
 		defer { transport.release() }
 		let slow = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:transport)
 		let first = Task { await library.download("j1",seriesId:nil,client:slow) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		library.prepareSignOut()
 		let next = ChurnClient(baseURL:StubChurn.baseURL,token:"lee",transport:rig.server)
 		await library.download("j1",seriesId:nil,client:next)
@@ -2098,12 +2099,12 @@ private final class WaitingForStop: HTTPTransport {
 
 	@Test func liveStopRetryUsesThePersistedPositionID() async throws {
 		let client = rig.paired
-		let first = try #require(rig.offline.title("j1"))
+		let first = try rig.offline.firstEpisode()
 		rig.server.lose("POST playback/items/j1/stop")
 		await rig.offline.reportPlayback(first, viewing: rig.offline.beginViewing(first.id), kind: .stop,
 										 report: first.stopReport, client: client)
 		let recovered = rig.reopened
-		let pending = try #require(recovered.shelf.unsent.first)
+		let pending = try recovered.pendingStop()
 		let id = try #require(pending.positionID)
 		#expect(await recovered.syncPosition(pending, client: client))
 		#expect(rig.server.queries == Array(repeating: "viewing=" + id.uuidString, count: 2))
@@ -2115,7 +2116,7 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		await library.reportPlayback(first, viewing: library.beginViewing(first.id), kind: .stop,
 									 report: first.stopReport, client: client, online: false)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		let path = rig.folder.appending(path: "offline.json")
 		let backup = rig.folder.appending(path: "saved")
 		try FileManager.default.moveItem(at: path, to: backup)
@@ -2152,11 +2153,11 @@ private final class WaitingForStop: HTTPTransport {
 	}
 
 	@Test func savedCompletionCanSyncWhenShelfIsUnwritable() async throws {
-		let first = try #require(rig.offline.title("j1"))
+		let first = try rig.offline.firstEpisode()
 		let client = rig.paired
 		rig.offline.finishEpisode(first, viewing: rig.offline.beginViewing(first.id), ticks: 42, client: client)
 		let reopened = rig.reopened
-		let pending = try #require(reopened.shelf.unsent.first)
+		let pending = try reopened.pendingStop()
 		let path = rig.folder.appending(path: "offline.json")
 		try FileManager.default.moveItem(at: path, to: rig.folder.appending(path: "saved"))
 		try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
@@ -2185,7 +2186,7 @@ private final class WaitingForStop: HTTPTransport {
 		let report = PlaybackReport(positionTicks: 42, playSessionId: "stream", mediaSourceId: nil, isPaused: true, playbackMethod: "direct")
 		let old = library.beginViewing("j1", stream: true)
 		let previous = Task { await library.reportStream("j1", viewing: old, kind: .stop, report: report, client: slow) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		if mode == "removed" || mode == "transfer" {
 			let title = try library.firstEpisode()
 			library.finish(title,client,42)
@@ -2234,7 +2235,7 @@ private final class WaitingForStop: HTTPTransport {
 	}
 
 	@Test func pairedPlaybackCanReplaceLocalOnlyPosition() async throws {
-		var first = try #require(rig.offline.title("j1"))
+		var first = try rig.offline.firstEpisode()
 		first.positionTicks = 77
 		await rig.offline.reportPlayback(first, viewing: rig.offline.beginViewing(first.id), kind: .stop,
 										 report: first.stopReport, client: nil)
@@ -2260,7 +2261,7 @@ private final class WaitingForStop: HTTPTransport {
 		let client = transport.paired
 		let key = library.beginViewing(first.id)
 		let start = Task { await library.reportPlayback(first, viewing: key, kind: .start, report: first.stopReport, client: client) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		var end = first
 		end.positionTicks = 42
 		let stop = Task { await library.reportPlayback(first, viewing: key, kind: .stop, report: end.stopReport, client: nil) }
@@ -2268,7 +2269,7 @@ private final class WaitingForStop: HTTPTransport {
 		transport.release()
 		await start.value
 		await stop.value
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		let owner = rig.paired
 		#expect(await library.syncPosition(pending, client: owner.signedIn(with: "token-lee")))
 		#expect(!rig.server.requested("POST playback/items/j1/stop"))
@@ -2296,9 +2297,9 @@ private final class WaitingForStop: HTTPTransport {
 		let slow = transport.paired
 		library.selectPairing(slow)
 		library.played("j1", positionTicks: 17, sent: false)
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try library.pendingStop()
 		let first = Task { await library.syncPosition(stop, client: slow) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		let ticket = try #require(library.reportTicket("j1"))
 		let queued = Task { await library.syncPosition(stop, client: slow) }
 		try #require(await eventually { library.reportTicket("j1") != ticket })
@@ -2317,7 +2318,9 @@ private final class WaitingForStop: HTTPTransport {
 		let library = rig.reopened
 		let lee = ChurnClient(baseURL: StubChurn.baseURL, token: "token-lee", transport: rig.server)
 		library.selectPairing(lee)
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try #require(library.title("j1"))
+		#expect(!library.hasUnsentPosition("j1",client:lee))
+		#expect(stop.localResumeTicks == 42)
 		#expect(!library.ownsPosition(stop, client: lee))
 		let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: lee,
 								  offline: library, churnPosition: nil, coordinate: { _, _ in })
@@ -2325,7 +2328,7 @@ private final class WaitingForStop: HTTPTransport {
 		#expect(session.resumePosition(stop, server: nil) == nil)
 		#expect(await library.syncPosition(stop, client: lee))
 		#expect(rig.server.requests.isEmpty)
-		#expect(OfflineShelf(directory: rig.folder).unsent == [stop])
+		#expect(OfflineShelf(directory: rig.folder).unsent.isEmpty)
 		var fresh = stop
 		fresh.positionTicks = 11
 		await library.reportPlayback(stop, viewing: library.beginViewing(stop.id), kind: .stop,
@@ -2343,7 +2346,7 @@ private final class WaitingForStop: HTTPTransport {
 		let client = rig.cookieClient
 		rig.offline.sessionCookie = { $0.signedIn(with: "sam-cookie").sessionCookie }
 		await rig.offline.download("j1", seriesId: nil, client: client)
-		let item = try #require(rig.offline.title("j1"))
+		let item = try rig.offline.firstEpisode()
 		#expect(item.positionTicks == 0)
 		#expect(rig.offline.localResume(item, client: client) == Ticks.ticks(40))
 		rig.offline.sessionCookie = { $0.signedIn(with: "lee-cookie").sessionCookie }
@@ -2361,7 +2364,7 @@ private final class WaitingForStop: HTTPTransport {
 		#expect(reopened.localResume(item, client: nil) == 123)
 		#expect(reopened.localResume(item, client: sam) == nil)
 		#expect(reopened.shelf.unsent == library.shelf.unsent)
-		let pending = try #require(reopened.shelf.unsent.first)
+		let pending = try reopened.pendingStop()
 		#expect(await reopened.syncPosition(pending, client: sam))
 		#expect(reopened.title(item.id) == nil)
 	}
@@ -2393,7 +2396,7 @@ private final class WaitingForStop: HTTPTransport {
 		defer { rig.stop() }
 		let client = rig.paired
 		await rig.offline.download("j1", seriesId: nil, client: client)
-		let item = try #require(rig.offline.title("j1"))
+		let item = try rig.offline.firstEpisode()
 		#expect(rig.offline.ownsPosition(item, client: client))
 		#expect(!rig.offline.ownsPosition(item, client: nil))
 	}
@@ -2402,12 +2405,12 @@ private final class WaitingForStop: HTTPTransport {
 		let client = rig.paired
 		let first = try library.firstEpisode()
 		library.finish(first,client,42)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		rig.server.answer("PUT playback/items/j1/stop", status: 503, [:] as [String: Any])
 		#expect(await !library.syncPosition(pending, client: client))
 		rig.server.answer("PUT playback/items/j1/stop", status: 204, [:] as [String: Any])
 		let reopened = rig.reopened
-		let retry = try #require(reopened.shelf.unsent.first)
+		let retry = try reopened.pendingStop()
 		#expect(await reopened.syncPosition(retry, client: client))
 		#expect(reopened.title("j1") == nil)
 	}
@@ -2416,7 +2419,7 @@ private final class WaitingForStop: HTTPTransport {
 		let client = rig.paired
 		let first = try library.firstEpisode()
 		library.finish(first,client,42)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		rig.server.answer("PUT playback/items/j1/stop", status: 409,
 						  ["error": ["code": "viewing_uncertain", "message": "Watch state changed"]])
 		#expect(await !library.syncPosition(pending, client: client))
@@ -2430,11 +2433,11 @@ private final class WaitingForStop: HTTPTransport {
 		let client = rig.paired
 		let first = try library.firstEpisode()
 		library.finish(first,client,42)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		rig.server.answer("PUT playback/items/j1/stop", status: 504, [:] as [String: Any])
 		#expect(await !library.syncPosition(pending, client: client))
 		let reopened = rig.reopened
-		let retry = try #require(reopened.shelf.unsent.first)
+		let retry = try reopened.pendingStop()
 		#expect(await !reopened.syncPosition(retry, client: client))
 		#expect(!rig.server.requested("GET library/shows/jellyfin/show"))
 		#expect(rig.server.requests.filter { $0 == "PUT playback/items/j1/stop" }.count == 2)
@@ -2453,12 +2456,12 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		let key = library.beginViewing(first.id)
 		library.finishEpisode(first, viewing: key, ticks: 42, client: client)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		#expect(await library.syncPosition(pending, client: client))
 		// Simulate termination with only the original reservation durable.
 		try Data([0]).write(to: rig.folder.appending(path: "ack-" + key.uuidString))
 		let reopened = rig.reopened
-		let retry = try #require(reopened.shelf.unsent.first)
+		let retry = try reopened.pendingStop()
 		let episode: [String: Any] = ["key": "1", "seasonNumber": 1, "episodeNumber": 1,
 									   "title": "First", "availability": "jellyfin", "jellyfinId": "j1", "played": true]
 		rig.server.answer("GET library/shows/jellyfin/show",
@@ -2474,7 +2477,7 @@ private final class WaitingForStop: HTTPTransport {
 		let client = rig.paired
 		let first = try library.firstEpisode()
 		library.finish(first,client,42)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		let moved = rig.folder.appendingPathExtension("saved")
 		try FileManager.default.moveItem(at: rig.folder, to: moved)
 		defer { try? FileManager.default.removeItem(at: moved) }
@@ -2484,7 +2487,7 @@ private final class WaitingForStop: HTTPTransport {
 		try FileManager.default.removeItem(at: rig.folder)
 		try FileManager.default.moveItem(at: moved, to: rig.folder)
 		let reopened = rig.reopened
-		let restored = try #require(reopened.shelf.unsent.first)
+		let restored = try reopened.pendingStop()
 		#expect(await reopened.syncPosition(restored, client: client))
 		#expect(rig.server.requests.count == 1)
 		#expect(reopened.title("j1") == nil)
@@ -2496,7 +2499,7 @@ private final class WaitingForStop: HTTPTransport {
 		let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: slow)
 		let first = try library.firstEpisode()
 		library.finish(first,client,42)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		let sync = Task { await library.syncPosition(pending, client: client) }
 		try #require(await eventually { slow.waiting != nil })
 		let moved = rig.folder.appendingPathExtension("saved")
@@ -2518,7 +2521,7 @@ private final class WaitingForStop: HTTPTransport {
 		let client = rig.paired
 		let first = try library.firstEpisode()
 		library.finish(first,client,42)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		#expect(await library.syncPosition(pending, client: client))
 		#expect(library.title("j1") != nil)
 		let reopened = rig.reopened
@@ -2538,7 +2541,7 @@ private final class WaitingForStop: HTTPTransport {
 
 	@Test func unverifiedCookieCannotReportTheViewing() async throws {
 		let client = rig.cookieClient
-		let first = try #require(rig.offline.title("j1"))
+		let first = try rig.offline.firstEpisode()
 		let key = rig.offline.beginViewing(first.id, stream: true, client: client)
 		await rig.offline.reportStream(first.id, viewing: key, kind: .stop, report: first.stopReport, client: client)
 		#expect(rig.server.requests.isEmpty)
@@ -2547,7 +2550,7 @@ private final class WaitingForStop: HTTPTransport {
 	@Test func cookieCommentaryUsesAndRetiresOfflineProgress() async throws {
 		let client = rig.cookieClient
 		rig.offline.sessionCookie = { $0.signedIn(with: "sam-cookie").sessionCookie }
-		var first = try #require(rig.offline.title("j1"))
+		var first = try rig.offline.firstEpisode()
 		first.positionTicks = Ticks.ticks(2)
 		let key = rig.offline.beginViewing(first.id, client: client)
 		await rig.offline.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: client, online: false)
@@ -2588,7 +2591,7 @@ private final class WaitingForStop: HTTPTransport {
 		let progress = Task {
 			await library.reportPlayback(first, viewing: key, kind: .progress, report: first.stopReport, client: slow)
 		}
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		let path = rig.folder.appending(path: "offline.json")
 		let backup = rig.folder.appending(path: "saved")
 		try FileManager.default.moveItem(at: path, to: backup)
@@ -2604,7 +2607,7 @@ private final class WaitingForStop: HTTPTransport {
 		try FileManager.default.removeItem(at: path)
 		try FileManager.default.moveItem(at: backup, to: path)
 		let recovered = rig.reopened
-		let pending = try #require(recovered.shelf.unsent.first)
+		let pending = try recovered.pendingStop()
 		#expect(await recovered.syncPosition(pending, client: normal))
 		#expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
 	}
@@ -2613,7 +2616,7 @@ private final class WaitingForStop: HTTPTransport {
 		let client = rig.paired
 		library.selectPairing(rig.paired)
 		library.played("j1", positionTicks: 3, sent: false)
-		let old = try #require(library.shelf.unsent.first)
+		let old = try library.pendingStop()
 		let path = rig.folder.appending(path: "offline.json")
 		let backup = rig.folder.appending(path: "saved")
 		try FileManager.default.moveItem(at: path, to: backup)
@@ -2622,7 +2625,7 @@ private final class WaitingForStop: HTTPTransport {
 		newer.positionTicks = 42
 		await library.reportPlayback(old, viewing: library.beginViewing(old.id), kind: .stop,
 									 report: newer.stopReport, client: client)
-		let pending = try #require(library.shelf.unsent.first)
+		let pending = try library.pendingStop()
 		#expect(pending.positionTicks == 42)
 		#expect(await !library.syncPosition(pending, client: client))
 		#expect(!rig.server.requested("POST playback/items/j1/stop"))
@@ -2640,9 +2643,9 @@ private final class WaitingForStop: HTTPTransport {
 		let first = try library.firstEpisode()
 		let client = transport.paired
 		library.finish(first,client,Ticks.ticks(8))
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try library.pendingStop()
 		let sync = Task { await library.syncPosition(stop, client: client) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		library.finish(first,client,Ticks.ticks(8))
 		transport.release()
 		#expect(await sync.value)
@@ -2661,7 +2664,7 @@ private final class WaitingForStop: HTTPTransport {
 		defer { transport.release() }
 		let slow = ChurnClient(baseURL:StubChurn.baseURL,token:"token-sam",transport:transport)
 		let sync = Task { await library.syncLocalPositions(slow) }
-		try #require(await eventually { transport.waiting != nil })
+		try await transport.waitForRequest()
 		library.selectPairing(rig.sam)
 		transport.release()
 		await sync.value
@@ -2676,7 +2679,7 @@ private final class WaitingForStop: HTTPTransport {
 		_ = try await client.playback(itemId: first.id)
 		let key = library.beginViewing(first.id)
 		library.finishEpisode(first, viewing: key, ticks: Ticks.ticks(8), client: client)
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try library.pendingStop()
 		#expect(await library.syncPosition(stop, client: client.signedIn(with: "token-lee")))
 		#expect(!rig.server.requested("PUT playback/items/j1/stop"))
 		rig.server.offline = true
@@ -2692,7 +2695,7 @@ private final class WaitingForStop: HTTPTransport {
 		let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: PairingReportCheck(server: rig.server))
 		let key = library.beginViewing(first.id)
 		library.finishEpisode(first, viewing: key, ticks: Ticks.ticks(8), client: client)
-		let stop = try #require(library.shelf.unsent.first)
+		let stop = try library.pendingStop()
 		let replay = library.beginViewing("j1")
 		var position = first
 		position.positionTicks = 42
@@ -2714,6 +2717,7 @@ private final class WaitingForStop: HTTPTransport {
     func finish(_ title:OfflineTitle,_ client:ChurnClient,_ ticks:Int) {
         finishEpisode(title,viewing:beginViewing(title.id),ticks:ticks,client:client)
     }
+    func pendingStop() throws -> OfflineTitle { try #require(shelf.unsent.first) }
     func firstEpisode() throws -> OfflineTitle { try #require(title("j1")) }
 }
 

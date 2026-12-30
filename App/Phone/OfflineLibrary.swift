@@ -123,7 +123,17 @@ final class OfflineLibrary {
 
     private func restoreShelf() {
         if defaults?.bool(forKey: "pendingShelfSignOut") == true { prepareSignOut() }
-        else { recoverPositions() }
+        else {
+            // Old releases did not record whose position this was.
+            // Never assign it to the first account that signs in.
+            for title in shelf.unsent where title.positionPairing == nil {
+                try? shelf.update(title.id) {
+                    $0.localResumeTicks = $0.positionTicks
+                    $0.unsent = false
+                }
+            }
+            recoverPositions()
+        }
         // Only a server acknowledgement permits recovery of an interrupted
         // deletion. A missing or evicted video by itself says nothing about sync.
         for title in shelf.unsent where title.isReady {
@@ -504,7 +514,7 @@ final class OfflineLibrary {
             let oldestFirst = shelf.titles.sorted {
                 $0.addedAt == $1.addedAt ? $0.id < $1.id : $0.addedAt < $1.addedAt
             }
-            for title in oldestFirst where title.id != request.itemID && title.id != playingID && !title.unsent {
+            for title in oldestFirst where title.id != request.itemID && title.id != playingID && !title.unsent && title.localResumeTicks == nil {
                 guard let bytes = title.bytes, bytes > 0, playableURL(title.id) != nil else { continue }
                 let name = [title.seriesName, title.name].compactMap { $0 }.joined(separator: " – ")
                 removals.append(.init(id: title.id, name: name, addedAt: title.addedAt, bytes: bytes))
