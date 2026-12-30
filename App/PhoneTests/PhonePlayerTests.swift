@@ -1136,21 +1136,43 @@ private final class WaitingForStop: HTTPTransport {
         #expect(rig.server.requested("POST playback/items/j1/stop"))
     }
 
-    @Test(arguments:[true,false]) func streamStopAroundTransferCompletion(early:Bool) async throws {
+    @Test func detailsStayInsideTheirFolder() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let manager = FileManager.default
+        let folder = rig.folder.appending(path:"art")
+        let isolated = rig.folder.appending(path:"isolated")
+        try manager.createDirectory(at:isolated,withIntermediateDirectories:true)
+        try manager.createSymbolicLink(at:folder,withDestinationURL:isolated)
+        let sentinel = isolated.appending(path:"j1.jpg")
+        try Data([1]).write(to:sentinel)
+        #expect(rig.offline.artwork("j1") == nil)
+        await rig.offline.remove("j1")
+        #expect(manager.fileExists(atPath:sentinel.path))
+    }
+
+    @Test(arguments:[true,false], [true,false]) func streamStopAroundTransferCompletion(early:Bool, streamFirst:Bool) async throws {
         let rig = try LibraryRig(savedEpisodes:true)
         defer { rig.stop() }
         let library = rig.offline
         let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:rig.server)
         await library.remove("j1")
+        let viewing = UUID()
+        if streamFirst { library.beginViewing("j1",key:viewing,stream:true,client:client) }
         await library.download("j1",seriesId:"show",client:client)
         var title = try #require(library.title("j1"))
         try #require(!title.isReady)
-        let viewing = library.beginViewing("j1",stream:true,client:client)
+        if !streamFirst { library.beginViewing("j1",key:viewing,stream:true,client:client) }
         title.positionTicks = 77
         func stop() async {
             await library.reportStream("j1",viewing:viewing,kind:.stop,report:title.stopReport,client:client,online:false)
         }
-        if early { await stop() }
+        if early {
+            await stop()
+            let session = ItemSession(request:PlayRequest(itemId:"j1",title:"Show"), client:client,
+                                      offline:library, churnPosition:nil, coordinate:{ _,_ in })
+            #expect(session.resumePosition(library.title("j1"),server:12) == 77)
+        }
         let url = rig.folder.appending(path:"arrival.mp4")
         try Data([1]).write(to:url)
         library.fileArrived("j1",at:url,response:HTTPURLResponse(url:StubChurn.baseURL,statusCode:200,httpVersion:nil,headerFields:nil))

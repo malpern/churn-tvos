@@ -335,7 +335,7 @@ final class ItemSession {
 
     func resumePosition(_ download: OfflineTitle?, server: Int?) -> Int? {
         if let retired = offline.retiredPosition(request.itemId, client: client) { return retired }
-        guard let download, download.isReady else { return server }
+        guard let download, download.isReady || (download.unsent && offline.ownsPosition(download, client: client)) else { return server }
         if let local = offline.localResume(download, client: client, server: server) { return local }
         guard offline.ownsPosition(download, client: client) else { return server }
         if download.finishedViewing != nil { return 0 }

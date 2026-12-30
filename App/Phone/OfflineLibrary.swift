@@ -247,17 +247,33 @@ final class OfflineLibrary {
         return url
     }
 
+    private func localFile(_ folder: String, _ id: String, _ ext: String) -> URL? {
+        func component(_ value: String) -> Bool {
+            !value.isEmpty && value != "." && value != ".." &&
+                !value.contains("/") && !value.contains("\\") && !value.utf8.contains(0)
+        }
+        guard component(id), component(ext) else { return nil }
+        let parent = directory.appending(path: folder, directoryHint: .isDirectory)
+        let file = parent.appending(component: "\(id).\(ext)")
+        let manager = FileManager.default
+        guard (try? manager.destinationOfSymbolicLink(atPath: parent.path)) == nil,
+              (try? manager.destinationOfSymbolicLink(atPath: file.path)) == nil,
+              file.deletingLastPathComponent().standardizedFileURL.path == parent.standardizedFileURL.path else { return nil }
+        return file
+    }
+
     /// The saved poster or still, shown when there's no connection.
     func artwork(_ id: String) -> URL? {
         guard title(id) != nil, defaults?.bool(forKey: "pendingShelfSignOut") != true else { return nil }
-        let url = directory.appending(path: "art/\(id).jpg")
+        guard let url = localFile("art", id, "jpg") else { return nil }
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     /// The captions saved with a download, as WebVTT.
     func captions(_ id: String) -> String? {
         guard title(id) != nil, defaults?.bool(forKey: "pendingShelfSignOut") != true else { return nil }
-        return try? String(contentsOf: directory.appending(path: "captions/\(id).vtt"), encoding: .utf8)
+        guard let file = localFile("captions", id, "vtt") else { return nil }
+        return try? String(contentsOf: file, encoding: .utf8)
     }
 
     /// The next saved episode of the same show, to go on to offline.
@@ -281,7 +297,14 @@ final class OfflineLibrary {
         guard !shelf.unreadable, defaults?.bool(forKey: "pendingShelfSignOut") != true,
               !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
+        guard localFile("art", itemId, "jpg") != nil, localFile("captions", itemId, "vtt") != nil else {
+            problems[itemId] = OfflineStorage.failureMessage(CocoaError(.fileWriteInvalidFileName))
+            return
+        }
         let attempt = UUID()
+        if streaming.contains(itemId), streamAttempts[itemId] == nil, shelf.title(itemId) == nil {
+            streamAttempts[itemId] = attempt
+        }
         preparing[itemId] = attempt
         defer {
             preparationSeeds[attempt] = nil
@@ -534,8 +557,9 @@ final class OfflineLibrary {
     }
 
     private func clearDetails(_ id: String) throws {
-        for path in ["art/\(id).jpg","captions/\(id).vtt"] {
-            do { try FileManager.default.removeItem(at: directory.appending(path: path)) }
+        for file in [localFile("art", id, "jpg"), localFile("captions", id, "vtt")] {
+            guard let file else { throw CocoaError(.fileWriteInvalidFileName) }
+            do { try FileManager.default.removeItem(at: file) }
             catch CocoaError.fileNoSuchFile {}
         }
     }
@@ -1514,8 +1538,8 @@ final class OfflineLibrary {
             return
         }
         let ext = response?.suggestedFilename.map { ($0 as NSString).pathExtension }.flatMap { $0.isEmpty ? nil : $0 } ?? "mp4"
-        let destination = directory.appending(path: "files/\(id).\(ext)")
         do {
+            guard let destination = localFile("files", id, ext) else { throw CocoaError(.fileWriteInvalidFileName) }
             try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: location, to: destination)
@@ -1715,7 +1739,7 @@ final class OfflineLibrary {
     private func saveCaptions(_ item: PlaybackItem, for title: OfflineTitle, client: ChurnClient) async {
         guard let track = CaptionPreference.best(item.subtitles),
               let text = try? await client.subtitles(track), matchesSavedTransfer(title) else { return }
-        let destination = directory.appending(path: "captions/\(item.id).vtt")
+        guard let destination = localFile("captions", item.id, "vtt") else { return }
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Data(text.utf8).write(to: destination, options: .atomic)
     }
@@ -1725,7 +1749,7 @@ final class OfflineLibrary {
         let url = client.imageURL(itemId: id, maxWidth: 400)
         guard let (data, response) = try? await artworkTransport.send(URLRequest(url: url)),
               response.statusCode == 200, matchesSavedTransfer(title) else { return }
-        let destination = directory.appending(path: "art/\(id).jpg")
+        guard let destination = localFile("art", id, "jpg") else { return }
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: destination, options: .atomic)
     }
