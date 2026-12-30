@@ -172,7 +172,6 @@ final class PhoneModel {
     /// doesn't ask the same thing behind it.
     @ObservationIgnored var asksElsewhere: @MainActor () -> Bool = { false }
     @ObservationIgnored private let push: any RemotePushing
-    @ObservationIgnored private var needsPushRegistration = false
     @ObservationIgnored private let nearby: any NearbyFinding
     @ObservationIgnored private let home: any HomeFinding
     @ObservationIgnored private var checkingHome: Task<Void, Never>?
@@ -853,16 +852,13 @@ final class PhoneModel {
                 LiveActivityRegistration(token: token, environment: .thisBuild, bundleId: bundleId))
         }
         // Register for VPN alerts and "Ready to watch." Only phones also get TV sign-in prompts.
-        needsPushRegistration = true
         let generation = signOuts
         push.tokenChanged = { [weak self] token in
             guard let self, generation == self.signOuts else { return }
-            self.needsPushRegistration = true
             let bundleId = Bundle.main.bundleIdentifier ?? "com.malpern.churn"
             let registration = PushRegistration(token: token, environment: .thisBuild, bundleId: bundleId)
             guard (try? await client.registerSignInAlerts(registration)) == true else { return }
             guard generation == self.signOuts else { return }
-            self.needsPushRegistration = false
             await self.notices.askIfNeeded()
         }
         // Posters come from Churn, which wants the device token; AsyncImage
@@ -1601,7 +1597,6 @@ final class PhoneModel {
         }
         push.tokenChanged = { _ in }
 		activity.tokenChanged = { _ in }
-		needsPushRegistration = false
 		servicesActive = false
         nearby.stop()
         nearbyCodes = []
@@ -2066,7 +2061,9 @@ final class PhoneModel {
 		guard generation == signOuts else { return }
         guard phase == .ready else { return }
 		if validated {
-			if !demo && alreadyActive && needsPushRegistration { push.register() }
+			// After an unclean restart the server suspends pushes until
+			// each signed-in app renews, even if it previously succeeded.
+			if !demo && alreadyActive { push.register() }
 			await checkWaitingDevices()
 		}
 		guard generation == signOuts, phase == .ready, !libraryLoaded || Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }

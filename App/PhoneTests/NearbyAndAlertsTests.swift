@@ -41,7 +41,7 @@ import Testing
         #expect(rig.notices.asked == asked)
     }
 
-    @Test func failedPushRegistrationRetriesOnReturnUntilAccepted() async {
+    @Test func foregroundRenewsPushAfterFailureOrServerRestart() async {
         let rig = await PhoneRig.ready()
         let token = Data([1, 2, 3, 4, 5, 6, 7, 8])
         rig.churn.answer("POST sign-in-alerts", status: 503, [:] as [String: Any])
@@ -51,7 +51,7 @@ import Testing
         rig.churn.answer("POST sign-in-alerts", status: 204, [:] as [String: Any])
         await rig.push.tokenChanged(token)
         await rig.model.becameActive()
-        #expect(rig.push.registered == 2)
+        #expect(rig.push.registered == 3)
     }
 
     @Test func anAlertChecksForTheWaitingTVAtOnce() async {
