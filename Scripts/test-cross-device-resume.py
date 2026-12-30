@@ -109,13 +109,15 @@ class ResumeHandler(BaseHTTPRequestHandler):
                 or self.server.devices.get(self.headers.get("Authorization")) != "iphone"):
             self.json_reply({}, 404)
             return
-        try:
-            viewing, = parse_qs(url.query).get("viewing", [])
-            if str(UUID(viewing)) != viewing.lower():
-                raise ValueError
-        except ValueError:
-            self.json_reply({}, 400)
-            return
+        # Older clients omit the optional viewing ID. Validate it when sent.
+        if url.query:
+            try:
+                viewing, = parse_qs(url.query, keep_blank_values=True).get("viewing", [])
+                if str(UUID(viewing)) != viewing.lower():
+                    raise ValueError
+            except ValueError:
+                self.json_reply({}, 400)
+                return
         position = json.loads(self.rfile.read(int(self.headers["Content-Length"]))).get("positionTicks")
         if type(position) is not int or not 0 < position < RUNTIME:
             self.json_reply({}, 400)
