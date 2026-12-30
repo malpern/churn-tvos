@@ -156,6 +156,18 @@ public struct ChurnClient: Sendable, Equatable {
         return HTTPCookie(properties: properties)
     }
 
+    /// Only a single unambiguous cookie from this transport can identify
+    /// a local resume point. Never fall back to a different session's jar.
+    public var automaticSessionCookie: HTTPCookie? {
+        guard token == nil, let transport = transport as? URLSessionTransport else { return nil }
+        let config = transport.session.configuration
+        guard config.httpShouldSetCookies,
+              let matches = config.httpCookieStorage?.cookies(for: url("playback/items"))?.filter({
+                  $0.name == "churn_session" && !$0.value.isEmpty
+              }), matches.count == 1 else { return nil }
+        return matches.first
+    }
+
     // MARK: Requests
 
     func request(_ url: URL, method: String = "GET", body: (any Encodable)? = nil) throws -> URLRequest {

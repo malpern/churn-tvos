@@ -454,6 +454,7 @@ final class OfflineLibrary {
         try remaining.remove(id)
         shelf = remaining
         if let file = receipt(for: title) { try? FileManager.default.removeItem(at: file) }
+        if let file = cookieFile(title) { try? FileManager.default.removeItem(at: file) }
         if !streaming.contains(id) { retireViewing(id) }
         acknowledged[id] = nil
         removeDownloadDetails(id)
@@ -473,6 +474,7 @@ final class OfflineLibrary {
         deferredSync.removeAll()
         acknowledged.removeAll()
         streaming.removeAll()
+        cookieOwners.removeAll()
         owners.removeAll()
         viewings.removeAll()
         activePlayback.removeAll()
@@ -480,6 +482,7 @@ final class OfflineLibrary {
     }
 
     // Only the latest viewing of this exact copy may schedule or confirm removal.
+    @ObservationIgnored private var cookieOwners: [UUID: Data] = [:]
     @ObservationIgnored private var owners: [UUID: Data] = [:]
     @ObservationIgnored private var viewings: [String: UUID] = [:]
     @ObservationIgnored private var activePlayback: Set<String> = []
@@ -510,7 +513,26 @@ final class OfflineLibrary {
         return title.positionPairing?.isEmpty ?? true
     }
 
+    private struct CookieResume: Codable {
+        let owner: Data
+        let ticks: Int
+    }
+
+    private func cookieFile(_ title: OfflineTitle) -> URL? {
+        title.downloadID.map { directory.appending(path: "resume-" + $0.uuidString) }
+    }
+
+    private func cookieOwner(_ client: ChurnClient?) -> Data? {
+        guard selectedPairing == nil, let client, let cookie = client.automaticSessionCookie else { return nil }
+        return Data(SHA256.hash(data: Data((client.baseURL.absoluteString + "\0" + cookie.value).utf8)))
+    }
+
     func localResume(_ title: OfflineTitle, client: ChurnClient?) -> Int? {
+        if let owner = cookieOwner(client), let file = cookieFile(title),
+           let data = try? Data(contentsOf: file),
+           let saved = try? JSONDecoder().decode(CookieResume.self, from: data), saved.owner == owner {
+            return saved.ticks
+        }
         guard client == nil, selectedPairing == nil else { return nil }
         return title.localResumeTicks
     }
@@ -522,15 +544,26 @@ final class OfflineLibrary {
 
     @ObservationIgnored private var deferredSync: [String: (OfflineTitle, ChurnClient, Int)] = [:]
     @ObservationIgnored private var acknowledged: [String: OfflineTitle] = [:]
-    @ObservationIgnored private var opening: [String: UUID] = [:]
+    private struct Opening {
+        let key: UUID
+        let client: ChurnClient?
+        let cookie: Data?
+    }
 
-    func isOpening(_ id: String, key: UUID) -> Bool { opening[id] == key }
+    @ObservationIgnored private var opening: [String: Opening] = [:]
 
-    func openingDownload(_ id: String, key: UUID) { opening[id] = key }
+    func isOpening(_ id: String, key: UUID) -> Bool {
+        guard let pending = opening[id], pending.key == key else { return false }
+        return pending.cookie == cookieOwner(pending.client)
+    }
+
+    func openingDownload(_ id: String, key: UUID, client: ChurnClient? = nil) {
+        opening[id] = Opening(key: key, client: client, cookie: cookieOwner(client))
+    }
 
     @discardableResult
     func finishedOpening(_ id: String, key: UUID) -> Task<Void, Never>? {
-        guard opening[id] == key else { return nil }
+        guard opening[id]?.key == key else { return nil }
         opening[id] = nil
         return resolveDeferredWork(id)
     }
@@ -551,18 +584,22 @@ final class OfflineLibrary {
     }
 
     @discardableResult
-    func beginViewing(_ id: String, key: UUID = UUID(), stream: Bool = false) -> UUID {
+    func beginViewing(_ id: String, key: UUID = UUID(), stream: Bool = false, client: ChurnClient? = nil) -> UUID {
         retireViewing(id)
         if stream { streaming.insert(id) }
         viewings[id] = key
         owners[key] = selectedPairing
+        if let client, client.token == nil { cookieOwners[key] = cookieOwner(client) ?? Data() }
         activePlayback.insert(id)
         return key
     }
 
     private func retireViewing(_ id: String) {
         streaming.remove(id)
-        if let old = viewings.removeValue(forKey: id) { owners[old] = nil }
+        if let old = viewings.removeValue(forKey: id) {
+            owners[old] = nil
+            cookieOwners[old] = nil
+        }
         activePlayback.remove(id)
     }
 
@@ -579,6 +616,7 @@ final class OfflineLibrary {
     func finishEpisode(_ title: OfflineTitle, viewing: UUID, ticks: Int, client: ChurnClient) {
         guard title.isEpisode, ticks > 0, matches(title, viewing: viewing), let owner = pairing(client) else { return }
         guard owners[viewing] == nil || owners[viewing] == owner, !protectedPosition(title.id, owner: owner) else { return }
+        let previous = shelf.title(title.id).flatMap { receipt(for: $0) }
         var completed = shelf
         do {
             try completed.update(title.id) {
@@ -593,6 +631,9 @@ final class OfflineLibrary {
             return
         }
         shelf = completed
+        if let previous, previous != shelf.title(title.id).flatMap({ receipt(for: $0) }) {
+            try? FileManager.default.removeItem(at: previous)
+        }
         activePlayback.remove(title.id)
     }
 
@@ -629,8 +670,10 @@ final class OfflineLibrary {
             }
         }
         let generation = downloadGeneration
+        let identity = cookieOwners[viewing]
         _ = await ordered(id) { [self] in
             guard generation == downloadGeneration else { return false }
+            if let identity, identity != (cookieOwner(client) ?? Data()) { return false }
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
             return (try? await client.report(itemId: id, kind, report)) != nil
         }
@@ -654,6 +697,12 @@ final class OfflineLibrary {
         // Only an actual replay start can replace a pending completion.
         // Cookie sessions may report live but have no durable local identity.
         let cookieOnly = client.map { pairing($0) == nil } ?? false
+        let identity = cookieOwner(client)
+        if cookieOnly, let original = cookieOwners[viewing], original != (identity ?? Data()) { return }
+        if cookieOnly, matches(title, viewing: viewing), let owner = identity, let file = cookieFile(title) {
+            let record = CookieResume(owner: owner, ticks: report.positionTicks)
+            try? JSONEncoder().encode(record).write(to: file, options: .atomic)
+        }
         let preserve = cookieOnly || protectedPosition(title.id, owner: owners[viewing])
         let replay = !preserve && kind == .start && activePlayback.contains(title.id) && shelf.title(title.id)?.finishedViewing != nil
         // A very short replay can finish before its first progress sample.
@@ -727,6 +776,7 @@ final class OfflineLibrary {
             // A replay can supersede the viewing while its terminal request
             // waits. Close that session in order, without changing the replay.
             guard generation == downloadGeneration else { return false }
+            if cookieOnly, cookieOwner(client) != identity { return false }
             if kind == .stop || kind == .start {
                 guard stream || sameCopy(title) else { return true }
             } else {
@@ -786,10 +836,27 @@ final class OfflineLibrary {
             } else {
                 try await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)
             }
-        } catch let ChurnError.http(status, _, _) where status == 409 {
-            // Another attempt may still be running. Keep this copy and let
-            // unrelated titles sync.
-            return continueOnStorageError
+        } catch let ChurnError.http(status, code, _) where title.finishedViewing != nil {
+            if status == 409, code == "viewing_superseded", generation == downloadGeneration,
+               shelf.title(title.id) == title, opening[title.id] == nil, !activePlayback.contains(title.id) {
+                // The server observed newer history. Retire this report without
+                // acknowledging it or deleting the video.
+                var updated = shelf
+                do {
+                    try updated.update(title.id) {
+                        $0.finishedViewing = nil
+                        $0.unsent = false
+                        $0.positionTicks = 0
+                        $0.pendingStop = nil
+                    }
+                } catch { return continueOnStorageError }
+                shelf = updated
+                if let file = receipt(for: title) { try? FileManager.default.removeItem(at: file) }
+                return true
+            }
+            // A rejected episode or unsupported endpoint must not starve
+            // ordinary stops. Authentication failures affect the entire queue.
+            return status != 401 && continueOnStorageError
         } catch { return false }
         guard generation == downloadGeneration else { return false }
         guard shelf.title(title.id) == title else { return true }

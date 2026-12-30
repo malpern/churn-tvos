@@ -402,7 +402,7 @@ final class ItemSession {
         defer { time.end() }
         do {
             guard !closed, generation == offline.downloadGeneration else { return }
-            offline.openingDownload(request.itemId, key: viewing)
+            offline.openingDownload(request.itemId, key: viewing, client: client)
             defer { offline.finishedOpening(request.itemId, key: viewing) }
             let source: Source
             // A download may hold only the film's own sound.
@@ -476,7 +476,8 @@ final class ItemSession {
                     return
                 }
             }
-            offline.beginViewing(request.itemId, key: viewing, stream: savedTitle == nil)
+            guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
+            offline.beginViewing(request.itemId, key: viewing, stream: savedTitle == nil, client: client)
             registered = true
             offline.finishedOpening(request.itemId, key: viewing)
             await reporter?.start(position: position, now: now)
@@ -550,7 +551,7 @@ final class ItemSession {
         // An end notification or Skip Credits can beat the first replay sample.
         if waitingForMovement, offline.isOpening(request.itemId, key: viewing), savedTitle.map(offline.sameCopy) ?? streamingDownloadedItem {
             endedDuringStartup = true
-            offline.beginViewing(request.itemId, key: viewing, stream: streamingDownloadedItem)
+            offline.beginViewing(request.itemId, key: viewing, stream: streamingDownloadedItem, client: client)
             offline.finishedOpening(request.itemId, key: viewing)
         }
         if UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let client, let next,
