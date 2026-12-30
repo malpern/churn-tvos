@@ -603,6 +603,7 @@ final class OfflineLibrary {
         let ticks: Int
         var report: PlaybackReport?
         var synchronized = false
+        var supersedes: UUID?
     }
 
     private func cookieFolder(_ title: OfflineTitle) -> URL? {
@@ -662,9 +663,9 @@ final class OfflineLibrary {
         guard let owner = resumeOwner(client) else { return }
         let generation = downloadGeneration
         let pinned = sessionCookie(client)
+        for (file, record) in pendingWrites where record.owner == owner { try? writeResume(record, to: file) }
         await syncRetired(client, owner: owner, generation: generation, pinned: pinned)
         guard generation == downloadGeneration, resumeOwner(client) == owner else { return }
-        for (file, record) in pendingWrites { try? writeResume(record, to: file) }
         for title in shelf.titles where title.signedOut != true {
             guard let file = cookieFile(title, owner: owner),
                   let saved = savedResume(file), saved.owner == owner, !saved.synchronized,
@@ -760,7 +761,7 @@ final class OfflineLibrary {
         retireViewing(id)
         if stream { streaming.insert(id) }
         viewings[id] = key
-        owners[key] = selectedPairing
+        owners[key] = client.flatMap(pairing)
         if let client, client.token == nil { cookieOwners[key] = cookieOwner(client) ?? Data() }
         activePlayback.insert(id)
         return key
@@ -851,7 +852,8 @@ final class OfflineLibrary {
         // while the network waits for earlier requests in the same session.
         let file = retiredFile(id, owner)
         var saved: Data?
-        if kind == .stop, defaults?.bool(forKey: "pendingShelfSignOut") != true,
+        // A start alone does not establish that playback advanced.
+        if kind != .start, defaults?.bool(forKey: "pendingShelfSignOut") != true,
            outlivedCopy || FileManager.default.fileExists(atPath: file.path) {
             let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
             do { saved = try retire(id, resume) }
@@ -861,9 +863,9 @@ final class OfflineLibrary {
             guard generation == downloadGeneration, owner == reportingOwner(client) else { return false }
             if let saved, (try? Data(contentsOf: file)) != saved { return false }
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
-            guard online, (try? await client.report(itemId: id, kind, report, viewing: saved == nil ? nil : viewing,
+            guard online, (try? await client.report(itemId: id, kind, report, viewing: kind == .stop && saved != nil ? viewing : nil,
                                             expectedCookie: pinned)) != nil else { return false }
-            if let saved, generation == downloadGeneration, (try? Data(contentsOf: file)) == saved,
+            if kind == .stop, let saved, generation == downloadGeneration, (try? Data(contentsOf: file)) == saved,
                let stop = try? JSONDecoder().decode(RetiredStop.self, from: saved) {
                 return acknowledgeRetired(stop, file: file, client: client)
             }
@@ -910,7 +912,8 @@ final class OfflineLibrary {
         let cookiePosition = UUID()
         if preserve, client != nil || report.positionTicks > 0, activePlayback.contains(title.id), matches(title, viewing: viewing),
            let owner = identity, let file = cookieFile(title, owner: owner) {
-            let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks, report: client == nil ? nil : stopped(report), synchronized: client == nil)
+            let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks, report: client == nil ? nil : stopped(report), synchronized: client == nil,
+                                      supersedes: retiredStop(title.id, owner)?.resume.id)
             do {
                 try writeResume(record, to: file)
                 try? FileManager.default.removeItem(at: retiredFile(title.id, owner))
@@ -1173,12 +1176,23 @@ final class OfflineLibrary {
 
     private var outbox: URL { directory.appending(path: "pending-stops") }
 
-    func retiredPosition(_ id: String, client: ChurnClient?) -> Int? {
-        guard let client, let owner = resumeOwner(client),
-              defaults?.bool(forKey: "pendingShelfSignOut") != true,
-              let data = try? Data(contentsOf: retiredFile(id,owner)),
+    private func retiredStop(_ id: String, _ owner: Data) -> RetiredStop? {
+        guard let data = try? Data(contentsOf: retiredFile(id,owner)),
               let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
               stop.item == id, stop.resume.owner == owner else { return nil }
+        return stop
+    }
+
+    private func replacement(for stop: RetiredStop) -> URL? {
+        let owner = stop.resume.owner
+        guard let copy = title(stop.item), let file = cookieFile(copy, owner: owner),
+              let saved = savedResume(file), saved.owner == owner, saved.supersedes == stop.resume.id else { return nil }
+        return file
+    }
+
+    func retiredPosition(_ id: String, client: ChurnClient?) -> Int? {
+        guard let client, let owner = resumeOwner(client),
+              let stop = retiredStop(id, owner), replacement(for: stop) == nil else { return nil }
         return stop.completed == true ? 0 : stop.resume.ticks
     }
 
@@ -1232,6 +1246,11 @@ final class OfflineLibrary {
                 guard generation == downloadGeneration, resumeOwner(client) == owner,
                       !activePlayback.contains(id), opening[id] == nil,
                       (try? Data(contentsOf: file)) == data else { return false }
+                if let newer = replacement(for: stop) {
+                    // Never send the old stop while its replacement is waiting on disk.
+                    if pendingWrites[newer] == nil { try? manager.removeItem(at: file) }
+                    return false
+                }
                 if let current = shelf.title(id),
                    current.positionID == stop.resume.id || current.finishedViewing == stop.resume.id ||
                    cookieFile(current, owner: owner).flatMap(savedResume)?.id == stop.resume.id {

@@ -70,7 +70,7 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     /// Picture or for a SharePlay group, this one takes its place.
     ///
     /// - Parameters:
-    ///   - client: Churn, or nil with no connection (a saved title still plays).
+    ///   - client: The signed-in client even offline. Pass nil for device-only viewing.
     ///   - churnPosition: where Churn says an item stopped, from Continue Watching.
     ///   - tmdbId: which movie an item is, for what to notice in it.
     func present(_ request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary,

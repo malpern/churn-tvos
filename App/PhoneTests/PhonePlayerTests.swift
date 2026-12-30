@@ -1232,8 +1232,25 @@ private final class WaitingForStop: HTTPTransport {
         #expect(reopened.shelf.title("j1") == nil)
     }
 
-    @Test(arguments: [true, false])
-    func rotatedCookieDoesNotTrapEvictedCopy(stream: Bool) async throws {
+    @Test func clientlessViewingWhilePairedIsLocal() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: rig.server)
+        let library = rig.offline
+        library.selectPairing(client)
+        var first = try #require(library.title("j1"))
+        first.positionTicks = 55
+        await library.reportPlayback(first, viewing: library.beginViewing(first.id), kind: .stop,
+                                     report: first.stopReport, client: nil)
+        let local = try #require(library.title(first.id))
+        #expect(local.positionTicks == 55)
+        _ = await library.syncPosition(local, client: client)
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+    }
+
+    @Test(arguments: ["stream","progress","disk","original"])
+    func rotatedCookieDoesNotTrapEvictedCopy(mode: String) async throws {
+        let stream = mode == "stream"
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = rig.offline
@@ -1250,6 +1267,39 @@ private final class WaitingForStop: HTTPTransport {
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         reopened.sessionCookie = { $0.signedIn(with: "first").sessionCookie }
+        if mode == "disk" {
+            let url = rig.folder.appending(path: "replacement.mp4")
+            try Data([1]).write(to: url)
+            reopened.fileArrived(first.id, at: url, response: HTTPURLResponse(url: StubChurn.baseURL, statusCode: 200, httpVersion: nil, headerFields: nil))
+            reopened.finished(first.id, error: nil)
+            try #require(reopened.playableURL(first.id) != nil)
+            var copy = try #require(reopened.title(first.id))
+            let id = try #require(copy.downloadID)
+            let folder = rig.folder.appending(path:"resume-" + id.uuidString)
+            try Data([1]).write(to:folder)
+            copy.positionTicks = 88
+            let key = reopened.beginViewing(copy.id, client: client)
+            await reopened.reportPlayback(copy, viewing:key, kind:.stop, report:copy.stopReport, client:client)
+            try #require(reopened.localResume(copy, client:client) == 88)
+            await reopened.syncLocalPositions(client)
+            #expect(!rig.server.requested("POST playback/items/j1/stop"))
+            try FileManager.default.removeItem(at:folder)
+            await reopened.syncLocalPositions(client)
+            #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
+            #expect(rig.server.body(of:"POST playback/items/j1/stop")?["positionTicks"] as? Int == 88)
+            return
+        }
+        if mode == "progress" {
+            let key = reopened.beginViewing(first.id, stream:true, client:client)
+            first.positionTicks = 77
+            await reopened.reportStream(first.id, viewing:key, kind:.progress, report:first.stopReport, client:client)
+            let retry = OfflineLibrary(directory:rig.folder, sessions:nil, artwork:rig.server)
+            retry.sessionCookie = reopened.sessionCookie
+            #expect(retry.retiredPosition(first.id, client:client) == 77)
+            await retry.syncLocalPositions(client)
+            #expect(rig.server.body(of:"POST playback/items/j1/stop")?["positionTicks"] as? Int == 77)
+            return
+        }
         if stream {
             let session = ItemSession(request:PlayRequest(itemId:"j1",title:"Show"), client:client,
                                       offline:reopened, churnPosition:nil, coordinate:{ _,_ in })

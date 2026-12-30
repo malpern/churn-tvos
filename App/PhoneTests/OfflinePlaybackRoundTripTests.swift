@@ -51,7 +51,7 @@ import Testing
 
         let controller = AVPlayerViewController()
         let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Christmas Test Clip"),
-                                  client: nil, offline: saved, churnPosition: nil,
+                                  client: try #require(offline.client), offline: saved, churnPosition: nil,
                                   coordinate: { _, _ in })
         defer { session.close() }
         var playbackError: String?
