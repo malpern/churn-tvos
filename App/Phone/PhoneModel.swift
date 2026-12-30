@@ -231,7 +231,7 @@ final class PhoneModel {
 
 	typealias Instant = ContinuousClock.Instant
 
-	// Wait only for sign-in.
+	// Wait for sign-in.
 	// Cancel only after the last waiter.
 	private func joinRestoration(until deadline: Instant? = nil) async {
 		guard restoringSession, phase != .ready else { return }
@@ -578,10 +578,9 @@ final class PhoneModel {
             await letIn(start.code)
             let approval = try await client.waitForApproval(start, sleep: wait)
             guard pairingAttempt == attempt else { return false }
-            try await finishSigningIn(client, approval)
-            return pairingAttempt == attempt && !Task.isCancelled
+            return try await finishSigningIn(client, approval)
         } catch {
-            guard pairingAttempt == attempt, !Task.isCancelled else { return false }
+            guard !(error is CancellationError), pairingAttempt == attempt, !Task.isCancelled else { return false }
             message = error.localizedDescription
             phase = .signIn(server)
             return false
@@ -637,7 +636,8 @@ final class PhoneModel {
 	#endif
 
     /// Approved: saves the sign-in and opens the library.
-    private func finishSigningIn(_ client: ChurnClient, _ approved: (token: String, user: AuthUser?)) async throws {
+    @discardableResult
+    private func finishSigningIn(_ client: ChurnClient, _ approved: (token: String, user: AuthUser?)) async throws -> Bool {
         // Abandoned (another address chosen) as the approval came in:
         // don't sign in behind the person's back.
         try Task.checkCancellation()
@@ -646,8 +646,8 @@ final class PhoneModel {
 		let attempt = pairingAttempt
 		let identity:SessionResponse
 		do { identity = try await signedIn.session() }
-		catch where Task.isCancelled || attempt != pairingAttempt { return }
-		guard attempt == pairingAttempt, !Task.isCancelled else { return }
+		catch where Task.isCancelled || attempt != pairingAttempt { return false }
+		guard attempt == pairingAttempt, !Task.isCancelled else { return false }
 		var household = Household(baseURL: baseURL)
 		guard identity.authenticated, let user=identity.user, !user.id.isEmpty,
 			  approved.user == nil || approved.user?.id == user.id else {
@@ -656,7 +656,7 @@ final class PhoneModel {
 		let userId=user.id
 		household.add(PairedPerson(userId:userId,name:user.name,token:approved.token))
 		#if os(iOS)
-		guard await finishCleanup(signOuts), attempt == pairingAttempt, !Task.isCancelled, canUseDownloads(baseURL,userId,restoring:false) else { return }
+		guard await finishCleanup(signOuts), attempt == pairingAttempt, !Task.isCancelled, canUseDownloads(baseURL,userId,restoring:false) else { return false }
 		#endif
 		if !demo {
 			try store.save(household)
@@ -669,6 +669,7 @@ final class PhoneModel {
         self.user = user
         finished(true)
         await open(signedIn, checking: false)
+        return pairingAttempt == attempt && !Task.isCancelled && phase == .ready && self.client == signedIn
     }
 
 	private func discardQueue(_ account:String) {
@@ -1013,7 +1014,7 @@ final class PhoneModel {
 		episodeSaves.removeAll { $0.id == id }
 	}
 
-	// Persist each queue cursor without reordering the list.
+	// Keep queue cursors across launches.
 	func backgroundOrder<Element>(_ entries: [Element], queue: String, background: Bool) -> [Element] {
 		guard background, !demo, entries.count > 1 else { return entries }
 		let key = receiptKey + "." + queue + ".offset"
@@ -1063,6 +1064,7 @@ final class PhoneModel {
 				let series=candidate
 				guard let episode, episode.playable, let id = episode.jellyfinId else {
 					if episode?.download?.status == "failed" {
+						episodeSaves[index].needsLookup = nil
 						episodeSaves[index].itemID=nil
 						failedRequests[key]=String(localized:"Churn couldn’t get this episode. Retry the shared download.")
 						break
@@ -1071,7 +1073,9 @@ final class PhoneModel {
 						cancelSave(request.id)
 						break
 					}
-					if !lookup, let series, detail != nil || missing.contains(series) { episodeSaves[index].needsLookup = true }
+					if !lookup, let series, detail != nil || missing.contains(series) {
+						episodeSaves[index].needsLookup = episode?.download == nil
+					}
 					continue
 				}
 				episodeSaves[index].needsLookup = nil
@@ -1356,7 +1360,7 @@ final class PhoneModel {
 		}
 	}
 
-	// A generated legacy ID cannot establish ownership.
+	// Legacy IDs cannot prove ownership.
 	private func requireNewSignIn(_ session: ChurnClient) {
 		if let cookie = session.sessionCookie { cookies.deleteCookie(cookie) }
 		endSession(keepDownloads: true)
