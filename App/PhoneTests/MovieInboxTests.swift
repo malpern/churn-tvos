@@ -595,6 +595,11 @@ extension OfflineLibraryTests {
 				gate.finish()
 				await retry.value
 				#expect((fx.saves.first?.expires ?? .distantPast)>request.expires)
+				for status in ["failed","downloading"] {
+					fx.reply(sonarr,show(status:status))
+					await fx.poll()
+					#expect(fx.failedRequests.isEmpty)
+				}
 				#expect(fx.reads(grab)==3)
 				#expect(fx.failedRequests.isEmpty)
 				fx.model.cancelSave(request.id)
@@ -611,6 +616,16 @@ extension OfflineLibraryTests {
 		}
 		#expect(!fx.sent(episodeURL))
 		#expect(fx.saves.isEmpty)
+	}
+
+	@Test(arguments:["failed","cancelled"]) func missingSearch(_ status:String) async throws {
+		let fx=try await request(fromSearch:true)
+		fx.useWiFi()
+		fx.reply(catalog,["state":"ok","items":[["id":"j3","type":"Series","name":"Localized","tvdbId":400001]]])
+		fx.reply(library,show(status:status))
+		fx.reply(sonarr,status:404,[:])
+		await fx.poll()
+		#expect(status=="failed" ? !fx.failedRequests.isEmpty : fx.saves.isEmpty)
 	}
 
 	@Test(arguments:["failed","cancelled"]) func originalSeries(_ status:String) async throws {
@@ -1890,7 +1905,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(!fx.sent("POST auth/logout"))
 	}
 
-	@Test(arguments:[0,1,2]) func durableClaim(mode:Int) async throws {
+	@Test(arguments:[0,1,2,3]) func durableClaim(mode:Int) async throws {
 		let denied = mode==1, granted = mode==2
 		let defaults = freshDefaults()
 		let fx = paired(defaults)
@@ -1907,6 +1922,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.reads(auth)==before+1)
 		#expect(fx.notices.allPosted.isEmpty)
 		let next = paired(defaults)
+		if mode==3 { next.reply(claim,["keys":[Fixture.duneKey]]) }
 		if denied || granted { next.api.answer(claim,["keys":[String]()]) }
 		next.api.answer(catalog, response)
 		if granted {
@@ -1916,6 +1932,10 @@ private struct TimingOutArtwork: HTTPTransport {
 		} else {
 			await next.start()
 			await next.refresh()
+		}
+		if mode==3 {
+			let ids=try #require(fx.api.body(of:claim)?["claimIds"] as? [String])
+			#expect(ids.count==1 && ids == next.api.body(of:claim)?["claimIds"] as? [String])
 		}
 		#expect(next.notices.allPosted.map(\.key) == (denied ? [] : [Fixture.duneKey]))
 	}

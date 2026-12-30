@@ -924,6 +924,12 @@ final class PhoneModel {
 		var itemID: String?
 		static var deadline:Date { .now + 14*86400 }
 		var expires = deadline
+		var retryUntil: Date?
+		mutating func renew() {
+			expires = Self.deadline
+			// Allow four foreground polls for the old failure to disappear.
+			retryUntil = .now + 120
+		}
 
 		func matchesShow(_ item: ChurnAPI.LibraryItem) -> Bool {
 			if let tvdbId, let known = item.tvdbId { return known == tvdbId }
@@ -977,7 +983,7 @@ final class PhoneModel {
 					if episodeSaves[i].itemID==nil {
 						failedRequests["episode."+episodeSaves[i].id.uuidString]=nil
 						episodeSaves[i].needsLookup=true
-						episodeSaves[i].expires = EpisodeSave.deadline
+						episodeSaves[i].renew()
 					}
 					return
 				}
@@ -1033,7 +1039,7 @@ final class PhoneModel {
 				defer { submitting.remove(r.id) }
 				try await client.grabShowRelease(sonarrId:r.show,season:r.season,episode:r.number,release:release)
 				if session==signOuts,let i=episodeSaves.firstIndex(where:{$0.id==r.id}) {
-					episodeSaves[i].expires = EpisodeSave.deadline
+					episodeSaves[i].renew()
 					failedRequests[key]=nil
 				}
 			}
@@ -1067,6 +1073,7 @@ final class PhoneModel {
 
 	private func finishSave(_ request:EpisodeSave,_ status:String) {
 		guard let i=episodeSaves.firstIndex(where:{$0.id==request.id}), episodeSaves[i].seriesId==request.seriesId else { return }
+		guard episodeSaves[i].expires==request.expires, (episodeSaves[i].retryUntil ?? .distantPast) <= .now else { return }
 		guard status=="failed" else { return cancelSave(request.id) }
 		episodeSaves[i].needsLookup=nil
 		episodeSaves[i].itemID=nil
@@ -1115,6 +1122,11 @@ final class PhoneModel {
 				guard !startingEpisodes.contains(request.id) else { break }
 				let episode = detail?.episodes.first { request.matches($0, showID: detail?.sonarrId) }
 				let series=candidate ?? request.seriesId
+				if episodeSaves[index].expires != request.expires { break }
+				if episode?.playable == true || ["queued","downloading","importing"].contains(episode?.download?.status ?? "") {
+					episodeSaves[index].retryUntil=nil
+					terminal=nil
+				}
 				if candidate == nil {
 					if episode == nil && conclusive { self.lookup.absent.insert(request.id) }
 					else { terminal = nil }
@@ -1172,7 +1184,7 @@ final class PhoneModel {
 				}
 				break
 			}
-			if let terminal, episodeSaves.contains(where:{$0.id==request.id && $0.needsLookup==true}) { finishSave(request,terminal) }
+			if let terminal, conclusive, episodeSaves.contains(where:{$0.id==request.id && ($0.seriesId==nil || $0.needsLookup==true)}) { finishSave(request,terminal) }
 		}
 	}
 
@@ -1683,7 +1695,7 @@ final class PhoneModel {
 			let keys = claimed ? [] : pending.prefix(200).map(\.key)
 			if !keys.isEmpty {
 				let mine: Set<String>?
-				do { mine = demo ? Set(keys) : try await client.authorizedClaim(keys) }
+				do { mine = demo ? Set(keys) : try await client.authorizedClaim(Array(pending.prefix(200))) }
 				catch let ChurnError.http(status, _, _) where status == 404 || status == 501 {
 					guard generation == signOuts, await validateRestoredSession(foreground:false) else { return }
 					mine = Set(keys)
