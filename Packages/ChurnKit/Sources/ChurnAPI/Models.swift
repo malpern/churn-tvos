@@ -27,6 +27,7 @@ public struct AuthUser: Decodable, Sendable, Hashable {
 }
 
 public struct SessionResponse: Decodable, Sendable {
+    public internal(set) var registrationRequired: Bool?
     public let authenticated: Bool
     public let user: AuthUser?
     /// Churn can get new titles. False where nothing downloads, so the apps

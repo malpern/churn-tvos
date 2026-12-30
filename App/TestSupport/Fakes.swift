@@ -10,6 +10,7 @@ final class StubChurn: HTTPTransport {
     struct Answer: Sendable {
         var status: Int
         var body: Data
+        var headers: [String:String] = [:]
     }
 
     private struct State {
@@ -49,9 +50,9 @@ final class StubChurn: HTTPTransport {
 
     /// Answers `route` ("GET library", "POST tv/pair/start": the method and
     /// the path after /api/v1/) with this JSON from now on.
-    func answer(_ route: String, status: Int = 200, _ json: Any) {
+    func answer(_ route: String, status: Int = 200, _ json: Any, headers: [String:String] = [:]) {
         let body = (try? JSONSerialization.data(withJSONObject: json, options: [.fragmentsAllowed])) ?? Data()
-        state.withLock { $0.answers[route] = Answer(status: status, body: body) }
+        state.withLock { $0.answers[route] = Answer(status: status, body: body, headers: headers) }
     }
 
     /// Stops answering `route`: it is a 404 from now on.
@@ -126,7 +127,7 @@ final class StubChurn: HTTPTransport {
 		}
         if offline { throw URLError(.notConnectedToInternet) }
         let found = answer ?? Answer(status: 404, body: Data(#"{"error":{"code":"not_found","message":"Not here."}}"#.utf8))
-        return (found.body, HTTPURLResponse(url: url, statusCode: found.status, httpVersion: nil, headerFields: nil)!)
+        return (found.body, HTTPURLResponse(url: url, statusCode: found.status, httpVersion: nil, headerFields: found.headers)!)
     }
 }
 

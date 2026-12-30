@@ -41,7 +41,7 @@ import Testing
         #expect(rig.notices.asked == asked)
     }
 
-    @Test func failedPushRegistrationRetriesOnReturnUntilAccepted() async {
+    @Test func foregroundRenewsPushAfterFailureOrServerRestart() async {
         let rig = await PhoneRig.ready()
         let token = Data([1, 2, 3, 4, 5, 6, 7, 8])
         rig.churn.answer("POST sign-in-alerts", status: 503, [:] as [String: Any])
@@ -51,7 +51,7 @@ import Testing
         rig.churn.answer("POST sign-in-alerts", status: 204, [:] as [String: Any])
         await rig.push.tokenChanged(token)
         await rig.model.becameActive()
-        #expect(rig.push.registered == 2)
+        #expect(rig.push.registered == 3)
     }
 
     @Test func anAlertChecksForTheWaitingTVAtOnce() async {
@@ -144,6 +144,16 @@ import Testing
         #expect(!rig.churn.requested("POST tv/pair/ABC123/deny"))
     }
 
+    @Test(arguments: [true, false]) func authenticatedRenewalHintRestoresPush(active: Bool) async {
+        let rig = await PhoneRig.ready()
+        rig.model.appIsActive = { active }
+        rig.churn.answer("GET auth/session", ["authenticated":true,"user":StubChurn.sam],
+                         headers:["Churn-Registration-Required":"true"])
+        let before = rig.push.registered
+        await rig.push.answered(Self.alertDevice,true)
+        #expect(rig.push.registered == before + (active ? 1 : 0))
+    }
+
     @Test func signInOnTheAlertApprovesIt() async {
         let rig = await PhoneRig.ready()
         rig.churn.answer("GET auth/session", ["authenticated":true,"user":StubChurn.sam])
@@ -190,6 +200,41 @@ import Testing
                          ["error": ["code": "not_found", "message": "gone"]])
         await rig.push.answered(Self.alertDevice, true)
         #expect(rig.model.deviceProblem == "Living Room TV stopped waiting. Start again on it.")
+    }
+
+    @Test func signOutDuringStartupCannotReinstallPush() async {
+        let rig = PhoneRig(signedIn: household())
+        let release = AsyncStream<Void>.makeStream()
+        _ = rig.churn.suspend("GET auth/session", until:release.stream)
+        let opening = Task { await rig.model.start() }
+        let started = await eventually { rig.churn.requested("GET auth/session") }
+        rig.model.signOut()
+        release.continuation.finish()
+        await opening.value
+        #expect(started)
+        #expect(rig.model.phase != .ready)
+        #expect(rig.push.registered == 0)
+    }
+
+    @Test func backgroundFetchAloneDoesNotReenableAlerts() async {
+        let rig = PhoneRig(signedIn: household())
+        _ = await rig.model.checkInBackground()
+        #expect(rig.push.registered == 0)
+        await rig.model.becameActive()
+        #expect(rig.push.registered == 1)
+    }
+
+    @Test func failedKeychainDeletionCannotRestoreTheOldRecipient() async {
+        let rig = await PhoneRig.ready()
+        rig.store.failsToDelete = true
+        rig.model.signOut()
+        let reopened = PhoneRig(signedIn:rig.store.saved,defaults:rig.defaults)
+        await reopened.push.answered(Self.alertDevice,true)
+        _ = await reopened.model.checkInBackground()
+        await reopened.model.start()
+        #expect(!reopened.churn.requested("GET auth/session"))
+        #expect(!reopened.churn.requested("POST tv/pair/ABC123/approve"))
+        #expect(reopened.model.phase != .ready)
     }
 
     @Test func signedOutTheButtonsDoNothing() async {
