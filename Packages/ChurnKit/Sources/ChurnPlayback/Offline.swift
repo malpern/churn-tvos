@@ -47,6 +47,8 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     /// A pre-pairing resume point, never sent to a signed-in viewer's server.
     public var localResumeTicks: Int?
     public var positionID: UUID?
+    /// The earlier stop replaced by this copy even if its file cannot be deleted.
+    public var supersededStop: UUID?
     /// A commentary can use a different source and session from the saved file.
     public var pendingStop: PlaybackReport?
     public var finishedViewing: UUID?

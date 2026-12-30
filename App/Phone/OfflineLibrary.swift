@@ -669,7 +669,7 @@ final class OfflineLibrary {
     }
 
     func syncLocalPositions(_ client: ChurnClient) async {
-        guard let owner = resumeOwner(client) else { return }
+        guard !shelf.unreadable, let owner = resumeOwner(client) else { return }
         let generation = downloadGeneration
         let pinned = sessionCookie(client)
         for (file, record) in pendingWrites where record.owner == owner { try? writeResume(record, to: file) }
@@ -804,6 +804,7 @@ final class OfflineLibrary {
         guard title.isEpisode, ticks > 0, matches(title, viewing: viewing), let owner = pairing(client) else { return }
         guard owners[viewing] == nil || owners[viewing] == owner, !protectedPosition(title.id, owner: owner) else { return }
         let previous = shelf.title(title.id).flatMap { receipt(for: $0) }
+        let supersedes = resumeOwner(client).flatMap { retiredStop(title.id, $0)?.resume.id }
         var completed = shelf
         do {
             try completed.update(title.id) {
@@ -812,6 +813,7 @@ final class OfflineLibrary {
                 $0.unsent = true
                 $0.positionPairing = owner
                 $0.finishedViewing = viewing
+                if let supersedes { $0.supersededStop = supersedes }
             }
         } catch {
             // Keep the file and let the normal stop path report this viewing.
@@ -972,6 +974,7 @@ final class OfflineLibrary {
             // Empty data marks an unknown pairing, distinct from legacy shelf rows.
             let owner = owners[viewing] ?? Data()
             let oldReceipt = shelf.title(title.id).flatMap { receipt(for: $0) }
+            let supersedes = identity.flatMap { retiredStop(title.id,$0)?.resume.id }
             var updated = shelf
             do {
                 try updated.update(title.id) {
@@ -983,6 +986,7 @@ final class OfflineLibrary {
                     $0.positionTicks = report.positionTicks
                     $0.positionPairing = owner
                     $0.positionID = position
+                    if let supersedes { $0.supersededStop = supersedes }
                     $0.pendingStop = stopped(report)
                     $0.unsent = true
                 }
@@ -1206,7 +1210,9 @@ final class OfflineLibrary {
     // An outbox copy made before removal is redundant while the original
     // download is still on the shelf, even if its viewing has since changed.
     private func stillOnShelf(_ stop: RetiredStop) -> Bool {
-        guard let source = stop.source, let current = shelf.title(stop.item) else { return false }
+        guard let current = shelf.title(stop.item) else { return false }
+        if current.supersededStop == stop.resume.id { return true }
+        guard let source = stop.source else { return false }
         return source == cookieFolder(current)?.lastPathComponent
     }
 
@@ -1230,7 +1236,7 @@ final class OfflineLibrary {
     }
 
     func retiredPosition(_ id: String, client: ChurnClient?) -> Int? {
-        guard let client, let owner = resumeOwner(client),
+        guard !shelf.unreadable, let client, let owner = resumeOwner(client),
               let stop = retiredStop(id, owner), replacement(for: stop) == nil else { return nil }
         return stop.completed == true ? 0 : stop.resume.ticks
     }
@@ -1270,7 +1276,16 @@ final class OfflineLibrary {
         do { files = try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) }
         catch CocoaError.fileReadNoSuchFile { return }
         for file in files {
-            let record = try JSONDecoder().decode(CookieResume.self, from: Data(contentsOf: file))
+            let record: CookieResume
+            do { record = try JSONDecoder().decode(CookieResume.self, from: Data(contentsOf: file)) }
+            catch is DecodingError {
+                // Keep damaged bytes isolated until sign-out. A read error,
+                // unlike malformed JSON, can still be temporary and must retry.
+                let quarantine = outbox.appending(path:"quarantine")
+                try manager.createDirectory(at:quarantine, withIntermediateDirectories:true)
+                try manager.moveItem(at:file, to:quarantine.appending(path:UUID().uuidString))
+                continue
+            }
             guard !record.synchronized else { continue }
             try retire(title.id, record, source: title)
         }

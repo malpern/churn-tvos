@@ -997,6 +997,44 @@ private final class WaitingForStop: HTTPTransport {
         #expect(warned)
     }
 
+    @Test func pairedReplaySurvivesReadOnlyOutbox() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:rig.server)
+        let library = rig.offline
+        let title = try #require(library.title("j1"))
+        library.finishEpisode(title,viewing:library.beginViewing(title.id),ticks:42,client:client)
+        await library.remove(title.id)
+        await library.download(title.id,seriesId:"show",client:client)
+        let url = rig.folder.appending(path:"new.mp4")
+        try Data([1]).write(to:url)
+        library.fileArrived(title.id,at:url,response:HTTPURLResponse(url:StubChurn.baseURL,statusCode:200,httpVersion:nil,headerFields:nil))
+        library.finished(title.id,error:nil)
+        var copy = try #require(library.title(title.id))
+        try #require(library.retiredPosition(title.id,client:client) == 0)
+        let folder = rig.folder.appending(path:"pending-stops")
+        try FileManager.default.setAttributes([.posixPermissions:0o500],ofItemAtPath:folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path) }
+        copy.positionTicks = 99
+        await library.reportPlayback(copy,viewing:library.beginViewing(title.id,client:client),kind:.stop,report:copy.stopReport,client:client,online:false)
+        let restored = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        #expect(restored.title(title.id)?.positionTicks == 99)
+        #expect(restored.retiredPosition(title.id,client:client) == nil)
+        await restored.syncLocalPositions(client)
+        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
+    }
+
+    @Test func corruptSideRecordDoesNotBlockRemoval() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let id = try #require(rig.offline.title("j1")?.downloadID)
+        let folder = rig.folder.appending(path:"resume-"+id.uuidString)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        try Data("{".utf8).write(to:folder.appending(path:"bad"))
+        await rig.offline.remove("j1")
+        #expect(rig.offline.title("j1") == nil)
+    }
+
     @Test(arguments:[true,false]) func failedRemovalPreservesUnsentHistory(replay:Bool) async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -1008,6 +1046,13 @@ private final class WaitingForStop: HTTPTransport {
         let pending = library.shelf.unsent
         await library.remove(first.id)
         #expect(library.title(first.id)?.isReady == true)
+        let index = rig.folder.appending(path:"offline.json")
+        let contents = try Data(contentsOf:index)
+        try Data("{".utf8).write(to:index)
+        let damaged = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        await damaged.syncLocalPositions(client)
+        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
+        try contents.write(to:index)
         if replay {
             let folder = rig.folder.appending(path:"pending-stops")
             try FileManager.default.setAttributes([.posixPermissions:0o500],ofItemAtPath:folder.path)
