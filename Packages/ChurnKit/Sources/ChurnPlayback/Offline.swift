@@ -93,6 +93,7 @@ public struct OfflineShelf: Sendable {
     public private(set) var persistedUnsent: [OfflineTitle] = []
     private let file: URL
     public private(set) var unreadable = false
+    public private(set) var damaged = false
 
     /// - Parameter directory: where the list is kept; the caller owns it (the
     ///   app's Application Support, a temporary directory in tests).
@@ -101,6 +102,9 @@ public struct OfflineShelf: Sendable {
         do {
             titles = try JSONDecoder().decode([OfflineTitle].self, from: Data(contentsOf: file))
             persistedUnsent = unsent
+        } catch is DecodingError {
+            damaged = true
+            unreadable = true
         } catch CocoaError.fileReadNoSuchFile {
             // No downloads yet.
         } catch {

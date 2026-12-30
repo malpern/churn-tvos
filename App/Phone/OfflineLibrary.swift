@@ -294,6 +294,10 @@ final class OfflineLibrary {
 
     /// Asks Churn for the stream at download quality and saves it.
     func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil) async {
+        if shelf.unreadable {
+            problems[itemId] = String(localized:"Open Downloads to check your saved videos.")
+            return
+        }
         if case .downloading = shelf.title(itemId)?.state { return }
         guard selectedPairing == nil || selectedPairing == pairing(client),
               !shelf.unreadable, defaults?.bool(forKey: "pendingShelfSignOut") != true,
@@ -592,6 +596,29 @@ final class OfflineLibrary {
         invalidatePairingWork()
         pendingWrites.removeAll()
         pendingRetired.removeAll()
+    }
+
+    // Never follow paths in an index we cannot decode. Keep pending watch
+    // reports separate and leave system-managed packages to iOS.
+    func resetDamagedDownloads() throws {
+        let fm = FileManager.default
+        let index = directory.appending(path:"offline.json")
+        guard shelf.damaged, OfflineShelf(directory:directory).damaged,
+              (try? fm.destinationOfSymbolicLink(atPath:directory.path)) == nil,
+              (try? fm.destinationOfSymbolicLink(atPath:index.path)) == nil else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        try fm.copyItem(at:index,to:directory.appending(path:"damaged-index-"+UUID().uuidString))
+        for folder in ["files","art","captions"] {
+            try deleteIfPresent(directory.appending(path:folder))
+        }
+        try Data("[]".utf8).write(to:index,options:.atomic)
+        shelf = OfflineShelf(directory:directory)
+        if defaults?.bool(forKey:"pendingShelfSignOut") == true { prepareSignOut() }
+        guard !shelf.unreadable, defaults?.bool(forKey:"pendingShelfSignOut") != true else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        problems.removeAll()
     }
 
     func removeAll() async {
@@ -966,7 +993,7 @@ final class OfflineLibrary {
         // ItemSession waits for movement before starting a replay of a pending stop.
         let replay = kind == .start && retiredStop(id, owner) != nil
         if kind != .start || replay, defaults?.bool(forKey: "pendingShelfSignOut") != true,
-           outlivedCopy || streamAttempts[id] != nil || pendingRetired[file] != nil || FileManager.default.fileExists(atPath: file.path) {
+           (!online && kind == .stop) || outlivedCopy || streamAttempts[id] != nil || pendingRetired[file] != nil || FileManager.default.fileExists(atPath: file.path) {
             let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
             do { saved = try retire(id, resume) }
             catch {
@@ -979,7 +1006,7 @@ final class OfflineLibrary {
         }
         _ = await ordered(id) { [self] in
             guard generation == downloadGeneration, owner == reportingOwner(client, cookie: sessionCookie(client)) else { return false }
-            if let saved, (try? Data(contentsOf: file)) != saved {
+            if kind != .stop, let saved, (try? Data(contentsOf: file)) != saved {
                 // Progress or stop can already have persisted a more recent
                 // position for the very same stream while start was queued.
                 guard kind == .start, retiredStop(id,owner)?.resume.id == viewing || shelf.title(id)?.supersededStop == viewing else { return false }
