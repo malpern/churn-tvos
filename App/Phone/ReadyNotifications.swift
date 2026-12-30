@@ -233,7 +233,7 @@ final class RemotePush: RemotePushing {
               !code.isEmpty else { return nil }
         let name = info["deviceName"] as? String
         return WaitingDevice(code: code, deviceName: name?.isEmpty == false ? name! : String(localized: "the TV"),
-                             expiresAt: "")
+                             expiresAt: "", alertUserId: info["userId"] as? String)
     }
 
     func register() {

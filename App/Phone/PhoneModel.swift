@@ -2090,20 +2090,25 @@ final class PhoneModel {
 
     /// Asks Churn whether a device is waiting to be signed in, and offers the
     /// first one this person hasn't answered. An older Churn says nothing.
-    func checkWaitingDevices() async {
-		guard phase == .ready, !offlineLaunch, !mustVerify, !signingInDevice, let client, !demo else { return }
+    func checkWaitingDevices() async { await checkWaitingDevices(readOnlyFor:nil) }
+
+    private func checkWaitingDevices(readOnlyFor saved: Household?) async {
+        let generation = signOuts
+        func current() -> Bool {
+            generation == signOuts && !locallySignedOut && (saved == nil || store.load() == saved)
+        }
+        guard phase == .ready, !mustVerify, !offlineLaunch, !signingInDevice, let client, !demo else { return }
         guard !asksElsewhere() else { return waitingDevice = nil }
-		let generation = signOuts
 		var currentSession: Bool {
-			generation == signOuts && !mustVerify && !offlineLaunch && phase == .ready && !signingInDevice
+			current() && !mustVerify && !offlineLaunch && phase == .ready && !signingInDevice
 		}
 		guard let waiting = try? await client.waitingDevices(), currentSession else { return }
-        for device in waiting where ownCodes.remove(device.code) != nil {
+        for device in waiting where saved == nil && ownCodes.remove(device.code) != nil {
             answeredDevices.insert(device.code)
             try? await client.denyDevice(device)
 			guard currentSession else { return }
         }
-        let unanswered = waiting.filter { !answeredDevices.contains($0.code) }
+        let unanswered = waiting.filter { !ownCodes.contains($0.code) && !answeredDevices.contains($0.code) }
         // One already offered stays put while it waits; otherwise a TV in
         // the room comes before one elsewhere.
         if let current = waitingDevice, unanswered.contains(current) { return }
@@ -2123,7 +2128,7 @@ final class PhoneModel {
 			guard currentSession else { return }
             household = others
         }
-        guard phase == .ready, !signingInDevice, deviceProblem == nil, next.map({ !answeredDevices.contains($0.code) }) ?? true else { return }
+        guard currentSession, deviceProblem == nil, next.map({ !answeredDevices.contains($0.code) }) ?? true else { return }
         waitingDevice = next
     }
 
@@ -2172,17 +2177,30 @@ final class PhoneModel {
     /// may have been launched in the background for this, before it has
     /// opened anyone's library, so the saved sign-in is used directly.
     func answerFromAlert(_ device: WaitingDevice, allow: Bool) async {
-		let generation=signOuts
-		guard !locallySignedOut, !demo, let saved=store.load(),let person=saved.current else { return }
-		let client=ChurnClient(baseURL:saved.baseURL,token:person.token,transport:transport)
-		do {
-			let auth=try await client.session()
-			guard !Task.isCancelled,generation==signOuts,store.load()==saved else { return }
-			guard auth.authenticated,auth.user?.id==person.userId,validID(person.userId) else {
-				throw URLError(.userAuthenticationRequired)
-			}
-			answeredDevices.insert(device.code)
-			if waitingDevice?.code == device.code { waitingDevice = nil }
+        // A notification may outlive its pairing. Bind both actions to the
+        // original recipient and recheck the session after a cold launch.
+        guard !locallySignedOut, !demo, let saved = store.load(), let person = saved.current else { return }
+        guard let recipient = device.alertUserId,
+              !recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            // Older notifications lack the server's churnSignIn.userId.
+            // Leave them unanswered. Only offer the normal in-app flow
+            // based on a fresh list from this account, never the payload.
+            let session = signOuts
+            if phase == .ready { await checkWaitingDevices(readOnlyFor:saved) }
+            guard !Task.isCancelled, session == signOuts, store.load() == saved,
+                  waitingDevice == nil else { return }
+            deviceProblem = String(localized: "Churn couldn’t verify who this alert was for. Start the sign-in request again.")
+            return
+        }
+        guard validID(person.userId), person.userId == recipient else { return }
+        let generation = signOuts
+        let client = ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport)
+        do {
+            let auth = try await client.session()
+            guard !Task.isCancelled, generation == signOuts, !locallySignedOut, store.load() == saved else { return }
+            guard auth.authenticated, auth.user?.id == recipient else { throw URLError(.userAuthenticationRequired) }
+            answeredDevices.insert(device.code)
+            if waitingDevice?.code == device.code { waitingDevice = nil }
             if allow { try await client.approveDevice(device) } else { try await client.denyDevice(device) }
         } catch {
             // Shown the next time the app is opened.
