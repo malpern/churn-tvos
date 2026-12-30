@@ -152,6 +152,26 @@ import Testing
         return rig
     }
 
+    @Test(.timeLimit(.minutes(1))) func cancelledWaitEndsSuspendedPairing() async {
+        let rig = rigAtSignIn()
+        let release = AsyncStream<Void>.makeStream()
+        let began = rig.churn.suspend("POST tv/pair/start", until: release.stream)
+        rig.model.signIn(presenting: FakeApprovalPage())
+        defer { release.continuation.finish() }
+        for await _ in began { break }
+        let waiter = Task { await rig.model.waitForPairing() }
+        waiter.cancel()
+        let ended = AsyncStream<Void>.makeStream()
+        let observer = Task {
+            await waiter.value
+            ended.continuation.finish()
+        }
+        defer { observer.cancel() }
+        for await _ in ended.stream { break }
+        #expect(!Task.isCancelled)
+        #expect(rig.store.saved == nil)
+    }
+
     @Test(.timeLimit(.minutes(1))) func approvingSignsInAndSavesIt() async {
         let rig = rigAtSignIn()
         rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
