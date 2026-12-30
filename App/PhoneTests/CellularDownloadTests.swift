@@ -66,7 +66,7 @@ import Testing
         await library.allowCellular(true, client: client)
         library.prepareSignOut()
         await library.finishSignOut()
-        await Task.yield()
+        await library.scheduledRestart?.value
         #expect(library.shelf.titles.isEmpty)
         #expect(churn.requests.filter { $0 == "GET playback/items/j1" }.count == 1)
     }

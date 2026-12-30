@@ -1046,14 +1046,22 @@ final class PhoneModel {
     }
 
     /// Saves a movie or episode on this iPhone.
-    func download(_ itemId: String, seriesId: String?) {
-        guard let client else { return }
-        Task { await offline.download(itemId, seriesId: seriesId, client: client, protecting: playing?.itemId) }
+    @discardableResult func download(_ itemId: String, seriesId: String?) -> Task<Void, Never>? {
+        guard let client else { return nil }
+        return Task { [signOuts] in
+            guard self.signOuts == signOuts, self.client?.baseURL == client.baseURL,
+                  self.client?.token == client.token else { return }
+            await offline.download(itemId, seriesId: seriesId, client: client, protecting: playing?.itemId)
+        }
     }
 
     func makeRoom(for prompt: OfflineStoragePrompt) {
         guard let client else { return }
-        Task { await offline.makeRoom(prompt, client: client, protecting: playing?.itemId) }
+        Task { [signOuts] in
+            guard self.signOuts == signOuts, self.client?.baseURL == client.baseURL,
+                  self.client?.token == client.token else { return }
+            await offline.makeRoom(prompt, client: client, protecting: playing?.itemId)
+        }
     }
 
     // MARK: Playing on an Apple TV

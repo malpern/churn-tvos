@@ -959,6 +959,14 @@ private final class WaitingForStop: HTTPTransport {
         #expect(reopened.shelf.unsent == pending)
     }
 
+    @Test func queuedDownloadCannotStartAfterSignOut() async throws {
+        let rig = await PhoneRig.ready()
+        let pending = try #require(rig.model.download("j1",seriesId:nil))
+        rig.model.signOut()
+        await pending.value
+        #expect(!rig.churn.requested("GET playback/items/j1"))
+    }
+
     @Test func unreadableShelfSurvivesPendingSignOut() throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -1042,6 +1050,10 @@ private final class WaitingForStop: HTTPTransport {
         await reopened.syncLocalPositions(client)
         #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == (stream ? 77 : 55))
+        if !stream {
+            let copy = try #require(reopened.title(first.id))
+            #expect(reopened.localResume(copy, client:client) == 55)
+        }
     }
 
     @Test func missingVideoAloneDoesNotAcknowledgeACompletion() async throws {

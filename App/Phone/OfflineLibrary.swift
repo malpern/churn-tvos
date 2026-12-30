@@ -42,6 +42,7 @@ final class OfflineLibrary {
     /// The device is on cellular or a hotspot: downloads for Wi-Fi are waiting.
     var onCellular = false
     /// Downloads to start again, over cellular, once their old one has stopped.
+    @ObservationIgnored private(set) var scheduledRestart: Task<Void, Never>?
     @ObservationIgnored private var restarting: [String: ChurnClient] = [:]
     @ObservationIgnored private var nativeHLS: [String: NativeHLS] = [:]
     @ObservationIgnored private var orderedHLS: [String: OrderedAttempt] = [:]
@@ -478,7 +479,7 @@ final class OfflineLibrary {
             try deleteDownload(id)
             if let again, !signedOut {
                 let generation = downloadGeneration
-                Task {
+                scheduledRestart = Task {
                     guard generation == downloadGeneration else { return }
                     await download(id, seriesId: seriesId, client: again)
                 }
@@ -1146,6 +1147,18 @@ final class OfflineLibrary {
                 guard (try? await client.report(itemId: id, .stop, report, viewing: stop.resume.id,
                                                 expectedCookie: pinned)) != nil,
                       generation == downloadGeneration, (try? Data(contentsOf: file)) == data else { return false }
+                // A replacement can have a server seed older than this
+                // stop. Only update that seed, never a newer local viewing.
+                if let copy = title(id), let destination = cookieFile(copy, owner: owner),
+                   !activePlayback.contains(id), opening[id] == nil,
+                   copy.positionPairing != pairing(client) || client.token == nil {
+                    if savedResume(destination)?.report == nil {
+                        var acknowledged = stop.resume
+                        acknowledged.synchronized = true
+                        do { try writeResume(acknowledged, to: destination) }
+                        catch { return false }
+                    }
+                }
                 try? manager.removeItem(at: file)
                 return true
             }
