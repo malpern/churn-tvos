@@ -268,13 +268,14 @@ final class ItemSession {
     struct ReplayStart {
         var previous: Double
         var started = ContinuousClock.now
-        var wasPaused = false
+        var wasInactive = false
 
-        mutating func timedOut(at now: ContinuousClock.Instant, paused: Bool) -> Bool {
-            defer { wasPaused = paused }
-            // Count only uninterrupted attempts to play. The app can be
+        mutating func timedOut(at now: ContinuousClock.Instant, status: AVPlayer.TimeControlStatus) -> Bool {
+            let inactive = status != .playing
+            defer { wasInactive = inactive }
+            // Exclude pauses and buffering. The app can be
             // suspended for the entire interval between two observations.
-            if paused || wasPaused { started = now }
+            if inactive || wasInactive { started = now }
             return now >= started + .seconds(30)
         }
 
@@ -515,10 +516,10 @@ final class ItemSession {
                 defer { waitingForMovement = false }
                 while !closed && offline.isOpening(request.itemId, key: viewing) && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {
                     if playerItem.status == .failed { throw playerItem.error ?? ChurnError.invalidAddress }
-                    guard !replay.timedOut(at: .now, paused: paused) else {
+                    guard !replay.timedOut(at: .now, status: player.timeControlStatus) else {
                         throw ChurnError.http(status: 0, code: "timeout", message: String(localized: "The video didn't load."))
                     }
-                    try await Task.sleep(for: .milliseconds(paused ? 250 : 50))
+                    try await Task.sleep(for: .milliseconds(player.timeControlStatus == .playing ? 50 : 250))
                 }
                 guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             }
