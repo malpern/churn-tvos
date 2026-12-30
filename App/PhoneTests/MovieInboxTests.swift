@@ -799,9 +799,8 @@ extension OfflineLibraryTests {
 
 	@Test func saveAfterImport() async throws {
 		let fx = try await request()
-		let model = fx.model
 		let pending = try fx.pending()
-		model.restoreEpisodeSaves()
+		fx.reloadSaves()
 		#expect(fx.saves.first?.id == pending.id)
 		fx.episode()
 		available(fx)
@@ -818,7 +817,7 @@ extension OfflineLibraryTests {
 		let title = try #require(fx.shelf.title("ep"))
 		#expect(title.wifiOnly == true)
 		#expect(fx.saves.isEmpty)
-		model.restoreEpisodeSaves()
+		fx.reloadSaves()
 		await fx.poll()
 		#expect(fx.reads(episodeURL) == 1)
 	}
@@ -845,14 +844,25 @@ extension OfflineLibraryTests {
 		if mode==4 { #expect(fx.shelf.title("ep")?.seriesId == nil) }
 	}
 
-	@Test func independentEpisodeLookup() async throws {
+	@Test(arguments:[true,false]) func independentEpisodeLookup(_ cancel:Bool) async throws {
 		let fx = try await onWiFi()
+		try age(fx)
 		await fx.poll()
 		let known = try fx.pending()
 		let pending = PhoneModel.EpisodeSave(id: UUID(), show: 10, seriesId: nil, tvdbId: nil, name: "Other", season: 1, number: 1)
-		fx.defaults.set(try JSONEncoder().encode([pending, known]), forKey: episodeKey)
+		fx.defaults.set(try JSONEncoder().encode([known,pending]), forKey: episodeKey)
 		fx.reloadSaves()
 		try #require(fx.saves.count == 2)
+		if cancel {
+			fx.reply(sonarr,show(status:"cancelled"))
+			let started=fx.api.suspend("GET library/shows/sonarr/10")
+			let task=Task { await fx.poll() }
+			await started.wait()
+			task.cancel()
+			await task.value
+			#expect(fx.saves.count==2)
+			return
+		}
 		available(fx)
 		fx.episode()
 		await expectSave(fx,stall:catalog)
@@ -923,9 +933,10 @@ extension OfflineLibraryTests {
 		#expect(fx.shelf.hasTransferOrCopy(id))
 	}
 
-	@Test(arguments: ["same","other","gone","slow","failed","cancelled","duplicate","downloading"]) func reimportedSeries(mode:String) async throws {
+	@Test(arguments: ["first","same","other","gone","slow","failed","cancelled","duplicate","downloading"]) func reimportedSeries(mode:String) async throws {
 		let fx = try await request()
 		fx.reply(library,status:mode=="gone" ? 404 : 200, mode=="same" ? show() : show(8,ready:true))
+		if mode=="first" { try age(fx); fx.reply(library,show(status:"cancelled")) }
 		let shows=(mode=="duplicate" ? ["old","replacement"]:["replacement"]).map { ["id":$0,"type":"Series","name":"Show"] }
 		fx.reply(catalog,["state":"ok","items":shows])
 		fx.reply("GET library/shows/jellyfin/old",show(status:"cancelled"))
@@ -1395,18 +1406,12 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.defaults.stringArray(forKey:"offlineOwner") == ["old","account"])
 	}
 
-	@Test(arguments:[true,false]) func alertOutage(_ allow:Bool) async {
+	@Test(arguments:[true,false],[true,false]) func invalidApprover(_ allow:Bool,_ offline:Bool) async {
 		let fx=paired()
-		fx.api.lose(auth)
+		if offline { fx.api.lose(auth) } else { fx.otherUser() }
 		await fx.push.answered(NearbyAndAlertsTests.alertDevice,allow)
-		#expect(fx.deviceProblem != nil)
-	}
-
-	@Test func wrongApprover() async {
-		let fx=paired()
-		fx.signedIn(["id":"other","name":"Other","isAdmin":false])
-		await fx.push.answered(NearbyAndAlertsTests.alertDevice,true)
 		#expect(!fx.sent("POST tv/pair/ABC123/approve"))
+		#expect(!fx.sent("POST tv/pair/ABC123/deny"))
 		#expect(fx.deviceProblem != nil)
 	}
 
