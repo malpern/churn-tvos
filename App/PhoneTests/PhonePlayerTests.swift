@@ -883,6 +883,65 @@ private final class WaitingForStop: HTTPTransport {
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
     }
 
+    @Test(arguments: [true, false])
+    func evictedLocalOnlyHistoryCanBeReplaced(legacy: Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        try FileManager.default.removeItem(at: #require(rig.offline.playableURL("j1")))
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.update("j1") {
+            $0.positionPairing = legacy ? nil : Data()
+            $0.unsent = true
+            $0.positionTicks = 42
+        }
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: rig.server)
+        await reopened.download("j1", seriesId: "show", client: client)
+        let copy = try #require(reopened.title("j1"))
+        #expect(copy.localResumeTicks == 42)
+        #expect(!copy.unsent)
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+    }
+
+    @Test func stopDuringReplacementSurvives() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let slow = WaitingForStop(rig.server)
+        defer { slow.release() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: slow)
+        library.selectPairing(client)
+        try FileManager.default.removeItem(at: #require(library.playableURL("j1")))
+        let replacing = Task { await library.download("j1", seriesId: "show", client: client) }
+        try #require(await eventually { slow.waiting != nil })
+        library.played("j1", positionTicks: 42, sent: false)
+        let pending = try #require(library.shelf.unsent.first)
+        slow.release()
+        await replacing.value
+        #expect(library.shelf.unsent.first == pending)
+    }
+
+    @Test func finalStopReportsStorageFailure() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        library.sessionCookie = { $0.signedIn(with:"cookie").sessionCookie }
+        library.onlineForPlayback = { false }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: client,
+                                  offline: library, churnPosition: nil, coordinate: { _, _ in })
+        let controller = AVPlayerViewController()
+        await session.start(in: controller) { _ in }
+        var warned = false
+        session.failed = { _ in warned = true }
+        let folder = try #require(FileManager.default.contentsOfDirectory(at: rig.folder, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix("resume-") })
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        await session.close()?.value
+        #expect(warned)
+    }
+
     @Test func missingVideoAloneDoesNotAcknowledgeACompletion() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }

@@ -325,9 +325,11 @@ final class ItemSession {
         var savedCaptions: String?
     }
 
+    private var saveWarningSent = false
     private func replaySaveFailed() {
-        guard !closed else { return }
-        close()
+        guard !saveWarningSent else { return }
+        saveWarningSent = true
+        if !closed { close() }
         failed(String(localized: "Churn couldn’t save your new position. Check the available storage and try again."))
     }
 
@@ -512,6 +514,7 @@ final class ItemSession {
         let (stopped, time) = (position, now)
         let needsStart = endedDuringStartup
         closingReport = Task { [reporter] in
+            defer { withExtendedLifetime(self) {} }
             if needsStart { await reporter?.start(position: stopped, now: time) }
             await reporter?.stop(position: stopped, now: time)
         }

@@ -271,26 +271,24 @@ final class OfflineLibrary {
         let generation = downloadGeneration
         if let previous = shelf.title(itemId), previous.isReady {
             await syncLocalPositions(client)
-            if previous.unsent { _ = await syncPosition(previous, client: client) }
+            if previous.unsent, previous.positionPairing?.isEmpty == false { _ = await syncPosition(previous, client: client) }
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
-            if let current = shelf.title(itemId), current.unsent || hasPendingResume(current) {
+            if let current = shelf.title(itemId), (current.unsent && current.positionPairing?.isEmpty == false) || hasPendingResume(current) {
                 problems[itemId] = String(localized: "This download is waiting for watch history to sync. Try again after reconnecting.")
                 return
             }
         }
         problems[itemId] = nil
+        let previous = shelf.title(itemId)
         do {
-            if let previous = shelf.title(itemId) {
-                try deleteVideo(previous)
-                try shelf.update(itemId) {
-                    $0.path = nil
-                    $0.bytes = nil
-                }
-            }
             let initialOwner = client.token == nil ? cookieOwner(client) : nil
             let item = try await client.playback(itemId: itemId, quality: Self.quality)
             if client.token == nil, initialOwner != cookieOwner(client) { throw URLError(.userAuthenticationRequired) }
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
+            guard previous == shelf.title(itemId) else { return }
+            if let previous, previous.isReady {
+                guard !activePlayback.contains(itemId), opening[itemId] == nil, !hasPendingResume(previous) else { return }
+            }
             guard item.id == itemId, let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)
@@ -314,6 +312,16 @@ final class OfflineLibrary {
             if let owner = initialOwner, initialTicks > 0, let file = cookieFile(title, owner: owner) {
                 try writeResume(CookieResume(id: UUID(), owner: owner, ticks: initialTicks, synchronized: true), to: file)
             }
+            if let previous {
+                title.localResumeTicks = previous.localResumeTicks
+                if previous.positionPairing?.isEmpty != false, previous.positionTicks > 0 {
+                    title.localResumeTicks = previous.positionTicks
+                }
+                if let file = cookieFile(previous, owner: Data("device".utf8)), let local = savedResume(file) {
+                    title.localResumeTicks = local.ticks
+                }
+                try deleteVideo(previous)
+            }
             try shelf.add(title)
             let description = Self.taskDescription(for: title)
             switch item.playbackMethod {
@@ -336,7 +344,8 @@ final class OfflineLibrary {
             await saveCaptions(item, for: title, client: client)
         } catch {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
-            recordFailure(itemId, message: OfflineStorage.failureMessage(error))
+            if previous?.isReady == true { problems[itemId] = OfflineStorage.failureMessage(error) }
+            else { recordFailure(itemId, message: OfflineStorage.failureMessage(error)) }
         }
     }
 
@@ -671,6 +680,7 @@ final class OfflineLibrary {
 
     @discardableResult
     func beginViewing(_ id: String, key: UUID = UUID(), stream: Bool = false, client: ChurnClient? = nil) -> UUID {
+        if shelf.title(id)?.isReady == true { preparing[id] = nil }
         retireViewing(id)
         if stream { streaming.insert(id) }
         viewings[id] = key
@@ -768,6 +778,12 @@ final class OfflineLibrary {
         }
     }
 
+    private func stopped(_ report: PlaybackReport) -> PlaybackReport {
+        PlaybackReport(positionTicks: report.positionTicks, playSessionId: report.playSessionId,
+                       mediaSourceId: report.mediaSourceId, isPaused: true,
+                       playbackMethod: report.playbackMethod)
+    }
+
     func reportPlayback(_ title: OfflineTitle, viewing: UUID, kind: PlaybackReport.Kind,
                         report: PlaybackReport, client: ChurnClient?, online: Bool = true,
                         replayFailed: @MainActor () -> Void = {}) async {
@@ -796,10 +812,11 @@ final class OfflineLibrary {
         let cookiePosition = UUID()
         if preserve, client != nil || report.positionTicks > 0, activePlayback.contains(title.id), matches(title, viewing: viewing),
            let owner = identity, let file = cookieFile(title, owner: owner) {
-            let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks, report: client == nil ? nil : report, synchronized: client == nil)
+            let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks, report: client == nil ? nil : stopped(report), synchronized: client == nil)
             do { try writeResume(record, to: file) }
             catch {
                 pendingWrites[file] = record
+                problems[title.id] = OfflineStorage.failureMessage(error)
                 replayFailed()
                 return
             }
@@ -843,9 +860,7 @@ final class OfflineLibrary {
                     $0.positionTicks = report.positionTicks
                     $0.positionPairing = owner
                     $0.positionID = position
-                    $0.pendingStop = PlaybackReport(positionTicks: report.positionTicks, playSessionId: report.playSessionId,
-                                                    mediaSourceId: report.mediaSourceId, isPaused: true,
-                                                    playbackMethod: report.playbackMethod)
+                    $0.pendingStop = stopped(report)
                     $0.unsent = true
                 }
                 shelf = updated
