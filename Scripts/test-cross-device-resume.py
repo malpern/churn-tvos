@@ -10,8 +10,8 @@ import tempfile
 from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock, Thread
-from urllib.parse import urlsplit
-from uuid import uuid4
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "App" / "PhoneTests" / "Fixtures"
@@ -104,17 +104,27 @@ class ResumeHandler(BaseHTTPRequestHandler):
             self.json_reply({}, 404)
 
     def do_POST(self):
-        if (self.path != f"/api/v1/playback/items/{self.server.item}/stop"
+        url = urlsplit(self.path)
+        if (url.path != f"/api/v1/playback/items/{self.server.item}/stop"
                 or self.server.devices.get(self.headers.get("Authorization")) != "iphone"):
             self.json_reply({}, 404)
             return
+        # Older clients omit the optional viewing ID. Validate it when sent.
+        if url.query:
+            try:
+                viewing, = parse_qs(url.query, keep_blank_values=True).get("viewing", [])
+                if str(UUID(viewing)) != viewing.lower():
+                    raise ValueError
+            except ValueError:
+                self.json_reply({}, 400)
+                return
         position = json.loads(self.rfile.read(int(self.headers["Content-Length"]))).get("positionTicks")
         if type(position) is not int or not 0 < position < RUNTIME:
             self.json_reply({}, 400)
             return
         with self.server.lock:
             self.server.position = position
-        self.json_reply({})
+        self.reply(204, "application/json", b"")
 
 
 @contextmanager
