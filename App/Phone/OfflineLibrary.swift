@@ -92,6 +92,7 @@ final class OfflineLibrary {
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
         if defaults?.bool(forKey: "pendingShelfSignOut") == true { prepareSignOut() }
+        else { recoverPositions() }
         // Only a server acknowledgement permits recovery of an interrupted
         // deletion. A missing or evicted video by itself says nothing about sync.
         for title in shelf.unsent where title.isReady {
@@ -284,7 +285,8 @@ final class OfflineLibrary {
             await syncLocalPositions(client)
             if previous.unsent, previous.positionPairing?.isEmpty == false { _ = await syncPosition(previous, client: client) }
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
-            if let current = shelf.title(itemId), current.unsent, current.positionPairing?.isEmpty == false {
+            if let current = shelf.title(itemId), current.unsent, current.positionPairing?.isEmpty == false,
+               current.positionPairing == pairing(client) {
                 problems[itemId] = String(localized: "This download is waiting for watch history to sync. Try again after reconnecting.")
                 return
             }
@@ -973,7 +975,19 @@ final class OfflineLibrary {
                 // stop could overwrite its newer position after a relaunch.
                 let safeToSend = !shelf.persistedUnsent.contains { $0.id == title.id }
                 shelf = updated
-                guard safeToSend else { return }
+                if !safeToSend {
+                    if let current = shelf.title(title.id), let identity,
+                       let previous = shelf.persistedUnsent.first(where: { $0.id == title.id }),
+                       let key = previous.positionID, previous.positionPairing == current.positionPairing {
+                        let stop = CookieResume(id: position, owner: identity, ticks: report.positionTicks, report: stopped(report))
+                        do {
+                            try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
+                            try JSONEncoder().encode(stop).write(to: recoveryFile(key), options: .atomic)
+                        } catch { problems[title.id] = OfflineStorage.failureMessage(error) }
+                    }
+                    replayFailed()
+                    return
+                }
             }
         }
         guard online, let client, pairing(client) == owners[viewing] else { return }
@@ -1114,9 +1128,38 @@ final class OfflineLibrary {
         return handle
     }
 
+    // Recover only the exact shelf revision superseded by a failed write.
+    // A later successful save changes its UUID and invalidates this record.
+    private func recoveryFile(_ position: UUID) -> URL {
+        outbox.appending(path: "recover-" + position.uuidString)
+    }
+
+    private func recoverPositions() {
+        guard !shelf.unreadable else { return }
+        for title in shelf.unsent {
+            guard let key = title.positionID, title.finishedViewing == nil,
+                  let pairing = title.positionPairing, !pairing.isEmpty,
+                  let data = try? Data(contentsOf: recoveryFile(key)),
+                  let stop = try? JSONDecoder().decode(CookieResume.self, from: data),
+                  stop.owner == Data(SHA256.hash(data: Data("paired".utf8) + pairing)) else { continue }
+            // update retains the new in-memory value if the disk is still full.
+            try? shelf.update(title.id) {
+                $0.positionID = stop.id
+                $0.positionTicks = stop.ticks
+                $0.pendingStop = stop.report
+            }
+        }
+        let needed = Set(shelf.persistedUnsent.compactMap { $0.positionID.map { recoveryFile($0).lastPathComponent } })
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: outbox.path)) ?? []
+            where name.hasPrefix("recover-") && !needed.contains(name) {
+            try? FileManager.default.removeItem(at: outbox.appending(path: name))
+        }
+    }
+
     private struct RetiredStop: Codable {
         let item: String
         let resume: CookieResume
+        var completed: Bool?
     }
 
     private var outbox: URL { directory.appending(path: "pending-stops") }
@@ -1127,7 +1170,7 @@ final class OfflineLibrary {
               let data = try? Data(contentsOf: retiredFile(id,owner)),
               let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
               stop.item == id, stop.resume.owner == owner else { return nil }
-        return stop.resume.ticks
+        return stop.completed == true ? 0 : stop.resume.ticks
     }
 
     private func retiredFile(_ item: String, _ owner: Data) -> URL {
@@ -1136,8 +1179,8 @@ final class OfflineLibrary {
     }
 
     @discardableResult
-    private func retire(_ item: String, _ resume: CookieResume) throws -> Data {
-        let data = try JSONEncoder().encode(RetiredStop(item: item, resume: resume))
+    private func retire(_ item: String, _ resume: CookieResume, completed: Bool = false) throws -> Data {
+        let data = try JSONEncoder().encode(RetiredStop(item: item, resume: resume, completed: completed))
         try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
         try data.write(to: retiredFile(item, resume.owner), options: .atomic)
         return data
@@ -1151,7 +1194,7 @@ final class OfflineLibrary {
             let owner = Data(SHA256.hash(data: Data("paired".utf8) + pairing))
             let id = title.finishedViewing ?? title.positionID ?? UUID()
             try retire(title.id, CookieResume(id: id, owner: owner, ticks: title.positionTicks,
-                                             report: title.pendingStop ?? title.stopReport))
+                                             report: title.pendingStop ?? title.stopReport), completed: title.finishedViewing != nil)
         }
         guard let folder = cookieFolder(title) else { return }
         let manager = FileManager.default
@@ -1187,13 +1230,20 @@ final class OfflineLibrary {
                     try? manager.removeItem(at: file)
                     return false
                 }
-                guard (try? await client.report(itemId: id, .stop, report, viewing: stop.resume.id,
-                                                expectedCookie: pinned)) != nil,
-                      generation == downloadGeneration, (try? Data(contentsOf: file)) == data else { return false }
+                do {
+                    if stop.completed == true {
+                        guard client.token != nil else { return false }
+                        try await client.complete(itemId: id, viewing: stop.resume.id, report: report)
+                    } else {
+                        try await client.report(itemId: id, .stop, report, viewing: stop.resume.id, expectedCookie: pinned)
+                    }
+                } catch { return false }
+                guard generation == downloadGeneration, (try? Data(contentsOf: file)) == data else { return false }
+                // Opening might be abandoned without recording a new position.
+                guard !activePlayback.contains(id), opening[id] == nil else { return false }
                 // A replacement can have a server seed older than this
                 // stop. Only update that seed, never a newer local viewing.
-                if let copy = title(id), let destination = cookieFile(copy, owner: owner),
-                   !activePlayback.contains(id), opening[id] == nil {
+                if stop.completed != true, let copy = title(id), let destination = cookieFile(copy, owner: owner) {
                     if client.token != nil && copy.positionPairing == pairing(client) {
                         if !copy.unsent && copy.positionID == nil && copy.finishedViewing == nil {
                             do { try shelf.update(id) { $0.positionTicks = stop.resume.ticks } }

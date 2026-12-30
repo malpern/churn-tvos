@@ -956,7 +956,9 @@ private final class WaitingForStop: HTTPTransport {
         try FileManager.default.removeItem(at: #require(rig.offline.playableURL(first.id)))
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         await reopened.download(first.id, seriesId: nil, client: client.signedIn(with: "other"))
-        #expect(reopened.shelf.unsent == pending)
+        #expect(library.shelf.unsent == pending)
+        #expect(reopened.retiredPosition(first.id,client:client) == 0)
+        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
     }
 
     @Test func queuedDownloadCannotStartAfterSignOut() async throws {
@@ -991,6 +993,39 @@ private final class WaitingForStop: HTTPTransport {
         await reopened.syncLocalPositions(client)
         #expect(rig.server.requests.filter { $0 == route }.count == 1)
         #expect(rig.server.body(of: route)?["positionTicks"] as? Int == 55)
+    }
+
+    @Test(arguments: [true,false]) func replacementDuringSync(rotated: Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        var title = try #require(library.title("j1"))
+        title.positionTicks = 55
+        await library.reportPlayback(title, viewing: library.beginViewing(title.id), kind: .stop,
+                                     report: title.stopReport, client: client, online: false)
+        let other = ChurnClient(baseURL: StubChurn.baseURL, token: "other", transport: rig.server)
+        if rotated { try FileManager.default.removeItem(at: #require(library.playableURL(title.id))) }
+        else { await library.remove(title.id) }
+        await library.download(title.id, seriesId: nil, client: rotated ? other : client)
+        try #require(library.title(title.id)?.downloadID != title.downloadID)
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let slow = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: transport)
+        let sync = Task { await library.syncLocalPositions(slow) }
+        try #require(await eventually { transport.waiting != nil })
+        let key = UUID()
+        library.openingDownload(title.id, key: key, client: client)
+        transport.release()
+        await sync.value
+        library.finishedOpening(title.id, key: key)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let copy = try #require(reopened.title(title.id))
+        let session = ItemSession(request:PlayRequest(itemId:title.id,title:"Show"), client:client,
+                                  offline:reopened, churnPosition:nil, coordinate:{ _,_ in })
+        #expect(session.resumePosition(copy, server:nil) == 55)
+        #expect(reopened.retiredPosition(title.id, client:other) == nil)
     }
 
     @Test func commentaryAdvancesAfterManualRemoval() async throws {
@@ -1147,9 +1182,14 @@ private final class WaitingForStop: HTTPTransport {
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         let stop = try #require(reopened.shelf.unsent.first)
         await reopened.download(first.id, seriesId: first.seriesId, client: client.signedIn(with: "another"))
-        #expect(reopened.shelf.unsent.first == stop)
-        #expect(await reopened.syncPosition(stop, client: client))
+        let replacement = try #require(reopened.title(first.id))
+        #expect(replacement.downloadID != stop.downloadID)
+        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
+        let recovered = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        await recovered.syncLocalPositions(client)
         #expect(rig.server.requested("PUT playback/items/j1/stop"))
+        #expect(recovered.title(first.id) == replacement)
+        #expect(recovered.retiredPosition(first.id, client: client) == nil)
     }
 
     @Test func switchingCookieDuringPreparationAbandonsTheDownload() async throws {
@@ -1861,12 +1901,15 @@ private final class WaitingForStop: HTTPTransport {
         await progress.value
         var newer = first
         newer.positionTicks = 42
-        await library.reportPlayback(first, viewing: key, kind: .stop, report: newer.stopReport, client: normal)
+        var warned = false
+        await library.reportPlayback(first, viewing: key, kind: .stop, report: newer.stopReport, client: normal) { warned = true }
+        #expect(warned)
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
         try FileManager.default.removeItem(at: path)
         try FileManager.default.moveItem(at: backup, to: path)
-        let pending = try #require(library.shelf.unsent.first)
-        #expect(await library.syncPosition(pending, client: normal))
+        let recovered = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let pending = try #require(recovered.shelf.unsent.first)
+        #expect(await recovered.syncPosition(pending, client: normal))
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
     }
 
