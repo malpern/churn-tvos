@@ -27,16 +27,21 @@ import Testing
 	}
 
 	@Test func lockedKeychainCanRetry() async {
+		let api=StubChurn(), route="GET auth/session"
 		let store = MemoryPairingStore(household())
 		store.pairingTemporarilyUnavailable = true
 		let model = PhoneModel(services: PhoneServices(
-			transport: StubChurn(), store: store, defaults: freshDefaults(),
+			transport: api, store: store, defaults: freshDefaults(),
 			cookies: MemoryCookieJar(), notices: FakeNotices(), activity: FakeActivity(),
 			offline: OfflineLibrary(directory: freshFolder(), sessions: nil, artwork: StubChurn()),
 			builtInServer: nil, demo: false, wait: { _ in try Task.checkCancellation() }))
 		await model.start()
 		#expect(model.waitingForUnlock)
 		store.pairingTemporarilyUnavailable = false
+		api.answer(route,["authenticated":true])
+		await model.start()
+		#expect(model.retryLaunch)
+		api.answer(route,["authenticated":true,"user":StubChurn.sam])
 		await model.start()
 		#expect(!model.waitingForUnlock)
 		#expect(model.phase == .ready)

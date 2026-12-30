@@ -207,18 +207,17 @@ extension OfflineLibraryTests {
 
 	@Test func cellularCannotRestart() async throws {
 		let fx = await ready()
-		let model = fx.model
-		let offline = model.offline
+		let offline = fx.shelf
 		fx.reply(inbox, ["phoneId": "phone", "requests": [
 			["id": "one", "itemId": "j1"], ["id": "two", "itemId": "j3"], ["id": "three", "itemId": "unknown"]
 		]])
 		fx.videoReady()
-		await offline.allowCellular(true, client: model.client)
-		await model.checkQueuedDownloads()
-		#expect(model.movieInbox.count == 3)
+		await offline.allowCellular(true, client: fx.client)
+		await fx.poll()
+		#expect(fx.incoming.count == 3)
 		#expect(!fx.sent(video))
-		model.downloadWiFi = true
-		await model.checkQueuedDownloads()
+		fx.useWiFi()
+		await fx.poll()
 		let movie = try #require(offline.title("j1"))
 		#expect(movie.wifiOnly == true)
 		#expect(movie.automaticWiFi == true)
@@ -226,12 +225,12 @@ extension OfflineLibraryTests {
 		#expect(!fx.sent("GET playback/items/unknown"))
 		#expect(fx.received == ["one"])
 		offline.onCellular = true
-		await offline.allowCellular(true, client: model.client)
+		await offline.allowCellular(true, client: fx.client)
 		#expect(offline.title("j1")?.downloadID == movie.downloadID)
-		await model.checkQueuedDownloads()
+		await fx.poll()
 		#expect(offline.title("j1")?.downloadID == movie.downloadID)
-		model.signOut()
-		#expect(model.movieInbox.isEmpty)
+		fx.logout()
+		#expect(fx.incoming.isEmpty)
 	}
 
 	@Test func retryUsesWiFi() async throws {
@@ -638,26 +637,26 @@ extension OfflineLibraryTests {
 	@Test func saveAfterImport() async throws {
 		let fx = try await request()
 		let model = fx.model
-		let pending = try #require(model.episodeSaves.first)
+		let pending = try #require(fx.saves.first)
 		model.restoreEpisodeSaves()
-		#expect(model.episodeSaves.first?.id == pending.id)
+		#expect(fx.saves.first?.id == pending.id)
 		fx.episode()
 		available(fx)
-		await model.checkQueuedDownloads()
-		model.downloadWiFi = true
+		await fx.poll()
+		fx.useWiFi()
 		for detail in [show(status:"failed"),show(status:"warning"), show(), show(8, ready: true), show(ready: true, number: 2)] {
 			fx.reply(library, detail)
-			await model.checkQueuedDownloads()
+			await fx.poll()
 		}
 		#expect(!fx.sent(episodeURL))
-		await model.offline.allowCellular(true, client: model.client)
+		await fx.shelf.allowCellular(true, client: fx.client)
 		available(fx)
-		await model.checkQueuedDownloads()
-		let title = try #require(model.offline.title("ep"))
+		await fx.poll()
+		let title = try #require(fx.shelf.title("ep"))
 		#expect(title.wifiOnly == true)
-		#expect(model.episodeSaves.isEmpty)
+		#expect(fx.saves.isEmpty)
 		model.restoreEpisodeSaves()
-		await model.checkQueuedDownloads()
+		await fx.poll()
 		#expect(fx.reads(episodeURL) == 1)
 	}
 

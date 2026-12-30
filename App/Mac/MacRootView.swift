@@ -1,15 +1,19 @@
 import ChurnAPI
 import SwiftUI
 
+extension PhoneModel { var retryLaunch:Bool { waitingForUnlock || (phase == .launching && mustVerify) } }
+
 /// Signing in, or the library once signed in.
 struct MacRootView: View {
     @Environment(PhoneModel.self) private var model
 
 	var body: some View {
 		Group {
-			if model.waitingForUnlock {
+			if model.retryLaunch {
 				VStack(spacing: 14) {
-					Label("Unlock your keychain to open Churn.", systemImage: "lock")
+					if model.waitingForUnlock { Label("Unlock your keychain to open Churn.", systemImage: "lock") }
+					else { Text("Churn couldn’t verify your sign-in.") }
+					if model.mustVerify { Button("Sign Out") { model.signOut() } }
 					Button("Try Again") { Task { await model.start() } }
 				}.frame(minWidth: 560, minHeight: 480)
 			} else {
@@ -17,7 +21,7 @@ struct MacRootView: View {
 			}
 		}
 		.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-			if model.waitingForUnlock { Task { await model.start() } }
+			if model.retryLaunch { Task { await model.start() } }
 		}
 	}
 
