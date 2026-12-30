@@ -792,7 +792,7 @@ final class OfflineLibrary {
 	private func saveArtwork(_ title: OfflineTitle, client: ChurnClient) async throws {
         let id = title.id
         let url = client.imageURL(itemId: id, maxWidth: 400)
-		let source: any HTTPTransport = title.automaticWiFi == true ? WiFiTransport(base: artworkTransport) : artworkTransport
+		let source: any HTTPTransport = title.wifiOnly == true || title.automaticWiFi == true ? WiFiTransport(base: artworkTransport) : artworkTransport
 		let (data, response) = try await source.send(URLRequest(url: url))
 		guard response.statusCode == 200, matchesSavedTransfer(title) else { return }
         let destination = directory.appending(path: "art/\(id).jpg")

@@ -995,6 +995,12 @@ final class PhoneModel {
 
 	func retryEpisode(_ r:EpisodeSave) async {
 		let key="episode."+r.id.uuidString, session=signOuts
+		func accepted() {
+			if session==signOuts,let i=episodeSaves.firstIndex(where:{$0.id==r.id}) {
+				episodeSaves[i].renew()
+				failedRequests[key]=nil
+			}
+		}
 		func current()->Bool {
 			!Task.isCancelled && phase == .ready && signOuts==session && canDownload && failedRequests[key] != nil &&
 				episodeSaves.contains { $0.id==r.id && $0.itemID==nil && $0.expires > .now }
@@ -1016,7 +1022,7 @@ final class PhoneModel {
 			}
 			if !ep.playable && ep.imported != true {
 				switch ep.download?.status {
-				case "queued","downloading","importing","completed": failedRequests[key]=nil; return
+				case "queued","downloading","importing","completed": accepted(); return
 				case nil,"failed","cancelled","canceled": break
 				default:
 					failedRequests[key]=String(localized:"Churn is still checking this download. Try again later.")
@@ -1038,12 +1044,9 @@ final class PhoneModel {
 				submitting.insert(r.id)
 				defer { submitting.remove(r.id) }
 				try await client.grabShowRelease(sonarrId:r.show,season:r.season,episode:r.number,release:release)
-				if session==signOuts,let i=episodeSaves.firstIndex(where:{$0.id==r.id}) {
-					episodeSaves[i].renew()
-					failedRequests[key]=nil
-				}
+
 			}
-			if current() { failedRequests[key]=nil }
+			accepted()
 		} catch { if current() { failedRequests[key]=error.localizedDescription } }
 	}
 

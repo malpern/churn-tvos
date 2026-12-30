@@ -148,6 +148,12 @@ private struct Signal: Sendable {
 }
 
 extension OfflineLibraryTests {
+	@Test func manualPoster() async {
+		churn.answer(video, Fixture.playback())
+		await library.download("j1", seriesId:nil, client:client)
+		#expect(churn.restricted("GET library/images/j1"))
+	}
+
 	@Test(arguments:[true,false]) func retryKeepsWiFi(auto:Bool) async {
 		var starts = [Bool]()
 		let shelf = OfflineLibrary(directory: folder, sessions: nil, artwork: churn, startAutomaticTransfer: { _, wifi in
@@ -577,6 +583,9 @@ extension OfflineLibraryTests {
 					if number==0 { #expect(!next.failedRequests.isEmpty) } else { #expect(next.failedRequests != last) }
 					last=next.failedRequests
 				}
+				next.api.answer(sonarr,show(status:"downloading"))
+				await next.model.retryEpisode(request)
+				#expect((next.episodeSaves.first?.expires ?? .distantPast)>request.expires)
 				fx.reply(retryRoute,["state":"searching","groups":[]] as [String:Any])
 				let gate=Signal()
 				let started=fx.hold(grab,gate)
