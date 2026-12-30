@@ -58,7 +58,7 @@ final class NoRemotePush: RemotePushing {
     func register() { registered += 1 }
 }
 
-extension PhoneKeychain: PairingStore {}
+extension PhoneKeychain: PhonePairingStore {}
 
 /// Spotlight's copy of the library (`SpotlightLibrary`, in Intents.swift).
 @MainActor
@@ -84,7 +84,7 @@ extension WebApproval: ApprovalPage {}
 @MainActor
 struct PhoneServices {
     var transport: any HTTPTransport
-    var store: any PairingStore
+    var store: any PhonePairingStore
     var defaults: UserDefaults
     /// iCloud's key-value store, which shares the server address and the
     /// captions choice with the person's other devices. Nil keeps them here.

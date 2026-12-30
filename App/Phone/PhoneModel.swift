@@ -100,7 +100,7 @@ final class PhoneModel {
     private(set) var fetchSteps: [String: FetchStep] = [:]
     private(set) var downloads = Downloads()
 
-    @ObservationIgnored private let store: any PairingStore
+    @ObservationIgnored private let store: any PhonePairingStore
     @ObservationIgnored private let transport: any HTTPTransport
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let cookies: any CookieJar
