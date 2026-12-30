@@ -1195,7 +1195,7 @@ final class PhoneModel {
 						if lookup, request.seriesId != nil {
 							if conclusive { self.lookup.terminal[request.id] = status }
 						} else if !lookup, request.needsLookup == true { fallback(request,status) }
-						else { finishSave(request,status) }
+						else if !lookup || conclusive { finishSave(request,status) }
 						break
 					}
 					if !lookup, request.needsLookup != true, let series, detail != nil || missing.contains(series) {
@@ -1294,11 +1294,11 @@ final class PhoneModel {
 			}
 		}
 		await offline.waitForTransfers()
-		guard permitted(session,deadline) else { return }
-		// Run both queues independently.
 		let wifiClient = client.wifiOnly
-		if !phoneDestination { return await resumeExtras(wifiClient, session:session, deadline:deadline) }
-		async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
+		async let extras:Void = offline.resumeExtras(wifiClient,automatic:{ canDownload }) {
+			session==signOuts && inTime(deadline) && downloadWiFi
+		}
+		guard phoneDestination, permitted(session,deadline) else { return await extras }
 		async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
 		let known = episodeSaves.filter { $0.seriesId != nil }
 		let unknown = episodeSaves.filter { $0.seriesId == nil || $0.needsLookup == true }
@@ -1319,12 +1319,6 @@ final class PhoneModel {
 		}
 		await movies
 		await extras
-	}
-
-	private func resumeExtras(_ client: ChurnClient, session: Int, deadline: Instant?) async {
-		await offline.resumeExtras(client) {
-			eligible(session,deadline)
-		}
 	}
 
 	@MainActor private final class QueueLookup {

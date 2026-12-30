@@ -803,9 +803,9 @@ final class OfflineLibrary {
 		}
 	}
 
-	func resumeExtras(_ client: ChurnClient, now: Date = .now, allowed: () -> Bool) async {
+	func resumeExtras(_ client: ChurnClient, now: Date = .now, automatic:@MainActor ()->Bool = {true}, allowed: @MainActor () -> Bool) async {
 		let pending = shelf.titles.filter {
-			($0.pendingArtwork == true || $0.pendingCaptions == true) &&
+			($0.automaticWiFi != true || automatic()) && ($0.pendingArtwork == true || $0.pendingCaptions == true) &&
 				($0.retryExtrasAfter ?? .distantPast) <= now && hasTransferOrCopy($0.id) && preparing[$0.id] == nil
 		}.sorted {
 			($0.retryExtrasAfter ?? .distantPast) < ($1.retryExtrasAfter ?? .distantPast)
@@ -815,7 +815,7 @@ final class OfflineLibrary {
 			 .dataNotAllowed, .internationalRoamingOff].contains(error.code)
 		}
 		for title in pending.prefix(3) {
-			func eligible() -> Bool { !Task.isCancelled && allowed() && matchesSavedTransfer(title) }
+			func eligible() -> Bool { !Task.isCancelled && allowed() && (title.automaticWiFi != true || automatic()) && matchesSavedTransfer(title) }
 			guard eligible() else { return }
 			// Resume interrupted transfers after untouched titles.
 			try? shelf.update(title.id) { $0.retryExtrasAfter = now }

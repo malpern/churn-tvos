@@ -177,7 +177,12 @@ extension OfflineLibraryTests {
 		await fx.shelf.download("j1",seriesId:nil,client:try #require(fx.client))
 		#expect(!fx.api.restricted(video))
 		#expect(fx.film?.wifiOnly == true)
-		for route in [video+"/subtitles/2","GET library/images/j1"] { #expect(fx.api.restricted(route)) }
+		for route in [subtitles,"GET library/images/j1"] { #expect(fx.api.restricted(route)) }
+		fx.permission(false)
+		fx.useWiFi()
+		fx.reply(subtitles,vtt)
+		await fx.poll()
+		#expect(fx.shelf.captions("j1") != nil)
 	}
 
 	@Test(arguments:[true,false]) func retryKeepsWiFi(auto:Bool) async {
@@ -235,8 +240,9 @@ extension OfflineLibraryTests {
 	@Test func fairBackgroundTurns() async {
 		let model = await PhoneRig.ready().model
 		for expected in [1, 2, 3, 1] {
-			#expect(model.backgroundOrder([1, 2, 3], queue: "episodes", background: true).first == expected)
-			#expect(model.backgroundOrder([1, 2, 3], queue: "movies", background: true).first == expected)
+			for key in ["episodes","movies"] {
+				#expect(model.backgroundOrder([1,2,3],queue:key,background:true).first == expected)
+			}
 			#expect(model.backgroundOrder([1, 2, 3], queue: "movies", background: false).first == 1)
 		}
 	}
@@ -272,16 +278,15 @@ extension OfflineLibraryTests {
 
 	@Test func retryUsesWiFi() async throws {
 		let fx = await ready()
-		let model = fx.model
-		let client = try #require(model.client)
+		let client = try #require(fx.client)
 		fx.videoReady()
-		await model.offline.allowCellular(true, client: client)
-		await model.offline.download("j1", seriesId: nil, client: client, automaticWiFi: true)
-		model.offline.finished("j1", error: ChurnError.invalidAddress)
-		#expect(!model.offline.hasTransferOrCopy("j1"))
-		await model.offline.download("j1", seriesId: nil, client: client)
-		#expect(model.offline.hasTransferOrCopy("j1"))
-		#expect(model.offline.title("j1")?.wifiOnly == true)
+		await fx.shelf.allowCellular(true, client: client)
+		await fx.shelf.download("j1", seriesId: nil, client: client, automaticWiFi: true)
+		fx.shelf.finished("j1", error: ChurnError.invalidAddress)
+		#expect(!fx.hasMovie)
+		await fx.shelf.download("j1", seriesId: nil, client: client)
+		#expect(fx.hasMovie)
+		#expect(fx.film?.wifiOnly == true)
 		#expect(fx.api.restricted(video))
 	}
 
@@ -313,23 +318,15 @@ extension OfflineLibraryTests {
 		#expect(!next.api.requested(video))
 	}
 
-	@Test func defersCleanup() async {
+	@Test(arguments:[true,false]) func defersCleanup(expired:Bool) async {
 		let gate = Signal()
 		defer { gate.finish() }
-		let fx = paired(waiting:gate)
+		let fx = expired ? paired() : paired(waiting:gate)
 		fx.requireCleanup()
-		await fx.model.phoneRefresh(until: .now + .seconds(30)) { true }
+		await fx.model.phoneRefresh(until:expired ? .now : .now + .seconds(30)) { true }
 		#expect(fx.phase == .launching)
-		#expect(fx.defaults.bool(forKey: cleanupKey))
-	}
-
-	@Test func expiredRefresh() async {
-		let fx = paired()
-		fx.requireCleanup()
-		await fx.model.phoneRefresh(until: .now) { true }
-		#expect(fx.phase == .launching)
-		#expect(fx.defaults.bool(forKey: cleanupKey))
-		#expect(!fx.downloadWiFi)
+		#expect(fx.defaults.bool(forKey:cleanupKey))
+		if expired { #expect(!fx.downloadWiFi) }
 	}
 
 	@Test func waitingCancellation() async throws {
@@ -738,12 +735,18 @@ extension OfflineLibraryTests {
 		#expect(fx.saves.isEmpty)
 	}
 
-	@Test(arguments:["failed","cancelled"]) func missingSearch(_ status:String) async throws {
+	@Test(arguments:["failed","cancelled","downloading"]) func missingSearch(_ status:String) async throws {
 		let fx=try await request(fromSearch:true)
 		try age(fx)
 		fx.useWiFi()
 		fx.reply(catalog,["state":"ok","items":[["id":"j3","type":"Series","name":"Localized","tvdbId":400001]]])
 		fx.reply(library,show(status:status))
+		if status=="downloading" {
+			fx.reply(sonarr,show(status:"cancelled"))
+			await fx.poll()
+			#expect(!fx.saves.isEmpty)
+			return
+		}
 		fx.reply(sonarr,status:404,[:])
 		await fx.poll()
 		#expect(status=="failed" ? !fx.failedRequests.isEmpty : fx.saves.isEmpty)
