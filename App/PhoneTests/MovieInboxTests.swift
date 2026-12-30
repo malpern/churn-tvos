@@ -723,7 +723,10 @@ extension OfflineLibraryTests {
 		if mode==4 { fx.reply(library,status:404,[:]) }
 		if !search { await fx.poll() }
 		fx.reply(catalog,["state":"ok","items":[["id":"other","name":"New","type":"Series","tvdbId":400001]]])
-		if mode==3 { fx.reply(catalog,["state":"ok","items":[["id":"other","name":"New","type":"Series"]]]) }
+		if mode==3 {
+			fx.reply(catalog,["state":"ok","items":[["id":"decoy","name":fx.saves.first?.name ?? "Show","type":"Series"],["id":"other","name":"New","type":"Series"]]])
+			fx.reply("GET library/shows/jellyfin/decoy",show(99))
+		}
 		if mode>=2 && mode != 3 {
 			fx.reply(catalog,["state":"ok","items":[]] as [String:Any])
 			fx.reply(sonarr,show(ready:true))
@@ -1173,11 +1176,21 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.phase == .ready)
 	}
 
-	@Test func warmIdentityLoss() async {
+	@Test(arguments:[true,false]) func warmIdentityLoss(logout:Bool) async {
 		let fx = await ready()
 		fx.reply(auth,["authenticated":true])
 		await fx.activate()
 		#expect(fx.phase != .ready && fx.client == nil)
+		#expect(fx.store.deletes == 0)
+		if logout {
+			fx.reply("POST auth/logout",[:])
+			fx.logout()
+			#expect(await eventually { fx.sent("POST auth/logout") })
+			return
+		}
+		fx.signedIn(StubChurn.sam)
+		await fx.activate()
+		#expect(fx.phase == .ready)
 	}
 
 	@Test func ownerBeforeSave() async {
@@ -1903,6 +1916,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = paired()
 		try await fx.restoreArrival()
 		fx.duneArrived()
+		if status==401 { fx.reply("GET meta",status:404,[:]) }
 		let gate = Signal()
 		fx.reply(claim,status:status,["keys":[Fixture.duneKey]])
 		let started = fx.hold(claim,gate)
@@ -1943,6 +1957,8 @@ private struct TimingOutArtwork: HTTPTransport {
 		let denied = mode==1, granted = mode==2
 		let defaults = freshDefaults()
 		let fx = paired(defaults)
+		let meta = ["api":["versions":[1],"current":1],"features":["ready-claim-replay"]] as [String:Any]
+		if mode==3 { fx.reply("GET meta",meta) }
 		try await fx.restoreArrival()
 		let response = ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]] as [String:Any]
 		fx.reply(catalog, response)
@@ -1956,7 +1972,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.reads(auth)==before+1)
 		#expect(fx.notices.allPosted.isEmpty)
 		let next = paired(defaults)
-		if mode==3 { next.reply(claim,["keys":[Fixture.duneKey]]) }
+		if mode==3 { next.reply("GET meta",meta); next.reply(claim,["keys":[Fixture.duneKey]]) }
 		if denied || granted { next.api.answer(claim,["keys":[String]()]) }
 		next.api.answer(catalog, response)
 		if granted {
@@ -1967,6 +1983,7 @@ private struct TimingOutArtwork: HTTPTransport {
 			await next.start()
 			await next.refresh()
 		}
+		if mode==2 { #expect(fx.api.body(of:claim)?["claimIds"] == nil) }
 		if mode==3 {
 			let ids=try #require(fx.api.body(of:claim)?["claimIds"] as? [String])
 			#expect(ids.count==1 && ids == next.api.body(of:claim)?["claimIds"] as? [String])

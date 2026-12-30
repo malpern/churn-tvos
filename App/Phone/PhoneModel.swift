@@ -725,7 +725,13 @@ final class PhoneModel {
 	private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
 		guard session.authenticated else { throw ChurnError.http(status:401,code:nil,message:nil) }
 		guard let id=session.user?.id, validID(id) else {
-			if self.client != nil { requireNewSignIn(client); return false }
+			if self.client != nil {
+				let owner = personId
+				endSession(keepDownloads:true, retry:true)
+				openingClient = client
+				personId = owner
+				phase = .launching
+			}
 			defaults.set(true,forKey:"identityMissing")
 			mustVerify=true
 			message = String(localized:"Couldn’t verify your Churn account. Try again.")
@@ -1100,8 +1106,8 @@ final class PhoneModel {
 			var candidates = lookup
 				? shows.filter { $0.id != request.seriesId && request.matchesShow($0) }.map(\.id)
 				: request.seriesId.map { [$0] } ?? []
-			if lookup,candidates.isEmpty,let next=backgroundOrder(shows.filter { $0.tvdbId==nil || request.tvdbId==nil },queue:"series.\(request.show)",background:true).first {
-				candidates=[next.id]
+			if lookup,let next=backgroundOrder(shows.filter { !request.matchesShow($0) && ($0.tvdbId==nil || request.tvdbId==nil) },queue:"series.\(request.show)",background:true).first {
+				candidates.append(next.id)
 			}
 			var terminal:String?
 			var conclusive = recentLookups[request.id.uuidString] != nil || self.lookup.succeeded
@@ -1464,7 +1470,7 @@ final class PhoneModel {
 
 	func signOut() { endSession(keepDownloads: false) }
 
-	private func endSession(keepDownloads: Bool) {
+	private func endSession(keepDownloads: Bool, retry: Bool = false) {
 		let retiring = client ?? (keepDownloads ? nil : openingClient)
 		if !demo, !keepDownloads, let retiring, let personId {
 			let account = Self.scope(retiring.baseURL.absoluteString,personId)
@@ -1475,7 +1481,7 @@ final class PhoneModel {
 		}
 		openingClient = nil
 		defaults.removeObject(forKey:"identityMissing")
-		if !demo { defaults.set(true,forKey:"locallySignedOut") }
+		if !demo && !retry { defaults.set(true,forKey:"locallySignedOut") }
 		pairingTask?.cancel()
 		pairingTask = nil
 		waitingForUnlock = false
@@ -1504,7 +1510,7 @@ final class PhoneModel {
 		#endif
         // Churn stops pushing to this device's Live Activity; asked before
         // the sign-in is cleared below.
-		if let client = retiring {
+		if !retry, let client = retiring {
 			let cleared = AsyncStream<Void>.makeStream()
 			let cleanup = Task {
 				async let live: Void? = try? client.unregisterLiveActivity()
@@ -1553,7 +1559,7 @@ final class PhoneModel {
 		mustVerify = false
 		if keepDownloads { offline.invalidatePreparations() }
 		else { beginDownloadRemoval() }
-		forgetPairing()
+		if !retry { forgetPairing() }
         if let cookie = retiring?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil
         user = nil

@@ -29,7 +29,10 @@ public extension ChurnClient {
 		let ids = arrivals.map { String($0.requestedAt.timeIntervalSinceReferenceDate.bitPattern) }
 		guard !keys.isEmpty else { return [] }
 		do {
-			let req = try request(url("ready-alerts/claim"), method: "POST", body: Claim(keys: keys, claimIds: ids))
+			let replay: Bool
+			do { replay = try await meta().features.contains("ready-claim-replay") }
+			catch let ChurnError.http(status,_,_) where status == 404 || status == 501 { replay = false }
+			let req = try request(url("ready-alerts/claim"), method: "POST", body: Claim(keys: keys, claimIds: replay ? ids : nil))
 			let result: Claim = try await send(req)
 			return Set(result.keys).intersection(keys)
 		} catch let ChurnError.http(status, _, _) where status == 401 || status == 403 {

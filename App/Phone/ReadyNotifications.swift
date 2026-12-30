@@ -36,7 +36,13 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
 		let current = generation
 		let status = await center.notificationSettings().authorizationStatus
 		guard !Task.isCancelled, current == generation else { return [] }
-		guard status == .authorized else { return Set(arrivals.map(\.key)) }
+		var permitted = status == .authorized || status == .provisional
+		#if os(iOS)
+		if status == .ephemeral { permitted = true }
+		#endif
+		guard permitted else {
+			return status == .denied ? Set(arrivals.map(\.key)) : []
+		}
 		// One short artwork budget for the batch. Text delivery takes priority.
 		let artworkDeadline = ContinuousClock.now.advanced(by: .milliseconds(650))
 		var delivered = Set<String>()
