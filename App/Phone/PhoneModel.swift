@@ -147,7 +147,7 @@ final class PhoneModel {
     /// already looking for Churn may start over and waste it.
     @ObservationIgnored private var usingInvite: (id: UUID, invitation: Invitation)?
     /// Asked for before anyone was signed in: done once the library opens.
-	@ObservationIgnored private var whenReady: [(playback: Bool, local: @MainActor () -> Bool, action: @MainActor () -> Void)] = []
+	@ObservationIgnored private var whenReady: [(playback: Bool, count: Int, local: @MainActor () -> Bool, action: @MainActor () -> Void)] = []
 	@ObservationIgnored private var triedForeground = false
     /// The first look at the library since signing in has finished (or
     /// failed, offline), so a queued action sees the library, not an empty list.
@@ -844,7 +844,7 @@ final class PhoneModel {
 		if !loaded || mustVerify || offlineLaunch {
 			let waiting = whenReady
 			whenReady = []
-			for item in waiting where !item.playback || playing == nil {
+			for item in waiting where !item.playback || (playing == nil && item.count == playCount) {
 				if !item.local() { whenReady.append(item) }
 				else if !item.playback { whenReady.removeAll { !$0.playback } }
 			}
@@ -853,7 +853,7 @@ final class PhoneModel {
         libraryLoaded = true
         let waiting = whenReady
         whenReady = []
-		for item in waiting where !item.playback || playing == nil {
+		for item in waiting where !item.playback || (playing == nil && item.count == playCount) {
 			if library.isEmpty && item.local() { continue }
 			item.action()
 		}
@@ -873,7 +873,7 @@ final class PhoneModel {
 				return
 			}
 		}
-		if !playback || playing == nil { whenReady.append((playback, local, action)) }
+		if !playback || playing == nil { whenReady.append((playback, playCount, local, action)) }
 	}
 
 	func playSaved(_ id: String, at seconds: Double? = nil) -> Bool {
@@ -1118,9 +1118,7 @@ final class PhoneModel {
 					   (candidate == request.seriesId && (detail != nil || candidate.map(missing.contains) == true)) {
 						offline.clearAutomaticProblem(old)
 						episodeSaves[index].itemID = nil
-						if failedRequests[key] != nil {
-							failedRequests[key] = episode?.download == nil ? String(localized:"Episode unavailable. Check the show in Search.") : nil
-						}
+						failedRequests[key]=nil
 					}
 					if let status=episode?.download?.status, ["failed","cancelled","canceled"].contains(status) {
 						if lookup, candidate != nil { terminal=status; continue }
@@ -1678,10 +1676,12 @@ final class PhoneModel {
 			}
 			let keys = claimed ? [] : pending.prefix(200).map(\.key)
 			if !keys.isEmpty {
-				// Fall back locally if unreachable.
 				let mine: Set<String>?
 				do { mine = demo ? Set(keys) : try await client.authorizedClaim(keys) }
-				catch { return }
+				catch let ChurnError.http(status, _, _) where status == 404 || status == 501 {
+					guard generation == signOuts, await validateRestoredSession(foreground:false) else { return }
+					mine = Set(keys)
+				} catch { return }
 				guard generation == signOuts else { return }
 				guard let mine else {
 					pendingNotices = pendingNotices.filter { !keys.contains($0.key) }
@@ -2075,15 +2075,19 @@ final class PhoneModel {
 		let generation=signOuts
 		guard !locallySignedOut, !demo, let saved=store.load(),let person=saved.current else { return }
 		let client=ChurnClient(baseURL:saved.baseURL,token:person.token,transport:transport)
-		guard let auth=try? await client.session(),auth.authenticated,auth.user?.id==person.userId,
-			  validID(person.userId),!Task.isCancelled,generation==signOuts,store.load()==saved else { return }
-        answeredDevices.insert(device.code)
-        if waitingDevice?.code == device.code { waitingDevice = nil }
-        do {
+		do {
+			let auth=try await client.session()
+			guard auth.authenticated,auth.user?.id==person.userId,validID(person.userId),
+				  !Task.isCancelled,generation==signOuts,store.load()==saved else { return }
+			answeredDevices.insert(device.code)
+			if waitingDevice?.code == device.code { waitingDevice = nil }
             if allow { try await client.approveDevice(device) } else { try await client.denyDevice(device) }
         } catch {
             // Shown the next time the app is opened.
-			if allow,generation==signOuts,store.load()==saved { deviceProblem = Self.describe(error, signingIn: device.deviceName) }
+			if generation==signOuts,store.load()==saved {
+				deviceProblem = answeredDevices.contains(device.code) ? Self.describe(error, signingIn: device.deviceName) :
+					String(localized:"Couldn’t verify your account. Open Churn to answer the sign-in request again.")
+			}
         }
     }
 
@@ -2418,7 +2422,6 @@ final class PhoneModel {
     }
 
     func play(_ request: PlayRequest) {
-		whenReady.removeAll { $0.playback }
         playing = request
         playCount += 1
     }

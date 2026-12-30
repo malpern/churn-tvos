@@ -715,17 +715,19 @@ extension OfflineLibraryTests {
 		fx.useWiFi()
 		let task = Task { await fx.poll(60) }
 		await started.wait()
-		_ = await eventually(.seconds(30)) { fx.hasEpisode }
+		_ = await eventually { fx.hasEpisode }
 		let saved = fx.hasEpisode
 		task.cancel()
 		await task.value
 		#expect(saved)
 	}
 
-	@Test(arguments:[false,true]) func replacedEpisode(stale:Bool) async throws {
-		let fx = try await request()
+	@Test(arguments:["local","search","stale"]) func replacedEpisode(_ mode:String) async throws {
+		let stale=mode=="stale", search=mode=="search"
+		let fx = try await request(fromSearch:search)
+		let library=search ? sonarr:self.library
 		fx.useWiFi()
-		available(fx)
+		fx.reply(library,show(ready:true))
 		fx.reply(episodeURL,status:503,[:])
 		if stale {
 			let client = try #require(fx.client)
@@ -737,6 +739,7 @@ extension OfflineLibraryTests {
 			fx.reply(library,show())
 			await fx.poll()
 			#expect(fx.saves.first?.itemID == nil)
+			#expect(fx.failedRequests.isEmpty)
 		}
 		let id = stale ? "ep" : "new"
 		fx.reply(library,show(ready:true,item:id))
@@ -1209,6 +1212,13 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.defaults.stringArray(forKey:"offlineOwner") == ["old","account"])
 	}
 
+	@Test(arguments:[true,false]) func alertOutage(_ allow:Bool) async {
+		let fx=paired()
+		fx.api.lose(auth)
+		await fx.push.answered(NearbyAndAlertsTests.alertDevice,allow)
+		#expect(fx.deviceProblem != nil)
+	}
+
 	@Test func wrongApprover() async {
 		let fx=paired()
 		fx.signedIn(["id":"other","name":"Other"])
@@ -1326,12 +1336,12 @@ private struct TimingOutArtwork: HTTPTransport {
 			fx.signedIn(["id":"other","name":"Other"])
 		} else { fx.reply(auth,["authenticated":true]) }
 		fx.model.signIn(presenting:FakeApprovalPage())
-		try #require(await eventually(.seconds(30)) { fx.phase == .ready || fx.message != nil })
+		try #require(await eventually { fx.phase == .ready || fx.message != nil })
 		#expect(fx.store.saved == nil)
 		fx.reply(auth,["authenticated":true,"user":StubChurn.sam,"downloads":false])
 		fx.reply(catalog,status:503,[:])
 		fx.model.signIn(presenting:FakeApprovalPage())
-		#expect(await eventually(.seconds(30)) { fx.store.saved?.current?.userId == "sam" })
+		#expect(await eventually { fx.store.saved?.current?.userId == "sam" })
 		#expect(!fx.model.canDownload)
 	}
 
@@ -1401,7 +1411,10 @@ private struct TimingOutArtwork: HTTPTransport {
 		task.cancel()
 		_ = await task.value
 		await fx.alerts()
-		#expect(fx.notices.allPosted.count == 2)
+		#expect(fx.hasArrivalWork)
+		fx.reply(claim,["keys":[String]()])
+		await fx.alerts()
+		#expect(!fx.hasArrivalWork && fx.notices.allPosted.count == 1)
 		#expect(fx.notices.allPosted.contains { $0.key == Fixture.duneKey })
 	}
 
@@ -1420,7 +1433,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.reply("POST tv/pair/ABC123/use-invite",[:])
 		fx.reply("GET tv/pair/ABC123",Fixture.approved)
 		fx.model.accept(ownerInvite)
-		#expect(await eventually(.seconds(30)) { fx.phase == .ready })
+		#expect(await eventually { fx.phase == .ready })
 		#expect(fx.store.saved?.baseURL == ownerInvite.server)
 		#expect(fx.shelf.title("j1") != nil)
 	}
@@ -1440,7 +1453,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.defaults.string(forKey:"cleanupAccount") != nil)
 		gate.finish()
 		await launch.value
-		#expect(await eventually(.seconds(30)) { fx.sent("POST tv/pair/start") })
+		#expect(await eventually { fx.sent("POST tv/pair/start") })
 		#expect(fx.phase == .finding)
 		hold.finish()
 	}
@@ -1527,7 +1540,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		else {
 			fx.approve()
 			fx.model.signIn(presenting: FakeApprovalPage())
-			try #require(await eventually(.seconds(30)) { fx.needsDownloadDecision })
+			try #require(await eventually { fx.needsDownloadDecision })
 		}
 		try #require(fx.needsDownloadDecision)
 		#expect(fx.store.saved == nil)
@@ -1540,7 +1553,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		if remove {
 			fx.reply("POST tv/pair/ABC123/use-invite",[:])
 			fx.model.accept(ownerInvite)
-			try #require(await eventually(.seconds(30)) { fx.phase == .ready })
+			try #require(await eventually { fx.phase == .ready })
 			await fx.refresh()
 			#expect(!played)
 		}
@@ -1830,6 +1843,21 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.hasArrivalWork == !signOut)
 	}
 
+	@Test(arguments:[404,501]) func revokedLegacyClaim(_ status:Int) async throws {
+		let fx=paired()
+		try await fx.restoreArrival()
+		fx.duneArrived()
+		fx.reply(claim,status:status,[:])
+		let gate=Signal()
+		let started=fx.hold(claim,gate)
+		let call=Task { await fx.alerts() }
+		await started.wait()
+		fx.revoke()
+		gate.finish()
+		await call.value
+		#expect(fx.notices.allPosted.isEmpty)
+	}
+
 	@Test(arguments:[200,401,403]) func seenOrRevokedClaim(status:Int) async throws {
 		let fx = paired()
 		try await fx.restoreArrival()
@@ -1935,7 +1963,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.reply("POST auth/logout",status:204,[:])
 		fx.logout()
 		for await _ in push { break }
-		let attempted = await eventually(.seconds(30)) { fx.api.requests.filter { $0 == "POST auth/logout" }.count == 2 }
+		let attempted = await eventually { fx.api.requests.filter { $0 == "POST auth/logout" }.count == 2 }
 		#expect(attempted)
 		#expect(fx.sent("DELETE sign-in-alerts"))
 	}
@@ -1997,7 +2025,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.logout()
 		#expect(fx.defaults.data(forKey:episodeKey) == nil)
 		#expect(fx.cookies.all.isEmpty)
-		#expect(await eventually(.seconds(30)) { fx.sent("POST auth/logout") })
+		#expect(await eventually { fx.sent("POST auth/logout") })
 	}
 
 	@Test func staleInbox() async throws {

@@ -21,6 +21,21 @@ public struct PhoneInbox: Decodable, Sendable {
 }
 
 public extension ChurnClient {
+	/// Durable notification delivery requires an explicit grant. A transient
+	/// failure leaves the request pending. Only older servers lack this endpoint.
+	func authorizedClaim(_ keys: [String]) async throws -> Set<String>? {
+		struct Claim: Codable { let keys: [String] }
+		guard !keys.isEmpty else { return [] }
+		do {
+			let req = try request(url("ready-alerts/claim"), method: "POST", body: Claim(keys: keys))
+			let result: Claim = try await send(req)
+			return Set(result.keys).intersection(keys)
+		} catch let ChurnError.http(status, _, _) where status == 401 || status == 403 {
+			return nil
+		}
+	}
+
+
 	func signOutPhone() async throws {
 		guard token != nil else { return }
 		let (data, response) = try await transport.send(request(url("auth/logout"), method: "POST"))
