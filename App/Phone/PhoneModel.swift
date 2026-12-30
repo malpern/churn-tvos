@@ -1051,6 +1051,7 @@ final class PhoneModel {
 			if lookup,candidates.isEmpty,let next=backgroundOrder(shows.filter { $0.tvdbId==nil || request.tvdbId==nil },queue:"series.\(request.show)",background:true).first {
 				candidates=[next.id]
 			}
+			var terminal:String?
 			for candidate in candidates.map(Optional.some) + (lookup ? [nil] : []) {
 				if let deadline, ContinuousClock.now >= deadline { return }
 				let detail:ShowDetail?
@@ -1070,8 +1071,10 @@ final class PhoneModel {
 				guard !startingEpisodes.contains(request.id) else { break }
 				let episode = detail?.episodes.first { request.matches($0, showID: detail?.sonarrId) }
 				let series=candidate
+				if candidate==nil, episode != nil { terminal=nil }
 				guard let episode, episode.playable, let id = episode.jellyfinId else {
 					if let status=episode?.download?.status, ["failed","cancelled","canceled"].contains(status) {
+						if lookup, candidate != nil { terminal=status; continue }
 						if !lookup, request.needsLookup == true { fallback(request,status) }
 						else { finishSave(request,status) }
 						break
@@ -1081,6 +1084,7 @@ final class PhoneModel {
 					}
 					continue
 				}
+				terminal=nil
 				episodeSaves[index].needsLookup = nil
 				if lookup { episodeSaves[index].seriesId = series }
 				if episodeSaves[index].itemID != id {
@@ -1115,6 +1119,7 @@ final class PhoneModel {
 				}
 				break
 			}
+			if let terminal, episodeSaves.contains(where:{$0.id==request.id && $0.needsLookup==true}) { finishSave(request,terminal) }
 		}
 	}
 
@@ -1415,14 +1420,24 @@ final class PhoneModel {
         // Churn stops pushing to this device's Live Activity; asked before
         // the sign-in is cleared below.
         if let client {
-            Task {
-                try? await client.unregisterLiveActivity()
-                try? await client.unregisterSignInAlerts()
-            }
+			let cleared = AsyncStream<Void>.makeStream()
+			let cleanup = Task {
+				async let live: Void? = try? client.unregisterLiveActivity()
+				try? await client.unregisterSignInAlerts()
+				_ = await live
+				cleared.continuation.finish()
+			}
 			#if os(iOS)
 			// Retry revocation separately, with credentials in memory.
 			if phoneDestination, !demo {
 				Task { [wait] in
+					let timer=Task {
+						try? await wait(.seconds(2))
+						cleared.continuation.finish()
+					}
+					for await _ in cleared.stream {}
+					timer.cancel()
+					cleanup.cancel()
 					for delay in [0, 1, 5, 30, 120] {
 						if delay > 0 {
 							do { try await wait(.seconds(delay)) } catch { return }
@@ -1811,7 +1826,8 @@ final class PhoneModel {
 			guard current==signOuts, !Task.isCancelled, await validateRestoredSession(foreground:false) else { return false }
 		}
 		guard current==signOuts, !Task.isCancelled else { return false }
-		if let latest {
+		guard let latest else { return false }
+		do {
             _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
                                           at: .now, lastCheck: lastLibraryCheck)
             downloads = latest
@@ -1821,7 +1837,7 @@ final class PhoneModel {
 		   Date.now.timeIntervalSince(lastLibraryCheck) < Self.libraryMaxAge {
 			return false
 		}
-		await refreshLibrary(foreground: false) { if latest != nil { completed() } }
+		await refreshLibrary(foreground:false,completed:completed)
 		guard current == signOuts, !Task.isCancelled else { return false }
         // Before the system suspends the app again.
         await widgetsSaved()
