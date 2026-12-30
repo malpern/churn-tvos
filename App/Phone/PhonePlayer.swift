@@ -346,8 +346,11 @@ final class ItemSession {
     private func replaySaveFailed() {
         guard !saveWarningSent else { return }
         saveWarningSent = true
-        if !closed { close() }
-        failed(String(localized: "Churn couldn’t save your new position. Check the available storage and try again."))
+        guard generation == offline.downloadGeneration else { return }
+        let warning = String(localized: "Churn couldn’t save your new position. Check the available storage and try again.")
+        if closed { offline.playbackWarning = warning }
+        else { close() }
+        failed(warning)
     }
 
     func resumePosition(_ download: OfflineTitle?, server: Int?) -> Int? {

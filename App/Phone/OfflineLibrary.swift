@@ -19,6 +19,7 @@ final class OfflineLibrary {
 
     private(set) var shelf: OfflineShelf
     /// Downloads Churn wouldn't start, by item, until tried again.
+    var playbackWarning: String?
     private(set) var problems: [String: String] = [:]
     private(set) var storagePrompt: OfflineStoragePrompt?
     @ObservationIgnored private let availableBytes: (() -> Int64?)?
@@ -624,6 +625,7 @@ final class OfflineLibrary {
     }
 
     private func invalidatePairingWork() {
+        playbackWarning = nil
         downloadGeneration += 1
         deferredSync.removeAll()
         legacyStops.removeAll()
@@ -1165,6 +1167,7 @@ final class OfflineLibrary {
     }
 
     func syncPosition(_ title: OfflineTitle, client: ChurnClient, continueOnStorageError: Bool = false) async -> Bool {
+        guard selectedPairing == nil || selectedPairing == pairing(client) else { return false }
         guard !activePlayback.contains(title.id) else { return true }
         let generation = downloadGeneration
         return await ordered(title.id) { [self] in

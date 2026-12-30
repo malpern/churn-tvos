@@ -1048,8 +1048,10 @@ final class PhoneModel {
     // MARK: Watching
 
     private func sendOfflinePositions(_ client: ChurnClient) async {
+        let generation = offline.downloadGeneration
         await offline.syncLocalPositions(client)
         for title in offline.shelf.unsent {
+            guard self.client == client, generation == offline.downloadGeneration else { return }
             if await !offline.syncPosition(title, client: client, continueOnStorageError: true) { return }
         }
     }
