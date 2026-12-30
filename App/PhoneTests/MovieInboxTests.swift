@@ -1409,6 +1409,7 @@ private struct TimingOutArtwork: HTTPTransport {
 			await fx.alerts()
 			#expect(fx.downloads.items.isEmpty)
 		} else { await fx.start() }
+		#expect(fx.phase != .ready)
 		await fx.refresh()
 		#expect(!fx.sent(catalog))
 		#expect(fx.store.deletes == 0)

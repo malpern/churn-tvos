@@ -57,7 +57,7 @@ struct SignInView: View {
 			case .launching where model.waitingForUnlock:
 				Text("Unlock your device to open Churn.")
 				Button("Try Again") { Task { await model.start() } }
-			case .launching where model.needsDownloadCleanup:
+			case .launching where model.needsDownloadCleanup || model.mustVerify:
 				Button("Try Again") { Task { await model.start() } }
 					.buttonStyle(.borderedProminent)
 				Button("Sign Out") { model.signOut() }

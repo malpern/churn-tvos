@@ -276,7 +276,7 @@ final class PhoneModel {
 	}
 	@ObservationIgnored private var backgroundOpening: Task<Void, Never>?
 	@ObservationIgnored private var foregroundOpening: Task<Void, Never>?
-	private var needsForegroundValidation = false
+	private(set) var mustVerify = false
 	private var offlineLaunch = false
 	private var removalTask: Task<Void, Never>?
 
@@ -303,7 +303,7 @@ final class PhoneModel {
 	func start() async {
 		let generation = signOuts
 		stopBackgroundOpening()
-		if phase == .ready, needsForegroundValidation || foregroundOpening != nil {
+		if phase == .ready, mustVerify || foregroundOpening != nil {
 			await becameActive()
 			return
 		}
@@ -709,7 +709,10 @@ final class PhoneModel {
 
 	private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
 		guard session.authenticated else { throw ChurnError.http(status:401,code:nil,message:nil) }
-		guard let id = session.user?.id, !id.isEmpty else { throw URLError(.badServerResponse) }
+		guard let id=session.user?.id, !id.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+			mustVerify=true
+			return false
+		}
 		guard id == personId else { requireNewSignIn(client); return false }
 		user = session.user
 		downloadsOn = session.downloads ?? true
@@ -726,7 +729,7 @@ final class PhoneModel {
 		guard await finishCleanup(opening), loadLibrary || !Task.isCancelled else { return }
 		#endif
 		offlineLaunch = false
-		needsForegroundValidation = !loadLibrary
+		mustVerify = !loadLibrary
         if checking {
             do {
                 let session = try await client.session()
@@ -824,7 +827,7 @@ final class PhoneModel {
 		// Leave foreground actions for the next activation.
 		guard !libraryLoaded else { return }
 		triedForeground = true
-		if !loaded || needsForegroundValidation || offlineLaunch {
+		if !loaded || mustVerify || offlineLaunch {
 			let waiting = whenReady
 			whenReady = []
 			for item in waiting where !item.playback || playing == nil {
@@ -938,7 +941,7 @@ final class PhoneModel {
 		let session=signOuts
 		return Task {
 			guard session == signOuts, phase == .ready, getting.uses(client) else { return }
-			if needsForegroundValidation || offlineLaunch {
+			if mustVerify || offlineLaunch {
 				guard await validateRestoredSession() else {
 					if session == signOuts, phase == .ready, getting.uses(client), !Task.isCancelled {
 						getting.connectionFailed()
@@ -972,7 +975,7 @@ final class PhoneModel {
 		}
 		guard current(),let client,startingEpisodes.insert(r.id).inserted else { return }
 		defer { startingEpisodes.remove(r.id) }
-		if needsForegroundValidation || offlineLaunch {
+		if mustVerify || offlineLaunch {
 			guard await validateRestoredSession(),current() else { return }
 		}
 		do {
@@ -1465,7 +1468,7 @@ final class PhoneModel {
         ratings.clear()
         watchLater.clear()
         defaults.removeObject(forKey: "usedPlayOnTV")
-		needsForegroundValidation = false
+		mustVerify = false
 		if keepDownloads { offline.invalidatePreparations() }
 		else { beginDownloadRemoval() }
 		forgetPairing()
@@ -1500,7 +1503,7 @@ final class PhoneModel {
 	private func refreshLibrary(foreground: Bool, completed: () -> Void = {}) async {
         guard let client else { return }
 		let generation = signOuts
-		if foreground && (needsForegroundValidation || offlineLaunch) {
+		if foreground && (mustVerify || offlineLaunch) {
 			guard await validateRestoredSession(foreground:foreground), generation == signOuts else { return }
 		}
 		lastLibraryAttempt = .now
@@ -1623,7 +1626,7 @@ final class PhoneModel {
 				guard generation == signOuts else { return }
 				guard let mine else {
 					pendingNotices = pendingNotices.filter { !keys.contains($0.key) }
-					needsForegroundValidation = true
+					mustVerify = true
 					_ = await validateRestoredSession(foreground:false)
 					return
 				}
@@ -1867,7 +1870,7 @@ final class PhoneModel {
 			guard try accept(result,client) else { return false }
 			if foreground {
 				offlineLaunch = false
-				needsForegroundValidation = false
+				mustVerify = false
 				activateServices(client)
 			} else if let cookie = client.sessionCookie { cookies.setCookie(cookie) }
 			return true
@@ -1876,7 +1879,7 @@ final class PhoneModel {
 			signOut()
 			if foreground { await removalTask?.value }
 		} catch {
-			if !Task.isCancelled, current == signOuts { needsForegroundValidation = true }
+			if !Task.isCancelled, current == signOuts { mustVerify = true }
 		}
 		return false
 	}
@@ -1884,7 +1887,7 @@ final class PhoneModel {
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
-		if phase == .launching && (backgroundOpening != nil || waitingForUnlock || needsForegroundValidation) { return await start() }
+		if phase == .launching && (backgroundOpening != nil || waitingForUnlock || mustVerify) { return await start() }
 		let generation = signOuts
 		guard generation == signOuts, phase == .ready else { return }
 		if let foregroundOpening { return await foregroundOpening.value }
@@ -1926,11 +1929,11 @@ final class PhoneModel {
     /// Asks Churn whether a device is waiting to be signed in, and offers the
     /// first one this person hasn't answered. An older Churn says nothing.
     func checkWaitingDevices() async {
-		guard phase == .ready, !offlineLaunch, !needsForegroundValidation, !signingInDevice, let client, !demo else { return }
+		guard phase == .ready, !offlineLaunch, !mustVerify, !signingInDevice, let client, !demo else { return }
         guard !asksElsewhere() else { return waitingDevice = nil }
 		let generation = signOuts
 		var currentSession: Bool {
-			generation == signOuts && !needsForegroundValidation && !offlineLaunch && phase == .ready && !signingInDevice
+			generation == signOuts && !mustVerify && !offlineLaunch && phase == .ready && !signingInDevice
 		}
 		guard let waiting = try? await client.waitingDevices(), currentSession else { return }
         for device in waiting where ownCodes.remove(device.code) != nil {
@@ -2054,12 +2057,12 @@ final class PhoneModel {
 	func refreshDownloads(active:Bool = true) async {
 		guard active, !Task.isCancelled else { return }
 		let generation = signOuts
-		if offlineLaunch || needsForegroundValidation {
+		if offlineLaunch || mustVerify {
 			guard await validateRestoredSession(), generation == signOuts else { return }
 		}
         await checkWaitingDevices()
 		guard generation == signOuts, let client, let latest = try? await client.downloads(),
-			  generation == signOuts, !offlineLaunch, !needsForegroundValidation else { return }
+			  generation == signOuts, !offlineLaunch, !mustVerify else { return }
         let now = Date.now
         let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
 											at: now, lastCheck: max(lastLibraryCheck,lastLibraryAttempt))
@@ -2247,7 +2250,7 @@ final class PhoneModel {
 		let session = signOuts
 		return Task {
 			guard session == signOuts, phase == .ready, self.client == client else { return }
-			if needsForegroundValidation || offlineLaunch {
+			if mustVerify || offlineLaunch {
 				let valid = await validateRestoredSession()
 				guard session == signOuts, self.client == client else { return }
 				guard valid else { offline.validationFailed(id); return }
