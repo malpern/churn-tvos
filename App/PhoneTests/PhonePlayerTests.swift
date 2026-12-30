@@ -330,6 +330,22 @@ import UIKit
         #expect(rig.closed == 0)
     }
 
+    @Test(arguments:[true,false]) func changingPairingEndsPlayback(small:Bool) async throws {
+        let rig = try Rig(savedEpisodes:true)
+        defer { rig.stop() }
+        rig.offline.selectPairing(rig.sam.signedIn(with:"token-sam"))
+        _ = try await rig.play()
+        let controller = try #require(rig.controller)
+        if small {
+            rig.player.playerViewControllerWillStartPictureInPicture(controller)
+            await rig.dismissFullScreen()
+        }
+        rig.player.watched = { _ in Issue.record("Rating crossed accounts") }
+        rig.offline.selectPairing(rig.sam.signedIn(with:"lee"))
+        #expect(rig.closed == 1)
+        #expect(rig.player.session == nil)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func stoppingEndsPictureInPicture() async throws {
         let rig = try Rig()
@@ -1082,7 +1098,7 @@ private final class WaitingForStop: HTTPTransport {
         #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 2)
     }
 
-    @Test func pairedReplaySurvivesReadOnlyOutbox() async throws {
+    @Test(arguments:[true,false]) func pairedReplaySurvivesReadOnlyOutbox(shelfFailure:Bool) async throws {
         let rig = try LibraryRig(savedEpisodes:true)
         defer { rig.stop() }
         let client = rig.sam
@@ -1097,6 +1113,18 @@ private final class WaitingForStop: HTTPTransport {
         library.finished(title.id,error:nil)
         var copy = try #require(library.title(title.id))
         try #require(library.retiredPosition(title.id,client:client) == 0)
+        if shelfFailure {
+            let path = rig.folder.appending(path:"offline.json")
+            try FileManager.default.removeItem(at:path)
+            try FileManager.default.createDirectory(at:path,withIntermediateDirectories:false)
+            var warned = false
+            copy.positionTicks = 99
+            await library.reportPlayback(copy,viewing:library.beginViewing(title.id,client:client),
+                kind:.start,report:copy.stopReport,client:client) { warned = true }
+            #expect(warned)
+            #expect(!rig.server.requested("POST playback/items/j1/start"))
+            return
+        }
         let folder = rig.folder.appending(path:"pending-stops")
         try FileManager.default.setAttributes([.posixPermissions:0o500],ofItemAtPath:folder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path) }

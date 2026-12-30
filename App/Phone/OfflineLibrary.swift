@@ -613,9 +613,12 @@ final class OfflineLibrary {
 
     @ObservationIgnored private var selectedPairing: Data?
 
+    @ObservationIgnored var pairingWillChange: (() -> Void)?
+
     func selectPairing(_ client: ChurnClient?) {
         let next = client.flatMap(pairing)
         guard next != selectedPairing else { return }
+        pairingWillChange?()
         selectedPairing = next
         invalidatePairingWork()
     }
@@ -1107,9 +1110,10 @@ final class OfflineLibrary {
                 // Playback can continue online unless a previously saved
                 // stop could overwrite its newer position after a relaunch.
                 storageFailure = error
-                let safeToSend = !shelf.persistedUnsent.contains { $0.id == title.id }
+                let safeToSend = supersedes == nil && side == nil && !shelf.persistedUnsent.contains { $0.id == title.id }
                 shelf = updated
                 if !safeToSend || !online || client == nil {
+                    problems[title.id] = OfflineStorage.failureMessage(error)
                     if let current = shelf.title(title.id), let identity,
                        let previous = shelf.persistedUnsent.first(where: { $0.id == title.id }),
                        let key = previous.positionID, previous.positionPairing == current.positionPairing {

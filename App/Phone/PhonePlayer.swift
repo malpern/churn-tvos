@@ -83,6 +83,11 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
                  churnPosition: @escaping (String) -> Int?, tmdbId: @escaping (String) -> Int? = { _ in nil }) {
         self.client = client
         self.offline = offline
+        offline.pairingWillChange = { [weak self, weak offline] in
+            guard let offline, self?.offline === offline else { return }
+            self?.closeSession(ask: false)
+            self?.stop()
+        }
         self.churnPosition = churnPosition
         self.tmdbId = tmdbId
         if controller != nil, !inPictureInPicture {
@@ -159,10 +164,10 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         }
     }
 
-    private func closeSession() {
+    private func closeSession(ask: Bool = true) {
         if let session {
             lastReport = session.close()
-            watched(session.question)
+            if ask { watched(session.question) }
         }
         session = nil
     }
