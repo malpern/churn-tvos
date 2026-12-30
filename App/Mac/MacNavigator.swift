@@ -7,7 +7,7 @@ import SwiftUI
 /// own, so two windows can be in different places.
 @MainActor @Observable
 final class MacNavigator {
-    var phoneConfirmation: PhoneModel.PhoneConfirmation?
+	var phoneConfirmation: PhoneModel.PhoneConfirmation?
     enum Section: String, Hashable, CaseIterable, Identifiable, Codable {
         case home, discover, onItsWay, find, movies, shows
 

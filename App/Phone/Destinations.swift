@@ -101,7 +101,7 @@ extension PhoneModel {
     /// show from its episode in progress or up next, or opens its page when
     /// there is none. Nothing in the library by that name opens Search with it.
     func playSpoken(_ term: String, kind: ChurnAPI.LibraryItem.Kind? = nil) {
-        onceReady(playback: true) { [self] in
+		onceReady(playback: true) { [self] in
             guard let item = SpokenTitle.match(term, in: library, kind: kind) else {
                 destination = .search(term)
                 return
@@ -126,7 +126,7 @@ extension PhoneModel {
     }
 
     func showSearch(_ term: String) {
-        navigateLocally(.search(term))
+		navigateLocally(.search(term))
     }
 
     /// A tapped "Ready to watch.": the title's own page, or On Its Way if it

@@ -33,7 +33,7 @@ final class DemoServer: HTTPTransport {
     private struct State {
         /// Radarr ids of movies got, with when their download started.
         var started: [Int: Date] = [:]
-        var pendingMovie = ProcessInfo.processInfo.environment["CHURN_DEMO_INBOX"] == "1"
+		var pendingMovie = ProcessInfo.processInfo.environment["CHURN_DEMO_INBOX"] == "1"
         var downloadQuality = "automatic"
         var nextId = 100
         var added: [String: Int] = [:]
@@ -205,10 +205,10 @@ final class DemoServer: HTTPTransport {
 				json = show
 			} else { json = Self.show }
         case let ("POST", p) where p.hasPrefix("library/shows/sonarr/") && p.hasSuffix("/releases/grab"):
-            if p.hasPrefix("library/shows/sonarr/1/"), ProcessInfo.processInfo.environment["CHURN_DEMO_MISSING"] == "reject" {
-                return try respond(url, status: 502, ["error": ["code": "download_unconfirmed",
-                    "message": "Churn couldn’t confirm this download. Check Downloads before trying another copy."]])
-            }
+			if p.hasPrefix("library/shows/sonarr/1/"), ProcessInfo.processInfo.environment["CHURN_DEMO_MISSING"] == "reject" {
+				return try respond(url, status: 502, ["error": ["code": "download_unconfirmed",
+					"message": "Churn couldn’t confirm this download. Check Downloads before trying another copy."]])
+			}
             json = grabEpisodes(sonarrId: Int(p.split(separator: "/")[3]) ?? 0, body)
         case let (_, p) where p.hasPrefix("library/shows/sonarr/") && p.contains("/releases"):
             json = showReleases(query)

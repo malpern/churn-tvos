@@ -25,7 +25,7 @@ struct MacRootView: View {
     @Environment(Cinema.self) private var cinema
 
     /// The first run until someone is watching, then the library.
-    private var content: some View {
+	private var content: some View {
         Group {
             if model.phase == .launching {
                 Color.black.ignoresSafeArea()
@@ -42,7 +42,7 @@ struct MacRootView: View {
         .animation(.smooth, value: cinema.inSetup)
     }
     #else
-    private var content: some View {
+	private var content: some View {
         Group {
             if model.phase == .ready {
                 MacMainView()

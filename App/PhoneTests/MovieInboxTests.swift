@@ -317,6 +317,20 @@ extension OfflineLibraryTests {
 		#expect(!next.api.requested(video))
 	}
 
+	@Test func manualCancellation() async throws {
+		let fx = await ready()
+		try fx.captions("j1")
+		let client = try #require(fx.client)
+		let gate = Signal()
+		let start = fx.api.suspend(video,until:gate.stream,completed:true)
+		let task = Task { await fx.shelf.download("j1",seriesId:nil,client:client) }
+		await start.wait()
+		task.cancel()
+		gate.finish()
+		await task.value
+		#expect(fx.sent("GET playback/items/j1/subtitles/2") || fx.shelf.title("j1")?.pendingCaptions == true)
+	}
+
 	@Test func subtitlesAfterCancellation() async throws {
 		let art = PausedArtwork()
 		let fx = PhoneRig(signedIn: household(), artwork: art)
@@ -575,6 +589,17 @@ extension OfflineLibraryTests {
 		}
 		#expect(!fx.sent(episodeVideo))
 		#expect(fx.episodeSaves.isEmpty)
+	}
+
+	@Test(arguments:["failed","cancelled"]) func originalSeries(_ status:String) async throws {
+		let fx = try await request()
+		fx.useWiFi()
+		fx.reply(library,show())
+		await fx.poll()
+		fx.reply(sonarr,status:503,[:])
+		fx.reply(library,show(status:status))
+		await fx.poll()
+		#expect(status=="failed" ? !fx.failedRequests.isEmpty : fx.episodeSaves.isEmpty)
 	}
 
 	@Test func lostShowResponse() async throws {

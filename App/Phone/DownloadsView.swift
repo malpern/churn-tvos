@@ -190,7 +190,7 @@ private struct SavedDownloadsView: View {
         // On a large screen, rows as wide as you'd read, not the whole screen.
         .frame(maxWidth: layout.readableWidth ?? .infinity)
         .overlay {
-            if offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty {
+			if offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty {
                 ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
                                        description: Text("Download movies and episodes to watch them without a connection."))
             }

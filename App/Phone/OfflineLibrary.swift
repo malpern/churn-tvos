@@ -72,7 +72,7 @@ final class OfflineLibrary {
     }
     /// Fetches the poster saved with a download. URLSession.shared sends
     /// Churn's session cookie, which signing in set.
-    @ObservationIgnored private let startAutomaticTransfer: ((URL, Bool) throws -> Void)?
+	@ObservationIgnored private let startAutomaticTransfer: ((URL, Bool) throws -> Void)?
     @ObservationIgnored private let artworkTransport: any HTTPTransport
 
     /// - Parameter name: a separate folder and session names for the demo, so
@@ -96,16 +96,16 @@ final class OfflineLibrary {
     ///   - availableBytes: the iPhone's free space, injected for tests.
     ///   - defaults: where the cellular choice is kept, or nil to forget it.
     init(directory: URL, sessions name: String?, artwork: any HTTPTransport,
-         startAutomaticTransfer: ((URL, Bool) throws -> Void)? = nil,
+		 startAutomaticTransfer: ((URL, Bool) throws -> Void)? = nil,
          fileConfiguration: URLSessionConfiguration? = nil, availableBytes: (() -> Int64?)? = nil,
-         deleteItem: ((URL) throws -> Void)? = nil, reconnecting: Task<Void, Never>? = nil, defaults: UserDefaults? = nil) {
-        self.reconnecting = reconnecting
+		 deleteItem: ((URL) throws -> Void)? = nil, reconnecting: Task<Void, Never>? = nil, defaults: UserDefaults? = nil) {
+		self.reconnecting = reconnecting
         self.defaults = defaults
         allowsCellular = defaults?.bool(forKey: Self.cellularKey) ?? false
         self.directory = directory
         self.availableBytes = availableBytes
         self.deleteItem = deleteItem ?? { try FileManager.default.removeItem(at: $0) }
-        self.startAutomaticTransfer = startAutomaticTransfer
+		self.startAutomaticTransfer = startAutomaticTransfer
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
         events.library = self
@@ -120,7 +120,7 @@ final class OfflineLibrary {
                 assetDownloadDelegate: events, delegateQueue: .main)
             wifiFileSession = URLSession(configuration: Self.wifiOnly(Self.configuration("\(id).\(name).files.wifi")),
                                          delegate: events, delegateQueue: .main)
-            self.reconnecting = Task { await reconnect() }
+			self.reconnecting = Task { await reconnect() }
         } else if let fileConfiguration {
             fileSession = URLSession(configuration: fileConfiguration, delegate: events, delegateQueue: .main)
             wifiFileSession = URLSession(configuration: Self.wifiOnly(fileConfiguration), delegate: events, delegateQueue: .main)
@@ -162,7 +162,7 @@ final class OfflineLibrary {
         let configuration = base.copy() as! URLSessionConfiguration
         configuration.allowsCellularAccess = false
         configuration.allowsExpensiveNetworkAccess = false
-        configuration.allowsConstrainedNetworkAccess = false
+		configuration.allowsConstrainedNetworkAccess = false
         // Wait for Wi-Fi rather than fail. Background sessions always do.
         configuration.waitsForConnectivity = true
         return configuration
@@ -176,7 +176,7 @@ final class OfflineLibrary {
         allowsCellular = allowed
         defaults?.set(allowed, forKey: Self.cellularKey)
         guard allowed, let client else { return }
-        for title in shelf.titles where title.automaticWiFi != true && isWaitingForWiFi(title) {
+		for title in shelf.titles where title.automaticWiFi != true && isWaitingForWiFi(title) {
             await remove(title.id, thenDownloadWith: client)
         }
     }
@@ -289,17 +289,17 @@ final class OfflineLibrary {
 		if case .downloading = previous?.state { return }
 		guard !removing.contains(itemId), previous?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
-        let requiresWiFi = automaticWiFi || previous?.automaticWiFi == true
-        let client = requiresWiFi ? client.wifiOnly : client
+		let requiresWiFi = automaticWiFi || previous?.automaticWiFi == true
+		let client = requiresWiFi ? client.wifiOnly : client
         let attempt = UUID()
         preparing[itemId] = attempt
         defer { if preparing[itemId] == attempt { preparing[itemId] = nil } }
 
         let generation = downloadGeneration
-        automaticProblems.remove(itemId)
+		automaticProblems.remove(itemId)
         problems[itemId] = nil
         do {
-            if let previous {
+			if let previous {
                 try deleteVideo(previous)
                 try shelf.update(itemId) {
                     $0.path = nil
@@ -308,8 +308,8 @@ final class OfflineLibrary {
             }
             let item = try await client.playback(itemId: itemId, quality: Self.quality)
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
-            if automaticWiFi { try Task.checkCancellation() }
-            guard stillRequested() else { return }
+			if automaticWiFi { try Task.checkCancellation() }
+			guard stillRequested() else { return }
             guard item.id == itemId, let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)
@@ -331,10 +331,8 @@ final class OfflineLibrary {
             var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
             title.downloadID = attempt
 			title.automaticWiFi = requiresWiFi
-			if requiresWiFi {
-				title.pendingArtwork = true
-				title.pendingCaptions = CaptionPreference.best(item.subtitles) != nil
-			}
+			title.pendingArtwork = true
+			title.pendingCaptions = CaptionPreference.best(item.subtitles) != nil
 			let wifiOnly = requiresWiFi || !allowsCellular
             title.wifiOnly = wifiOnly
             try shelf.add(title)
@@ -363,16 +361,16 @@ final class OfflineLibrary {
                 if let task {
                     task.taskDescription = description
                     task.resume()
-                    didStart()
-                } else if requiresWiFi || fileSession != nil || hlsSession != nil {
-                    if previous == nil { _ = try shelf.remove(itemId) }
-                    throw URLError(.cannotCreateFile)
+					didStart()
+				} else if requiresWiFi || fileSession != nil || hlsSession != nil {
+					if previous == nil { _ = try shelf.remove(itemId) }
+					throw URLError(.cannotCreateFile)
                 }
             }
-            if Task.isCancelled { return }
-            try? await saveCaptions(item, for: title, client: client)
-            if Task.isCancelled || !matchesSavedTransfer(title) { return }
-            try? await saveArtwork(title, client: client)
+			if Task.isCancelled { return }
+			try? await saveCaptions(item, for: title, client: client)
+			if Task.isCancelled || !matchesSavedTransfer(title) { return }
+			try? await saveArtwork(title, client: client)
         } catch {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
 			if automaticWiFi && !stillRequested() { return }
@@ -544,7 +542,7 @@ final class OfflineLibrary {
 
     /// Signing out takes the household's downloads with it.
     func removeAll() async {
-        invalidatePreparations()
+		invalidatePreparations()
         for title in shelf.titles { await remove(title.id) }
     }
 
@@ -775,23 +773,23 @@ final class OfflineLibrary {
 
     /// The track in the viewer's language goes with the download, so captions
     /// can be turned on with no connection, whether or not they're on now.
-    private func saveCaptions(_ item: PlaybackItem, for title: OfflineTitle, client: ChurnClient) async throws {
-        guard let track = CaptionPreference.best(item.subtitles) else { return }
-        let text = try await client.subtitles(track)
-        guard matchesSavedTransfer(title) else { return }
+	private func saveCaptions(_ item: PlaybackItem, for title: OfflineTitle, client: ChurnClient) async throws {
+		guard let track = CaptionPreference.best(item.subtitles) else { return }
+		let text = try await client.subtitles(track)
+		guard matchesSavedTransfer(title) else { return }
         let destination = directory.appending(path: "captions/\(item.id).vtt")
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if (try? Data(text.utf8).write(to: destination, options: .atomic)) != nil, title.pendingCaptions == true {
-            try? shelf.update(item.id) { $0.pendingCaptions = nil }
-        }
+		if (try? Data(text.utf8).write(to: destination, options: .atomic)) != nil, title.pendingCaptions == true {
+			try? shelf.update(item.id) { $0.pendingCaptions = nil }
+		}
     }
 
-    private func saveArtwork(_ title: OfflineTitle, client: ChurnClient) async throws {
+	private func saveArtwork(_ title: OfflineTitle, client: ChurnClient) async throws {
         let id = title.id
         let url = client.imageURL(itemId: id, maxWidth: 400)
-        let source: any HTTPTransport = title.automaticWiFi == true ? WiFiTransport(base: artworkTransport) : artworkTransport
-        let (data, response) = try await source.send(URLRequest(url: url))
-        guard response.statusCode == 200, matchesSavedTransfer(title) else { return }
+		let source: any HTTPTransport = title.automaticWiFi == true ? WiFiTransport(base: artworkTransport) : artworkTransport
+		let (data, response) = try await source.send(URLRequest(url: url))
+		guard response.statusCode == 200, matchesSavedTransfer(title) else { return }
         let destination = directory.appending(path: "art/\(id).jpg")
         try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
 		if (try? data.write(to: destination, options: .atomic)) != nil, title.pendingArtwork == true {

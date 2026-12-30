@@ -62,7 +62,7 @@ struct PhoneApp: App {
 			}
             .task {
                 for await path in NWPathMonitor() {
-                    model.downloadWiFi = !model.demoMode && Self.permitsDownloads(path)
+					model.downloadWiFi = !model.demoMode && Self.permitsDownloads(path)
                     model.offline.onCellular = path.status == .satisfied
                         && (path.isExpensive || path.usesInterfaceType(.cellular))
                 }
@@ -83,7 +83,7 @@ struct PhoneApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             // Closed with something on its way: look now and then for it.
-            if phase == .background, model.phase != .launching { ReadyNotifications.shared.scheduleCheck(waiting: model.hasArrivalWork || wantsPhoneChecks) }
+			if phase == .background, model.phase != .launching { ReadyNotifications.shared.scheduleCheck(waiting: model.hasArrivalWork || wantsPhoneChecks) }
             if phase == .active { Task { await model.becameActive() } }
         }
         .backgroundTask(.appRefresh(ReadyNotifications.refreshTask)) {
@@ -150,7 +150,7 @@ struct PhoneTabs: View {
                 }
                 .screenLayout()
             }
-            .badge(model.activeCount + model.offline.downloadingCount + model.movieInbox.count + model.episodeSaves.count)
+			.badge(model.activeCount + model.offline.downloadingCount + model.movieInbox.count + model.episodeSaves.count)
             // Not the old Downloads tab's ID: hiding that one mustn't hide the queue.
             .customizationID("allDownloads")
             Tab(value: .search, role: .search) {
@@ -242,14 +242,14 @@ struct PhoneTabs: View {
         .asksForRatings(above: sizeClass == .regular ? 24 : 72)
         .saysWhenWatchLaterFails(model.watchLater)
         // Download progress, here and on every card, while the app is open.
-        .watchesDownloads()
+		.watchesDownloads()
     }
 
     /// A tab someone tapped. Links and notifications name their own section.
     private func choose(_ chosen: PhoneTab) {
         if chosen == .downloads, tab != .downloads {
             downloadSection = downloadSection.opening(queueIsEmpty: model.arrivals.items.isEmpty,
-                                                      deviceIsEmpty: model.offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty,
+													  deviceIsEmpty: model.offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty,
                                                       reachable: model.reachable)
         }
         tab = chosen

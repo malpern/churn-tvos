@@ -264,18 +264,18 @@ final class ShowGetting {
         await finish()
     }
 
-    func connectionFailed() { notice = String(localized: "Couldn’t connect to Churn. Tap Get to try again.") }
+	func connectionFailed() { notice = String(localized: "Couldn’t connect to Churn. Tap Get to try again.") }
 
-    func uses(_ current: ChurnClient?) -> Bool { current == client }
+	func uses(_ current: ChurnClient?) -> Bool { current == client }
 
-    func getEpisode(_ episode: ShowEpisode, onStarted: () -> Void = {}) async {
+	func getEpisode(_ episode: ShowEpisode, onStarted: () -> Void = {}) async {
         guard let sonarrId, !episodeWork.contains(episode.key) else { return }
         episodeWork.insert(episode.key)
         defer { episodeWork.remove(episode.key) }
         do {
-            let outcome = try await fetcher.episode(episode, sonarrId: sonarrId)
-            if outcome.started.contains(episode.key) { onStarted() }
-            record(outcome)
+			let outcome = try await fetcher.episode(episode, sonarrId: sonarrId)
+			if outcome.started.contains(episode.key) { onStarted() }
+			record(outcome)
         } catch {
             fail(error)
         }
@@ -316,11 +316,11 @@ final class ShowGetting {
         await finish()
     }
 
-    func cancel(_ episode: ShowEpisode, onCancelled: () -> Void = {}) async {
+	func cancel(_ episode: ShowEpisode, onCancelled: () -> Void = {}) async {
         guard let sonarrId else { return }
         do {
             try await client.cancelEpisodeDownload(sonarrId: sonarrId, season: episode.seasonNumber, episode: episode.episodeNumber)
-            onCancelled()
+			onCancelled()
         } catch {
             fail(error)
         }

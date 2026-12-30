@@ -22,7 +22,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// The arrival a tapped notice asked to open.
     var opened: String?
 
-    @ObservationIgnored private var generation = 0
+	@ObservationIgnored private var generation = 0
     private var center: UNUserNotificationCenter { .current() }
 
     /// Asks once, the first time it matters.
@@ -41,10 +41,10 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
 		let artworkDeadline = ContinuousClock.now.advanced(by: .milliseconds(650))
 		var delivered = Set<String>()
         for arrival in arrivals {
-            if Task.isCancelled || generation != current { break }
+			if Task.isCancelled || generation != current { break }
             let notice = ReadyNotice(arrival)
             let content = Self.content(notice)
-            if ContinuousClock.now < artworkDeadline, let url = image(notice.imageUrl), let poster = await Self.poster(url, id: notice.id, until: artworkDeadline) {
+			if ContinuousClock.now < artworkDeadline, let url = image(notice.imageUrl), let poster = await Self.poster(url, id: notice.id, until: artworkDeadline) {
                 content.attachments = [poster]
             }
 			if Task.isCancelled || generation != current { break }
@@ -58,7 +58,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
 				delivered.insert(arrival.key)
 			} catch { continue }
         }
-        return delivered
+		return delivered
     }
 
     /// Arrivals respect Focus. Reserve Time Sensitive delivery for VPN warnings.
@@ -74,7 +74,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     /// Clears notices already seen in On Its Way, or after signing out.
     func clear() {
-        generation += 1
+		generation += 1
         center.getDeliveredNotifications { delivered in
             let ids = delivered.map(\.request)
                 .filter { ReadyNotice.key(id: $0.identifier, userInfo: $0.content.userInfo) != nil }

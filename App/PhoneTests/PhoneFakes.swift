@@ -42,8 +42,8 @@ final class FakeSpotlight: LibraryIndexing {
     private(set) var updates: [[String]] = []
     private(set) var removals = 0
 
-    var didUpdate: (() -> Void)?
-    func update(_ library: [ChurnAPI.LibraryItem]) async { updates.append(library.map(\.id)); didUpdate?() }
+	var didUpdate: (() -> Void)?
+	func update(_ library: [ChurnAPI.LibraryItem]) async { updates.append(library.map(\.id)); didUpdate?() }
     func removeAll() async { removals += 1 }
 }
 
@@ -78,7 +78,7 @@ final class FakeOwnerCheck {
     let activity = FakeActivity()
     let spotlight = FakeSpotlight()
     let folder = freshFolder()
-    let transferStarted = AsyncStream<Void>.makeStream()
+	let transferStarted = AsyncStream<Void>.makeStream()
     /// The widgets' files, in a folder of this test's own.
     let widgets = TopShelfStore(folder: freshFolder())
     let widgetReloads = WidgetReloads()
@@ -92,9 +92,9 @@ final class FakeOwnerCheck {
     let tvs = NoTVs()
     let model: PhoneModel
 
-    init(signedIn: Household? = nil, phoneDestination: Bool = true, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
-         deleteItem: ((URL) throws -> Void)? = nil, reconnecting: Task<Void, Never>? = nil,
-         artwork: (any HTTPTransport)? = nil, defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
+	init(signedIn: Household? = nil, phoneDestination: Bool = true, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
+		 deleteItem: ((URL) throws -> Void)? = nil, reconnecting: Task<Void, Never>? = nil,
+		 artwork: (any HTTPTransport)? = nil, defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
          wait: @escaping @Sendable (Duration) async throws -> Void = { _ in
              try Task.checkCancellation()
              await Task.yield()
@@ -114,7 +114,7 @@ final class FakeOwnerCheck {
             widgets: widgets, reloadWidgets: { [widgetReloads] in widgetReloads.count += 1 },
             builtInServer: builtInServer, demo: demo,
             wait: wait,
-            confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby, home: home, tvs: tvs), phoneDestination:phoneDestination)
+			confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby, home: home, tvs: tvs), phoneDestination:phoneDestination)
     }
 
     /// Signed in as Sam and showing the library.

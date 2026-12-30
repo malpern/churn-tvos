@@ -100,21 +100,22 @@ final class StubChurn: HTTPTransport {
         let url = request.url!
         let path = url.path.replacingOccurrences(of: "/api/v1/", with: "")
         let route = "\(request.httpMethod ?? "GET") \(path)"
-        let (answer, offline) = state.withLock { s -> (Answer?, Bool) in
+		let (answer, offline, gate) = state.withLock { s in
+			let gate = s.gates.removeValue(forKey:route)
             s.seen.append(route)
-            if !request.httpShouldHandleCookies { s.cookieFree.insert(route) } else { s.cookieFree.remove(route) }
-            if !request.allowsCellularAccess && !request.allowsExpensiveNetworkAccess && !request.allowsConstrainedNetworkAccess {
-                s.restricted.insert(route)
-            } else { s.restricted.remove(route) }
+			if !request.httpShouldHandleCookies { s.cookieFree.insert(route) } else { s.cookieFree.remove(route) }
+			if !request.allowsCellularAccess && !request.allowsExpensiveNetworkAccess && !request.allowsConstrainedNetworkAccess {
+				s.restricted.insert(route)
+			} else { s.restricted.remove(route) }
             s.queries.append(url.query() ?? "")
             if let body = request.httpBody { s.bodies[route] = body }
             if let left = s.losing[route], left > 0 {
                 s.losing[route] = left - 1
-                return (nil, true)
+				return (nil as Answer?, true, gate)
             }
-            return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""))
+			return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""), gate)
         }
-		if let (gate,release,completed) = state.withLock({ $0.gates.removeValue(forKey:route) }) {
+		if let (gate,release,completed) = gate {
 			gate.yield(())
 			gate.finish()
 			let hold = AsyncStream<Void>.makeStream()
@@ -133,9 +134,9 @@ final class StubChurn: HTTPTransport {
 final class MemoryPairingStore: PairingStore {
     private(set) var saved: Household?
     private(set) var deletes = 0
-    var pairingTemporarilyUnavailable = false
+	var pairingTemporarilyUnavailable = false
     var failsToSave = false
-    var failsToDelete = false
+	var failsToDelete = false
 
     init(_ household: Household? = nil) { saved = household }
 
@@ -160,7 +161,7 @@ final class MemoryPairingStore: PairingStore {
     }
 
     func delete() {
-        if failsToDelete { return }
+		if failsToDelete { return }
         saved = nil
         deletes += 1
     }

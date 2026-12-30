@@ -24,11 +24,11 @@ struct ShowEpisodes: View {
             if let current, let button = getting.seasonButton(for: current) {
                 seasonButton(current, title: button.title, detail: button.detail)
             }
-            if UIDevice.current.userInterfaceIdiom == .phone,
-               getting.episodes(in: season ?? -1).contains(where: { getting.action(for: $0) == .get }) {
-                Text("Get adds an episode to the library, then saves it on this iPhone over Wi-Fi.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+			if UIDevice.current.userInterfaceIdiom == .phone,
+			   getting.episodes(in: season ?? -1).contains(where: { getting.action(for: $0) == .get }) {
+				Text("Get adds an episode to the library, then saves it on this iPhone over Wi-Fi.")
+					.font(.footnote).foregroundStyle(.secondary)
+			}
             if getting.scanning { ProgressView("Scanning for episodes…") }
             if getting.libraryDelayed {
                 Button("Check Library Again") { Task { await getting.checkLibraryAgain() } }
@@ -197,8 +197,8 @@ struct EpisodeRow: View {
     @ViewBuilder private func fetch(swiped: Bool) -> some View {
         if getting.action(for: episode) == .get {
             RowAction(full: String(localized: "Get Episode"), short: String(localized: "Get"),
-                      symbol: phone ? "plus.circle" : "arrow.down.circle", swiped: swiped) { get() }
-        } else if pending == nil, let id = playable, let seriesId, model.client != nil {
+					  symbol: phone ? "plus.circle" : "arrow.down.circle", swiped: swiped) { get() }
+		} else if pending == nil, let id = playable, let seriesId, model.client != nil {
             switch saved?.state {
             case nil:
                 RowAction(full: String(localized: "Download to \(ThisDevice.name)"), short: String(localized: "Save"),
@@ -225,12 +225,12 @@ struct EpisodeRow: View {
     @ViewBuilder private var action: some View {
         switch getting.action(for: episode) {
         case .get:
-            Button(action: get) {
-                if phone {
-                    Text("Get").font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
-                } else {
-                    Image(systemName: "arrow.down.circle").font(.title2).frame(width: 44, height: 44)
-                }
+			Button(action: get) {
+				if phone {
+					Text("Get").font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
+				} else {
+					Image(systemName: "arrow.down.circle").font(.title2).frame(width: 44, height: 44)
+				}
             }
             .buttonStyle(.plain)
             .foregroundStyle(Brand.accent)

@@ -6,7 +6,7 @@ import Foundation
 enum PairingAccessError: Error { case locked }
 
 protocol PairingStore {
-    func lookupPairing() throws -> Household?
+	func lookupPairing() throws -> Household?
     func load() -> Household?
     func save(_ household: Household) throws
     func delete()

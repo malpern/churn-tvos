@@ -51,16 +51,16 @@ struct SignInView: View {
                     .transition(.opacity)
             }
             switch model.phase {
-            case .launching where model.needsDownloadDecision:
-                Button("Remove Downloads", role: .destructive) { Task { await model.removePreviousDownloads() } }
-                Button("Cancel", role: .cancel) { model.keepPreviousDownloads() }
-            case .launching where model.waitingForUnlock:
-                Text("Unlock your device to open Churn.")
-                Button("Try Again") { Task { await model.start() } }
-            case .launching where model.needsDownloadCleanup:
-                Button("Try Again") { Task { await model.start() } }
-                    .buttonStyle(.borderedProminent)
-                Button("Sign Out") { model.signOut() }
+			case .launching where model.needsDownloadDecision:
+				Button("Remove Downloads", role: .destructive) { Task { await model.removePreviousDownloads() } }
+				Button("Cancel", role: .cancel) { model.keepPreviousDownloads() }
+			case .launching where model.waitingForUnlock:
+				Text("Unlock your device to open Churn.")
+				Button("Try Again") { Task { await model.start() } }
+			case .launching where model.needsDownloadCleanup:
+				Button("Try Again") { Task { await model.start() } }
+					.buttonStyle(.borderedProminent)
+				Button("Sign Out") { model.signOut() }
             case .launching, .finding, .ready:
                 HStack(spacing: 10) {
                     ProgressView()

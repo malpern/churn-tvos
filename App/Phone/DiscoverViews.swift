@@ -240,14 +240,14 @@ extension View {
 }
 
 private struct DownloadWatcher: ViewModifier {
-    @Environment(\.scenePhase) private var phase
+	@Environment(\.scenePhase) private var phase
     @Environment(PhoneModel.self) private var model
 
     func body(content: Content) -> some View {
-        content.task(id: phase) {
+		content.task(id: phase) {
             while !Task.isCancelled {
-                await model.refreshDownloads(active: phase == .active)
-                guard phase == .active else { return }
+				await model.refreshDownloads(active: phase == .active)
+				guard phase == .active else { return }
                 // Churn's own page refreshes this often; downloads move slowly.
                 try? await Task.sleep(for: .seconds(10))
             }
