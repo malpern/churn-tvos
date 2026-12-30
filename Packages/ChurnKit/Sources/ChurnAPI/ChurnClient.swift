@@ -247,6 +247,18 @@ public struct ChurnClient: Sendable, Equatable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The server binds this UUID to the pairing and exact stop. An older
+    /// server cannot silently treat a retry as a second, ordinary POST.
+    public func complete(itemId: String, viewing: UUID, report: PlaybackReport) async throws {
+        let endpoint = url("playback/items/\(itemId)/stop", query: [
+            URLQueryItem(name: "viewing", value: viewing.uuidString),
+        ])
+        let req = try request(endpoint, method: "PUT", body: report)
+        let (data, response) = try await transport.send(req)
+        try Self.check(response, data)
+        guard response.statusCode == 204 else { throw URLError(.badServerResponse) }
+    }
+
     public func report(itemId: String, _ kind: PlaybackReport.Kind, _ report: PlaybackReport) async throws {
         let req = try request(url("playback/items/\(itemId)/\(kind.rawValue)"), method: "POST", body: report)
         let (data, response) = try await transport.send(req)

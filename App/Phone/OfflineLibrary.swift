@@ -775,43 +775,22 @@ final class OfflineLibrary {
         if !shelf.persistedUnsent.contains(title) {
             do { try shelf.save() } catch { return continueOnStorageError }
         }
-        // A prior process may have exited after the server committed the stop
-        // but before it could confirm that on disk. Never replay over a newer
-        // viewing. Only the original account and exact episode can confirm it.
-        if let file = receipt(for: title), (try? Data(contentsOf: file)) == Data([0]) {
-            guard let series = title.seriesId,
-                  let show = try? await client.show(jellyfinId: series),
-                  let episode = show.episodes.first(where: { $0.jellyfinId == title.id }),
-                  generation == downloadGeneration, shelf.title(title.id) == title,
-                  episode.played == true else { return continueOnStorageError }
-            acknowledged[title.id] = title
-            resolveDeferredWork(title.id)
-            return true
-        }
         // Reserve and flush the byte before issuing the stop. Keep its file
         // open across the request, including if the directory becomes unavailable.
         let reservation: FileHandle?
         do { reservation = try reserveReceipt(title) } catch { return continueOnStorageError }
         defer { try? reservation?.close() }
         do {
-            try await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)
-        } catch {
-            // Explicit rejection or a failure to connect is safe to retry.
-            // A timeout or lost response requires reconciliation instead.
-            let rejected: Bool
-            switch error {
-            case let ChurnError.http(status, _, _):
-                rejected = (400...499).contains(status) && status != 408 || status == 503
-            case let network as URLError:
-                rejected = [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost,
-                            .dnsLookupFailed].contains(network.code)
-            default: rejected = false
+            if let viewing = title.finishedViewing {
+                try await client.complete(itemId: title.id, viewing: viewing, report: title.stopReport)
+            } else {
+                try await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)
             }
-            if rejected, let file = receipt(for: title) {
-                try? FileManager.default.removeItem(at: file)
-            }
-            return false
-        }
+        } catch let ChurnError.http(status, _, _) where status == 409 {
+            // Another attempt may still be running. Keep this copy and let
+            // unrelated titles sync.
+            return continueOnStorageError
+        } catch { return false }
         guard generation == downloadGeneration else { return false }
         guard shelf.title(title.id) == title else { return true }
         if let reservation {
@@ -840,7 +819,12 @@ final class OfflineLibrary {
     private func reserveReceipt(_ title: OfflineTitle) throws -> FileHandle? {
         guard let file = receipt(for: title) else { return nil }
         // A reservation alone never authorizes removal.
-        try Data([0]).write(to: file, options: .withoutOverwriting)
+        // Always recreate a pending reservation. Even an interrupted prepare
+        // can safely retry with the same persistent viewing identity.
+        if let existing = try? Data(contentsOf: file), !existing.isEmpty, existing != Data([0]) {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try Data([0]).write(to: file, options: .atomic)
         let handle = try FileHandle(forWritingTo: file)
         try handle.synchronize()
         return handle

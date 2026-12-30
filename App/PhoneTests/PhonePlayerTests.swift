@@ -47,7 +47,7 @@ import UIKit
                                                            notices: FakeNotices(), activity: FakeActivity(),
                                                            offline: reopened, spotlight: nil))
             await model.start()
-            #expect(rig.server.requested("POST playback/items/j1/stop"))
+            #expect(rig.server.requested("PUT playback/items/j1/stop"))
             #expect(reopened.title("j1") == nil)
             #expect(OfflineShelf(directory: rig.folder).title("j1") == nil)
             #expect(!FileManager.default.fileExists(atPath: file.path))
@@ -458,8 +458,8 @@ private final class WaitingForStop: HTTPTransport {
         await session.closingReport?.value
         #expect(advanced)
         #expect(rig.offline.title("j1") == nil)
-        #expect(rig.server.requests.filter { $0.hasPrefix("POST playback/items/j1/") && !$0.hasSuffix("/progress") }
-                == ["POST playback/items/j1/start", "POST playback/items/j1/stop"])
+        #expect(rig.server.requests.filter { $0.hasSuffix("/start") || $0.hasSuffix("/stop") }
+                == ["POST playback/items/j1/start", "PUT playback/items/j1/stop"])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -578,7 +578,7 @@ private final class WaitingForStop: HTTPTransport {
         let opening = UUID()
         library.openingDownload(first.id, key: opening)
         #expect(await library.syncPosition(stop, client: client))
-        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
         let retry = try #require(library.finishedOpening(first.id, key: opening))
         await retry.value
         #expect(library.title(first.id) == nil)
@@ -892,7 +892,7 @@ private final class WaitingForStop: HTTPTransport {
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         let stop = try #require(reopened.shelf.unsent.first)
         #expect(await reopened.syncPosition(stop, client: client))
-        #expect(rig.server.requested("POST playback/items/j1/stop"))
+        #expect(rig.server.requested("PUT playback/items/j1/stop"))
     }
 
     @Test func damagedReceiptDoesNotBlockAnotherCompletion() async throws {
@@ -910,9 +910,9 @@ private final class WaitingForStop: HTTPTransport {
                                defaults: freshDefaults(), cookies: MemoryCookieJar(), notices: FakeNotices(),
                                activity: FakeActivity(), offline: library, spotlight: nil))
         await model.start()
-        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
         #expect(library.title("j1")?.unsent == true)
-        #expect(rig.server.requested("POST playback/items/j2/stop"))
+        #expect(rig.server.requested("PUT playback/items/j2/stop"))
         #expect(library.title("j2") == nil)
     }
 
@@ -953,13 +953,13 @@ private final class WaitingForStop: HTTPTransport {
                                defaults: freshDefaults(), cookies: MemoryCookieJar(), notices: FakeNotices(),
                                activity: FakeActivity(), offline: library, spotlight: nil))
         await model.start()
-        #expect(rig.server.requested("POST playback/items/j2/stop"))
+        #expect(rig.server.requested("PUT playback/items/j2/stop"))
         #expect(library.playableURL("j2") == nil)
         try FileManager.default.removeItem(at: path)
         try FileManager.default.moveItem(at: rig.folder.appending(path: "saved"), to: path)
         await model.refresh()
         #expect(library.title("j2") == nil)
-        #expect(rig.server.requests.filter { $0 == "POST playback/items/j2/stop" }.count == 1)
+        #expect(rig.server.requests.filter { $0 == "PUT playback/items/j2/stop" }.count == 1)
     }
 
     @Test func savedCompletionCanSyncWhenStorageIsFull() async throws {
@@ -974,7 +974,7 @@ private final class WaitingForStop: HTTPTransport {
         try FileManager.default.moveItem(at: path, to: rig.folder.appending(path: "saved"))
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
         #expect(await reopened.syncPosition(pending, client: client))
-        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
+        #expect(rig.server.body(of: "PUT playback/items/j1/stop")?["positionTicks"] as? Int == 42)
         #expect(reopened.playableURL("j1") == nil)
         #expect(reopened.title(first.id) == pending)
         try FileManager.default.removeItem(at: path)
@@ -1052,7 +1052,7 @@ private final class WaitingForStop: HTTPTransport {
         reopened.finishEpisode(first, viewing: key, ticks: 42, client: client)
         await reopened.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: client)
         #expect(reopened.title("j1") == nil)
-        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
+        #expect(rig.server.body(of: "PUT playback/items/j1/stop")?["positionTicks"] as? Int == 42)
     }
 
     @Test func offlineStopIsSavedBeforeAnEarlierRequestReturns() async throws {
@@ -1167,9 +1167,9 @@ private final class WaitingForStop: HTTPTransport {
         let first = try #require(library.title("j1"))
         library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
         let pending = try #require(library.shelf.unsent.first)
-        rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
+        rig.server.answer("PUT playback/items/j1/stop", status: 503, [:] as [String: Any])
         #expect(await !library.syncPosition(pending, client: client))
-        rig.server.answer("POST playback/items/j1/stop", [:] as [String: Any])
+        rig.server.answer("PUT playback/items/j1/stop", status: 204, [:] as [String: Any])
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         let retry = try #require(reopened.shelf.unsent.first)
         #expect(await reopened.syncPosition(retry, client: client))
@@ -1184,17 +1184,22 @@ private final class WaitingForStop: HTTPTransport {
         let first = try #require(library.title("j1"))
         library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
         let pending = try #require(library.shelf.unsent.first)
-        rig.server.answer("POST playback/items/j1/stop", status: 504, [:] as [String: Any])
+        rig.server.answer("PUT playback/items/j1/stop", status: 504, [:] as [String: Any])
         #expect(await !library.syncPosition(pending, client: client))
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         let retry = try #require(reopened.shelf.unsent.first)
         #expect(await !reopened.syncPosition(retry, client: client))
-        #expect(rig.server.requested("GET library/shows/jellyfin/show"))
-        #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
+        #expect(!rig.server.requested("GET library/shows/jellyfin/show"))
+        #expect(rig.server.requests.filter { $0 == "PUT playback/items/j1/stop" }.count == 2)
+        let viewing = try #require(pending.finishedViewing)
+        #expect(rig.server.queries.filter { $0 == "viewing=" + viewing.uuidString }.count == 2)
         #expect(reopened.playableURL("j1") != nil)
+        rig.server.answer("PUT playback/items/j1/stop", status: 204, [:] as [String: Any])
+        #expect(await reopened.syncPosition(retry, client: client))
+        #expect(reopened.title("j1") == nil)
     }
 
-    @Test func ambiguousCompletionChecksWatchStateAfterRelaunch() async throws {
+    @Test func ambiguousCompletionReusesIdentityAfterRelaunch() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: PairingReportCheck(server: rig.server))
@@ -1214,7 +1219,9 @@ private final class WaitingForStop: HTTPTransport {
         rig.server.answer("GET library/shows/jellyfin/show",
                           ["series": ["title": "Show"], "seasons": [], "episodes": [episode]] as [String: Any])
         #expect(await reopened.syncPosition(retry, client: client))
-        #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
+        #expect(rig.server.requests.filter { $0 == "PUT playback/items/j1/stop" }.count == 2)
+        let viewing = try #require(pending.finishedViewing)
+        #expect(rig.server.queries.filter { $0 == "viewing=" + viewing.uuidString }.count == 2)
         #expect(reopened.title("j1") == nil)
     }
 
@@ -1387,7 +1394,7 @@ private final class WaitingForStop: HTTPTransport {
         library.finishEpisode(first, viewing: key, ticks: Ticks.ticks(8), client: client)
         let stop = try #require(library.shelf.unsent.first)
         #expect(await library.syncPosition(stop, client: client.signedIn(with: "token-lee")))
-        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
         rig.server.offline = true
         #expect(await !library.syncPosition(stop, client: client))
         #expect(library.playableURL("j1") != nil)
@@ -1415,7 +1422,7 @@ private final class WaitingForStop: HTTPTransport {
         library.finishEpisode(first, viewing: key, ticks: Ticks.ticks(8), client: client)
         #expect(await library.syncPosition(stop, client: client))
         #expect(library.playableURL("j1") != nil)
-        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         #expect(await reopened.syncPosition(recovered, client: client))
         #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
@@ -1457,6 +1464,7 @@ private class LibraryRig {
             }
             if duration == 100 { item["positionTicks"] = Ticks.ticks(40) }
             server.answer("GET playback/items/\(id)", ["state": "ok", "item": item] as [String: Any])
+            server.answer("PUT playback/items/\(id)/stop", status: 204, [:] as [String: Any])
             for kind in ["start", "progress", "stop"] {
                 server.answer("POST playback/items/\(id)/\(kind)", [:] as [String: Any])
             }
