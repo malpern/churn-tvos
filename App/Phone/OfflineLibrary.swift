@@ -583,7 +583,7 @@ final class OfflineLibrary {
         defaults?.set(true, forKey: "pendingShelfSignOut")
         do {
             try shelf.markSignedOut()
-            try clearResumeFolders()
+            try clearResumeFolders(signingOut:true)
             try deleteIfPresent(outbox)
             try deleteIfPresent(retiredAcknowledgements)
             defaults?.removeObject(forKey: "pendingShelfSignOut")
@@ -599,13 +599,13 @@ final class OfflineLibrary {
         pendingRetired.removeAll()
     }
 
-    private func clearResumeFolders() throws {
+    private func clearResumeFolders(signingOut:Bool = false) throws {
         let fm = FileManager.default
         guard (try? fm.destinationOfSymbolicLink(atPath:directory.path)) == nil else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
         do {
-            for name in try fm.contentsOfDirectory(atPath:directory.path) where name.hasPrefix("resume-") {
+            for name in try fm.contentsOfDirectory(atPath:directory.path) where name.hasPrefix("resume-") || (signingOut && name.hasPrefix("damaged-index-")) {
                 try deleteIfPresent(directory.appending(path:name))
             }
         } catch CocoaError.fileReadNoSuchFile {}
@@ -1012,10 +1012,11 @@ final class OfflineLibrary {
             do { saved = try retire(id, resume) }
             catch {
                 // Keep the durable stop until the replacement commits.
+                let canSend = online && kind == .stop && !shelf.unreadable && safeOutbox &&
+                    !FileManager.default.fileExists(atPath:file.path) && shelf.title(id) == nil
                 pendingRetired[file] = RetiredStop(item:id, resume:resume)
                 problems[id] = OfflineStorage.failureMessage(error)
-                replayFailed()
-                return
+                if !canSend { replayFailed(); return }
             }
         }
         _ = await ordered(id) { [self] in
@@ -1026,10 +1027,18 @@ final class OfflineLibrary {
                 guard kind == .start, retiredStop(id,owner)?.resume.id == viewing || shelf.title(id)?.supersededStop == viewing else { return false }
             }
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
-            guard online, (try? await client.report(itemId: id, kind, report, viewing: kind == .stop && saved != nil ? viewing : nil,
+            guard online, (try? await client.report(itemId: id, kind, report, viewing: kind == .stop ? viewing : nil,
                                             expectedCookie: pinned)) != nil else { return false }
+            if kind == .stop, pendingRetired[file]?.resume.id == viewing {
+                pendingRetired[file] = nil
+            }
             if kind == .stop, let saved, generation == downloadGeneration, (try? Data(contentsOf: file)) == saved,
                let stop = try? JSONDecoder().decode(RetiredStop.self, from: saved) {
+                if shelf.unreadable {
+                    var confirmed = stop.resume
+                    confirmed.synchronized = true
+                    return (try? retire(id,confirmed)) != nil
+                }
                 return acknowledgeRetired(stop, file: file, client: client)
             }
             return true
@@ -1364,6 +1373,36 @@ final class OfflineLibrary {
                 $0.pendingStop = stop.report
             }
         }
+        // Streaming can continue while the index is inaccessible. A stop
+        // from that interval supersedes the recovered viewer's older copy.
+        for file in (try? FileManager.default.contentsOfDirectory(at:outbox,includingPropertiesForKeys:nil)) ?? [] {
+            guard (try? FileManager.default.destinationOfSymbolicLink(atPath:file.path)) == nil,
+                  let data = try? Data(contentsOf:file),
+                  let stop = try? JSONDecoder().decode(RetiredStop.self,from:data), stop.unindexed == true,
+                  file.path == retiredFile(stop.item,stop.resume.owner).path else { continue }
+            let resume = stop.resume
+            guard let copy = title(stop.item) else {
+                if resume.synchronized { try? FileManager.default.removeItem(at:file) }
+                continue
+            }
+            guard !stillOnShelf(stop), replacement(for:stop) == nil else { continue }
+            do {
+                if let token = copy.positionPairing, resume.owner == Data(SHA256.hash(data:Data("paired".utf8)+token)) {
+                    try shelf.update(copy.id) {
+                        $0.finishedViewing = nil
+                        $0.positionID = resume.id
+                        $0.positionTicks = resume.ticks
+                        $0.unsent = !resume.synchronized
+                        $0.pendingStop = resume.synchronized ? nil : resume.report
+                        $0.supersededStop = resume.id
+                    }
+                } else if let side = cookieFile(copy,owner:resume.owner) {
+                    do { try writeResume(resume,to:side) }
+                    catch { pendingWrites[side] = resume; continue }
+                } else { continue }
+                try FileManager.default.removeItem(at:file)
+            } catch { problems[copy.id] = OfflineStorage.failureMessage(error) }
+        }
         let needed = Set(shelf.persistedUnsent.compactMap { $0.positionID.map { recoveryFile($0).lastPathComponent } })
         for name in (try? FileManager.default.contentsOfDirectory(atPath: outbox.path)) ?? []
             where name.hasPrefix("recover-") && !needed.contains(name) {
@@ -1375,6 +1414,7 @@ final class OfflineLibrary {
         let item: String
         let resume: CookieResume
         var completed: Bool?
+        var unindexed: Bool?
         var source: String?
     }
 
@@ -1435,7 +1475,7 @@ final class OfflineLibrary {
     @discardableResult
     private func retire(_ item: String, _ resume: CookieResume, completed: Bool = false, source: OfflineTitle? = nil) throws -> Data {
         guard safeOutbox else { throw CocoaError(.fileWriteInvalidFileName) }
-        let data = try JSONEncoder().encode(RetiredStop(item: item, resume: resume, completed: completed,
+        let data = try JSONEncoder().encode(RetiredStop(item: item, resume: resume, completed: completed, unindexed:shelf.unreadable,
                                                        source: source.flatMap(cookieFolder)?.lastPathComponent))
         try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
         let file = retiredFile(item, resume.owner)
