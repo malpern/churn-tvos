@@ -156,6 +156,24 @@ public struct ChurnClient: Sendable, Equatable {
         return HTTPCookie(properties: properties)
     }
 
+    /// Only a single unambiguous cookie from this transport can identify
+    /// a local resume point. Never fall back to a different session's jar.
+    public var automaticSessionCookie: HTTPCookie? {
+        guard token == nil, let transport = transport as? URLSessionTransport else { return nil }
+        let config = transport.session.configuration
+        guard config.httpShouldSetCookies,
+              let matches = config.httpCookieStorage?.cookies?.filter({
+                  let domain = $0.domain.lowercased()
+                  let host = baseURL.host?.lowercased() ?? ""
+                  return $0.name == "churn_session" && !$0.value.isEmpty &&
+                      (domain == host || domain == "." + host || (domain.hasPrefix(".") && host.hasSuffix(domain)))
+              }), matches.count == 1 else { return nil }
+        guard let cookie = matches.first, config.httpCookieStorage?.cookies(for: url("playback/items"))?.contains(where: {
+            $0.name == cookie.name && $0.value == cookie.value
+        }) == true else { return nil }
+        return cookie
+    }
+
     // MARK: Requests
 
     func request(_ url: URL, method: String = "GET", body: (any Encodable)? = nil) throws -> URLRequest {
@@ -248,8 +266,35 @@ public struct ChurnClient: Sendable, Equatable {
         return String(decoding: data, as: UTF8.self)
     }
 
-    public func report(itemId: String, _ kind: PlaybackReport.Kind, _ report: PlaybackReport) async throws {
-        let req = try request(url("playback/items/\(itemId)/\(kind.rawValue)"), method: "POST", body: report)
+    /// The server binds this UUID to the pairing and exact stop. An older
+    /// server cannot silently treat a retry as a second, ordinary POST.
+    public func complete(itemId: String, viewing: UUID, report: PlaybackReport) async throws {
+        let endpoint = url("playback/items/\(itemId)/stop", query: [
+            URLQueryItem(name: "viewing", value: viewing.uuidString),
+        ])
+        let req = try request(endpoint, method: "PUT", body: report)
+        let (data, response) = try await transport.send(req)
+        try Self.check(response, data)
+        guard response.statusCode == 204 else {
+            throw ChurnError.http(status: response.statusCode, code: "completion_unconfirmed", message: nil)
+        }
+    }
+
+    public func report(itemId: String, _ kind: PlaybackReport.Kind, _ report: PlaybackReport,
+                       viewing: UUID? = nil, expectedCookie: HTTPCookie? = nil) async throws {
+        let query = viewing.map { [URLQueryItem(name: "viewing", value: $0.uuidString)] } ?? []
+        let endpoint = url("playback/items/\(itemId)/\(kind.rawValue)", query: query)
+        var req = try request(endpoint, method: "POST", body: report)
+        // Ordinary reports use URLSession's cookie policy. Replaying a
+        // stored position must still match the session that recorded it.
+        if token == nil, let expected = expectedCookie, let transport = transport as? URLSessionTransport {
+            let jar = transport.session.configuration.httpCookieStorage
+            let matches = jar?.cookies(for: endpoint)?.filter { $0.name == "churn_session" } ?? []
+            guard automaticSessionCookie?.value == expected.value, matches.count == 1,
+                  matches.first?.value == expected.value else { throw URLError(.userAuthenticationRequired) }
+            req.httpShouldHandleCookies = false
+            req.setValue(HTTPCookie.requestHeaderFields(with: [expected])["Cookie"], forHTTPHeaderField: "Cookie")
+        }
         let (data, response) = try await transport.send(req)
         try Self.check(response, data)
     }

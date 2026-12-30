@@ -58,6 +58,19 @@ import Testing
         #expect(allowed.wifiOnly == false && !library.isWaitingForWiFi(allowed))
     }
 
+    @Test func signOutInvalidatesCellularRestart() async throws {
+        let (library, folder) = library()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await library.download("j1", seriesId: "s1", client: client)
+        library.onCellular = true
+        await library.allowCellular(true, client: client)
+        library.prepareSignOut()
+        await library.finishSignOut()
+        await library.scheduledRestart?.value
+        #expect(library.shelf.titles.isEmpty)
+        #expect(churn.requests.filter { $0 == "GET playback/items/j1" }.count == 1)
+    }
+
     @Test func allowingCellularStartsWhatWasWaiting() async throws {
         let (library, folder) = library()
         defer { try? FileManager.default.removeItem(at: folder) }

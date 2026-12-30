@@ -62,7 +62,13 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     private var tmdbId: (String) -> Int? = { _ in nil }
 
     /// - Parameter presenter: what to show the player over.
-    init(presenter: @escaping @MainActor () -> UIViewController? = PhonePlayer.topViewController) {
+    private let coordinate: @MainActor (AVPlayer, PlayRequest) -> Void
+
+    init(presenter: @escaping @MainActor () -> UIViewController? = PhonePlayer.topViewController,
+         coordinate: @escaping @MainActor (AVPlayer, PlayRequest) -> Void = {
+             SharePlay.shared.coordinate($0, playing: $1)
+         }) {
+        self.coordinate = coordinate
         self.presenter = presenter
     }
 
@@ -70,13 +76,19 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     /// Picture or for a SharePlay group, this one takes its place.
     ///
     /// - Parameters:
-    ///   - client: Churn, or nil with no connection (a saved title still plays).
+    ///   - client: The signed-in client even offline. Pass nil for device-only viewing.
     ///   - churnPosition: where Churn says an item stopped, from Continue Watching.
     ///   - tmdbId: which movie an item is, for what to notice in it.
     func present(_ request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary,
                  churnPosition: @escaping (String) -> Int?, tmdbId: @escaping (String) -> Int? = { _ in nil }) {
         self.client = client
         self.offline = offline
+        offline.pairingWillChange = { [weak self, weak offline] in
+            guard let offline, self?.offline === offline else { return }
+            self?.session?.saveBeforeSwitch()
+            self?.closeSession(ask: false)
+            self?.stop()
+        }
         self.churnPosition = churnPosition
         self.tmdbId = tmdbId
         if controller != nil, !inPictureInPicture {
@@ -113,23 +125,30 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         guard let controller, let offline else { return }
         closeSession()
         let session = ItemSession(request: request, client: client, offline: offline,
-                                  churnPosition: churnPosition(request.itemId), tmdbId: tmdbId(request.itemId))
-        session.ended = { [weak self] next in
+                                  churnPosition: churnPosition(request.itemId), tmdbId: tmdbId(request.itemId), coordinate: coordinate)
+        session.ended = { [weak self, weak session] next in
+            guard let session, self?.session === session else { return }
             if let next {
                 self?.load(PlayRequest(itemId: next.id, title: next.name))
             } else {
                 self?.dismiss()
             }
         }
-        session.failed = { [weak self] message in self?.show(problem: message, title: request.title) }
+        session.failed = { [weak self, weak session] message in
+            guard let session, self?.session === session else { return }
+            self?.show(problem: message, title: request.title, session: session)
+        }
         session.inPictureInPicture = inPictureInPicture
         self.session = session
         Task { await session.start(in: controller) }
     }
 
-    private func show(problem: String, title: String) {
+    private func show(problem: String, title: String, session: ItemSession) {
         let alert = UIAlertController(title: String(localized: "Can't play \(title)"), message: problem, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak self] _ in self?.dismiss() })
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak self, weak session] _ in
+            guard let session, self?.session === session else { return }
+            self?.dismiss()
+        })
         // In Picture in Picture the player itself isn't on screen.
         let shower = inPictureInPicture ? presenter() : controller
         shower?.present(alert, animated: true)
@@ -146,10 +165,10 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         }
     }
 
-    private func closeSession() {
+    private func closeSession(ask: Bool = true) {
         if let session {
-            lastReport = session.close()
-            watched(session.question)
+            lastReport = session.close() ?? session.closingReport
+            if ask { watched(session.question) }
         }
         session = nil
     }
@@ -246,6 +265,31 @@ final class ItemSession {
     var failed: (String) -> Void = { _ in }
 
     private var player: AVPlayer?
+    struct ReplayStart {
+        var previous: Double
+        var started = ContinuousClock.now
+        var wasInactive = false
+
+        mutating func timedOut(at now: ContinuousClock.Instant, status: AVPlayer.TimeControlStatus) -> Bool {
+            let inactive = status != .playing
+            defer { wasInactive = inactive }
+            // Exclude pauses and buffering. The app can be
+            // suspended for the entire interval between two observations.
+            if inactive || wasInactive { started = now }
+            return now >= started + .seconds(30)
+        }
+
+        mutating func advanced(to position: Double, playing: Bool) -> Bool {
+            defer { previous = position }
+            return playing && position > previous
+        }
+    }
+
+    private var savedTitle: OfflineTitle?
+    private var waitingForMovement = false
+    private var endedDuringStartup = false
+    private let viewing = UUID()
+    private let generation: Int
     private var next: NextEpisode?
     private var segments: Segments?
     /// Once closed: what to ask this person about, if they watched most of it.
@@ -261,12 +305,34 @@ final class ItemSession {
         }
     }
     private var pausedByLeaving = false
+    private var streamItem: PlaybackItem?
     private var reporter: PlaybackReporter?
+
+    // Commit locally on this actor before selectPairing invalidates the viewing.
+    func saveBeforeSwitch() {
+        guard !closed, let client else { return }
+        let ticks = Ticks.ticks(max(0,position))
+        Task.immediate { @MainActor [self] in
+            if var title = savedTitle {
+                title.positionTicks = ticks
+                await offline.reportPlayback(title,viewing:viewing,kind:.stop,report:title.stopReport,client:client,online:false)
+            } else if let item = streamItem {
+                let stop = PlaybackReport(positionTicks:ticks,playSessionId:item.playSessionId,mediaSourceId:item.mediaSourceId,
+                                          isPaused:true,playbackMethod:item.playbackMethod.rawValue)
+                if let title = offline.title(item.id), title.isReady {
+                    await offline.reportPlayback(title,viewing:viewing,kind:.stop,report:stop,client:client,online:false)
+                } else {
+                    await offline.reportStream(item.id,viewing:viewing,kind:.stop,report:stop,client:client,online:false)
+                }
+            }
+        }
+    }
     private var captions: CaptionsDriver?
     private var timeObserver: Any?
     private var tokens: [any NSObjectProtocol] = []
     private var rateObservation: NSKeyValueObservation?
     private var lastPaused: Bool?
+    private(set) var closingReport: Task<Void, Never>?
     private var closed = false
 
     init(request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary, churnPosition: Int?, tmdbId: Int? = nil,
@@ -276,6 +342,7 @@ final class ItemSession {
         self.request = request
         self.client = client
         self.offline = offline
+        generation = offline.downloadGeneration
         self.churnPosition = churnPosition
         self.tmdbId = tmdbId
         self.coordinate = coordinate
@@ -298,22 +365,41 @@ final class ItemSession {
         var savedCaptions: String?
     }
 
+    private var saveWarningSent = false
+    private func replaySaveFailed() {
+        guard !saveWarningSent else { return }
+        saveWarningSent = true
+        guard generation == offline.downloadGeneration else { return }
+        let warning = String(localized: "Churn couldn’t save your new position. Check the available storage and try again.")
+        if closed { offline.playbackWarning = warning }
+        else { close() }
+        failed(warning)
+    }
+
+    func resumePosition(_ download: OfflineTitle?, server: Int?) -> Int? {
+        if let retired = offline.retiredPosition(request.itemId, client: client) { return retired }
+        guard let download else { return server }
+        if let local = offline.localResume(download, client: client, server: server) { return local }
+        guard download.isReady || download.unsent, offline.ownsPosition(download, client: client) else { return server }
+        if download.finishedViewing != nil { return 0 }
+        return OfflineStart.positionTicks(local: download, churn: server)
+    }
+
     private func saved() -> Source? {
         let id = request.itemId
         guard let url = offline.playableURL(id), let title = offline.title(id) else { return nil }
-        let (client, offline) = (client, offline)
+        savedTitle = title
+        let online = offline.onlineForPlayback
+        let (client, offline, viewing) = (client, offline, viewing)
         let reporter = PlaybackReporter(playSessionId: title.playSessionId, mediaSourceId: title.mediaSourceId,
-                                        playbackMethod: title.playbackMethod.rawValue) { kind, report in
-            var sent = false
-            if let client, NetworkWatch.shared.isOnline {
-                sent = (try? await client.report(itemId: id, kind, report)) != nil
-            }
-            await offline.played(id, positionTicks: report.positionTicks, sent: sent)
+                                        playbackMethod: title.playbackMethod.rawValue) { [weak self] kind, report in
+            await offline.reportPlayback(title, viewing: viewing, kind: kind, report: report,
+                                         client: client, online: online()) { self?.replaySaveFailed() }
         }
         return Source(item: AVPlayerItem(asset: AVURLAsset(url: url)),
                       metadata: Self.metadata(name: title.name, series: title.seriesName, season: title.seasonNumber,
                                               episode: title.episodeNumber, overview: title.overview),
-                      positionTicks: OfflineStart.positionTicks(local: title, churn: churnPosition),
+                      positionTicks: resumePosition(title, server: churnPosition),
                       runtimeTicks: title.runtimeTicks, next: offline.next(after: id),
                       segments: title.segments, reporter: reporter,
                       ask: { RatingQuestion.after(title, position: $0) },
@@ -322,17 +408,29 @@ final class ItemSession {
 
     private func streamed() async throws -> Source {
         guard let client else { throw ChurnError.http(status: 0, code: "offline", message: String(localized: "Churn can't be reached, and this isn't downloaded.")) }
-        let stream = try await ChurnStream.open(request.itemId, quality: NetworkWatch.shared.quality,
+        let stream = try await ChurnStream.open(request.itemId, quality: offline.playbackQuality(),
                                                 audio: request.audio, client: client)
         let item = stream.item
+        streamItem = item
         let itemId = item.id
-        let reporter = PlaybackReporter(item: item) { kind, report in
-            try await client.report(itemId: itemId, kind, report)
+        let (offline, viewing) = (offline, viewing)
+        // Cookie commentary shares only its own local resume record.
+        let download = offline.title(itemId)
+        let reporter = PlaybackReporter(item: item) { [weak self] kind, report in
+            if let download, download.isReady {
+                await offline.reportPlayback(download, viewing: viewing, kind: kind, report: report, client: client) {
+                    self?.replaySaveFailed()
+                }
+            } else {
+                await offline.reportStream(itemId, viewing: viewing, kind: kind, report: report, client: client) {
+                    self?.replaySaveFailed()
+                }
+            }
         }
         return Source(item: stream.playerItem(),
                       metadata: Self.metadata(name: item.name, series: item.seriesName, season: item.seasonNumber,
                                               episode: item.episodeNumber, overview: item.overview),
-                      positionTicks: item.positionTicks, runtimeTicks: item.runtimeTicks,
+                      positionTicks: resumePosition(download, server: item.positionTicks), runtimeTicks: item.runtimeTicks,
                       next: item.nextEpisode, segments: item.segments, reporter: reporter,
                       ask: { RatingQuestion.after(item, position: $0) },
                       tracks: item.subtitles, loadCaptions: { try await client.subtitles($0) })
@@ -345,23 +443,43 @@ final class ItemSession {
     }
     private var paused: Bool { player?.timeControlStatus == .paused }
 
-    func start(in controller: AVPlayerViewController) async {
+    func start(in controller: AVPlayerViewController, play: @MainActor (AVPlayer) -> Void = { $0.play() }) async {
         // An episode ending in the small window, or over AirPlay with the
         // iPhone locked, leaves nothing playing while the next one loads.
         let time = BackgroundTime()
         defer { time.end() }
         do {
+            guard !closed, generation == offline.downloadGeneration else { return }
+            offline.openingDownload(request.itemId, key: viewing, client: client)
+            defer {
+                if !closed, offline.openingChangedAccount(request.itemId, key: viewing) {
+                    reporter = nil
+                    close()
+                    failed(String(localized: "Your sign-in changed. Open this title again."))
+                }
+                offline.finishedOpening(request.itemId, key: viewing)
+            }
             let source: Source
             // A download may hold only the film's own sound.
-            let wantsCommentary = request.audio != nil && client != nil && NetworkWatch.shared.isOnline
+            let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
             if !wantsCommentary, let saved = saved() { source = saved } else { source = try await streamed() }
-            guard !closed else { return }
+            guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             let playerItem = source.item
             playerItem.externalMetadata = source.metadata
             // One player for the whole run: a new one would end Picture in
             // Picture between episodes.
             let player = controller.player ?? AVPlayer.forApp()
             player.replaceCurrentItem(with: playerItem)
+            var registered = false
+            defer {
+                // Sign-out can invalidate the opening during preparation, seek
+                // or the first frame. Leave a successor's item alone.
+                if !registered, !closed, player.currentItem === playerItem {
+                    if !offline.isOpening(request.itemId, key: viewing),
+                       !offline.openingChangedAccount(request.itemId, key: viewing) { close() }
+                    player.replaceCurrentItem(with: nil)
+                }
+            }
             next = source.next
             segments = source.segments
             ask = source.ask
@@ -371,7 +489,7 @@ final class ItemSession {
             coordinate(player, request)
 
             try await Self.waitUntilReady(playerItem)
-            guard !closed else { return }
+            guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             // Seek before play(), so playback starts at the resume point.
             let start = StartPosition.seconds(requested: request.startSeconds, saved: source.positionTicks,
                                               runtimeTicks: source.runtimeTicks)
@@ -380,7 +498,7 @@ final class ItemSession {
                 await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
                                   toleranceBefore: tolerance, toleranceAfter: tolerance)
             }
-            guard !closed else { return }
+            guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             observe(player, playerItem)
             skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
             if let client, let tmdbId { noticeButton = NoticeButton(in: controller, tmdbId: tmdbId, client: client) }
@@ -389,10 +507,37 @@ final class ItemSession {
                                           load: source.loadCaptions)
             self.captions = captions
             Task { await captions.start() }
-            player.play()
+            var replay = ReplayStart(previous: position)
+            play(player)
+            // Ready to play doesn't guarantee that the first frame decodes.
+            // Protect a pending completion until the replay actually moves.
+            if offline.hasUnsentPosition(request.itemId, client: client) {
+                waitingForMovement = true
+                defer { waitingForMovement = false }
+                while !closed && offline.isOpening(request.itemId, key: viewing) && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {
+                    if playerItem.status == .failed { throw playerItem.error ?? ChurnError.invalidAddress }
+                    guard !replay.timedOut(at: .now, status: player.timeControlStatus) else {
+                        throw ChurnError.http(status: 0, code: "timeout", message: String(localized: "The video didn't load."))
+                    }
+                    try await Task.sleep(for: .milliseconds(player.timeControlStatus == .playing ? 50 : 250))
+                }
+                guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
+            }
+            if let savedTitle, !offline.sameCopy(savedTitle) {
+                player.pause()
+                close()
+                ended(nil)
+                return
+            }
+            guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
+            offline.beginViewing(request.itemId, key: viewing, stream: savedTitle == nil, client: client)
+            registered = true
+            offline.finishedOpening(request.itemId, key: viewing)
             await reporter?.start(position: position, now: now)
         } catch {
-            guard !closed else { return }
+            guard !closed, generation == offline.downloadGeneration else { return }
+            reporter = nil
+            close()
             failed(error.localizedDescription)
         }
     }
@@ -413,7 +558,13 @@ final class ItemSession {
         rateObservation?.invalidate()
         // Read now: the player goes on to the next episode.
         let (stopped, time) = (position, now)
-        return Task { [reporter] in await reporter?.stop(position: stopped, now: time) }
+        let needsStart = endedDuringStartup
+        closingReport = Task { [reporter] in
+            defer { withExtendedLifetime(self) {} }
+            if needsStart { await reporter?.start(position: stopped, now: time) }
+            await reporter?.stop(position: stopped, now: time)
+        }
+        return closingReport
     }
 
     private func observe(_ player: AVPlayer, _ playerItem: AVPlayerItem) {
@@ -453,8 +604,19 @@ final class ItemSession {
 
     private func reachedEnd() {
         guard !closed else { return }
+        // An end notification or Skip Credits can beat the first replay sample.
+        if waitingForMovement, offline.isOpening(request.itemId, key: viewing), savedTitle.map(offline.sameCopy) ?? true {
+            endedDuringStartup = true
+            offline.beginViewing(request.itemId, key: viewing, stream: savedTitle == nil, client: client)
+            offline.finishedOpening(request.itemId, key: viewing)
+        }
+        let destination = savedTitle == nil ? next : savedTitle.flatMap { offline.next(after: $0.id) }
+        if UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let client, let destination,
+           savedTitle.seriesId?.isEmpty == false, destination.id != savedTitle.id {
+            offline.finishEpisode(savedTitle, viewing: viewing, ticks: Ticks.ticks(max(0, position)), client: client, awaitingClose: true)
+        }
         close()
-        ended(next)
+        ended(destination)
     }
 
     private func updateSkipButton() {

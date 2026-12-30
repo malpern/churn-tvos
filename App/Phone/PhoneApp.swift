@@ -149,6 +149,14 @@ struct PhoneTabs: View {
         }
         // A tab bar on a phone; on a large screen it can open as a sidebar.
         .tabViewStyle(.sidebarAdaptable)
+        .safeAreaInset(edge: .top) {
+            if let warning = model.offline.playbackWarning {
+                HStack {
+                    Text(warning)
+                    Button("Dismiss") { model.offline.playbackWarning = nil }
+                }.font(.callout).padding().background(.regularMaterial)
+            }
+        }
         .tabViewCustomization($customization)
         .tabViewSidebarHeader {
             Text("Churn")
