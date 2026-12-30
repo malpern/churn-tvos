@@ -5,6 +5,51 @@ import Testing
 
 @MainActor
 @Suite struct PhoneLibraryTests {
+    @Test(.timeLimit(.minutes(1))) func oneDownloadTimerAcrossPagesAndForegroundChanges() async throws {
+        let rig = await PhoneRig.ready()
+        let root = UUID(), page = UUID()
+        let before = rig.churn.requests.count
+        func checks() -> Int {
+            rig.churn.requests.dropFirst(before).filter { $0 == "GET activity" }.count
+        }
+
+        // Advance one ten-second interval at a time without waiting on a real clock.
+        var ticks: [AsyncStream<Void>.Continuation] = []
+        rig.model.downloadPause = { duration in
+            #expect(duration == .seconds(10))
+            let tick = AsyncStream<Void>.makeStream()
+            ticks.append(tick.continuation)
+            for await _ in tick.stream { break }
+        }
+        defer {
+            rig.model.watchDownloads(root, active: false)
+            rig.model.watchDownloads(page, active: false)
+            for tick in ticks { tick.finish() }
+        }
+        rig.model.watchDownloads(root, active: true)
+        rig.model.watchDownloads(page, active: true)
+        try #require(await eventually { ticks.count == 1 })
+        #expect(checks() == 1)
+
+        // Closing one view leaves the other's timer intact.
+        rig.model.watchDownloads(root, active: false)
+        ticks[0].finish()
+        try #require(await eventually { ticks.count == 2 })
+        #expect(checks() == 2)
+
+        // A newly opened page gets a prompt refresh and replaces the sleeping timer.
+        rig.model.watchDownloads(root, active: true)
+        try #require(await eventually { ticks.count == 3 })
+        ticks[1].finish()
+        #expect(checks() == 3)
+        rig.model.watchDownloads(page, active: false)
+        rig.model.watchDownloads(root, active: false)
+        ticks[2].finish()
+        rig.model.watchDownloads(root, active: true)
+        try #require(await eventually { ticks.count == 4 })
+        #expect(checks() == 4)
+    }
+
     @Test(.timeLimit(.minutes(1))) func refreshStartsBothLibraryReadsTogether() async {
         let rig = await PhoneRig.ready()
         let release = AsyncStream<Void>.makeStream()

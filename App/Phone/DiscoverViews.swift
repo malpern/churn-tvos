@@ -243,15 +243,22 @@ private struct DownloadWatcher: ViewModifier {
 	@Environment(\.scenePhase) private var phase
     @Environment(PhoneModel.self) private var model
 
+    @State private var id = UUID()
+    @State private var visible = false
+
     func body(content: Content) -> some View {
-		content.task(id: phase) {
-            while !Task.isCancelled {
-				await model.refreshDownloads(active: phase == .active)
-				guard phase == .active else { return }
-                // Churn's own page refreshes this often; downloads move slowly.
-                try? await Task.sleep(for: .seconds(10))
+        content
+            .onAppear {
+                visible = true
+                model.watchDownloads(id, active: phase == .active)
             }
-        }
+            .onChange(of: phase) {
+                if visible { model.watchDownloads(id, active: phase == .active) }
+            }
+            .onDisappear {
+                visible = false
+                model.watchDownloads(id, active: false)
+            }
     }
 }
 

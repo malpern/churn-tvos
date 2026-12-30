@@ -9,6 +9,28 @@ import Testing
 /// window of its own that is never on screen.
 @MainActor
 @Suite struct MacWindowTests {
+    @Test(.timeLimit(.minutes(1))) func activeWindowsShareDownloadUpdates() async throws {
+        let rig = await PhoneRig.ready()
+        let before = rig.churn.requests.count
+        rig.churn.answer("GET activity", ["items": [Fixture.downloading()]])
+        let release = AsyncStream<Void>.makeStream()
+        let started = rig.churn.suspend("GET activity", until: release.stream)
+        defer { release.continuation.finish() }
+        let windows = [offscreenWindow(), offscreenWindow()]
+        defer { for window in windows { window.close() } }
+        for (index, window) in windows.enumerated() {
+            let page = Color.clear.watchesDownloads().environment(rig.model).environment(\.scenePhase, .active)
+            window.contentViewController = NSHostingController(rootView: page)
+            window.layoutIfNeeded()
+            if index == 0 { for await _ in started { break } }
+        }
+        try await waitFor { rig.model.downloadWatchers.count == 2 }
+        release.continuation.finish()
+        try await waitFor { rig.model.downloads.items.count == 1 }
+        let requests = rig.churn.requests.dropFirst(before)
+        #expect(requests.filter { $0 == "GET activity" }.count == 1)
+    }
+
     /// ⌘F asked for the cursor and nothing gave it, so typing moved the
     /// sidebar's selection instead of searching.
     @Test func findPutsTheCursorInTheSearchField() async throws {

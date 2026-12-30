@@ -14,6 +14,23 @@ import Testing
         rig.churn.answer("GET tv/pairings/waiting", ["pairings": devices])
     }
 
+    @Test(.timeLimit(.minutes(1))) func cancelledPollCannotDismissANewerOffer() async {
+        let rig = await PhoneRig.ready()
+        waiting(rig, [])
+        let release = AsyncStream<Void>.makeStream()
+        let started = rig.churn.suspend("GET tv/pairings/waiting", until: release.stream, completed: true)
+        let old = Task { await rig.model.refreshDownloads() }
+        defer { release.continuation.finish(); old.cancel() }
+        for await _ in started { break }
+        waiting(rig)
+        await rig.model.checkWaitingDevices()
+        #expect(rig.model.waitingDevice?.code == "ABC123")
+        old.cancel()
+        release.continuation.finish()
+        await old.value
+        #expect(rig.model.waitingDevice?.code == "ABC123")
+    }
+
     @Test func aWaitingTVIsOffered() async {
         let rig = await PhoneRig.ready()
         waiting(rig)
