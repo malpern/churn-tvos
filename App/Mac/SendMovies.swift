@@ -15,6 +15,11 @@ struct SendMovies: View {
 	@State private var sending = false
 	@State private var problem: String?
 
+	static func label(_ phone: DownloadPhone, _ phones: [DownloadPhone]) -> String {
+		let duplicate = phones.filter { $0.name == phone.name }.count > 1
+		return duplicate ? "\(phone.name) · \(phone.id)" : phone.name
+	}
+
 	static func initialPhone(_ phones: [DownloadPhone], retry:String = "") -> String {
 		retry.isEmpty ? (phones.count == 1 ? phones[0].id : "") : (phones.contains { $0.id==retry } ? retry : "")
 	}
@@ -40,8 +45,7 @@ struct SendMovies: View {
 					Picker("iPhone", selection: $destination) {
 						if phones.count > 1 || destination.isEmpty { Text("Choose an iPhone").tag("") }
 						ForEach(phones) { phone in
-							let duplicate = phones.filter { $0.name == phone.name }.count > 1
-							Text(verbatim: duplicate ? "\(phone.name) · \(phone.id.prefix(8))" : phone.name).tag(phone.id)
+							Text(verbatim: Self.label(phone, phones)).tag(phone.id)
 						}
 					}
 					TextField("Find a movie", text: $search).textFieldStyle(.roundedBorder)
@@ -110,8 +114,7 @@ struct SendMovies: View {
 		do {
 			try await client.queueMovies(ids, on: phone.id)
 			guard session == model.signOuts else { return }
-			let duplicate = phones?.filter { $0.name == phone.name }.count ?? 0
-			let name = duplicate > 1 ? "\(phone.name) · \(phone.id.prefix(8))" : phone.name
+			let name = Self.label(phone, phones ?? [])
 			navigator.phoneConfirmation = .init(session:session, text: String(localized: "Queued for \(name)"))
 			dismiss()
 		} catch {

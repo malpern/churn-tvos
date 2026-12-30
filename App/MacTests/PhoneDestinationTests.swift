@@ -6,15 +6,16 @@ import Testing
 @MainActor
 @Suite struct PhoneDestinationTests {
 	@Test func explicitDestinationForMultiplePhonesAndBatchLimits() throws {
-		let phones = try JSONDecoder().decode([DownloadPhone].self, from: Data(#"[{"id":"a","name":"iPhone"},{"id":"b","name":"iPhone"}]"#.utf8))
+		let phones = try JSONDecoder().decode([DownloadPhone].self, from: Data(#"[{"id":"12345678a","name":"iPhone"},{"id":"12345678b","name":"iPhone"}]"#.utf8))
+		#expect(Set(phones.map { SendMovies.label($0,phones) }).count == 2)
 		#expect(SendMovies.initialPhone(phones).isEmpty)
-		#expect(SendMovies.initialPhone([phones[0]]) == "a")
-		#expect(SendMovies.initialPhone([phones[0]],retry:"b").isEmpty)
-		#expect(SendMovies.initialPhone(phones,retry:"b")=="b")
+		#expect(SendMovies.initialPhone([phones[0]]) == "12345678a")
+		#expect(SendMovies.initialPhone([phones[0]],retry:"12345678b").isEmpty)
+		#expect(SendMovies.initialPhone(phones,retry:"12345678b")=="12345678b")
 		#expect(!SendMovies.canSend(to: "", selected: ["movie"]))
-		#expect(!SendMovies.canSend(to: "b", selected: []))
-		#expect(SendMovies.canSend(to: "b", selected: Set((0..<50).map { String($0) })))
-		#expect(!SendMovies.canSend(to: "b", selected: Set((0..<51).map { String($0) })))
+		#expect(!SendMovies.canSend(to: "12345678b", selected: []))
+		#expect(SendMovies.canSend(to: "12345678b", selected: Set((0..<50).map { String($0) })))
+		#expect(!SendMovies.canSend(to: "12345678b", selected: Set((0..<51).map { String($0) })))
 	}
 
 	@Test func onlyTheSendingWindowPresentsConfirmation() {

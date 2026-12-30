@@ -961,6 +961,7 @@ final class PhoneModel {
 
 	@discardableResult func getAndSave(_ episode: ShowEpisode, getting: ShowGetting, seriesId: String?) -> Task<Void,Never> {
 		let session=signOuts
+		let existing = episodeSaves.first { $0.matches(episode,showID:getting.sonarrId) }?.id
 		return Task {
 			guard session == signOuts, phase == .ready, getting.uses(client) else { return }
 			if mustVerify || offlineLaunch {
@@ -979,7 +980,8 @@ final class PhoneModel {
 			let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { shows.first { $0.id == seriesId }?.tvdbId }
 			await getting.getEpisode(episode) {
 				guard session == signOuts, getting.uses(client) else { return }
-				if let i=episodeSaves.firstIndex(where:{$0.matches(episode,showID:show)}) {
+				if let existing {
+					guard let i = episodeSaves.firstIndex(where: { $0.id == existing }) else { return }
 					if episodeSaves[i].itemID==nil {
 						failedRequests["episode."+episodeSaves[i].id.uuidString]=nil
 						episodeSaves[i].needsLookup=true
@@ -987,6 +989,7 @@ final class PhoneModel {
 					}
 					return
 				}
+				guard !episodeSaves.contains(where: { $0.matches(episode,showID:show) }) else { return }
 				episodeSaves.append(EpisodeSave(id: UUID(), show: show, seriesId: seriesId, tvdbId: tvdbId, name: name,
 												season: episode.seasonNumber, number: episode.episodeNumber))
 			}
@@ -1373,7 +1376,7 @@ final class PhoneModel {
 			let pending = pendingReceipts
 			let outstanding = Set(entries.requests.map(\.id))
 			pendingReceipts = pending.filter { !receipts.contains($0) } + receipts.filter(outstanding.contains)
-			downloadPhoneCode = String(entries.phoneId.prefix(8))
+			downloadPhoneCode = entries.phoneId
 			let incoming = entries.requests.filter { !pending.contains($0.id) }
 			for request in incoming where !movieInbox.contains(where: { $0.id == request.id }) {
 				freshMovieRequests.insert(request.id)

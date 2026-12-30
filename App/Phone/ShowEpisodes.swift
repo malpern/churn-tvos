@@ -159,7 +159,11 @@ struct EpisodeRow: View {
 					Text(failed ? "Couldn’t save to iPhone. Retry in Downloads." : "Queued for iPhone")
 						.font(.footnote).foregroundStyle(.secondary)
 						.padding(.leading, layout.episodeStillWidth + 12)
-						.accessibilityAction(named: "Cancel iPhone Download") { model.cancelSave(pending.id) }
+						.accessibilityActions {
+							if !model.submitting.contains(pending.id) {
+								Button("Cancel iPhone Download") { model.cancelSave(pending.id) }
+							}
+						}
 				}
 			}
 			if pending == nil, let id = playable, let seriesId {

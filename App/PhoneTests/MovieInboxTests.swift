@@ -218,12 +218,13 @@ extension OfflineLibraryTests {
 	@Test func cellularCannotRestart() async throws {
 		let fx = await ready()
 		let offline = fx.shelf
-		fx.reply(inbox, ["phoneId": "phone", "requests": [
+		fx.reply(inbox, ["phoneId": "12345678a", "requests": [
 			["id": "one", "itemId": "j1"], ["id": "two", "itemId": "j3"], ["id": "three", "itemId": "unknown"]
 		]])
 		fx.videoReady()
 		await offline.allowCellular(true, client: fx.client)
 		await fx.poll()
+		#expect(fx.model.downloadPhoneCode == "12345678a")
 		#expect(fx.incoming.count == 3)
 		#expect(!fx.sent(video))
 		fx.useWiFi()
@@ -567,6 +568,15 @@ extension OfflineLibraryTests {
 				try await getAgain()
 				#expect((fx.saves.first?.expires ?? .distantPast)>old)
 				#expect(fx.failedRequests.isEmpty && fx.saves.count==1)
+				let id=try #require(fx.saves.first).id
+				let gate=Signal()
+				let started=fx.hold(grab,gate)
+				let task=Task { try await getAgain() }
+				await started.wait()
+				fx.model.cancelSave(id)
+				gate.finish()
+				try await task.value
+				#expect(fx.saves.isEmpty)
 				return
 			}
 			if reason=="failed" {
