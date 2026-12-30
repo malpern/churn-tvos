@@ -114,6 +114,8 @@ struct SendMovies: View {
 			dismiss()
 		} catch {
 			guard session == model.signOuts else { return }
+			destination = ""
+			phones = []
 			problem = error.localizedDescription
 		}
 	}

@@ -774,7 +774,12 @@ final class OfflineLibrary {
     /// The track in the viewer's language goes with the download, so captions
     /// can be turned on with no connection, whether or not they're on now.
 	private func saveCaptions(_ item: PlaybackItem, for title: OfflineTitle, client: ChurnClient) async throws {
-		guard let track = CaptionPreference.best(item.subtitles) else { return }
+		guard let track = CaptionPreference.best(item.subtitles) else {
+			if title.pendingCaptions == true, matchesSavedTransfer(title) {
+				try shelf.update(title.id) { $0.pendingCaptions = nil }
+			}
+			return
+		}
 		let text = try await client.subtitles(track)
 		guard matchesSavedTransfer(title) else { return }
         let destination = directory.appending(path: "captions/\(item.id).vtt")

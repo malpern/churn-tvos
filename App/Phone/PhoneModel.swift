@@ -158,6 +158,7 @@ final class PhoneModel {
     /// Who is signed in, from the saved sign-in, so On Its Way loads and
     /// saves even when Churn can't be asked (offline, or a background launch).
     @ObservationIgnored private var personId: String?
+	@ObservationIgnored private var openingAccount: String?
     @ObservationIgnored private let confirmOwner: @MainActor (String) async -> Bool
     /// Waiting devices the person answered or put off, by code.
     @ObservationIgnored private var answeredDevices: Set<String> = []
@@ -722,6 +723,7 @@ final class PhoneModel {
     /// - Parameter checking: ask Churn whether the saved token still works.
 	private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
 		let opening = signOuts
+		openingAccount = personId.map { Self.scope(client.baseURL.absoluteString,$0) }
 		await removalTask?.value
 		guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
 		#if os(iOS)
@@ -738,13 +740,6 @@ final class PhoneModel {
             } catch let error as ChurnError where error.isUnauthorized {
 				guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
 				if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
-				if !demo, let personId {
-					let account = Self.scope(client.baseURL.absoluteString,personId)
-					#if os(iOS)
-					defaults.set(account,forKey:"cleanupAccount")
-					#endif
-					discardQueue(account)
-				}
 				signOut()
                 message = String(localized: "This \(ThisDevice.name) was signed out of Churn. Sign in again.")
                 phase = .signIn(client.baseURL)
@@ -1055,6 +1050,7 @@ final class PhoneModel {
 				candidates=[next.id]
 			}
 			var terminal:String?
+			var conclusive = recentLookups[request.id.uuidString] != nil || self.lookup.succeeded
 			for candidate in candidates.map(Optional.some) + (lookup ? [nil] : []) {
 				if let deadline, ContinuousClock.now >= deadline { return }
 				let detail:ShowDetail?
@@ -1065,7 +1061,12 @@ final class PhoneModel {
 						catch {}
 					}
 					detail=details[series]
-				} else { detail=try? await client.show(sonarrId:request.show) }
+					if detail == nil && !missing.contains(series) { conclusive = false }
+				} else {
+					do { detail = try await client.show(sonarrId:request.show) }
+					catch ChurnError.http(404,_,_) { detail = nil }
+					catch { terminal = nil; break }
+				}
 				guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
 				guard let index = episodeSaves.firstIndex(where: { $0.id == request.id }),
 					  episodeSaves[index].seriesId == request.seriesId,
@@ -1074,7 +1075,10 @@ final class PhoneModel {
 				guard !startingEpisodes.contains(request.id) else { break }
 				let episode = detail?.episodes.first { request.matches($0, showID: detail?.sonarrId) }
 				let series=candidate
-				if candidate==nil, episode != nil { terminal=nil }
+				if candidate == nil {
+					if episode == nil && conclusive { self.lookup.absent.insert(request.id) }
+					else { terminal = nil }
+				}
 				guard let episode, episode.playable, let id = episode.jellyfinId else {
 					if let status=episode?.download?.status, ["failed","cancelled","canceled"].contains(status) {
 						if lookup, candidate != nil { terminal=status; continue }
@@ -1082,7 +1086,7 @@ final class PhoneModel {
 						else { finishSave(request,status) }
 						break
 					}
-					if !lookup, let series, detail != nil || missing.contains(series) {
+					if !lookup, request.needsLookup != true, let series, detail != nil || missing.contains(series) {
 						episodeSaves[index].needsLookup = episode?.download == nil
 					}
 					continue
@@ -1183,7 +1187,7 @@ final class PhoneModel {
 		await startEpisodeSaves(wifiClient,session:session,deadline:deadline,requests:known,lookup:false) { pending.append(($0,$1)) }
 		await resolving
 		if session==signOuts {
-			for (row,status) in pending where episodeSaves.contains(where:{$0.id==row.id && $0.needsLookup==true}) {
+			for (row,status) in pending where lookup.absent.contains(row.id) && episodeSaves.contains(where:{$0.id==row.id && $0.needsLookup==true}) {
 				finishSave(row,status)
 			}
 		}
@@ -1198,6 +1202,7 @@ final class PhoneModel {
 	}
 
 	@MainActor private final class QueueLookup {
+		var absent = Set<UUID>()
 		var succeeded = false
 		var checked = false
 		var waiting: [CheckedContinuation<Void, Never>]?
@@ -1300,7 +1305,7 @@ final class PhoneModel {
 			// Retain receipts for concurrent cancellations.
 			let pending = pendingReceipts
 			let outstanding = Set(entries.requests.map(\.id))
-			pendingReceipts = pending.filter { !receipts.contains($0) || outstanding.contains($0) }
+			pendingReceipts = pending.filter { !receipts.contains($0) } + receipts.filter(outstanding.contains)
 			downloadPhoneCode = String(entries.phoneId.prefix(8))
 			let incoming = entries.requests.filter { !pending.contains($0.id) }
 			for request in incoming where !movieInbox.contains(where: { $0.id == request.id }) {
@@ -1388,11 +1393,13 @@ final class PhoneModel {
 	func signOut() { endSession(keepDownloads: false) }
 
 	private func endSession(keepDownloads: Bool) {
-		#if os(iOS)
-		if !demo, !keepDownloads, let client, let personId {
-			defaults.set(Self.scope(client.baseURL.absoluteString,personId),forKey:"cleanupAccount")
+		if !demo, !keepDownloads, let account = openingAccount {
+			#if os(iOS)
+			defaults.set(account,forKey:"cleanupAccount")
+			#endif
+			discardQueue(account)
 		}
-		#endif
+		openingAccount = nil
 		if !demo { defaults.set(true,forKey:"locallySignedOut") }
 		pairingTask?.cancel()
 		pairingTask = nil

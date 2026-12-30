@@ -603,6 +603,9 @@ extension OfflineLibraryTests {
 		fx.reply(sonarr,status:503,[:])
 		fx.reply(library,show(status:status))
 		await fx.poll()
+		#expect(fx.saves.count == 1 && fx.failedRequests.isEmpty)
+		fx.reply(sonarr,show(number:2))
+		await fx.poll()
 		#expect(status=="failed" ? !fx.failedRequests.isEmpty : fx.saves.isEmpty)
 	}
 
@@ -723,7 +726,7 @@ extension OfflineLibraryTests {
 		#expect(fx.shelf.hasTransferOrCopy(id))
 	}
 
-	@Test(arguments: ["same","other","gone","slow","failed","cancelled","duplicate"]) func reimportedSeries(mode:String) async throws {
+	@Test(arguments: ["same","other","gone","slow","failed","cancelled","duplicate","downloading"]) func reimportedSeries(mode:String) async throws {
 		let fx = try await request()
 		fx.reply(library,status:mode=="gone" ? 404 : 200, mode=="same" ? show() : show(8,ready:true))
 		let shows=(mode=="duplicate" ? ["old","replacement"]:["replacement"]).map { ["id":$0,"type":"Series","name":"Show"] }
@@ -734,7 +737,7 @@ extension OfflineLibraryTests {
 		fx.useWiFi()
 		await fx.poll()
 		if mode=="slow" { return await expectSave(fx,stall:library) }
-		if mode=="failed" || mode=="cancelled" { fx.reply(library,show(status:mode)) }
+		if mode=="failed" || mode=="cancelled" || mode=="downloading" { fx.reply(library,show(status:mode)) }
 		await fx.poll()
 		#expect(fx.hasEpisode)
 	}
@@ -1505,7 +1508,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.shouldScheduleRefresh)
 	}
 
-	@Test func subtitleRetry() async throws {
+	@Test(arguments:[true,false]) func subtitleRetry(removed:Bool) async throws {
 		let fx = await ready(wifi:true)
 		fx.movie(phone:"phone")
 		try fx.captions("j1")
@@ -1518,9 +1521,11 @@ private struct TimingOutArtwork: HTTPTransport {
 		await started.wait()
 		task.cancel()
 		await task.value
+		if removed { fx.videoReady() }
 		fx.reply("GET playback/items/j1/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
 		await shelf.resumeExtras(client) { true }
-		#expect(shelf.captions("j1")?.contains("Hello") == true)
+		#expect(shelf.title("j1")?.pendingCaptions != true)
+		if !removed { #expect(shelf.captions("j1")?.contains("Hello") == true) }
 	}
 
 	@Test func arrivalWithoutPairing() async throws {
@@ -1917,6 +1922,25 @@ private struct TimingOutArtwork: HTTPTransport {
 		await fx.start()
 		await fx.switchAccount()
 		#expect(!ran)
+	}
+
+	@Test func receiptRotation() async throws {
+		let fx = await ready()
+		let client = try #require(fx.client)
+		let ids = (0...50).map(String.init)
+		fx.defaults.set(ids, forKey:"phoneMovieReceipts."+PhoneModel.scope(client.baseURL.absoluteString,"sam"))
+		fx.reply(inbox,["phoneId":"p","requests":ids.map { ["id":$0,"itemId":"j"+$0] }] as [String:Any])
+		for _ in 0..<2 { _ = await fx.model.refreshInbox(client,session:fx.signOuts) }
+		#expect(fx.received?.contains("50") == true)
+	}
+
+	@Test func recoveryLogout() async {
+		let fx = paired()
+		fx.defaults.set(Data([1]),forKey:episodeKey)
+		fx.reply(auth,["authenticated":true])
+		await fx.start()
+		fx.logout()
+		#expect(fx.defaults.data(forKey:episodeKey) == nil)
 	}
 
 	@Test func staleInbox() async throws {

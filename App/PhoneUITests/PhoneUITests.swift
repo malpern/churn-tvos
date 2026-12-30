@@ -28,19 +28,6 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["churn.demo.invalid"].exists, app.debugDescription)
     }
 
-	func testMovieFromMacWaitsForWiFiAndCanBeCancelled() throws {
-		try XCTSkipIf(isPad, "Only an iPhone accepts a queue from the Mac.")
-		let app = signedIn(.portrait, ["CHURN_DEMO_INBOX": "1"])
-		openTab("Downloads", in: app)
-		let local = app.segmentedControls.firstMatch.buttons["On This iPhone"]
-		XCTAssertTrue(local.waitForExistence(timeout: 10))
-		if !local.isSelected { local.tap() }
-		XCTAssertTrue(app.staticTexts["Waiting for Wi-Fi"].waitForExistence(timeout: 10))
-		XCTAssertTrue(app.staticTexts["Arrival (2016)"].exists)
-		app.buttons["Cancel, Arrival (2016)"].firstMatch.tap()
-		XCTAssertTrue(app.staticTexts["No Downloads"].waitForExistence(timeout: 10))
-	}
-
     func testBrowseFromHome() {
         let app = signedIn()
         let movies = app.buttons["Movies"].firstMatch
@@ -524,21 +511,40 @@ final class PhoneUITests: XCTestCase {
         return condition()
     }
 
-	func testMissingEpisode() throws {
-		try XCTSkipIf(isPad, "Only iPhone queues a local copy.")
-		let app = signedIn(.portrait, ["CHURN_DEMO_MISSING": "1"])
-		app.buttons["The Bear"].firstMatch.tap()
-		let get = app.buttons["Get Episode 1"].firstMatch
-		XCTAssertTrue(get.waitForExistence(timeout: 10))
-		scrollTo(get, in: app)
-		attach(app, "missing-before")
-		get.tap()
-		XCTAssertTrue(app.buttons["Stop Downloading"].firstMatch.waitForExistence(timeout: 10))
-		attach(app, "missing-result")
+	private func openLocalDownloads(_ app: XCUIApplication) {
 		openTab("Downloads", in: app)
 		let local = app.segmentedControls.firstMatch.buttons["On This iPhone"]
 		XCTAssertTrue(local.waitForExistence(timeout: 10))
 		if !local.isSelected { local.tap() }
+	}
+
+	func testMovieFromMacWaitsForWiFiAndCanBeCancelled() throws {
+		try XCTSkipIf(isPad, "Only an iPhone accepts a queue from the Mac.")
+		let app = signedIn(.portrait, ["CHURN_DEMO_INBOX": "1"])
+		openLocalDownloads(app)
+		XCTAssertTrue(app.staticTexts["Waiting for Wi-Fi"].waitForExistence(timeout: 10))
+		XCTAssertTrue(app.staticTexts["Arrival (2016)"].exists)
+		app.buttons["Cancel, Arrival (2016)"].firstMatch.tap()
+		XCTAssertTrue(app.staticTexts["No Downloads"].waitForExistence(timeout: 10))
+	}
+
+	private func missingEpisode(_ mode: String) throws -> (XCUIApplication, XCUIElement) {
+		try XCTSkipIf(isPad, "Only iPhone queues a local copy.")
+		let app = signedIn(.portrait, ["CHURN_DEMO_MISSING": mode])
+		app.buttons["The Bear"].firstMatch.tap()
+		let get = app.buttons["Get Episode 1"].firstMatch
+		XCTAssertTrue(get.waitForExistence(timeout: 10))
+		scrollTo(get, in: app)
+		return (app, get)
+	}
+
+	func testMissingEpisode() throws {
+		let (app, get) = try missingEpisode("1")
+		attach(app, "missing-before")
+		get.tap()
+		XCTAssertTrue(app.buttons["Stop Downloading"].firstMatch.waitForExistence(timeout: 10))
+		attach(app, "missing-result")
+		openLocalDownloads(app)
 		let cancel = app.buttons["Cancel iPhone Download, The Bear, season 3, episode 1"].firstMatch
 		guard cancel.waitForExistence(timeout: 5) else { return XCTFail("No pending episode") }
 		attach(app, "waiting")
@@ -547,12 +553,7 @@ final class PhoneUITests: XCTestCase {
 	}
 
 	func testRejectedEpisodeShowsWhy() throws {
-		try XCTSkipIf(isPad, "Only iPhone queues a local copy.")
-		let app = signedIn(.portrait, ["CHURN_DEMO_MISSING": "reject"])
-		app.buttons["The Bear"].firstMatch.tap()
-		let get = app.buttons["Get Episode 1"].firstMatch
-		XCTAssertTrue(get.waitForExistence(timeout: 10))
-		scrollTo(get, in: app)
+		let (app, get) = try missingEpisode("reject")
 		get.tap()
 		let notice = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Check Downloads")).firstMatch
 		XCTAssertTrue(notice.waitForExistence(timeout: 10))
