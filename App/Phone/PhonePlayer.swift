@@ -466,7 +466,7 @@ final class ItemSession {
             if savedTitle != nil || streamingDownloadedItem {
                 // Ready to play doesn't guarantee that the first frame decodes.
                 // Protect a pending completion until the replay actually moves.
-                if offline.title(request.itemId)?.unsent == true {
+                if offline.hasUnsentPosition(request.itemId, client: client) {
                     waitingForMovement = true
                     defer { waitingForMovement = false }
                     while !closed && offline.isOpening(request.itemId, key: viewing) && !replay.advanced(to: position, playing: player.timeControlStatus == .playing) {

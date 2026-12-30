@@ -165,7 +165,9 @@ final class OfflineLibrary {
         allowsCellular = allowed
         defaults?.set(allowed, forKey: Self.cellularKey)
         guard allowed, let client else { return }
+        let generation = downloadGeneration
         for title in shelf.titles where isWaitingForWiFi(title) {
+            guard generation == downloadGeneration else { return }
             await remove(title.id, thenDownloadWith: client)
         }
     }
@@ -269,7 +271,7 @@ final class OfflineLibrary {
     /// Asks Churn for the stream at download quality and saves it.
     func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil) async {
         if case .downloading = shelf.title(itemId)?.state { return }
-        guard defaults?.bool(forKey: "pendingShelfSignOut") != true,
+        guard !shelf.unreadable, defaults?.bool(forKey: "pendingShelfSignOut") != true,
               !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
         let attempt = UUID()
@@ -470,10 +472,11 @@ final class OfflineLibrary {
     private func completeRemoval(_ id: String) {
         nativeHLS[id] = nil
         let again = restarting.removeValue(forKey: id)
+        let signedOut = shelf.title(id)?.signedOut == true
         let seriesId = shelf.title(id)?.seriesId
         do {
             try deleteDownload(id)
-            if let again {
+            if let again, !signedOut {
                 let generation = downloadGeneration
                 Task {
                     guard generation == downloadGeneration else { return }
@@ -521,6 +524,7 @@ final class OfflineLibrary {
 
     /// Signing out takes the household's downloads with it.
     func prepareSignOut() {
+        restarting.removeAll()
         defaults?.set(true, forKey: "pendingShelfSignOut")
         do {
             try shelf.markSignedOut()
@@ -664,6 +668,13 @@ final class OfflineLibrary {
                 return true
             }
         }
+    }
+
+    func hasUnsentPosition(_ id: String, client: ChurnClient?) -> Bool {
+        guard let title = title(id) else { return false }
+        if title.unsent { return true }
+        guard let owner = resumeOwner(client), let file = cookieFile(title, owner: owner) else { return false }
+        return savedResume(file)?.synchronized == false
     }
 
     func localResume(_ title: OfflineTitle, client: ChurnClient?, server: Int? = nil) -> Int? {

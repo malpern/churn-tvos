@@ -959,6 +959,48 @@ private final class WaitingForStop: HTTPTransport {
         #expect(reopened.shelf.unsent == pending)
     }
 
+    @Test func unreadableShelfSurvivesPendingSignOut() throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let defaults = freshDefaults()
+        defaults.set(true, forKey: "pendingShelfSignOut")
+        let file = rig.folder.appending(path: "offline.json")
+        let backup = try Data(contentsOf: file)
+        let damaged = Data("[".utf8)
+        try damaged.write(to: file)
+        func reopen() -> OfflineLibrary {
+            OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server, defaults: defaults)
+        }
+        #expect(reopen().playableURL("j1") == nil)
+        #expect(try Data(contentsOf: file) == damaged)
+        #expect(defaults.bool(forKey: "pendingShelfSignOut"))
+        try backup.write(to: file)
+        let recovered = reopen()
+        #expect(recovered.playableURL("j1") == nil)
+        recovered.reconcile(recovered.shelf.titles, running: [])
+        #expect(recovered.shelf.titles.isEmpty)
+    }
+
+    @Test func noFrameDoesNotReplaceCookieResume() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        library.sessionCookie = { $0.signedIn(with: "sam").sessionCookie }
+        var first = try #require(library.title("j1"))
+        first.positionTicks = Ticks.ticks(3)
+        await library.reportPlayback(first, viewing: library.beginViewing(first.id,client:client), kind:.stop,
+                                     report:first.stopReport, client:client, online:false)
+        let session = ItemSession(request:PlayRequest(itemId:"j1",title:"Show"), client:client,
+                                  offline:library, churnPosition:nil, coordinate:{ _,_ in })
+        let controller = AVPlayerViewController()
+        await session.start(in:controller) { _ in Task { @MainActor in session.close() } }
+        await session.close()?.value
+        await session.closingReport?.value
+        #expect(!rig.server.requested("POST playback/items/j1/start"))
+        #expect(library.localResume(first,client:client,server:0) == first.positionTicks)
+    }
+
     @Test func signOutHidesFilesEvenWhenDeletionFails() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }

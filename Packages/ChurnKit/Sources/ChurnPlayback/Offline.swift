@@ -88,15 +88,19 @@ public struct OfflineShelf: Sendable {
     /// The last successful write can differ from memory after a storage failure.
     public private(set) var persistedUnsent: [OfflineTitle] = []
     private let file: URL
+    public private(set) var unreadable = false
 
     /// - Parameter directory: where the list is kept; the caller owns it (the
     ///   app's Application Support, a temporary directory in tests).
     public init(directory: URL) {
         file = directory.appending(path: "offline.json")
-        if let data = try? Data(contentsOf: file),
-           let saved = try? JSONDecoder().decode([OfflineTitle].self, from: data) {
-            titles = saved
+        do {
+            titles = try JSONDecoder().decode([OfflineTitle].self, from: Data(contentsOf: file))
             persistedUnsent = unsent
+        } catch CocoaError.fileReadNoSuchFile {
+            // No downloads yet.
+        } catch {
+            unreadable = true
         }
     }
 
@@ -174,6 +178,7 @@ public struct OfflineShelf: Sendable {
 
     /// Retry a failed atomic write before synchronizing with the server.
     public mutating func save() throws {
+        guard !unreadable else { throw CocoaError(.fileReadCorruptFile) }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(titles).write(to: file, options: .atomic)
         persistedUnsent = unsent
