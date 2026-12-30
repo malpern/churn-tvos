@@ -729,6 +729,16 @@ final class PhoneModel {
 	}
 	#endif
 
+	func transferClient(_ session:Int) async throws -> ChurnClient {
+		guard session==signOuts, phase == .ready, let client else { throw CancellationError() }
+		if !demo {
+			guard await validateRestoredSession(), session==signOuts, self.client==client,
+				  phase == .ready, canDownload else { throw URLError(.userAuthenticationRequired) }
+		}
+		try Task.checkCancellation()
+		return client
+	}
+
 	private func validID(_ id:String) -> Bool { !id.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
 
 	private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
@@ -976,10 +986,13 @@ final class PhoneModel {
 		for entry in episodeSaves where entry.expires <= .now { cancelSave(entry.id) }
 	}
 
+	@ObservationIgnored private var acquisitions: [UUID:Task<Void,Never>] = [:]
 	@discardableResult func getAndSave(_ episode: ShowEpisode, getting: ShowGetting, seriesId: String?) -> Task<Void,Never> {
 		let session=signOuts
 		let existing = episodeSaves.first { $0.matches(episode,showID:getting.sonarrId) }?.id
-		return Task {
+		let id = UUID()
+		let task = Task {
+			defer { acquisitions[id] = nil }
 			guard session == signOuts, phase == .ready, getting.uses(client) else { return }
 			if mustVerify || offlineLaunch {
 				guard await validateRestoredSession() else {
@@ -1011,6 +1024,8 @@ final class PhoneModel {
 												season: episode.seasonNumber, number: episode.episodeNumber))
 			}
 		}
+		acquisitions[id] = task
+		return task
 	}
 
 	func retryEpisode(_ r:EpisodeSave) async {
@@ -1524,6 +1539,8 @@ final class PhoneModel {
 		foregroundOpening = nil
 		#if os(iOS)
 		if !demo && !keepDownloads { defaults.set(true, forKey: "offlineCleanupRequired") }
+		for task in acquisitions.values { task.cancel() }
+		acquisitions.removeAll()
 		queueTask?.cancel()
 		queueTask = nil
 		recentLookups = [:]

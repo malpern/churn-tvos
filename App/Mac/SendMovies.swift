@@ -83,12 +83,12 @@ struct SendMovies: View {
 	}
 
 	private func load() async {
-		guard session == model.signOuts, let client = model.client else { return }
+		guard session == model.signOuts else { return }
 		problem = nil
 		destination = ""
 		phones = nil
 		do {
-			let found = try await client.downloadPhones()
+			let found = try await model.transferClient(session).downloadPhones()
 			guard session == model.signOuts else { return }
 			destination = Self.initialPhone(found,retry:retry)
 			phones = found
@@ -100,7 +100,7 @@ struct SendMovies: View {
 	}
 
 	private func send() async {
-		guard session == model.signOuts, !sending, Self.canSend(to: destination, selected: selected), let client = model.client, let phone = phones?.first(where: { $0.id == destination }) else { return }
+		guard session == model.signOuts, !sending, Self.canSend(to: destination, selected: selected), let phone = phones?.first(where: { $0.id == destination }) else { return }
 		let ids = model.movies.map(\.id).filter(selected.contains)
 		guard ids.count == selected.count else {
 			selected = Set(ids)
@@ -111,7 +111,7 @@ struct SendMovies: View {
 		sending = true
 		defer { sending = false }
 		do {
-			try await client.queueMovies(ids, on: phone.id)
+			try await model.transferClient(session).queueMovies(ids, on: phone.id)
 			guard session == model.signOuts else { return }
 			let name = Self.label(phone, phones ?? [])
 			navigator.phoneConfirmation = .init(session:session, text: String(localized: "Queued for \(name)"))

@@ -474,7 +474,7 @@ extension OfflineLibraryTests {
 				"episodes": [episode]]
 	}
 
-	private func request(logout:Bool=false,revoked:Bool=false,outage:Bool=false,rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
+	private func request(logout:Bool=false,late:Bool=false,revoked:Bool=false,outage:Bool=false,rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
 		let fx = revoked || outage ? await restored() : await ready()
 		fx.reply(library, show())
 		let release: [String: Any] = ["id": "one", "title": "Show.S28E01.1080p.WEB-DL.x264", "canGrab": true,
@@ -496,8 +496,12 @@ extension OfflineLibraryTests {
 		let episode = try #require(getting.detail?.episodes.first)
 		if outage { fx.api.lose(auth) }
 		if revoked { fx.revoke() }
+		let gate=Signal()
+		let started = late ? fx.api.suspend("GET library/shows/sonarr/7/releases",until:gate.stream,completed:true) : nil
 		let tap=fx.model.getAndSave(episode,getting:getting,seriesId:fromSearch ? nil : "j3")
+		await started?.wait()
 		if logout { fx.logout() }
+		gate.finish()
 		await tap.value
 		if outage {
 			#expect(getting.notice != nil)
@@ -507,6 +511,20 @@ extension OfflineLibraryTests {
 		if logout || revoked { return fx }
 		try #require(fx.sent(grab))
 		return fx
+	}
+
+	@Test func lateLogout() async throws {
+		let fx = try await request(logout:true,late:true)
+		#expect(!fx.sent(grab))
+	}
+
+	@Test func changedTransferOwner() async {
+		let fx=paired()
+		fx.api.offline=true
+		await fx.start()
+		fx.api.offline=false
+		fx.otherUser()
+		#expect((try? await fx.model.transferClient(fx.model.signOuts)) == nil)
 	}
 
 	@Test func validationOutage() async throws { _ = try await request(outage:true) }
