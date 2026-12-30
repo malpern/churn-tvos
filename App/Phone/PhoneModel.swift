@@ -35,7 +35,9 @@ final class PhoneModel {
     var address: String
     var message: String?
 
-    private(set) var client: ChurnClient?
+    private(set) var client: ChurnClient? {
+        didSet { offline.selectPairing(client) }
+    }
     private(set) var user: AuthUser?
     /// What Churn said about getting new titles; nil until it has.
     private var downloadsOn: Bool?
@@ -587,7 +589,8 @@ final class PhoneModel {
         ratings.clear()
         watchLater.clear()
         defaults.removeObject(forKey: "usedPlayOnTV")
-        Task { await offline.removeAll() }
+        offline.prepareSignOut()
+        Task { await offline.finishSignOut() }
         store.delete()
         if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil
@@ -742,6 +745,9 @@ final class PhoneModel {
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
+        #if os(iOS)
+        offline.retryShelfRead()
+        #endif
         guard phase == .ready else { return }
         if !demo && needsPushRegistration { push.register() }
         await checkWaitingDevices()
@@ -1069,21 +1075,31 @@ final class PhoneModel {
     // MARK: Watching
 
     private func sendOfflinePositions(_ client: ChurnClient) async {
+        let generation = offline.downloadGeneration
+        guard await offline.syncLocalPositions(client) else { return }
         for title in offline.shelf.unsent {
-            guard (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil else { return }
-            offline.played(title.id, positionTicks: title.positionTicks, sent: true)
+            guard self.client == client, generation == offline.downloadGeneration else { return }
+            if await !offline.syncPosition(title, client: client, continueOnStorageError: true) { return }
         }
     }
 
     /// Saves a movie or episode on this iPhone.
-    func download(_ itemId: String, seriesId: String?) {
-        guard let client else { return }
-        Task { await offline.download(itemId, seriesId: seriesId, client: client, protecting: playing?.itemId) }
+    @discardableResult func download(_ itemId: String, seriesId: String?) -> Task<Void, Never>? {
+        guard let client else { return nil }
+        return Task { [signOuts] in
+            guard self.signOuts == signOuts, self.client?.baseURL == client.baseURL,
+                  self.client?.token == client.token else { return }
+            await offline.download(itemId, seriesId: seriesId, client: client, protecting: playing?.itemId)
+        }
     }
 
     func makeRoom(for prompt: OfflineStoragePrompt) {
         guard let client else { return }
-        Task { await offline.makeRoom(prompt, client: client, protecting: playing?.itemId) }
+        Task { [signOuts] in
+            guard self.signOuts == signOuts, self.client?.baseURL == client.baseURL,
+                  self.client?.token == client.token else { return }
+            await offline.makeRoom(prompt, client: client, protecting: playing?.itemId)
+        }
     }
 
     // MARK: Playing on an Apple TV

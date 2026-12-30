@@ -43,6 +43,7 @@ import Testing
 
         server.api.offline = true
         let saved = OfflineLibrary(directory: cache, sessions: nil, artwork: server)
+        saved.onlineForPlayback = { false }
         let offline = model(server: server, offline: saved)
         await offline.start()
         #expect(offline.reachable == false)
@@ -51,7 +52,7 @@ import Testing
 
         let controller = AVPlayerViewController()
         let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Christmas Test Clip"),
-                                  client: nil, offline: saved, churnPosition: nil,
+                                  client: try #require(offline.client), offline: saved, churnPosition: nil,
                                   coordinate: { _, _ in })
         defer { session.close() }
         var playbackError: String?
@@ -69,10 +70,12 @@ import Testing
         player.seek(to: sought, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
         try #require(await eventually(.seconds(5)) { abs(player.currentTime().seconds - 4) < 0.1 },
                      "The player did not reach the position it was sent to")
-        session.close()
+        await session.close()?.value
         try #require(await eventually {
             abs((saved.shelf.unsent.first?.positionTicks ?? 0) - Ticks.ticks(4)) < Ticks.ticks(0.1)
         }, "Closing the player should save its seek position for later delivery")
+
+        #expect(!server.api.requests.contains { $0.hasPrefix("POST playback/") || $0.hasPrefix("PUT playback/") })
 
         // A new model and shelf stand in for the next app launch. A failed
         // sync must leave the saved position on disk for the next refresh.
@@ -83,6 +86,7 @@ import Testing
         #expect(server.position == nil)
 
         server.api.offline = false
+        reopened.onlineForPlayback = { true }
         await nextLaunch.refresh()
         #expect(server.position == queued)
         #expect(reopened.shelf.unsent.isEmpty)

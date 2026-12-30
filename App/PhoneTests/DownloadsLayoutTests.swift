@@ -9,7 +9,7 @@ import UIKit
 @MainActor
 @Suite struct DownloadsLayoutTests {
     @Test(arguments: [false, true])
-    func artworkWithAMismatchedAspectRatioStaysInsideTheThumbnail(isEpisode: Bool) throws {
+    func artworkWithAMismatchedAspectRatioStaysInsideTheThumbnail(isEpisode: Bool) async throws {
         let rig = PhoneRig()
         defer { try? FileManager.default.removeItem(at: rig.folder) }
         var playback = try #require(Fixture.playback()["item"] as? [String: Any])
@@ -23,6 +23,11 @@ import UIKit
         var title = OfflineTitle(item: item, seriesId: nil, addedAt: .distantPast)
         title.state = .ready
         title.bytes = 16_600_000
+        // Artwork belongs to a visible shelf entry, never an orphaned file.
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "fixture", transport: rig.churn)
+        rig.churn.answer("GET playback/items/" + title.id, ["state": "ok", "item": playback] as [String: Any])
+        await rig.model.offline.download(title.id, seriesId: nil, client: client)
+        try #require(rig.model.offline.title(title.id) != nil)
 
         // A wide movie still reproduces the overlap. A tall episode image
         // exercises the other direction of overflow.

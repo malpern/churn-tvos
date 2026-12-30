@@ -23,6 +23,8 @@ struct DownloadsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var section: DownloadSection
     let findSomething: () -> Void
+    @State private var confirmingReset = false
+    @State private var resetFailed = false
     @State private var editMode = EditMode.inactive
 
     /// Where Churn downloads nothing, only what's saved on this device.
@@ -34,7 +36,31 @@ struct DownloadsView: View {
             Group {
                 switch showing {
                 case .onItsWay: OnItsWayView(findSomething: findSomething)
-                case .onDevice: SavedDownloadsView()
+                case .onDevice:
+                    if model.offline.shelf.unreadable {
+                        ContentUnavailableView {
+                            Label("Downloads unavailable", systemImage:"exclamationmark.triangle")
+                        } description: {
+                            if model.offline.shelf.damaged {
+                                Text("The download list is damaged. Reset it to save videos again.")
+                            } else {
+                                Text("Churn couldn’t read your downloads. Unlock your device and reopen Churn.")
+                            }
+                        } actions: {
+                            if model.offline.shelf.damaged {
+                                Button("Reset Downloads",role:.destructive) { confirmingReset = true }
+                            }
+                        }
+                        .alert("Reset Downloads?",isPresented:$confirmingReset) {
+                            Button("Cancel",role:.cancel) {}
+                            Button("Reset Downloads",role:.destructive) {
+                                do { try model.offline.resetDamagedDownloads() }
+                                catch { resetFailed = true }
+                            }
+                        } message: {
+                            Text("This removes saved videos and captions from this device. Unsynced watch progress for those videos may be lost. Your shared library stays unchanged.")
+                        }
+                    } else { SavedDownloadsView() }
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -47,6 +73,7 @@ struct DownloadsView: View {
                         .background(.background)
                 }
             }
+            .alert("Couldn’t reset downloads. Reopen Churn and try again.",isPresented:$resetFailed) {}
             .navigationTitle("Downloads")
             .toolbar {
                 if showing == .onDevice && !model.offline.shelf.titles.isEmpty {
