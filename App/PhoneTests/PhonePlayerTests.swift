@@ -933,10 +933,45 @@ private final class WaitingForStop: HTTPTransport {
         #expect(reopened.localResume(first, client: client) == 42)
         cookies.setCookie(try #require(client.signedIn(with: "another-cookie").sessionCookie))
         #expect(reopened.localResume(first, client: client) == nil)
+        current.positionTicks = 14
+        await reopened.reportPlayback(first, viewing: reopened.beginViewing(first.id, client: client), kind: .stop,
+                                      report: current.stopReport, client: client, online: false)
+        #expect(reopened.localResume(first, client: client) == 14)
+        cookies.setCookie(try #require(client.signedIn(with: "sam-cookie").sessionCookie))
+        #expect(reopened.localResume(first, client: client) == 42)
         #expect(reopened.shelf.unsent.isEmpty)
     }
 
-    @Test func unsupportedCompletionDoesNotBlockAnOrdinaryStop() async throws {
+    @Test func lateCookieProgressCannotReplaceTheStopAndSuccessRestoresServerResume() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: transport)
+        let cookie = try #require(client.signedIn(with: "sam-cookie").sessionCookie)
+        let library = rig.offline
+        library.sessionCookie = { _ in cookie }
+        let first = try #require(library.title("j1"))
+        var final = first
+        final.positionTicks = 42
+        let key = library.beginViewing(first.id, client: client)
+        let stop = Task {
+            await library.reportPlayback(first, viewing: key, kind: .stop, report: final.stopReport, client: client)
+        }
+        try #require(await eventually { transport.waiting != nil })
+        await library.reportPlayback(first, viewing: key, kind: .progress, report: first.stopReport, client: client)
+        #expect(library.localResume(first, client: client) == 42)
+        transport.release()
+        await stop.value
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.sessionCookie = { _ in cookie }
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: client,
+                                  offline: reopened, churnPosition: nil, coordinate: { _, _ in })
+        #expect(session.resumePosition(first, server: 99) == 99)
+    }
+
+    @Test(arguments: [404, 200])
+    func unsupportedCompletionDoesNotBlockAnOrdinaryStop(status: Int) async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = rig.offline
@@ -945,7 +980,7 @@ private final class WaitingForStop: HTTPTransport {
         library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
         library.selectPairing(client)
         library.played("j2", positionTicks: 13, sent: false)
-        rig.server.forget("PUT playback/items/j1/stop")
+        rig.server.answer("PUT playback/items/j1/stop", status: status, [:] as [String: Any])
         let model = PhoneModel(services: PhoneServices(transport: rig.server, store: MemoryPairingStore(household()),
                                defaults: freshDefaults(), cookies: MemoryCookieJar(), notices: FakeNotices(),
                                activity: FakeActivity(), offline: library, spotlight: nil))

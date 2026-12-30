@@ -454,7 +454,7 @@ final class OfflineLibrary {
         try remaining.remove(id)
         shelf = remaining
         if let file = receipt(for: title) { try? FileManager.default.removeItem(at: file) }
-        if let file = cookieFile(title) { try? FileManager.default.removeItem(at: file) }
+        if let folder = cookieFolder(title) { try? FileManager.default.removeItem(at: folder) }
         if !streaming.contains(id) { retireViewing(id) }
         acknowledged[id] = nil
         removeDownloadDetails(id)
@@ -514,21 +514,28 @@ final class OfflineLibrary {
     }
 
     private struct CookieResume: Codable {
+        let id: UUID
         let owner: Data
         let ticks: Int
     }
 
-    private func cookieFile(_ title: OfflineTitle) -> URL? {
+    private func cookieFolder(_ title: OfflineTitle) -> URL? {
         title.downloadID.map { directory.appending(path: "resume-" + $0.uuidString) }
     }
 
+    private func cookieFile(_ title: OfflineTitle, owner: Data) -> URL? {
+        cookieFolder(title)?.appending(path: owner.map { String(format: "%02x", $0) }.joined())
+    }
+
+    @ObservationIgnored var sessionCookie: (ChurnClient) -> HTTPCookie? = { $0.automaticSessionCookie }
+
     private func cookieOwner(_ client: ChurnClient?) -> Data? {
-        guard selectedPairing == nil, let client, let cookie = client.automaticSessionCookie else { return nil }
+        guard selectedPairing == nil, let client, let cookie = sessionCookie(client) else { return nil }
         return Data(SHA256.hash(data: Data((client.baseURL.absoluteString + "\0" + cookie.value).utf8)))
     }
 
     func localResume(_ title: OfflineTitle, client: ChurnClient?) -> Int? {
-        if let owner = cookieOwner(client), let file = cookieFile(title),
+        if let owner = cookieOwner(client), let file = cookieFile(title, owner: owner),
            let data = try? Data(contentsOf: file),
            let saved = try? JSONDecoder().decode(CookieResume.self, from: data), saved.owner == owner {
             return saved.ticks
@@ -695,12 +702,15 @@ final class OfflineLibrary {
             owners[viewing] = owner
         }
         // Only an actual replay start can replace a pending completion.
-        // Cookie sessions may report live but have no durable local identity.
+        // Only unsent cookie positions override the server for this same session.
         let cookieOnly = client.map { pairing($0) == nil } ?? false
         let identity = cookieOwner(client)
         if cookieOnly, let original = cookieOwners[viewing], original != (identity ?? Data()) { return }
-        if cookieOnly, matches(title, viewing: viewing), let owner = identity, let file = cookieFile(title) {
-            let record = CookieResume(owner: owner, ticks: report.positionTicks)
+        let cookiePosition = UUID()
+        if cookieOnly, activePlayback.contains(title.id), matches(title, viewing: viewing),
+           let owner = identity, let file = cookieFile(title, owner: owner) {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks)
             try? JSONEncoder().encode(record).write(to: file, options: .atomic)
         }
         let preserve = cookieOnly || protectedPosition(title.id, owner: owners[viewing])
@@ -784,6 +794,12 @@ final class OfflineLibrary {
                       shelf.title(title.id)?.finishedViewing != viewing else { return true }
             }
             guard (try? await client.report(itemId: title.id, kind, report)) != nil else { return false }
+            if cookieOnly, generation == downloadGeneration, let owner = identity, let file = cookieFile(title, owner: owner),
+               let data = try? Data(contentsOf: file),
+               let saved = try? JSONDecoder().decode(CookieResume.self, from: data),
+               saved.id == cookiePosition, saved.owner == identity {
+                try? FileManager.default.removeItem(at: file)
+            }
             if matches(title, viewing: viewing), let current = shelf.title(title.id),
                current.positionID == position, current.finishedViewing == nil {
                 applyAcknowledgement(current)

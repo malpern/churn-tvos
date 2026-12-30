@@ -268,7 +268,9 @@ public struct ChurnClient: Sendable, Equatable {
         let req = try request(endpoint, method: "PUT", body: report)
         let (data, response) = try await transport.send(req)
         try Self.check(response, data)
-        guard response.statusCode == 204 else { throw URLError(.badServerResponse) }
+        guard response.statusCode == 204 else {
+            throw ChurnError.http(status: response.statusCode, code: "completion_unconfirmed", message: nil)
+        }
     }
 
     public func report(itemId: String, _ kind: PlaybackReport.Kind, _ report: PlaybackReport) async throws {
