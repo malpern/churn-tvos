@@ -60,7 +60,7 @@ struct SendMovies: View {
 			} else {
 				ProgressView("Looking for iPhones…")
 			}
-			if let problem { Text(verbatim: problem).foregroundStyle(.red) }
+			if let problem { ScrollView { Text(verbatim: problem).foregroundStyle(.red) }.frame(height: 72) }
 			HStack {
 				if !selected.isEmpty { Text("\(selected.count) of 50 selected").foregroundStyle(.secondary) }
 				Spacer()
@@ -70,7 +70,7 @@ struct SendMovies: View {
 					.disabled(!Self.canSend(to: destination, selected: selected))
 			}
 		}
-		.padding(22).frame(width: 460, height: phones?.isEmpty == false ? 510 : 230)
+		.padding(22).frame(width: 460).frame(minHeight: phones?.isEmpty == false ? 510 : 230)
 		.disabled(sending)
 		.interactiveDismissDisabled(sending)
 		.task { await load() }

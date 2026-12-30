@@ -133,17 +133,6 @@ final class DemoServer: HTTPTransport {
         case (_, "meta"):
             json = ["api": ["versions": [1], "current": 1], "features": ["device-pairing", "playback-client-tvos"]]
         // CHURN_DEMO_HOUSE_TV=1: a made-up TV that Churn can open its app on.
-		case ("GET", "iphone-downloads"):
-			json = ["phones": [["id": "demo", "name": "iPhone"]]]
-		case ("POST", "iphone-downloads"):
-			json = [:] as [String: Any]
-		case ("POST", "iphone-downloads/inbox"):
-			let accepted = (body["received"] as? [String])?.contains("demo") == true
-			let queued = state.withLock { s in
-				if accepted { s.pendingMovie = false }
-				return s.pendingMovie
-			}
-			json = ["phoneId": "demo", "requests": queued ? [["id": "demo", "itemId": "j1"]] : []]
         case (_, "apple-tvs"):
             json = ["tvs": PlayOnTV.demoHouseTV ? [["id": "media_player.bedroom", "name": "Bedroom"]] : []]
         case let ("POST", p) where p.hasPrefix("apple-tvs/"):
@@ -189,6 +178,17 @@ final class DemoServer: HTTPTransport {
                 detail["unnamedAudio"] = [["index": 4, "name": "Track 4: English, stereo"]]
             }
             json = detail
+		case ("GET", "iphone-downloads"):
+			json = ["phones": [["id": "demo", "name": "iPhone"]]]
+		case ("POST", "iphone-downloads"):
+			json = [:] as [String: Any]
+		case ("POST", "iphone-downloads/inbox"):
+			let accepted = (body["received"] as? [String])?.contains("demo") == true
+			let queued = state.withLock { s in
+				if accepted { s.pendingMovie = false }
+				return s.pendingMovie
+			}
+			json = ["phoneId": "demo", "requests": queued ? [["id": "demo", "itemId": "j1"]] : []]
         case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):
 			if p == "library/shows/jellyfin/j3", ProcessInfo.processInfo.environment["CHURN_DEMO_MISSING"] != nil {
 				var show = Self.show

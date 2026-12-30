@@ -664,7 +664,13 @@ final class PhoneModel {
 		guard await finishCleanup(signOuts), attempt == pairingAttempt, !Task.isCancelled, canUseDownloads(baseURL,userId,restoring:false) else { return false }
 		#endif
 		if !demo {
-			try store.save(household)
+			let previous = defaults.stringArray(forKey:"offlineOwner")
+			defaults.set([baseURL.absoluteString,userId],forKey:"offlineOwner")
+			do { try store.save(household) }
+			catch {
+				defaults.set(previous,forKey:"offlineOwner")
+				throw error
+			}
 			defaults.removeObject(forKey:"locallySignedOut")
 		}
         personId = userId
@@ -934,6 +940,7 @@ final class PhoneModel {
 		didSet { persist(episodeSaves, episodeKey) }
 	}
 	private(set) var startingEpisodes = Set<UUID>()
+	private(set) var requesting = Set<[Int]>() // session, show, season, episode
 
 	func restoreEpisodeSaves() {
 		let data = episodeKey.flatMap { defaults.data(forKey: $0) }
@@ -959,6 +966,9 @@ final class PhoneModel {
 			}
 			guard session == signOuts, getting.uses(client), canDownload, !Task.isCancelled else { return }
 			guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
+			let key=[session,show,episode.seasonNumber,episode.episodeNumber]
+			guard requesting.insert(key).inserted else { return }
+			defer { requesting.remove(key) }
 			let tvdbId: Int? = if case let .search(result) = getting.source { result.tvdbId } else { shows.first { $0.id == seriesId }?.tvdbId }
 			await getting.getEpisode(episode) {
 				guard session == signOuts, getting.uses(client) else { return }
@@ -983,6 +993,9 @@ final class PhoneModel {
 		}
 		guard current(),let client,startingEpisodes.insert(r.id).inserted else { return }
 		defer { startingEpisodes.remove(r.id) }
+		let episode=[session,r.show,r.season,r.number]
+		guard requesting.insert(episode).inserted else { return }
+		defer { requesting.remove(episode) }
 		if mustVerify || offlineLaunch {
 			guard await validateRestoredSession(),current() else { return }
 		}
@@ -997,7 +1010,9 @@ final class PhoneModel {
 				switch ep.download?.status {
 				case "queued","downloading","importing","completed": failedRequests[key]=nil; return
 				case nil,"failed","cancelled","canceled": break
-				default: return
+				default:
+					failedRequests[key]=String(localized:"Churn is still checking this download. Try again later.")
+					return
 				}
 				var list=try await client.refreshShowReleases(sonarrId:r.show,season:r.season,episode:r.number)
 				for _ in 0..<12 where list.state == .searching {
@@ -1873,7 +1888,10 @@ final class PhoneModel {
 			guard current==signOuts, !Task.isCancelled, await validateRestoredSession(foreground:false) else { return false }
 		}
 		guard current==signOuts, !Task.isCancelled else { return false }
-		guard let latest else { return false }
+		guard let latest else {
+			await deliverNotices(client,generation:current)
+			return current==signOuts && activeCount > 0
+		}
 		do {
             _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
                                           at: .now, lastCheck: lastLibraryCheck)

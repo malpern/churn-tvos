@@ -155,7 +155,9 @@ final class MemoryPairingStore: PairingStore {
 		return pairingTemporarilyUnavailable ? nil : saved
 	}
 
+    var onSave: ((Household) -> Void)?
     func save(_ household: Household) throws {
+        onSave?(household)
         if failsToSave { throw CocoaError(.fileWriteNoPermission) }
         saved = household
     }

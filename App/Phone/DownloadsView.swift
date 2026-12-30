@@ -115,7 +115,7 @@ private struct SavedDownloadsView: View {
 										Task { await model.checkQueuedDownloads() }
 									} else { Task { await model.retryEpisode(request) } }
 								}
-								.disabled(model.startingEpisodes.contains(request.id) || (request.itemID == nil && !model.canDownload))
+								.disabled(model.startingEpisodes.contains(request.id) || (request.itemID == nil && (!model.canDownload || model.requesting.contains([model.signOuts,request.show,request.season,request.number]))))
 								.accessibilityLabel("Retry, \(request.name), season \(request.season), episode \(request.number)")
 							}
 							Button("Cancel iPhone Download", systemImage: "xmark.circle") {

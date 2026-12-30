@@ -138,6 +138,10 @@ struct EpisodeRow: View {
 		model.episodeSaves.first { $0.matches(episode, showID: getting.sonarrId) }
 	}
 
+	private var requesting: Bool {
+		phone && model.requesting.contains([model.signOuts,getting.sonarrId ?? -1,episode.seasonNumber,episode.episodeNumber])
+	}
+
 	private func get() {
 		if phone { model.getAndSave(episode, getting:getting, seriesId:seriesId) }
 		else { Task { await getting.getEpisode(episode) } }
@@ -197,7 +201,7 @@ struct EpisodeRow: View {
     @ViewBuilder private func fetch(swiped: Bool) -> some View {
         if getting.action(for: episode) == .get {
             RowAction(full: String(localized: "Get Episode"), short: String(localized: "Get"),
-					  symbol: phone ? "plus.circle" : "arrow.down.circle", swiped: swiped) { get() }
+					  symbol: phone ? "plus.circle" : "arrow.down.circle", swiped: swiped) { get() }.disabled(requesting)
 		} else if pending == nil, let id = playable, let seriesId, model.client != nil {
             switch saved?.state {
             case nil:
@@ -234,6 +238,7 @@ struct EpisodeRow: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(Brand.accent)
+            .disabled(requesting)
             .accessibilityLabel(Text("Get Episode \(episode.episodeNumber)"))
         case .working, .importing:
             ProgressView().frame(width: 44, height: 44)

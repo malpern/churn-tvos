@@ -550,12 +550,15 @@ extension OfflineLibraryTests {
 		} else {
 			fx.reply(sonarr,show(status:reason=="again" ? "failed":reason))
 			await fx.poll()
-			if reason=="again" {
-				try #require(!fx.failedRequests.isEmpty)
+			func getAgain() async throws {
 				let getting=try #require(fx.model.showGetting(.jellyfin("j3")))
 				await getting.load()
 				let episode=try #require(getting.detail?.episodes.first)
 				await fx.model.getAndSave(episode,getting:getting,seriesId:"j3").value
+			}
+			if reason=="again" {
+				try #require(!fx.failedRequests.isEmpty)
+				try await getAgain()
 				#expect(fx.failedRequests.isEmpty && fx.saves.count==1)
 				return
 			}
@@ -578,12 +581,19 @@ extension OfflineLibraryTests {
 				let started=fx.hold(grab,gate)
 				let retry=Task { await fx.model.retryEpisode(request) }
 				await started.wait()
+				defer { gate.finish() }
+				try await getAgain()
+				#expect(fx.reads(grab)==2)
+				fx.reply(library,show(number:2))
+				try await getAgain()
+				let other=try #require(fx.saves.first{$0.number==2})
+				fx.model.cancelSave(other.id)
 				await fx.model.retryEpisode(request)
 				fx.model.cancelSave(request.id)
 				#expect(fx.saves.count == 1)
 				gate.finish()
 				await retry.value
-				#expect(fx.reads(grab)==2)
+				#expect(fx.reads(grab)==3)
 				#expect(fx.failedRequests.isEmpty)
 				fx.model.cancelSave(request.id)
 			}
@@ -1126,6 +1136,17 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.reply(auth,["authenticated":true])
 		await fx.activate()
 		#expect(fx.phase != .ready && fx.client == nil)
+	}
+
+	@Test func ownerBeforeSave() async {
+		let fx=PhoneRig(), defaults=fx.defaults
+		fx.signedIn(StubChurn.sam)
+		fx.store.onSave={ h in
+			#expect(defaults.stringArray(forKey:"offlineOwner") == [h.baseURL.absoluteString,"sam"])
+		}
+		fx.store.failsToSave=true
+		#expect(!(await fx.pairHere()))
+		#expect(defaults.object(forKey:"offlineOwner")==nil)
 	}
 
 	@Test(arguments:[true,false]) func shelfOwnership(background:Bool) async throws {
@@ -1858,8 +1879,14 @@ private struct TimingOutArtwork: HTTPTransport {
 		let next = paired(defaults)
 		if denied || granted { next.api.answer(claim,["keys":[String]()]) }
 		next.api.answer(catalog, response)
-		await next.start()
-		await next.refresh()
+		if granted {
+			await next.restore()
+			next.reply(feed,status:503,[:])
+			await next.alerts()
+		} else {
+			await next.start()
+			await next.refresh()
+		}
 		#expect(next.notices.allPosted.map(\.key) == (denied ? [] : [Fixture.duneKey]))
 	}
 
