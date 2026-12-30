@@ -586,20 +586,11 @@ final class OfflineLibrary {
             // Retry the durable mark at launch before exposing any files.
         }
         storagePrompt = nil
-        downloadGeneration += 1
         opening.removeAll()
-        deferredSync.removeAll()
-        legacyStops.removeAll()
         acknowledged.removeAll()
-        streaming.removeAll()
-        streamAttempts.removeAll()
         invalidatePairingWork()
-        cookieOwners.removeAll()
         pendingWrites.removeAll()
         pendingRetired.removeAll()
-        owners.removeAll()
-        viewings.removeAll()
-        activePlayback.removeAll()
     }
 
     func removeAll() async {
@@ -630,6 +621,15 @@ final class OfflineLibrary {
     }
 
     private func invalidatePairingWork() {
+        downloadGeneration += 1
+        deferredSync.removeAll()
+        legacyStops.removeAll()
+        streaming.removeAll()
+        streamAttempts.removeAll()
+        cookieOwners.removeAll()
+        owners.removeAll()
+        viewings.removeAll()
+        activePlayback.removeAll()
         preparing.removeAll()
         preparationSeeds.removeAll()
         for (_, task) in reports.values { task.cancel() }
@@ -839,7 +839,8 @@ final class OfflineLibrary {
 
     @discardableResult
     func beginViewing(_ id: String, key: UUID = UUID(), stream: Bool = false, client: ChurnClient? = nil) -> UUID {
-        if shelf.title(id)?.isReady == true { preparing[id] = nil }
+        // Cancel a replacement being prepared, never the current copy’s side files.
+        if let copy = shelf.title(id), copy.isReady, copy.downloadID != preparing[id] { preparing[id] = nil }
         retireViewing(id)
         if stream {
             streaming.insert(id)
@@ -877,7 +878,8 @@ final class OfflineLibrary {
 
     func finishEpisode(_ title: OfflineTitle, viewing: UUID, ticks: Int, client: ChurnClient, awaitingClose: Bool = false) {
         guard title.isEpisode, ticks > 0, matches(title, viewing: viewing), let owner = pairing(client) else { return }
-        guard owners[viewing] == nil || owners[viewing] == owner, !protectedPosition(title.id, owner: owner) else { return }
+        guard selectedPairing == nil || selectedPairing == owner,
+              owners[viewing] == nil || owners[viewing] == owner, !protectedPosition(title.id, owner: owner) else { return }
         let previous = shelf.title(title.id).flatMap { receipt(for: $0) }
         let supersedes = resumeOwner(client).flatMap { retiredStop(title.id, $0, includingSource: true)?.resume.id }
         let side = resumeOwner(client).flatMap { cookieFile(title, owner: $0) }.flatMap(savedResume)?.id
@@ -952,8 +954,8 @@ final class OfflineLibrary {
         // while the network waits for earlier requests in the same session.
         let file = retiredFile(id, owner)
         var saved: Data?
-        // ItemSession waits for movement before starting a replay of a pending completion.
-        let replay = kind == .start && retiredStop(id, owner)?.completed == true
+        // ItemSession waits for movement before starting a replay of a pending stop.
+        let replay = kind == .start && retiredStop(id, owner) != nil
         if kind != .start || replay, defaults?.bool(forKey: "pendingShelfSignOut") != true,
            outlivedCopy || streamAttempts[id] != nil || pendingRetired[file] != nil || FileManager.default.fileExists(atPath: file.path) {
             let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
@@ -1004,7 +1006,8 @@ final class OfflineLibrary {
         guard canReport(title, viewing: viewing) else { return }
         if let client, pairing(client) == nil, owners[viewing] != nil { return }
         if let owner = client.flatMap(pairing) {
-            guard owners[viewing] == nil || owners[viewing] == owner else { return }
+            guard selectedPairing == nil || selectedPairing == owner,
+                  owners[viewing] == nil || owners[viewing] == owner else { return }
             owners[viewing] = owner
         }
         // Only an actual replay start can replace a pending completion.
