@@ -367,8 +367,8 @@ final class ItemSession {
         let item = stream.item
         let itemId = item.id
         let (offline, viewing) = (offline, viewing)
-        // Cookie-only streams have no paired authority over saved positions.
-        let download = client.token?.isEmpty == false ? offline.title(itemId) : nil
+        // Cookie commentary shares only its own local resume record.
+        let download = offline.title(itemId)
         streamingDownloadedItem = download?.isReady == true
         let reporter = PlaybackReporter(item: item) { [weak self] kind, report in
             if let download, download.isReady {

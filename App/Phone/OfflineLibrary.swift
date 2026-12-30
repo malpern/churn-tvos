@@ -680,7 +680,9 @@ final class OfflineLibrary {
         let identity = cookieOwners[viewing]
         _ = await ordered(id) { [self] in
             guard generation == downloadGeneration else { return false }
-            if let identity, identity != (cookieOwner(client) ?? Data()) { return false }
+            if client.token == nil {
+                guard let identity, !identity.isEmpty, identity == cookieOwner(client) else { return false }
+            }
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
             return (try? await client.report(itemId: id, kind, report)) != nil
         }
@@ -705,7 +707,10 @@ final class OfflineLibrary {
         // Only unsent cookie positions override the server for this same session.
         let cookieOnly = client.map { pairing($0) == nil } ?? false
         let identity = cookieOwner(client)
-        if cookieOnly, let original = cookieOwners[viewing], original != (identity ?? Data()) { return }
+        if cookieOnly {
+            guard let identity else { return }
+            if let original = cookieOwners[viewing], original != identity { return }
+        }
         let cookiePosition = UUID()
         if cookieOnly, activePlayback.contains(title.id), matches(title, viewing: viewing),
            let owner = identity, let file = cookieFile(title, owner: owner) {
@@ -891,7 +896,7 @@ final class OfflineLibrary {
     }
 
     private func receipt(for title: OfflineTitle) -> URL? {
-        title.finishedViewing.map { directory.appending(path: "ack-" + $0.uuidString) }
+        (title.finishedViewing ?? title.positionID).map { directory.appending(path: "ack-" + $0.uuidString) }
     }
 
     private func hasReceipt(_ title: OfflineTitle) -> Bool {
@@ -915,7 +920,7 @@ final class OfflineLibrary {
 
     private func applyAcknowledgement(_ title: OfflineTitle) {
         guard shelf.title(title.id) == title else { return }
-        if let receipt = receipt(for: title), title.positionPairing != nil && title.isEpisode && title.isReady {
+        if title.finishedViewing != nil, let receipt = receipt(for: title), title.positionPairing != nil && title.isEpisode && title.isReady {
             // An atomic shelf write can fail even after the video is gone.
             // Keep the receipt until the removal itself has reached disk.
             if !hasReceipt(title) {
@@ -932,7 +937,14 @@ final class OfflineLibrary {
         } else {
             played(title.id, positionTicks: title.positionTicks, sent: true)
             if shelf.title(title.id) == title, title.unsent {
+                // Persist the acknowledgement against this exact position, never
+                // the download ID. A normal stop cannot authorize deletion.
+                if let file = receipt(for: title), !hasReceipt(title) {
+                    try? Data([1]).write(to: file, options: .atomic)
+                }
                 acknowledged[title.id] = title
+            } else if let file = receipt(for: title) {
+                try? FileManager.default.removeItem(at: file)
             }
         }
     }
@@ -945,7 +957,10 @@ final class OfflineLibrary {
                 $0.positionTicks = positionTicks
                 $0.unsent = !sent
                 $0.pendingStop = nil
-                if !sent { $0.positionPairing = selectedPairing }
+                if !sent {
+                    $0.positionPairing = selectedPairing
+                    $0.positionID = UUID()
+                }
             }
             shelf = updated
         } catch {

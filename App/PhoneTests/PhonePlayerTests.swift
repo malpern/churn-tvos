@@ -429,6 +429,7 @@ private final class WaitingForStop: HTTPTransport {
         rig.offline.finishEpisode(first, viewing: rig.offline.beginViewing(first.id), ticks: 42, client: paired)
         let pending = rig.offline.title(first.id)
         let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        rig.offline.sessionCookie = { $0.signedIn(with: "sam-cookie").sessionCookie }
         let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", audio: 1), client: client,
                                   offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
         let controller = AVPlayerViewController()
@@ -1027,7 +1028,8 @@ private final class WaitingForStop: HTTPTransport {
         #expect(await library.syncPosition(pending, client: client))
         try FileManager.default.removeItem(at: path)
         try FileManager.default.moveItem(at: backup, to: path)
-        #expect(await library.syncPosition(pending, client: client))
+        let recovered = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        for stop in recovered.shelf.unsent { _ = await recovered.syncPosition(stop, client: client) }
         #expect(rig.server.requests.count == 1)
         #expect(OfflineShelf(directory: rig.folder).unsent.isEmpty)
     }
@@ -1402,11 +1404,45 @@ private final class WaitingForStop: HTTPTransport {
         #expect(reopened.title("j1") == nil)
     }
 
+    @Test func unverifiedCookieCannotReportTheViewing() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        let first = try #require(rig.offline.title("j1"))
+        let key = rig.offline.beginViewing(first.id, stream: true, client: client)
+        await rig.offline.reportStream(first.id, viewing: key, kind: .stop, report: first.stopReport, client: client)
+        #expect(rig.server.requests.isEmpty)
+    }
+
+    @Test func cookieCommentaryUsesAndRetiresOfflineProgress() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        rig.offline.sessionCookie = { $0.signedIn(with: "sam-cookie").sessionCookie }
+        var first = try #require(rig.offline.title("j1"))
+        first.positionTicks = Ticks.ticks(2)
+        let key = rig.offline.beginViewing(first.id, client: client)
+        await rig.offline.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: client, online: false)
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", audio: 1), client: client,
+                                  offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
+        // This eight-second film is shorter than the minimum resume time.
+        // Check position selection before the player's 30-second cutoff.
+        #expect(session.resumePosition(first, server: nil) == first.positionTicks)
+        let controller = AVPlayerViewController()
+        await session.start(in: controller)
+        await session.close()?.value
+        let ticks = try #require(rig.server.body(of: "POST playback/items/j1/start")?["positionTicks"] as? Int)
+        #expect(ticks < Ticks.ticks(1))
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+        #expect(rig.offline.localResume(first, client: client) == nil)
+    }
+
     @Test func cookieClientCanReportWithoutConfirmingPairedCleanup() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = rig.offline
         let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        rig.offline.sessionCookie = { $0.signedIn(with: "sam-cookie").sessionCookie }
         let first = try #require(library.title("j1"))
         let key = library.beginViewing(first.id)
         await library.reportPlayback(first, viewing: key, kind: .start, report: first.stopReport, client: client)
