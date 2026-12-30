@@ -632,6 +632,7 @@ final class OfflineLibrary {
         guard !shelf.unreadable, defaults?.bool(forKey:"pendingShelfSignOut") != true else {
             throw CocoaError(.fileWriteUnknown)
         }
+        recoverPositions()
         problems.removeAll()
     }
 
@@ -1014,12 +1015,14 @@ final class OfflineLibrary {
                 // Keep the durable stop until the replacement commits.
                 let canSend = online && kind == .stop && !shelf.unreadable && safeOutbox &&
                     !FileManager.default.fileExists(atPath:file.path) && shelf.title(id) == nil
-                pendingRetired[file] = RetiredStop(item:id, resume:resume)
+                // A rejected replay has not started. Keep the previous
+                // viewing in memory as well as on disk.
+                if kind != .start { pendingRetired[file] = RetiredStop(item:id, resume:resume) }
                 problems[id] = OfflineStorage.failureMessage(error)
                 if !canSend { replayFailed(); return }
             }
         }
-        _ = await ordered(id) { [self] in
+        let sent = await ordered(id) { [self] in
             guard generation == downloadGeneration, owner == reportingOwner(client, cookie: sessionCookie(client)) else { return false }
             if kind != .stop, let saved, (try? Data(contentsOf: file)) != saved {
                 // Progress or stop can already have persisted a more recent
@@ -1042,6 +1045,9 @@ final class OfflineLibrary {
                 return acknowledgeRetired(stop, file: file, client: client)
             }
             return true
+        }
+        if !sent, kind == .stop, saved == nil, pendingRetired[file]?.resume.id == viewing {
+            replayFailed()
         }
     }
 
@@ -1553,6 +1559,11 @@ final class OfflineLibrary {
                       !activePlayback.contains(id), opening[id] == nil,
                       (try? Data(contentsOf: file)) == data else { return false }
                 let receipt = acknowledgement(stop)
+                if stop.resume.synchronized {
+                    // Acknowledged while the index was unavailable.
+                    // Never send it again, even if local cleanup failed.
+                    return acknowledgeRetired(stop,file:file,client:client)
+                }
                 if regularReceipt(receipt) {
                     do {
                         try manager.removeItem(at: file)

@@ -355,7 +355,7 @@ import UIKit
             await rig.dismissFullScreen()
         }
         controller.player?.pause()
-        await controller.player?.seek(to: CMTime(seconds:4,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
+        controller.player?.seek(to: CMTime(seconds:4,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero) { _ in }
         controller.player?.play()
         try #require(await eventually { (rig.player.session?.position ?? 0) > 4.2 })
         let ticks=Ticks.ticks(try #require(rig.player.session).position)
@@ -1473,14 +1473,18 @@ private final class WaitingForStop: HTTPTransport {
 		#expect(!FileManager.default.fileExists(atPath: directory.path))
 	}
 
-	@Test func streamStopWithBlockedOutbox() async throws {
+	@Test(arguments:[true,false]) func streamStopWithBlockedOutbox(offline:Bool) async throws {
 		try Data().write(to:rig.folder.appending(path:"pending-stops"))
 		let key = library.beginViewing("j9",stream:true,client:rig.sam)
-		await library.reportStream("j9",viewing:key,kind:.stop,report:try library.firstEpisode().stopReport,client:rig.sam)
-		#expect(rig.server.requested("POST playback/items/j9/stop"))
+		rig.server.answer("POST playback/items/j9/stop",status:204,[:])
+		rig.server.offline = offline
+		var warned = false
+		await library.reportStream("j9",viewing:key,kind:.stop,report:try library.firstEpisode().stopReport,client:rig.sam) { warned = true }
+		#expect(warned == offline)
+		if !offline { #expect(rig.server.requested("POST playback/items/j9/stop")) }
 	}
 
-	@Test func replayDuringMissingIndexOverridesCompletion() async throws {
+	@Test(arguments:[true,false]) func replayDuringMissingIndexOverridesCompletion(reset:Bool) async throws {
 		let title = try library.firstEpisode()
 		library.finish(title,rig.sam,800)
 		let index = rig.folder.appending(path:"offline.json")
@@ -1491,6 +1495,12 @@ private final class WaitingForStop: HTTPTransport {
 		var replay = title
 		replay.positionTicks = 19
 		await streaming.reportStream("j1",viewing:key,kind:.stop,report:replay.stopReport,client:rig.sam)
+		if reset {
+			try streaming.resetDamagedDownloads()
+			await streaming.syncLocalPositions(rig.sam)
+			#expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
+			return
+		}
 		try bytes.write(to:index)
 		let restored = rig.reopened
 		let copy = try restored.firstEpisode()
@@ -2012,6 +2022,11 @@ private final class WaitingForStop: HTTPTransport {
 		var warned = false
 		await library.reportStream(item.id,viewing:next,kind:.start,report:item.stopReport,client:client) { warned = true }
 		#expect(warned == readOnly)
+		if readOnly {
+			try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path)
+			await library.syncLocalPositions(client)
+			#expect(library.retiredPosition(item.id,client:client) != 77)
+		}
 		let restored = rig.reopened
 		#expect(restored.retiredPosition(item.id,client:client) == (readOnly ? (completed ? 0 : 42) : 77))
 		await restored.syncLocalPositions(client)
@@ -2772,7 +2787,17 @@ private final class Rig: LibraryRig {
 
     /// What the system does as the small window opens.
     func dismissFullScreen() async {
-        await withCheckedContinuation { done in window.rootViewController!.dismiss(animated: false) { done.resume() } }
+        guard let presenter = window.rootViewController else {
+            Issue.record("Missing player presenter")
+            return
+        }
+        // Playback can begin before UIKit completes presentation.
+        guard await eventually(.seconds(10), { presenter.presentedViewController?.isBeingPresented == false }) else {
+            Issue.record("Player presentation never finished")
+            return
+        }
+        presenter.dismiss(animated:false)
+        #expect(await eventually { presenter.presentedViewController == nil })
     }
 
     func run(_ test: @MainActor () async throws -> Void) async throws {
