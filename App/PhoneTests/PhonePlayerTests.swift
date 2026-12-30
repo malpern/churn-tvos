@@ -979,7 +979,15 @@ private final class WaitingForStop: HTTPTransport {
         func reopen() -> OfflineLibrary {
             OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server, defaults: defaults)
         }
-        #expect(reopen().playableURL("j1") == nil)
+        for path in ["art/j1.jpg","captions/j1.vtt"] {
+            let url = rig.folder.appending(path:path)
+            try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try Data("old".utf8).write(to:url)
+        }
+        let inaccessible = reopen()
+        #expect(inaccessible.playableURL("j1") == nil)
+        #expect(inaccessible.artwork("j1") == nil)
+        #expect(inaccessible.captions("j1") == nil)
         #expect(try Data(contentsOf: file) == damaged)
         #expect(defaults.bool(forKey: "pendingShelfSignOut"))
         try backup.write(to: file)
@@ -1043,8 +1051,13 @@ private final class WaitingForStop: HTTPTransport {
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         reopened.sessionCookie = { $0.signedIn(with: "first").sessionCookie }
         if stream {
+            let session = ItemSession(request:PlayRequest(itemId:"j1",title:"Show"), client:client,
+                                      offline:reopened, churnPosition:nil, coordinate:{ _,_ in })
+            #expect(session.resumePosition(reopened.title(first.id), server:10) == 55)
             first.positionTicks = 77
             let key = reopened.beginViewing(first.id, stream: true, client: client)
+            await reopened.reportStream(first.id, viewing: key, kind: .start, report: first.stopReport, client: client)
+            #expect(session.resumePosition(reopened.title(first.id), server:10) == 55)
             await reopened.reportStream(first.id, viewing: key, kind: .stop, report: first.stopReport, client: client)
         }
         await reopened.syncLocalPositions(client)

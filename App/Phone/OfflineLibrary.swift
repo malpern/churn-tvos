@@ -246,14 +246,14 @@ final class OfflineLibrary {
 
     /// The saved poster or still, shown when there's no connection.
     func artwork(_ id: String) -> URL? {
-        guard shelf.title(id)?.signedOut != true else { return nil }
+        guard title(id) != nil, defaults?.bool(forKey: "pendingShelfSignOut") != true else { return nil }
         let url = directory.appending(path: "art/\(id).jpg")
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     /// The captions saved with a download, as WebVTT.
     func captions(_ id: String) -> String? {
-        guard shelf.title(id)?.signedOut != true else { return nil }
+        guard title(id) != nil, defaults?.bool(forKey: "pendingShelfSignOut") != true else { return nil }
         return try? String(contentsOf: directory.appending(path: "captions/\(id).vtt"), encoding: .utf8)
     }
 
@@ -672,6 +672,7 @@ final class OfflineLibrary {
     }
 
     func hasUnsentPosition(_ id: String, client: ChurnClient?) -> Bool {
+        if retiredPosition(id, client: client) != nil { return true }
         guard let title = title(id) else { return false }
         if title.unsent { return true }
         guard let owner = resumeOwner(client), let file = cookieFile(title, owner: owner) else { return false }
@@ -838,7 +839,7 @@ final class OfflineLibrary {
             let file = retiredFile(id, owner)
             let old = try? Data(contentsOf: file)
             guard (try? await client.report(itemId: id, kind, report, expectedCookie: pinned)) != nil else { return false }
-            if generation == downloadGeneration, let old, (try? Data(contentsOf: file)) == old {
+            if kind == .stop, generation == downloadGeneration, let old, (try? Data(contentsOf: file)) == old {
                 try? FileManager.default.removeItem(at: file)
             }
             return true
@@ -1100,6 +1101,15 @@ final class OfflineLibrary {
     }
 
     private var outbox: URL { directory.appending(path: "pending-stops") }
+
+    func retiredPosition(_ id: String, client: ChurnClient?) -> Int? {
+        guard let client, let owner = resumeOwner(client),
+              defaults?.bool(forKey: "pendingShelfSignOut") != true,
+              let data = try? Data(contentsOf: retiredFile(id,owner)),
+              let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
+              stop.item == id, stop.resume.owner == owner else { return nil }
+        return stop.resume.ticks
+    }
 
     private func retiredFile(_ item: String, _ owner: Data) -> URL {
         let key = SHA256.hash(data: owner + Data(item.utf8)).map { String(format: "%02x", $0) }.joined()
