@@ -158,7 +158,7 @@ final class PhoneModel {
     /// Who is signed in, from the saved sign-in, so On Its Way loads and
     /// saves even when Churn can't be asked (offline, or a background launch).
     @ObservationIgnored private var personId: String?
-	@ObservationIgnored private var openingAccount: String?
+	@ObservationIgnored private var openingClient: ChurnClient?
     @ObservationIgnored private let confirmOwner: @MainActor (String) async -> Bool
     /// Waiting devices the person answered or put off, by code.
     @ObservationIgnored private var answeredDevices: Set<String> = []
@@ -711,10 +711,12 @@ final class PhoneModel {
 	private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
 		guard session.authenticated else { throw ChurnError.http(status:401,code:nil,message:nil) }
 		guard let id=session.user?.id, !id.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+			defaults.set(true,forKey:"identityMissing")
 			mustVerify=true
 			return false
 		}
 		guard id == personId else { requireNewSignIn(client); return false }
+		defaults.removeObject(forKey:"identityMissing")
 		user = session.user
 		downloadsOn = session.downloads ?? true
 		return true
@@ -723,7 +725,7 @@ final class PhoneModel {
     /// - Parameter checking: ask Churn whether the saved token still works.
 	private func open(_ client: ChurnClient, checking: Bool, loadLibrary: Bool = true) async {
 		let opening = signOuts
-		openingAccount = personId.map { Self.scope(client.baseURL.absoluteString,$0) }
+		openingClient = client
 		await removalTask?.value
 		guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
 		#if os(iOS)
@@ -731,12 +733,13 @@ final class PhoneModel {
 		guard await finishCleanup(opening), loadLibrary || !Task.isCancelled else { return }
 		#endif
 		offlineLaunch = false
-		mustVerify = !loadLibrary
+		mustVerify = !loadLibrary || defaults.bool(forKey:"identityMissing")
         if checking {
             do {
                 let session = try await client.session()
 				guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
 				guard try accept(session,client) else { return }
+				mustVerify = !loadLibrary
             } catch let error as ChurnError where error.isUnauthorized {
 				guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
 				if let cookie = client.sessionCookie { cookies.deleteCookie(cookie) }
@@ -747,6 +750,7 @@ final class PhoneModel {
                 return
             } catch {
 				guard opening == signOuts, loadLibrary else { return }
+				guard !mustVerify else { return }
 				// Revalidate before account writes.
 				offlineLaunch = true
 				reachable = false
@@ -1087,7 +1091,7 @@ final class PhoneModel {
 						break
 					}
 					if !lookup, request.needsLookup != true, let series, detail != nil || missing.contains(series) {
-						episodeSaves[index].needsLookup = episode?.download == nil
+						episodeSaves[index].needsLookup = !["queued","downloading"].contains(episode?.download?.status ?? "") || (episode?.download?.progress ?? 0) >= 100
 					}
 					continue
 				}
@@ -1393,13 +1397,16 @@ final class PhoneModel {
 	func signOut() { endSession(keepDownloads: false) }
 
 	private func endSession(keepDownloads: Bool) {
-		if !demo, !keepDownloads, let account = openingAccount {
+		let retiring = client ?? (keepDownloads ? nil : openingClient)
+		if !demo, !keepDownloads, let retiring, let personId {
+			let account = Self.scope(retiring.baseURL.absoluteString,personId)
 			#if os(iOS)
 			defaults.set(account,forKey:"cleanupAccount")
 			#endif
 			discardQueue(account)
 		}
-		openingAccount = nil
+		openingClient = nil
+		defaults.removeObject(forKey:"identityMissing")
 		if !demo { defaults.set(true,forKey:"locallySignedOut") }
 		pairingTask?.cancel()
 		pairingTask = nil
@@ -1429,7 +1436,7 @@ final class PhoneModel {
 		#endif
         // Churn stops pushing to this device's Live Activity; asked before
         // the sign-in is cleared below.
-        if let client {
+		if let client = retiring {
 			let cleared = AsyncStream<Void>.makeStream()
 			let cleanup = Task {
 				async let live: Void? = try? client.unregisterLiveActivity()
@@ -1479,7 +1486,7 @@ final class PhoneModel {
 		if keepDownloads { offline.invalidatePreparations() }
 		else { beginDownloadRemoval() }
 		forgetPairing()
-        if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
+        if let cookie = retiring?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil
         user = nil
         downloadsOn = nil

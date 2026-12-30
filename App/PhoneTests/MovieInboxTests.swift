@@ -629,12 +629,12 @@ extension OfflineLibraryTests {
 		#expect(fx.store.saved == nil)
 	}
 
-	@Test func knownDownload() async throws {
+	@Test(arguments:["downloading","completed"]) func knownDownload(_ status:String) async throws {
 		let fx = try await request()
 		fx.useWiFi()
-		fx.reply(library,show(status:"downloading"))
+		fx.reply(library,show(status:status))
 		await fx.poll()
-		#expect(fx.saves.first?.needsLookup != true)
+		#expect((fx.saves.first?.needsLookup == true) == (status=="completed"))
 	}
 
 	@Test func saveAfterImport() async throws {
@@ -1415,6 +1415,9 @@ private struct TimingOutArtwork: HTTPTransport {
 		await fx.refresh()
 		#expect(!fx.sent(catalog))
 		#expect(fx.store.deletes == 0)
+		fx.api.lose(auth)
+		await fx.activate()
+		#expect(fx.phase != .ready)
 		fx.signedIn(StubChurn.sam)
 		await fx.activate()
 		#expect(fx.sent(catalog))
@@ -1934,13 +1937,17 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.received?.contains("50") == true)
 	}
 
-	@Test func recoveryLogout() async {
+	@Test func recoveryLogout() async throws {
 		let fx = paired()
+		let client = ChurnClient(baseURL:StubChurn.baseURL,token:"token-sam",transport:fx.api)
+		fx.cookies.setCookie(try #require(client.sessionCookie))
 		fx.defaults.set(Data([1]),forKey:episodeKey)
 		fx.reply(auth,["authenticated":true])
 		await fx.start()
 		fx.logout()
 		#expect(fx.defaults.data(forKey:episodeKey) == nil)
+		#expect(fx.cookies.all.isEmpty)
+		#expect(await eventually { fx.sent("POST auth/logout") })
 	}
 
 	@Test func staleInbox() async throws {
