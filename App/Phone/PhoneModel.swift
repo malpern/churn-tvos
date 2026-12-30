@@ -745,6 +745,9 @@ final class PhoneModel {
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
+        #if os(iOS)
+        offline.retryShelfRead()
+        #endif
         guard phase == .ready else { return }
         if !demo && needsPushRegistration { push.register() }
         await checkWaitingDevices()

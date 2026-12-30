@@ -1541,6 +1541,21 @@ private final class WaitingForStop: HTTPTransport {
 		#expect(rig.reopened.title("j1") != nil)
 	}
 
+	@Test func unlockingRestoresDownloadsWithoutRelaunch() throws {
+		let file = rig.folder.appending(path:"offline.json")
+		let fm = FileManager.default
+		let data = try Data(contentsOf:file)
+		try fm.removeItem(at:file)
+		try fm.createDirectory(at:file,withIntermediateDirectories:false)
+		let restored = rig.reopened
+		#expect(restored.shelf.unreadable && !restored.shelf.damaged)
+		try fm.removeItem(at:file)
+		try data.write(to:file)
+		restored.retryShelfRead()
+		#expect(!restored.shelf.unreadable)
+		#expect(restored.title("j1") == library.title("j1"))
+	}
+
 	@Test func unreadableShelfSurvivesPendingSignOut() throws {
 		let defaults = freshDefaults()
 		defaults.set(true, forKey: "pendingShelfSignOut")

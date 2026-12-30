@@ -94,6 +94,34 @@ final class OfflineLibrary {
         self.deleteItem = deleteItem ?? { try FileManager.default.removeItem(at: $0) }
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
+        events.library = self
+        if shelf.unreadable {
+            // Wait to attach the delegates until they can identify the
+            // saved tasks. Otherwise reconnect cancels every transfer.
+            pendingSessions = (name, fileConfiguration)
+        } else {
+            restoreShelf()
+            attach(name, fileConfiguration)
+        }
+    }
+
+    @ObservationIgnored private var pendingSessions: (String?, URLSessionConfiguration?)?
+
+    func retryShelfRead() {
+        guard shelf.unreadable, !shelf.damaged else { return }
+        shelf = OfflineShelf(directory: directory)
+        guard !shelf.unreadable else { return }
+        restoreShelf()
+        attachPendingSessions()
+    }
+
+    private func attachPendingSessions() {
+        guard let (name, configuration) = pendingSessions else { return }
+        pendingSessions = nil
+        attach(name, configuration)
+    }
+
+    private func restoreShelf() {
         if defaults?.bool(forKey: "pendingShelfSignOut") == true { prepareSignOut() }
         else { recoverPositions() }
         // Only a server acknowledgement permits recovery of an interrupted
@@ -103,7 +131,9 @@ final class OfflineLibrary {
                 applyAcknowledgement(title)
             }
         }
-        events.library = self
+    }
+
+    private func attach(_ name: String?, _ fileConfiguration: URLSessionConfiguration?) {
         if let name {
             let id = Bundle.main.bundleIdentifier ?? "churn"
             hlsSession = AVAssetDownloadURLSession(configuration: Self.configuration("\(id).\(name).hls"),
@@ -633,6 +663,7 @@ final class OfflineLibrary {
             throw CocoaError(.fileWriteUnknown)
         }
         recoverPositions()
+        attachPendingSessions()
         problems.removeAll()
     }
 
