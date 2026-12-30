@@ -1342,6 +1342,7 @@ final class OfflineLibrary {
     }
 
     private func preserveReports(_ title: OfflineTitle) throws {
+        if hasReceipt(title) || acknowledged[title.id] == title { try invalidateDuplicate(title) }
         try markObsolete(title.supersededStop)
         if title.unsent, acknowledged[title.id] != title, !hasReceipt(title),
            let pairing = title.positionPairing, !pairing.isEmpty {
@@ -1468,8 +1469,23 @@ final class OfflineLibrary {
         return true
     }
 
+    // A failed manual deletion may already have copied this exact report.
+    private func invalidateDuplicate(_ title: OfflineTitle) throws {
+        guard let pairing = title.positionPairing, let id = title.finishedViewing ?? title.positionID else { return }
+        let owner = Data(SHA256.hash(data: Data("paired".utf8) + pairing))
+        let file = retiredFile(title.id, owner)
+        let data: Data
+        do { data = try Data(contentsOf: file) }
+        catch CocoaError.fileReadNoSuchFile { return }
+        if (try? JSONDecoder().decode(RetiredStop.self, from: data))?.resume.id == id {
+            try markObsolete(id)
+        }
+    }
+
     private func applyAcknowledgement(_ title: OfflineTitle) {
         guard shelf.title(title.id) == title else { return }
+        do { try invalidateDuplicate(title) }
+        catch { acknowledged[title.id] = title; return }
         if title.finishedViewing != nil, let receipt = receipt(for: title), title.positionPairing != nil && title.isEpisode && title.isReady {
             // An atomic shelf write can fail even after the video is gone.
             // Keep the receipt until the removal itself has reached disk.

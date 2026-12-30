@@ -62,7 +62,13 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     private var tmdbId: (String) -> Int? = { _ in nil }
 
     /// - Parameter presenter: what to show the player over.
-    init(presenter: @escaping @MainActor () -> UIViewController? = PhonePlayer.topViewController) {
+    private let coordinate: @MainActor (AVPlayer, PlayRequest) -> Void
+
+    init(presenter: @escaping @MainActor () -> UIViewController? = PhonePlayer.topViewController,
+         coordinate: @escaping @MainActor (AVPlayer, PlayRequest) -> Void = {
+             SharePlay.shared.coordinate($0, playing: $1)
+         }) {
+        self.coordinate = coordinate
         self.presenter = presenter
     }
 
@@ -113,7 +119,7 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         guard let controller, let offline else { return }
         closeSession()
         let session = ItemSession(request: request, client: client, offline: offline,
-                                  churnPosition: churnPosition(request.itemId), tmdbId: tmdbId(request.itemId))
+                                  churnPosition: churnPosition(request.itemId), tmdbId: tmdbId(request.itemId), coordinate: coordinate)
         session.ended = { [weak self] next in
             if let next {
                 self?.load(PlayRequest(itemId: next.id, title: next.name))
@@ -334,9 +340,9 @@ final class ItemSession {
 
     func resumePosition(_ download: OfflineTitle?, server: Int?) -> Int? {
         if let retired = offline.retiredPosition(request.itemId, client: client) { return retired }
-        guard let download, download.isReady || (download.unsent && offline.ownsPosition(download, client: client)) else { return server }
+        guard let download else { return server }
         if let local = offline.localResume(download, client: client, server: server) { return local }
-        guard offline.ownsPosition(download, client: client) else { return server }
+        guard download.isReady || download.unsent, offline.ownsPosition(download, client: client) else { return server }
         if download.finishedViewing != nil { return 0 }
         return OfflineStart.positionTicks(local: download, churn: server)
     }

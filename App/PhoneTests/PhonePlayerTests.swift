@@ -1216,6 +1216,25 @@ private final class WaitingForStop: HTTPTransport {
         #expect(rig.offline.title("j1") == nil)
     }
 
+    @Test func failedRemovalThenAutoDelete() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
+                                     deleteItem: { _ in throw CocoaError(.fileWriteNoPermission) })
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: rig.server)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
+        await library.remove(first.id)
+        #expect(library.title(first.id)?.isReady == true)
+        let restored = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        _ = await restored.syncPosition(try #require(restored.title("j1")),client:client)
+        #expect(restored.title("j1") == nil)
+        let next = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        #expect(next.retiredPosition("j1",client:client) == nil)
+        await next.syncLocalPositions(client)
+        #expect(rig.server.requests.filter { $0 == "PUT playback/items/j1/stop" }.count == 1)
+    }
+
     @Test(arguments:[true,false]) func failedRemovalPreservesUnsentHistory(replay:Bool) async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -1778,6 +1797,11 @@ private final class WaitingForStop: HTTPTransport {
         await reopened.syncLocalPositions(sam)
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
         reopened.selectPairing(lee)
+        var transfer = try #require(reopened.title("j1"))
+        transfer.state = .downloading(progress:0.2)
+        let session = ItemSession(request:PlayRequest(itemId:"j1",title:"Show"),client:lee,
+                                  offline:reopened,churnPosition:nil,coordinate:{ _,_ in })
+        #expect(session.resumePosition(transfer,server:5) == 42)
         #expect(reopened.localResume(title, client: lee, server: 5) == 42)
         await reopened.syncLocalPositions(lee)
         #expect(rig.server.requested("POST playback/items/j1/stop"))
@@ -2608,7 +2632,7 @@ private final class Rig: LibraryRig {
         window.windowLevel = .normal
         window.isHidden = false
         self.window = window
-        player = PhonePlayer(presenter: { window.rootViewController })
+        player = PhonePlayer(presenter: { window.rootViewController }, coordinate: { _,_ in })
         try super.init(segments: segments, next: next, savedEpisodes: savedEpisodes, duration: duration)
         player.closed = { [weak self] in self?.closed += 1 }
     }
