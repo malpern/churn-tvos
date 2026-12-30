@@ -95,9 +95,9 @@ import Testing
     @Test func gettingAMovieInTheDemoStartsADownload() async throws {
         let (model, _) = demoRig()
         await model.start()
-        model.signIn(presenting: FakeApprovalPage())
-        #expect(await eventually(.seconds(10)) { model.phase == .ready })
-        let results = try await model.client!.search("dune").results
+		try #require(await model.signInHere(Demo.baseURL) { _ in })
+		let client = try #require(model.client)
+		let results = try await client.search("dune").results
         let dune = try #require(results.first { $0.title == "Dune" })
         await model.get(dune)
         let arrival = try #require(model.arrivals[dune.key])
