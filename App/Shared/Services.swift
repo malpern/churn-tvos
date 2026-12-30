@@ -9,6 +9,17 @@ protocol PairingStore {
     func delete()
 }
 
+enum PairingAccessError: Error, Equatable {
+    case locked, unreadable(Int32), damaged
+}
+
+/// Phone and Mac startup must distinguish a missing pairing from a failed read.
+/// The TV has a separate store and migration path.
+protocol PhonePairingStore: PairingStore {
+    /// Only a missing item returns nil. Do not replace data after a failed read.
+    func lookupPairing() throws -> Household?
+}
+
 /// Churn's session cookie, which posters and streams need. The apps use
 /// `HTTPCookieStorage.shared`; unit tests a jar of their own.
 protocol CookieJar: AnyObject {
@@ -29,7 +40,8 @@ enum UnitTests {
 
 /// A pairing kept in memory only: the demo's, so a demo launch never
 /// touches the real pairing in the Keychain.
-final class InMemoryPairingStore: PairingStore {
+final class InMemoryPairingStore: PhonePairingStore {
+    func lookupPairing() -> Household? { household }
     private var household: Household?
 
     func load() -> Household? { household }
