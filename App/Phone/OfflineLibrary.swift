@@ -517,11 +517,16 @@ final class OfflineLibrary {
         let id: UUID
         let owner: Data
         let ticks: Int
+        var report: PlaybackReport?
         var synchronized = false
     }
 
     private func cookieFolder(_ title: OfflineTitle) -> URL? {
-        title.downloadID.map { directory.appending(path: "resume-" + $0.uuidString) }
+        if let id = title.downloadID { return directory.appending(path: "resume-" + id.uuidString) }
+        guard let path = title.path else { return nil }
+        let copy = [title.id, path, String(title.addedAt.timeIntervalSinceReferenceDate.bitPattern)].joined(separator: "\0")
+        let digest = SHA256.hash(data: Data(copy.utf8)).map { String(format: "%02x", $0) }.joined()
+        return directory.appending(path: "resume-legacy-" + digest)
     }
 
     private func cookieFile(_ title: OfflineTitle, owner: Data) -> URL? {
@@ -535,10 +540,49 @@ final class OfflineLibrary {
         return Data(SHA256.hash(data: Data((client.baseURL.absoluteString + "\0" + cookie.value).utf8)))
     }
 
+
+    private func resumeOwner(_ client: ChurnClient?) -> Data? {
+        guard let client else { return nil }
+        guard let owner = pairing(client) else { return cookieOwner(client) }
+        guard selectedPairing == nil || selectedPairing == owner else { return nil }
+        return Data(SHA256.hash(data: Data("paired".utf8) + owner))
+    }
+
+    private func savedResume(_ file: URL) -> CookieResume? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode(CookieResume.self, from: data)
+    }
+
+    private func confirmResume(_ file: URL, owner: Data, id: UUID) {
+        guard var saved = savedResume(file), saved.owner == owner, saved.id == id else { return }
+        saved.synchronized = true
+        try? JSONEncoder().encode(saved).write(to: file, options: .atomic)
+    }
+
+    func syncLocalPositions(_ client: ChurnClient) async {
+        guard let owner = resumeOwner(client) else { return }
+        let generation = downloadGeneration
+        let pinned = sessionCookie(client)
+        for title in shelf.titles where title.isReady {
+            guard let file = cookieFile(title, owner: owner),
+                  let saved = savedResume(file), saved.owner == owner, !saved.synchronized,
+                  let report = saved.report else { continue }
+            _ = await ordered(title.id) { [self] in
+                guard generation == downloadGeneration, sameCopy(title), owner == resumeOwner(client),
+                      !activePlayback.contains(title.id), opening[title.id] == nil,
+                      let current = savedResume(file), current.id == saved.id, !current.synchronized,
+                      (try? await client.report(itemId: title.id, .stop, report, viewing: saved.id,
+                                                expectedCookie: pinned)) != nil,
+                      generation == downloadGeneration, sameCopy(title) else { return false }
+                confirmResume(file, owner: owner, id: saved.id)
+                return true
+            }
+        }
+    }
+
     func localResume(_ title: OfflineTitle, client: ChurnClient?, server: Int? = nil) -> Int? {
-        if let owner = cookieOwner(client), let file = cookieFile(title, owner: owner),
-           let data = try? Data(contentsOf: file),
-           let saved = try? JSONDecoder().decode(CookieResume.self, from: data), saved.owner == owner {
+        if let owner = resumeOwner(client), let file = cookieFile(title, owner: owner),
+           let saved = savedResume(file), saved.owner == owner {
             return saved.synchronized ? (server ?? saved.ticks) : saved.ticks
         }
         guard client == nil, selectedPairing == nil else { return nil }
@@ -709,19 +753,19 @@ final class OfflineLibrary {
         // Only unsent cookie positions override the server for this same session.
         let cookieOnly = client.map { pairing($0) == nil } ?? false
         let pinned = client.flatMap(sessionCookie)
-        let identity = cookieOwner(client)
+        let identity = resumeOwner(client)
         if cookieOnly {
             guard let identity else { return }
             if let original = cookieOwners[viewing], original != identity { return }
         }
+        let preserve = cookieOnly || protectedPosition(title.id, owner: owners[viewing])
         let cookiePosition = UUID()
-        if cookieOnly, activePlayback.contains(title.id), matches(title, viewing: viewing),
+        if preserve, activePlayback.contains(title.id), matches(title, viewing: viewing),
            let owner = identity, let file = cookieFile(title, owner: owner) {
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks)
+            let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks, report: report)
             try? JSONEncoder().encode(record).write(to: file, options: .atomic)
         }
-        let preserve = cookieOnly || protectedPosition(title.id, owner: owners[viewing])
         let replay = !preserve && kind == .start && activePlayback.contains(title.id) && shelf.title(title.id)?.finishedViewing != nil
         // A very short replay can finish before its first progress sample.
         // Its completion is already durable. Report the start without replacing it.
@@ -767,6 +811,9 @@ final class OfflineLibrary {
                     $0.unsent = true
                 }
                 shelf = updated
+                if let owner = identity, let file = cookieFile(title, owner: owner) {
+                    try? FileManager.default.removeItem(at: file)
+                }
                 if let oldReceipt { try? FileManager.default.removeItem(at: oldReceipt) }
             } catch {
                 // The persisted completion still permits removal. Do not let
@@ -801,15 +848,10 @@ final class OfflineLibrary {
                 guard canReport(title, viewing: viewing),
                       shelf.title(title.id)?.finishedViewing != viewing else { return true }
             }
-            let key = kind == .stop && !preserve ? position : nil
+            let key = kind == .stop ? (preserve ? cookiePosition : position) : nil
             guard (try? await client.report(itemId: title.id, kind, report, viewing: key, expectedCookie: pinned)) != nil else { return false }
-            if cookieOnly, generation == downloadGeneration, let owner = identity, let file = cookieFile(title, owner: owner),
-               let data = try? Data(contentsOf: file),
-               let saved = try? JSONDecoder().decode(CookieResume.self, from: data),
-               saved.id == cookiePosition, saved.owner == identity {
-                var confirmed = saved
-                confirmed.synchronized = true
-                try? JSONEncoder().encode(confirmed).write(to: file, options: .atomic)
+            if preserve, generation == downloadGeneration, let owner = identity, let file = cookieFile(title, owner: owner) {
+                confirmResume(file, owner: owner, id: cookiePosition)
             }
             if matches(title, viewing: viewing), let current = shelf.title(title.id),
                current.positionID == position, current.finishedViewing == nil {
@@ -929,6 +971,11 @@ final class OfflineLibrary {
 
     private func applyAcknowledgement(_ title: OfflineTitle) {
         guard shelf.title(title.id) == title else { return }
+        if title.finishedViewing != nil, let folder = cookieFolder(title),
+           FileManager.default.fileExists(atPath: folder.path) {
+            guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil),
+                  files.allSatisfy({ savedResume($0)?.synchronized == true }) else { return }
+        }
         if title.finishedViewing != nil, let receipt = receipt(for: title), title.positionPairing != nil && title.isEpisode && title.isReady {
             // An atomic shelf write can fail even after the video is gone.
             // Keep the receipt until the removal itself has reached disk.

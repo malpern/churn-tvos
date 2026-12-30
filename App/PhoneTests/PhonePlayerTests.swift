@@ -917,6 +917,39 @@ private final class WaitingForStop: HTTPTransport {
         #expect(rig.offline.localResume(first, client: client) == nil)
     }
 
+    @Test(arguments: [true, false])
+    func reconnectRestoresOnlyTheOriginalViewerOnLegacyDownloads(cookie: Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        var shelf = OfflineShelf(directory: rig.folder)
+        try shelf.update("j1") { $0.downloadID = nil }
+        let sam = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: rig.server)
+        let lee = ChurnClient(baseURL: StubChurn.baseURL, token: cookie ? nil : "lee", transport: rig.server)
+        func open() -> OfflineLibrary {
+            let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+            library.sessionCookie = { $0.signedIn(with: "lee-cookie").sessionCookie }
+            return library
+        }
+        let library = open()
+        var title = try #require(library.title("j1"))
+        library.finishEpisode(title, viewing: library.beginViewing(title.id), ticks: Ticks.ticks(8), client: sam)
+        let pending = library.shelf.unsent
+        library.selectPairing(lee)
+        title.positionTicks = 42
+        await library.reportPlayback(title, viewing: library.beginViewing(title.id, client: lee),
+                                     kind: .stop, report: title.stopReport, client: lee, online: false)
+        let reopened = open()
+        reopened.selectPairing(sam)
+        await reopened.syncLocalPositions(sam)
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        reopened.selectPairing(lee)
+        #expect(reopened.localResume(title, client: lee, server: 5) == 42)
+        await reopened.syncLocalPositions(lee)
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+        #expect(reopened.localResume(title, client: lee, server: 5) == 5)
+        #expect(reopened.shelf.unsent == pending)
+    }
+
     @Test func cookieResumeStaysWithTheSameSessionAcrossLaunches() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }

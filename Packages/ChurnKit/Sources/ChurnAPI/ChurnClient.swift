@@ -163,8 +163,10 @@ public struct ChurnClient: Sendable, Equatable {
         let config = transport.session.configuration
         guard config.httpShouldSetCookies,
               let matches = config.httpCookieStorage?.cookies?.filter({
-                  $0.name == "churn_session" && !$0.value.isEmpty &&
-                  $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == baseURL.host
+                  let domain = $0.domain.lowercased()
+                  let host = baseURL.host?.lowercased() ?? ""
+                  return $0.name == "churn_session" && !$0.value.isEmpty &&
+                      (domain == host || domain == "." + host || (domain.hasPrefix(".") && host.hasSuffix(domain)))
               }), matches.count == 1 else { return nil }
         guard let cookie = matches.first, config.httpCookieStorage?.cookies(for: url("playback/items"))?.contains(where: {
             $0.name == cookie.name && $0.value == cookie.value
