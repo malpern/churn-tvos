@@ -707,6 +707,7 @@ final class OfflineLibrary {
         let key: UUID
         let client: ChurnClient?
         let cookie: Data?
+        let pairing: Data?
     }
 
     @ObservationIgnored private var opening: [String: Opening] = [:]
@@ -717,11 +718,15 @@ final class OfflineLibrary {
 
     func isOpening(_ id: String, key: UUID) -> Bool {
         guard let pending = opening[id], pending.key == key else { return false }
+        guard pending.pairing == selectedPairing else { return false }
+        if let client = pending.client, let bearer = pairing(client), let selectedPairing {
+            return bearer == selectedPairing
+        }
         return pending.cookie == cookieOwner(pending.client)
     }
 
     func openingDownload(_ id: String, key: UUID, client: ChurnClient? = nil) {
-        opening[id] = Opening(key: key, client: client, cookie: cookieOwner(client))
+        opening[id] = Opening(key: key, client: client, cookie: cookieOwner(client), pairing: selectedPairing)
     }
 
     @discardableResult
@@ -838,21 +843,21 @@ final class OfflineLibrary {
         let identity = cookieOwners[viewing]
         let owner = reportingOwner(client)
         let pinned = sessionCookie(client)
+        guard let owner, client.token != nil || (identity != nil && identity == cookieOwner(client)) else { return }
+        // Publish synchronously. A newer viewing can supersede this stop
+        // while the network waits for earlier requests in the same session.
+        let file = retiredFile(id, owner)
+        var saved: Data?
+        if kind == .stop, defaults?.bool(forKey: "pendingShelfSignOut") != true,
+           outlivedCopy || FileManager.default.fileExists(atPath: file.path) {
+            let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
+            do { saved = try retire(id, resume) }
+            catch { problems[id] = OfflineStorage.failureMessage(error) }
+        }
         _ = await ordered(id) { [self] in
-            guard generation == downloadGeneration else { return false }
-            if client.token == nil {
-                guard let identity, !identity.isEmpty, identity == cookieOwner(client) else { return false }
-            }
+            guard generation == downloadGeneration, owner == reportingOwner(client) else { return false }
+            if let saved, (try? Data(contentsOf: file)) != saved { return false }
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
-            guard let owner, owner == reportingOwner(client) else { return false }
-            let file = retiredFile(id, owner)
-            var saved: Data?
-            if kind == .stop, defaults?.bool(forKey: "pendingShelfSignOut") != true,
-               outlivedCopy || FileManager.default.fileExists(atPath: file.path) {
-                let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
-                do { saved = try retire(id, resume) }
-                catch { problems[id] = OfflineStorage.failureMessage(error) }
-            }
             guard online, (try? await client.report(itemId: id, kind, report, viewing: saved == nil ? nil : viewing,
                                             expectedCookie: pinned)) != nil else { return false }
             if let saved, generation == downloadGeneration, (try? Data(contentsOf: file)) == saved {
@@ -975,7 +980,7 @@ final class OfflineLibrary {
                 // stop could overwrite its newer position after a relaunch.
                 let safeToSend = !shelf.persistedUnsent.contains { $0.id == title.id }
                 shelf = updated
-                if !safeToSend {
+                if !safeToSend || !online || client == nil {
                     if let current = shelf.title(title.id), let identity,
                        let previous = shelf.persistedUnsent.first(where: { $0.id == title.id }),
                        let key = previous.positionID, previous.positionPairing == current.positionPairing {

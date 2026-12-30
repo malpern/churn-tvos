@@ -1029,6 +1029,57 @@ private final class WaitingForStop: HTTPTransport {
         #expect(reopened.retiredPosition(title.id, client:other) == nil)
     }
 
+    @Test func changingBearerInvalidatesOpening() throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: rig.server)
+        let key = UUID()
+        rig.offline.selectPairing(client)
+        rig.offline.openingDownload("j1", key: key, client: client)
+        #expect(rig.offline.isOpening("j1", key: key))
+        rig.offline.selectPairing(client.signedIn(with: "lee"))
+        #expect(rig.offline.openingChangedAccount("j1", key: key))
+    }
+
+    @Test func offlineFirstStopWarnsWhenShelfCannotSave() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: rig.server)
+        let title = try #require(library.title("j1"))
+        let file = rig.folder.appending(path: "offline.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        var warned = false
+        await library.reportPlayback(title, viewing: library.beginViewing(title.id), kind: .stop,
+                                     report: title.stopReport, client: client, online: false) { warned = true }
+        #expect(warned)
+    }
+
+    @Test func commentaryStopIsDurableWhileWaitingForStart() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let slow = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: transport)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: rig.server)
+        var title = try #require(library.title("j1"))
+        let key = library.beginViewing(title.id, stream: true, client: client)
+        await library.remove(title.id)
+        let start = Task { await library.reportStream(title.id, viewing:key, kind:.start, report:title.stopReport, client:slow) }
+        try #require(await eventually { transport.waiting != nil })
+        let previous = library.reportTicket(title.id)
+        title.positionTicks = 77
+        let stop = Task { await library.reportPlayback(title, viewing:key, kind:.stop, report:title.stopReport, client:client) }
+        try #require(await eventually { library.reportTicket(title.id) != previous })
+        #expect(library.retiredPosition(title.id,client:client) == 77)
+        transport.release()
+        await start.value
+        await stop.value
+        #expect(library.retiredPosition(title.id,client:client) == nil)
+    }
+
     @Test(arguments: [204,404,405])
     func retiredCompletionClearsOnlyTheServerSeed(status: Int) async throws {
         let rig = try LibraryRig(savedEpisodes: true)
