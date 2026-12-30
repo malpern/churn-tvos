@@ -959,7 +959,23 @@ private final class WaitingForStop: HTTPTransport {
         #expect(reopened.shelf.unsent == pending)
     }
 
-    @Test func rotatedCookieDoesNotTrapEvictedCopy() async throws {
+    @Test func signOutHidesFilesEvenWhenDeletionFails() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
+                                     deleteItem: { _ in throw CocoaError(.fileWriteNoPermission) })
+        await library.removeAll()
+        #expect(library.playableURL("j1") == nil)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        #expect(reopened.playableURL("j1") == nil)
+        #expect(reopened.title("j1") == nil)
+        #expect(reopened.shelf.title("j1")?.removalRequested == true)
+        reopened.reconcile(reopened.shelf.titles, running: [])
+        #expect(reopened.shelf.title("j1") == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func rotatedCookieDoesNotTrapEvictedCopy(stream: Bool) async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = rig.offline
@@ -976,8 +992,14 @@ private final class WaitingForStop: HTTPTransport {
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         reopened.sessionCookie = { $0.signedIn(with: "first").sessionCookie }
+        if stream {
+            first.positionTicks = 77
+            let key = reopened.beginViewing(first.id, stream: true, client: client)
+            await reopened.reportStream(first.id, viewing: key, kind: .stop, report: first.stopReport, client: client)
+        }
         await reopened.syncLocalPositions(client)
-        #expect(rig.server.requested("POST playback/items/j1/stop"))
+        #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == (stream ? 77 : 55))
     }
 
     @Test func missingVideoAloneDoesNotAcknowledgeACompletion() async throws {

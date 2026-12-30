@@ -580,7 +580,8 @@ final class PhoneModel {
         ratings.clear()
         watchLater.clear()
         defaults.removeObject(forKey: "usedPlayOnTV")
-        Task { await offline.removeAll() }
+        offline.prepareSignOut()
+        Task { await offline.finishSignOut() }
         store.delete()
         if let cookie = client?.sessionCookie { cookies.deleteCookie(cookie) }
         client = nil

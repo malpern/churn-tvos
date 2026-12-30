@@ -90,6 +90,7 @@ final class OfflineLibrary {
         self.deleteItem = deleteItem ?? { try FileManager.default.removeItem(at: $0) }
         artworkTransport = artwork
         shelf = OfflineShelf(directory: directory)
+        if defaults?.bool(forKey: "pendingShelfSignOut") == true { prepareSignOut() }
         // Only a server acknowledgement permits recovery of an interrupted
         // deletion. A missing or evicted video by itself says nothing about sync.
         for title in shelf.unsent where title.isReady {
@@ -217,10 +218,14 @@ final class OfflineLibrary {
 
     // MARK: Asking
 
-    func title(_ id: String) -> OfflineTitle? { shelf.title(id) }
+    func title(_ id: String) -> OfflineTitle? {
+        guard let title = shelf.title(id), title.signedOut != true else { return nil }
+        return title
+    }
 
     /// Why a download didn't start or didn't finish.
     func problem(_ id: String) -> String? {
+        guard shelf.title(id)?.signedOut != true else { return nil }
         if case let .failed(message) = shelf.title(id)?.state { return message }
         return problems[id]
     }
@@ -238,13 +243,15 @@ final class OfflineLibrary {
 
     /// The saved poster or still, shown when there's no connection.
     func artwork(_ id: String) -> URL? {
+        guard shelf.title(id)?.signedOut != true else { return nil }
         let url = directory.appending(path: "art/\(id).jpg")
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     /// The captions saved with a download, as WebVTT.
     func captions(_ id: String) -> String? {
-        try? String(contentsOf: directory.appending(path: "captions/\(id).vtt"), encoding: .utf8)
+        guard shelf.title(id)?.signedOut != true else { return nil }
+        return try? String(contentsOf: directory.appending(path: "captions/\(id).vtt"), encoding: .utf8)
     }
 
     /// The next saved episode of the same show, to go on to offline.
@@ -262,7 +269,8 @@ final class OfflineLibrary {
     /// Asks Churn for the stream at download quality and saves it.
     func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil) async {
         if case .downloading = shelf.title(itemId)?.state { return }
-        guard !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
+        guard defaults?.bool(forKey: "pendingShelfSignOut") != true,
+              !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
         let attempt = UUID()
         preparing[itemId] = attempt
@@ -309,6 +317,11 @@ final class OfflineLibrary {
             title.downloadID = attempt
             let wifiOnly = !allowsCellular
             title.wifiOnly = wifiOnly
+            defer {
+                if shelf.title(itemId)?.downloadID != attempt, let folder = cookieFolder(title) {
+                    try? FileManager.default.removeItem(at: folder)
+                }
+            }
             if let owner = initialOwner, initialTicks > 0, let file = cookieFile(title, owner: owner) {
                 try writeResume(CookieResume(id: UUID(), owner: owner, ticks: initialTicks, synchronized: true), to: file)
             }
@@ -323,7 +336,9 @@ final class OfflineLibrary {
                 try preserveReports(previous)
                 try deleteVideo(previous)
             }
-            try shelf.add(title)
+            var updated = shelf
+            try updated.add(title)
+            shelf = updated
             if let previous { clearHistory(previous) }
             let description = Self.taskDescription(for: title)
             switch item.playbackMethod {
@@ -466,6 +481,7 @@ final class OfflineLibrary {
                 }
             }
         } catch {
+            if shelf.title(id)?.signedOut == true { return }
             if shelf.title(id)?.isReady == true {
                 problems[id] = String(localized: "Churn couldn't remove the video. Try again.")
                 return
@@ -498,13 +514,21 @@ final class OfflineLibrary {
     }
 
     private func removeDownloadDetails(_ id: String) {
-        if let art = artwork(id) { try? FileManager.default.removeItem(at: art) }
+        try? FileManager.default.removeItem(at: directory.appending(path: "art/\(id).jpg"))
         try? FileManager.default.removeItem(at: directory.appending(path: "captions/\(id).vtt"))
         problems[id] = nil
     }
 
     /// Signing out takes the household's downloads with it.
-    func removeAll() async {
+    func prepareSignOut() {
+        defaults?.set(true, forKey: "pendingShelfSignOut")
+        do {
+            try shelf.markSignedOut()
+            defaults?.removeObject(forKey: "pendingShelfSignOut")
+        } catch {
+            // In memory the old downloads are already inaccessible.
+            // Retry the durable mark at launch before exposing any files.
+        }
         storagePrompt = nil
         downloadGeneration += 1
         opening.removeAll()
@@ -516,8 +540,18 @@ final class OfflineLibrary {
         owners.removeAll()
         viewings.removeAll()
         activePlayback.removeAll()
-        for title in shelf.titles { await remove(title.id) }
         try? FileManager.default.removeItem(at: outbox)
+    }
+
+    func removeAll() async {
+        prepareSignOut()
+        await finishSignOut()
+    }
+
+    func finishSignOut() async {
+        for title in shelf.titles where title.signedOut == true {
+            if shelf.title(title.id)?.signedOut == true { await remove(title.id) }
+        }
     }
 
     // Only the latest viewing of this exact copy may schedule or confirm removal.
@@ -615,7 +649,7 @@ final class OfflineLibrary {
         await syncRetired(client, owner: owner, generation: generation, pinned: pinned)
         guard generation == downloadGeneration, resumeOwner(client) == owner else { return }
         for (file, record) in pendingWrites { try? writeResume(record, to: file) }
-        for title in shelf.titles {
+        for title in shelf.titles where title.signedOut != true {
             guard let file = cookieFile(title, owner: owner),
                   let saved = savedResume(file), saved.owner == owner, !saved.synchronized,
                   let report = saved.report else { continue }
@@ -718,7 +752,7 @@ final class OfflineLibrary {
 
     func sameCopy(_ title: OfflineTitle) -> Bool {
         guard let copy = shelf.title(title.id) else { return false }
-        return copy.isReady && copy.downloadID == title.downloadID &&
+        return copy.signedOut != true && copy.isReady && copy.downloadID == title.downloadID &&
             copy.addedAt == title.addedAt && copy.path == title.path
     }
 
@@ -780,6 +814,7 @@ final class OfflineLibrary {
         }
         let generation = downloadGeneration
         let identity = cookieOwners[viewing]
+        let owner = resumeOwner(client)
         let pinned = sessionCookie(client)
         _ = await ordered(id) { [self] in
             guard generation == downloadGeneration else { return false }
@@ -787,7 +822,14 @@ final class OfflineLibrary {
                 guard let identity, !identity.isEmpty, identity == cookieOwner(client) else { return false }
             }
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
-            return (try? await client.report(itemId: id, kind, report, expectedCookie: pinned)) != nil
+            guard let owner, owner == resumeOwner(client) else { return false }
+            let file = retiredFile(id, owner)
+            let old = try? Data(contentsOf: file)
+            guard (try? await client.report(itemId: id, kind, report, expectedCookie: pinned)) != nil else { return false }
+            if generation == downloadGeneration, let old, (try? Data(contentsOf: file)) == old {
+                try? FileManager.default.removeItem(at: file)
+            }
+            return true
         }
     }
 

@@ -37,6 +37,7 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     public var wifiOnly: Bool?
     /// Keep tracking a cancelled transfer until its final callback releases its file.
     public var removalRequested: Bool?
+    public var signedOut: Bool?
     /// Where playback stopped on this device.
     public var positionTicks: Int
     /// The position hasn't reached Churn yet: watched offline.
@@ -103,12 +104,12 @@ public struct OfflineShelf: Sendable {
 
     /// Movies, newest first.
     public var movies: [OfflineTitle] {
-        titles.filter { !$0.isEpisode }.sorted { $0.addedAt > $1.addedAt }
+        titles.filter { $0.signedOut != true && !$0.isEpisode }.sorted { $0.addedAt > $1.addedAt }
     }
 
     /// Episodes by show, each show's in order, shows newest first.
     public var shows: [(name: String, episodes: [OfflineTitle])] {
-        let grouped = Dictionary(grouping: titles.filter(\.isEpisode)) { $0.seriesName ?? "" }
+        let grouped = Dictionary(grouping: titles.filter { $0.signedOut != true && $0.isEpisode }) { $0.seriesName ?? "" }
         return grouped
             .map { name, episodes in
                 (name, episodes.sorted { ($0.seasonNumber ?? 0, $0.episodeNumber ?? 0) < ($1.seasonNumber ?? 0, $1.episodeNumber ?? 0) })
@@ -119,7 +120,15 @@ public struct OfflineShelf: Sendable {
     public var totalBytes: Int64 { titles.compactMap(\.bytes).reduce(0, +) }
 
     /// Titles whose offline position hasn't reached Churn.
-    public var unsent: [OfflineTitle] { titles.filter(\.unsent) }
+    public var unsent: [OfflineTitle] { titles.filter { $0.signedOut != true && $0.unsent } }
+
+    public mutating func markSignedOut() throws {
+        for i in titles.indices {
+            titles[i].signedOut = true
+            titles[i].removalRequested = true
+        }
+        try save()
+    }
 
     public mutating func add(_ title: OfflineTitle) throws {
         titles.removeAll { $0.id == title.id }
