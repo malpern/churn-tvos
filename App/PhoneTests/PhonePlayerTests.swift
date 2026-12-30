@@ -1127,7 +1127,8 @@ private final class WaitingForStop: HTTPTransport {
         #expect(library.retiredPosition(title.id, client: client) == nil)
     }
 
-    @Test(arguments: [false, true]) func commentaryAdvancesAfterManualRemoval(confirmed: Bool) async throws {
+    @Test(arguments: ["offline","lost","disk"]) func commentaryAdvancesAfterManualRemoval(mode:String) async throws {
+        let confirmed = mode == "lost"
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = rig.offline
@@ -1137,14 +1138,45 @@ private final class WaitingForStop: HTTPTransport {
         title.positionTicks = 55
         await library.reportPlayback(title, viewing: key, kind: .progress, report: title.stopReport, client: client, online: confirmed)
         await library.remove(title.id)
+        let folder = rig.folder.appending(path:"pending-stops")
+        if mode == "disk" {
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath:folder.path)
+        }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath:folder.path) }
         if confirmed { rig.server.lose("POST playback/items/j1/stop") }
         title.positionTicks = 77
         await library.reportPlayback(title, viewing: key, kind: .stop, report: title.stopReport, client: client)
+        if mode == "disk" {
+            await library.syncLocalPositions(client)
+            #expect(!rig.server.requested("POST playback/items/j1/stop"))
+            #expect(library.retiredPosition(title.id,client:client) == 77)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath:folder.path)
+            await library.syncLocalPositions(client)
+        }
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         await reopened.syncLocalPositions(client)
         let route = "POST playback/items/j1/stop"
         #expect(rig.server.requests.filter { $0 == route }.count == (confirmed ? 2 : 1))
         #expect(rig.server.body(of: route)?["positionTicks"] as? Int == 77)
+    }
+
+    @Test func leftoverDetailsCannotFollowANewDownload() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let manager = FileManager.default
+        let folder = rig.folder.appending(path:"captions")
+        let file = folder.appending(path:"j1.vtt")
+        try manager.createDirectory(at:folder, withIntermediateDirectories:true)
+        try Data("old".utf8).write(to:file)
+        try manager.setAttributes([.posixPermissions:0o500],ofItemAtPath:folder.path)
+        defer { try? manager.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path) }
+        await rig.offline.removeAll()
+        try #require(manager.fileExists(atPath:file.path))
+        try manager.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path)
+        let client = ChurnClient(baseURL:StubChurn.baseURL, token:"new", transport:rig.server)
+        await rig.offline.download("j1",seriesId:"show",client:client)
+        try #require(rig.offline.title("j1") != nil)
+        #expect(rig.offline.captions("j1") == nil)
     }
 
     @Test func failedOutboxCleanupRetainsSignOutMarker() async throws {
@@ -1244,6 +1276,11 @@ private final class WaitingForStop: HTTPTransport {
                                      report: first.stopReport, client: nil)
         let local = try #require(library.title(first.id))
         #expect(local.positionTicks == 55)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.selectPairing(client)
+        let player = ItemSession(request: PlayRequest(itemId:first.id, title:"Show"), client:nil,
+                                 offline:reopened, churnPosition:nil, coordinate:{ _,_ in })
+        #expect(player.resumePosition(reopened.title(first.id), server:nil) == 55)
         _ = await library.syncPosition(local, client: client)
         #expect(!rig.server.requested("POST playback/items/j1/stop"))
     }

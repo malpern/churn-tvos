@@ -344,6 +344,8 @@ final class OfflineLibrary {
                 try preserveReports(previous)
                 try deleteVideo(previous)
             }
+            // A past sign-out can leave side files when storage is read-only.
+            try clearDetails(item.id)
             var updated = shelf
             try updated.add(title)
             shelf = updated
@@ -523,9 +525,15 @@ final class OfflineLibrary {
         }
     }
 
+    private func clearDetails(_ id: String) throws {
+        for path in ["art/\(id).jpg","captions/\(id).vtt"] {
+            do { try FileManager.default.removeItem(at: directory.appending(path: path)) }
+            catch CocoaError.fileNoSuchFile {}
+        }
+    }
+
     private func removeDownloadDetails(_ id: String) {
-        try? FileManager.default.removeItem(at: directory.appending(path: "art/\(id).jpg"))
-        try? FileManager.default.removeItem(at: directory.appending(path: "captions/\(id).vtt"))
+        try? clearDetails(id)
         problems[id] = nil
     }
 
@@ -549,6 +557,7 @@ final class OfflineLibrary {
         streaming.removeAll()
         cookieOwners.removeAll()
         pendingWrites.removeAll()
+        pendingRetired.removeAll()
         owners.removeAll()
         viewings.removeAll()
         activePlayback.removeAll()
@@ -593,7 +602,6 @@ final class OfflineLibrary {
             guard let owner = pairing(client) else { return false }
             return title.positionPairing == owner
         }
-        if let selectedPairing { return title.positionPairing == selectedPairing }
         return title.positionPairing?.isEmpty ?? true
     }
 
@@ -632,7 +640,7 @@ final class OfflineLibrary {
     }
 
     private func reportingOwner(_ client: ChurnClient?) -> Data? {
-        guard let client else { return selectedPairing == nil ? Data("device".utf8) : nil }
+        guard let client else { return Data("device".utf8) }
         guard let owner = pairing(client) else { return cookieOwner(client) }
         guard selectedPairing == nil || selectedPairing == owner else { return nil }
         return Data(SHA256.hash(data: Data("paired".utf8) + owner))
@@ -696,7 +704,7 @@ final class OfflineLibrary {
            let saved = savedResume(file), saved.owner == owner {
             return saved.synchronized ? (server ?? saved.ticks) : saved.ticks
         }
-        guard client == nil, selectedPairing == nil else { return nil }
+        guard client == nil else { return nil }
         return title.localResumeTicks
     }
 
@@ -854,10 +862,14 @@ final class OfflineLibrary {
         var saved: Data?
         // A start alone does not establish that playback advanced.
         if kind != .start, defaults?.bool(forKey: "pendingShelfSignOut") != true,
-           outlivedCopy || FileManager.default.fileExists(atPath: file.path) {
+           outlivedCopy || pendingRetired[file] != nil || FileManager.default.fileExists(atPath: file.path) {
             let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
             do { saved = try retire(id, resume) }
-            catch { problems[id] = OfflineStorage.failureMessage(error) }
+            catch {
+                pendingRetired[file] = RetiredStop(item:id, resume:resume)
+                problems[id] = OfflineStorage.failureMessage(error)
+                return
+            }
         }
         _ = await ordered(id) { [self] in
             guard generation == downloadGeneration, owner == reportingOwner(client) else { return false }
@@ -916,6 +928,7 @@ final class OfflineLibrary {
                                       supersedes: retiredStop(title.id, owner)?.resume.id)
             do {
                 try writeResume(record, to: file)
+                pendingRetired[retiredFile(title.id, owner)] = nil
                 try? FileManager.default.removeItem(at: retiredFile(title.id, owner))
             }
             catch {
@@ -970,6 +983,7 @@ final class OfflineLibrary {
                 shelf = updated
                 if let owner = identity, let file = cookieFile(title, owner: owner) {
                     pendingWrites[file] = nil
+                    pendingRetired[retiredFile(title.id, owner)] = nil
                     try? FileManager.default.removeItem(at: retiredFile(title.id, owner))
                     try? FileManager.default.removeItem(at: file)
                 }
@@ -1174,9 +1188,12 @@ final class OfflineLibrary {
         var completed: Bool?
     }
 
+    @ObservationIgnored private var pendingRetired: [URL: RetiredStop] = [:]
+
     private var outbox: URL { directory.appending(path: "pending-stops") }
 
     private func retiredStop(_ id: String, _ owner: Data) -> RetiredStop? {
+        if let pending = pendingRetired[retiredFile(id,owner)] { return pending }
         guard let data = try? Data(contentsOf: retiredFile(id,owner)),
               let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
               stop.item == id, stop.resume.owner == owner else { return nil }
@@ -1205,7 +1222,9 @@ final class OfflineLibrary {
     private func retire(_ item: String, _ resume: CookieResume, completed: Bool = false) throws -> Data {
         let data = try JSONEncoder().encode(RetiredStop(item: item, resume: resume, completed: completed))
         try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
-        try data.write(to: retiredFile(item, resume.owner), options: .atomic)
+        let file = retiredFile(item, resume.owner)
+        try data.write(to: file, options: .atomic)
+        pendingRetired[file] = nil
         return data
     }
 
@@ -1236,6 +1255,9 @@ final class OfflineLibrary {
 
     private func syncRetired(_ client: ChurnClient, owner: Data, generation: Int, pinned: HTTPCookie?) async {
         let manager = FileManager.default
+        for stop in pendingRetired.values where stop.resume.owner == owner {
+            try? retire(stop.item, stop.resume)
+        }
         guard let files = try? manager.contentsOfDirectory(at: outbox, includingPropertiesForKeys: nil) else { return }
         for file in files {
             guard let data = try? Data(contentsOf: file),
@@ -1243,7 +1265,7 @@ final class OfflineLibrary {
                   stop.resume.owner == owner, let report = stop.resume.report else { continue }
             let id = stop.item
             _ = await ordered(id) { [self] in
-                guard generation == downloadGeneration, resumeOwner(client) == owner,
+                guard generation == downloadGeneration, resumeOwner(client) == owner, pendingRetired[file] == nil,
                       !activePlayback.contains(id), opening[id] == nil,
                       (try? Data(contentsOf: file)) == data else { return false }
                 if let newer = replacement(for: stop) {
