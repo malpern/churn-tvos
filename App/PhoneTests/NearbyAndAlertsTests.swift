@@ -133,6 +133,17 @@ import Testing
         #expect(rig.churn.requests.isEmpty)
     }
 
+    @Test(arguments:[true,false]) func legacyAlertRequiresInAppApproval(allow: Bool) async throws {
+        let rig = await PhoneRig.ready()
+        waiting(rig, [Self.tv("ABC123", "Living Room TV")])
+        let legacy = try #require(RemotePush.device(["churnSignIn":["code":"ABC123"]]))
+        await rig.push.answered(legacy,allow)
+        #expect(rig.model.waitingDevice?.code == "ABC123")
+        #expect(rig.model.deviceProblem == nil)
+        #expect(!rig.churn.requested("POST tv/pair/ABC123/approve"))
+        #expect(!rig.churn.requested("POST tv/pair/ABC123/deny"))
+    }
+
     @Test func signInOnTheAlertApprovesIt() async {
         let rig = await PhoneRig.ready()
         rig.churn.answer("GET auth/session", ["authenticated":true,"user":StubChurn.sam])
