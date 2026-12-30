@@ -824,7 +824,7 @@ final class OfflineLibrary {
     }
 
     func reportStream(_ id: String, viewing: UUID, kind: PlaybackReport.Kind, report: PlaybackReport, client: ChurnClient,
-                      online: Bool = true) async {
+                      online: Bool = true, outlivedCopy: Bool = false) async {
         // A preceding commentary stop can still be in flight after the file is gone.
         guard viewings[id] == viewing, activePlayback.contains(id) else { return }
         if kind == .stop { activePlayback.remove(id) }
@@ -848,7 +848,7 @@ final class OfflineLibrary {
             let file = retiredFile(id, owner)
             var saved: Data?
             if kind == .stop, defaults?.bool(forKey: "pendingShelfSignOut") != true,
-               FileManager.default.fileExists(atPath: file.path) {
+               outlivedCopy || FileManager.default.fileExists(atPath: file.path) {
                 let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
                 do { saved = try retire(id, resume) }
                 catch { problems[id] = OfflineStorage.failureMessage(error) }
@@ -894,7 +894,7 @@ final class OfflineLibrary {
         }
         // Commentary continues as a stream after the saved copy disappears.
         if !sameCopy(title), let client {
-            await reportStream(title.id, viewing: viewing, kind: kind, report: report, client: client, online: online)
+            await reportStream(title.id, viewing: viewing, kind: kind, report: report, client: client, online: online, outlivedCopy: true)
             return
         }
         let preserve = cookieOnly || protectedPosition(title.id, owner: owners[viewing])
@@ -1233,7 +1233,12 @@ final class OfflineLibrary {
                 do {
                     if stop.completed == true {
                         guard client.token != nil else { return false }
-                        try await client.complete(itemId: id, viewing: stop.resume.id, report: report)
+                        do { try await client.complete(itemId: id, viewing: stop.resume.id, report: report) }
+                        catch let ChurnError.http(status, _, _) where status == 404 || status == 405 {
+                            guard generation == downloadGeneration, resumeOwner(client) == owner,
+                                  (try? Data(contentsOf: file)) == data else { return false }
+                            try await client.report(itemId: id, .stop, report, viewing: stop.resume.id)
+                        }
                     } else {
                         try await client.report(itemId: id, .stop, report, viewing: stop.resume.id, expectedCookie: pinned)
                     }
@@ -1243,15 +1248,16 @@ final class OfflineLibrary {
                 guard !activePlayback.contains(id), opening[id] == nil else { return false }
                 // A replacement can have a server seed older than this
                 // stop. Only update that seed, never a newer local viewing.
-                if stop.completed != true, let copy = title(id), let destination = cookieFile(copy, owner: owner) {
+                let ticks = stop.completed == true ? 0 : stop.resume.ticks
+                if let copy = title(id), let destination = cookieFile(copy, owner: owner) {
                     if client.token != nil && copy.positionPairing == pairing(client) {
                         if !copy.unsent && copy.positionID == nil && copy.finishedViewing == nil {
-                            do { try shelf.update(id) { $0.positionTicks = stop.resume.ticks } }
+                            do { try shelf.update(id) { $0.positionTicks = ticks } }
                             catch { return false }
                         }
                     } else if savedResume(destination)?.report == nil {
-                        var acknowledged = stop.resume
-                        acknowledged.synchronized = true
+                        let acknowledged = CookieResume(id: stop.resume.id, owner: owner, ticks: ticks,
+                                                        report: report, synchronized: true)
                         do { try writeResume(acknowledged, to: destination) }
                         catch { return false }
                     }

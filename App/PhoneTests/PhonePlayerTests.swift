@@ -963,6 +963,7 @@ private final class WaitingForStop: HTTPTransport {
 
     @Test func queuedDownloadCannotStartAfterSignOut() async throws {
         let rig = await PhoneRig.ready()
+        defer { try? FileManager.default.removeItem(at: rig.folder) }
         let pending = try #require(rig.model.download("j1",seriesId:nil))
         rig.model.signOut()
         await pending.value
@@ -1028,7 +1029,30 @@ private final class WaitingForStop: HTTPTransport {
         #expect(reopened.retiredPosition(title.id, client:other) == nil)
     }
 
-    @Test func commentaryAdvancesAfterManualRemoval() async throws {
+    @Test(arguments: [204,404,405])
+    func retiredCompletionClearsOnlyTheServerSeed(status: Int) async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
+        await library.remove(first.id)
+        var response = Fixture.playback(first.id)
+        var item = try #require(response["item"] as? [String:Any])
+        item["positionTicks"] = 23
+        response["item"] = item
+        rig.server.answer("GET playback/items/j1", response)
+        await library.download(first.id, seriesId: first.seriesId, client: client)
+        try #require(library.title(first.id)?.positionTicks == 23)
+        rig.server.answer("PUT playback/items/j1/stop", status: status, [:])
+        await library.syncLocalPositions(client)
+        #expect(rig.server.requested("POST playback/items/j1/stop") == (status != 204))
+        #expect(library.retiredPosition(first.id, client: client) == nil)
+        #expect(library.title(first.id)?.positionTicks == 0)
+    }
+
+    @Test(arguments: [false, true]) func commentaryAdvancesAfterManualRemoval(confirmed: Bool) async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let library = rig.offline
@@ -1036,13 +1060,15 @@ private final class WaitingForStop: HTTPTransport {
         var title = try #require(library.title("j1"))
         let key = library.beginViewing(title.id, stream: true, client: client)
         title.positionTicks = 55
-        await library.reportPlayback(title, viewing: key, kind: .progress, report: title.stopReport, client: client, online: false)
+        await library.reportPlayback(title, viewing: key, kind: .progress, report: title.stopReport, client: client, online: confirmed)
         await library.remove(title.id)
+        if confirmed { rig.server.lose("POST playback/items/j1/stop") }
         title.positionTicks = 77
         await library.reportPlayback(title, viewing: key, kind: .stop, report: title.stopReport, client: client)
-        await library.syncLocalPositions(client)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        await reopened.syncLocalPositions(client)
         let route = "POST playback/items/j1/stop"
-        #expect(rig.server.requests.filter { $0 == route }.count == 1)
+        #expect(rig.server.requests.filter { $0 == route }.count == (confirmed ? 2 : 1))
         #expect(rig.server.body(of: route)?["positionTicks"] as? Int == 77)
     }
 

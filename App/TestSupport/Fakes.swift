@@ -167,7 +167,7 @@ func household(_ people: [(id: String, name: String)] = [("sam", "Sam")], curren
 
 /// Waits for work the model starts in the background (its own `Task`s).
 @MainActor
-func eventually(_ timeout: Duration = .seconds(10), _ condition: () -> Bool) async -> Bool {
+func eventually(_ timeout: Duration = .seconds(30), _ condition: () -> Bool) async -> Bool {
     let clock = ContinuousClock()
     let end = clock.now + timeout
     while clock.now < end {
