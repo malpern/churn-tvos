@@ -16,8 +16,7 @@ struct SendMovies: View {
 	@State private var problem: String?
 
 	static func label(_ phone: DownloadPhone, _ phones: [DownloadPhone]) -> String {
-		let duplicate = phones.filter { $0.name == phone.name }.count > 1
-		return duplicate ? "\(phone.name) · \(phone.id)" : phone.name
+		return phones.count > 1 ? "\(phone.name) · \(phone.id)" : phone.name
 	}
 
 	static func initialPhone(_ phones: [DownloadPhone], retry:String = "") -> String {

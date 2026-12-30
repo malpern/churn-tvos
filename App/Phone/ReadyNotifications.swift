@@ -31,6 +31,12 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
         _ = try? await center.requestAuthorization(options: [.alert, .sound])
     }
 
+	static func submit(_ add: () async throws -> Void, valid: () -> Bool = { true }) async throws -> Bool {
+		try await add()
+		// A successful submission may have sounded already, even at expiry.
+		return valid()
+	}
+
 	func post(_ arrivals: [Arrival], image: (String?) -> URL?) async -> Set<String> {
 		guard !arrivals.isEmpty, !Task.isCancelled else { return [] }
 		let current = generation
@@ -55,8 +61,10 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
             }
 			if Task.isCancelled || generation != current { break }
 			do {
-				try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
-				if Task.isCancelled || generation != current {
+				let accepted = try await Self.submit({
+					try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
+				}, valid: { generation == current })
+				if !accepted {
 					center.removePendingNotificationRequests(withIdentifiers: [notice.id])
 					center.removeDeliveredNotifications(withIdentifiers: [notice.id])
 					break

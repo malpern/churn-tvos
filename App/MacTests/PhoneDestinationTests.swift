@@ -6,8 +6,8 @@ import Testing
 @MainActor
 @Suite struct PhoneDestinationTests {
 	@Test func explicitDestinationForMultiplePhonesAndBatchLimits() throws {
-		let phones = try JSONDecoder().decode([DownloadPhone].self, from: Data(#"[{"id":"12345678a","name":"iPhone"},{"id":"12345678b","name":"iPhone"}]"#.utf8))
-		#expect(Set(phones.map { SendMovies.label($0,phones) }).count == 2)
+		let phones = try JSONDecoder().decode([DownloadPhone].self, from: Data(#"[{"id":"12345678a","name":"iPhone"},{"id":"12345678b","name":"iPhone"},{"id":"c","name":"iPhone · 12345678a"}]"#.utf8))
+		#expect(Set(phones.map { SendMovies.label($0,phones) }).count == 3)
 		#expect(SendMovies.initialPhone(phones).isEmpty)
 		#expect(SendMovies.initialPhone([phones[0]]) == "12345678a")
 		#expect(SendMovies.initialPhone([phones[0]],retry:"12345678b").isEmpty)

@@ -1155,6 +1155,10 @@ final class PhoneModel {
 					else { terminal = nil }
 				}
 				guard let episode, episode.playable, let id = episode.jellyfinId else {
+					if !lookup, request.needsLookup == true, let series, detail != nil || missing.contains(series),
+					   !["queued","downloading","importing"].contains(episode?.download?.status ?? "") {
+						self.lookup.checkedOriginal.insert(request.id)
+					}
 					if let old = request.itemID, episodeSaves[index].itemID == old,
 					   (candidate == request.seriesId && (detail != nil || candidate.map(missing.contains) == true)) {
 						offline.clearAutomaticProblem(old)
@@ -1163,7 +1167,9 @@ final class PhoneModel {
 					}
 					if let status=episode?.download?.status, ["failed","cancelled","canceled"].contains(status) {
 						if lookup, candidate != nil { terminal=status; continue }
-						if !lookup, request.needsLookup == true { fallback(request,status) }
+						if lookup, request.seriesId != nil {
+							if conclusive { self.lookup.terminal[request.id] = status }
+						} else if !lookup, request.needsLookup == true { fallback(request,status) }
 						else { finishSave(request,status) }
 						break
 					}
@@ -1207,7 +1213,10 @@ final class PhoneModel {
 				}
 				break
 			}
-			if let terminal, conclusive, episodeSaves.contains(where:{$0.id==request.id && ($0.seriesId==nil || $0.needsLookup==true)}) { finishSave(request,terminal) }
+			if let terminal, conclusive, episodeSaves.contains(where:{$0.id==request.id && ($0.seriesId==nil || $0.needsLookup==true)}) {
+				if request.seriesId != nil { self.lookup.terminal[request.id] = terminal }
+				else { finishSave(request,terminal) }
+			}
 		}
 	}
 
@@ -1274,7 +1283,12 @@ final class PhoneModel {
 		await startEpisodeSaves(wifiClient,session:session,deadline:deadline,requests:known,lookup:false) { pending.append(($0,$1)) }
 		await resolving
 		if session==signOuts {
-			for (row,status) in pending where lookup.absent.contains(row.id) && episodeSaves.contains(where:{$0.id==row.id && $0.needsLookup==true}) {
+			for row in unknown where lookup.checkedOriginal.contains(row.id) {
+				if let status = lookup.terminal[row.id], episodeSaves.contains(where:{$0.id==row.id && $0.needsLookup==true}) {
+					finishSave(row,status)
+				}
+			}
+			for (row,status) in pending where lookup.terminal[row.id] == nil && lookup.absent.contains(row.id) && episodeSaves.contains(where:{$0.id==row.id && $0.needsLookup==true}) {
 				finishSave(row,status)
 			}
 		}
@@ -1290,11 +1304,16 @@ final class PhoneModel {
 
 	@MainActor private final class QueueLookup {
 		var absent = Set<UUID>()
+		var checkedOriginal = Set<UUID>()
+		var terminal: [UUID:String] = [:]
 		var succeeded = false
 		var checked = false
 		var waiting: [CheckedContinuation<Void, Never>]?
 	}
 	@ObservationIgnored private var lookup = QueueLookup()
+	#if DEBUG
+	var pendingTerminal: Bool { !lookup.terminal.isEmpty }
+	#endif
 	// Throttle within this session only.
 	@ObservationIgnored private var recentLookups: [String: Date] = [:]
 

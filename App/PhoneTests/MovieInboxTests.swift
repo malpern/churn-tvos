@@ -752,6 +752,34 @@ extension OfflineLibraryTests {
 		await expectSave(fx,stall:catalog)
 	}
 
+	@Test func submittedBeforeExpiry() async throws {
+		let task = Task {
+			try await ReadyNotifications.submit { withUnsafeCurrentTask { $0?.cancel() } }
+		}
+		#expect(try await task.value)
+	}
+
+	@Test(arguments:[true,false]) func staleCancellation(_ slow:Bool) async throws {
+		let fx = try await request()
+		fx.useWiFi()
+		fx.reply(library,show())
+		await fx.poll()
+		fx.reply(library,show(ready:true))
+		fx.reply(sonarr,show(status:"cancelled"))
+		fx.episode()
+		let original = Signal(), alternate = Signal()
+		let first = fx.hold(library, original), second = fx.hold(sonarr, alternate)
+		let task = Task { await fx.poll() }
+		await first.wait()
+		await second.wait()
+		if slow { alternate.finish() } else { original.finish() }
+		_ = await eventually { slow ? fx.saves.isEmpty || fx.model.pendingTerminal : fx.hasEpisode }
+		original.finish()
+		alternate.finish()
+		await task.value
+		#expect(fx.hasEpisode)
+	}
+
 	private func expectSave(_ fx:PhoneRig,stall:String) async {
 		let started = fx.api.suspend(stall)
 		fx.useWiFi()
