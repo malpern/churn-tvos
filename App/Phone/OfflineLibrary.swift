@@ -622,6 +622,10 @@ final class OfflineLibrary {
 
     private func resumeOwner(_ client: ChurnClient?) -> Data? {
         guard defaults?.bool(forKey: "pendingShelfSignOut") != true else { return nil }
+        return reportingOwner(client)
+    }
+
+    private func reportingOwner(_ client: ChurnClient?) -> Data? {
         guard let client else { return selectedPairing == nil ? Data("device".utf8) : nil }
         guard let owner = pairing(client) else { return cookieOwner(client) }
         guard selectedPairing == nil || selectedPairing == owner else { return nil }
@@ -817,7 +821,8 @@ final class OfflineLibrary {
         matches(title, viewing: viewing) || (viewings[title.id] == viewing && streaming.contains(title.id))
     }
 
-    func reportStream(_ id: String, viewing: UUID, kind: PlaybackReport.Kind, report: PlaybackReport, client: ChurnClient) async {
+    func reportStream(_ id: String, viewing: UUID, kind: PlaybackReport.Kind, report: PlaybackReport, client: ChurnClient,
+                      online: Bool = true) async {
         // A preceding commentary stop can still be in flight after the file is gone.
         guard viewings[id] == viewing, activePlayback.contains(id) else { return }
         if kind == .stop { activePlayback.remove(id) }
@@ -829,7 +834,7 @@ final class OfflineLibrary {
         }
         let generation = downloadGeneration
         let identity = cookieOwners[viewing]
-        let owner = resumeOwner(client)
+        let owner = reportingOwner(client)
         let pinned = sessionCookie(client)
         _ = await ordered(id) { [self] in
             guard generation == downloadGeneration else { return false }
@@ -837,15 +842,16 @@ final class OfflineLibrary {
                 guard let identity, !identity.isEmpty, identity == cookieOwner(client) else { return false }
             }
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
-            guard let owner, owner == resumeOwner(client) else { return false }
+            guard let owner, owner == reportingOwner(client) else { return false }
             let file = retiredFile(id, owner)
             var saved: Data?
-            if kind == .stop, FileManager.default.fileExists(atPath: file.path) {
+            if kind == .stop, defaults?.bool(forKey: "pendingShelfSignOut") != true,
+               FileManager.default.fileExists(atPath: file.path) {
                 let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
                 do { saved = try retire(id, resume) }
                 catch { problems[id] = OfflineStorage.failureMessage(error) }
             }
-            guard (try? await client.report(itemId: id, kind, report, viewing: saved == nil ? nil : viewing,
+            guard online, (try? await client.report(itemId: id, kind, report, viewing: saved == nil ? nil : viewing,
                                             expectedCookie: pinned)) != nil else { return false }
             if let saved, generation == downloadGeneration, (try? Data(contentsOf: file)) == saved {
                 try? FileManager.default.removeItem(at: file)
@@ -883,6 +889,11 @@ final class OfflineLibrary {
         if cookieOnly {
             guard let identity else { return }
             if let original = cookieOwners[viewing], original != identity { return }
+        }
+        // Commentary continues as a stream after the saved copy disappears.
+        if !sameCopy(title), let client {
+            await reportStream(title.id, viewing: viewing, kind: kind, report: report, client: client, online: online)
+            return
         }
         let preserve = cookieOnly || protectedPosition(title.id, owner: owners[viewing])
         let cookiePosition = UUID()
@@ -1182,9 +1193,13 @@ final class OfflineLibrary {
                 // A replacement can have a server seed older than this
                 // stop. Only update that seed, never a newer local viewing.
                 if let copy = title(id), let destination = cookieFile(copy, owner: owner),
-                   !activePlayback.contains(id), opening[id] == nil,
-                   copy.positionPairing != pairing(client) || client.token == nil {
-                    if savedResume(destination)?.report == nil {
+                   !activePlayback.contains(id), opening[id] == nil {
+                    if client.token != nil && copy.positionPairing == pairing(client) {
+                        if !copy.unsent && copy.positionID == nil && copy.finishedViewing == nil {
+                            do { try shelf.update(id) { $0.positionTicks = stop.resume.ticks } }
+                            catch { return false }
+                        }
+                    } else if savedResume(destination)?.report == nil {
                         var acknowledged = stop.resume
                         acknowledged.synchronized = true
                         do { try writeResume(acknowledged, to: destination) }

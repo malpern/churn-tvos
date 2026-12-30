@@ -985,13 +985,33 @@ private final class WaitingForStop: HTTPTransport {
         await reopened.syncLocalPositions(ChurnClient(baseURL: StubChurn.baseURL, token: "different", transport: rig.server))
         let route = "POST playback/items/j1/stop"
         #expect(!rig.server.requested(route))
+        if paired { await reopened.download(title.id, seriesId: nil, client: client) }
         await reopened.syncLocalPositions(client)
+        if paired { #expect(reopened.title(title.id)?.positionTicks == 55) }
         await reopened.syncLocalPositions(client)
         #expect(rig.server.requests.filter { $0 == route }.count == 1)
         #expect(rig.server.body(of: route)?["positionTicks"] as? Int == 55)
     }
 
-    @Test func failedOutboxCleanupRetainsSignOutMarker() throws {
+    @Test func commentaryAdvancesAfterManualRemoval() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        var title = try #require(library.title("j1"))
+        let key = library.beginViewing(title.id, stream: true, client: client)
+        title.positionTicks = 55
+        await library.reportPlayback(title, viewing: key, kind: .progress, report: title.stopReport, client: client, online: false)
+        await library.remove(title.id)
+        title.positionTicks = 77
+        await library.reportPlayback(title, viewing: key, kind: .stop, report: title.stopReport, client: client)
+        await library.syncLocalPositions(client)
+        let route = "POST playback/items/j1/stop"
+        #expect(rig.server.requests.filter { $0 == route }.count == 1)
+        #expect(rig.server.body(of: route)?["positionTicks"] as? Int == 77)
+    }
+
+    @Test func failedOutboxCleanupRetainsSignOutMarker() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let defaults = freshDefaults()
@@ -1001,6 +1021,11 @@ private final class WaitingForStop: HTTPTransport {
                                      deleteItem: { _ in throw CocoaError(.fileWriteUnknown) }, defaults: defaults)
         library.prepareSignOut()
         #expect(defaults.bool(forKey: "pendingShelfSignOut"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "new", transport: rig.server)
+        let title = try #require(rig.offline.title("j1"))
+        let key = library.beginViewing(title.id, stream: true, client: client)
+        await library.reportStream(title.id, viewing: key, kind: .stop, report: title.stopReport, client: client)
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
         _ = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server, defaults: defaults)
         #expect(!defaults.bool(forKey: "pendingShelfSignOut"))
         #expect(!FileManager.default.fileExists(atPath: directory.path))
