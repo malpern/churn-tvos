@@ -1136,11 +1136,12 @@ private final class WaitingForStop: HTTPTransport {
         #expect(rig.server.requested("POST playback/items/j1/stop"))
     }
 
-    @Test func detailsStayInsideTheirFolder() async throws {
+    @Test(arguments:[true,false]) func detailsStayInsideTheirFolder(resume:Bool) async throws {
         let rig = try LibraryRig(savedEpisodes:true)
         defer { rig.stop() }
         let manager = FileManager.default
-        let folder = rig.folder.appending(path:"art")
+        let id = try #require(rig.offline.title("j1")?.downloadID)
+        let folder = rig.folder.appending(path:resume ? "resume-"+id.uuidString : "art")
         let isolated = rig.folder.appending(path:"isolated")
         try manager.createDirectory(at:isolated,withIntermediateDirectories:true)
         try manager.createSymbolicLink(at:folder,withDestinationURL:isolated)
@@ -1902,6 +1903,23 @@ private final class WaitingForStop: HTTPTransport {
         #expect(library.title("j2")?.unsent == false)
     }
 
+    @Test func replayAfterRemovalSurvivesTermination() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:rig.server)
+        var item = try #require(library.title("j1"))
+        library.finishEpisode(item,viewing:library.beginViewing(item.id),ticks:42,client:client)
+        await library.remove(item.id)
+        let next = library.beginViewing(item.id,stream:true,client:client)
+        item.positionTicks = 77
+        await library.reportStream(item.id,viewing:next,kind:.start,report:item.stopReport,client:client)
+        let restored = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        #expect(restored.retiredPosition(item.id,client:client) == 77)
+        await restored.syncLocalPositions(client)
+        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
+    }
+
     @Test func damagedReceiptDoesNotBlockAnotherCompletion() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -1917,8 +1935,8 @@ private final class WaitingForStop: HTTPTransport {
                                defaults: freshDefaults(), cookies: MemoryCookieJar(), notices: FakeNotices(),
                                activity: FakeActivity(), offline: library, spotlight: nil))
         await model.start()
-        #expect(!rig.server.requested("PUT playback/items/j1/stop"))
-        #expect(library.title("j1")?.unsent == true)
+        #expect(rig.server.requested("PUT playback/items/j1/stop"))
+        #expect(library.title("j1") == nil)
         #expect(rig.server.requested("PUT playback/items/j2/stop"))
         #expect(library.title("j2") == nil)
     }

@@ -690,13 +690,24 @@ final class OfflineLibrary {
 
     @ObservationIgnored private var pendingWrites: [URL: CookieResume] = [:]
 
+    private func safeResume(_ file: URL) -> Bool {
+        let parent = file.deletingLastPathComponent()
+        let manager = FileManager.default
+        return parent.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path &&
+            parent.lastPathComponent.hasPrefix("resume-") &&
+            (try? manager.destinationOfSymbolicLink(atPath: parent.path)) == nil &&
+            (try? manager.destinationOfSymbolicLink(atPath: file.path)) == nil
+    }
+
     private func writeResume(_ record: CookieResume, to file: URL) throws {
+        guard safeResume(file) else { throw CocoaError(.fileWriteInvalidFileName) }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(record).write(to: file, options: .atomic)
         pendingWrites[file] = nil
     }
 
     private func savedResume(_ file: URL) -> CookieResume? {
+        guard safeResume(file) else { return nil }
         if let pending = pendingWrites[file] { return pending }
         guard let data = try? Data(contentsOf: file) else { return nil }
         guard let record = try? JSONDecoder().decode(CookieResume.self, from: data),
@@ -926,8 +937,9 @@ final class OfflineLibrary {
         // while the network waits for earlier requests in the same session.
         let file = retiredFile(id, owner)
         var saved: Data?
-        // A start alone does not establish that playback advanced.
-        if kind != .start, defaults?.bool(forKey: "pendingShelfSignOut") != true,
+        // ItemSession waits for movement before starting a replay of a pending completion.
+        let replay = kind == .start && retiredStop(id, owner)?.completed == true
+        if kind != .start || replay, defaults?.bool(forKey: "pendingShelfSignOut") != true,
            outlivedCopy || streamAttempts[id] != nil || pendingRetired[file] != nil || FileManager.default.fileExists(atPath: file.path) {
             let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
             do { saved = try retire(id, resume) }
@@ -1231,7 +1243,8 @@ final class OfflineLibrary {
         // Always recreate a pending reservation. Even an interrupted prepare
         // can safely retry with the same persistent viewing identity.
         if let existing = try? Data(contentsOf: file), !existing.isEmpty, existing != Data([0]) {
-            throw CocoaError(.fileReadCorruptFile)
+            let quarantine = directory.appending(path:"damaged-receipt-" + UUID().uuidString)
+            try FileManager.default.moveItem(at:file,to:quarantine)
         }
         try Data([0]).write(to: file, options: .atomic)
         let handle = try FileHandle(forWritingTo: file)
@@ -1353,13 +1366,14 @@ final class OfflineLibrary {
         }
         guard let folder = cookieFolder(title) else { return }
         let manager = FileManager.default
+        guard (try? manager.destinationOfSymbolicLink(atPath:folder.path)) == nil else { return }
         for (file, record) in pendingWrites where file.deletingLastPathComponent().path == folder.path {
             try writeResume(record, to: file)
         }
         let files: [URL]
         do { files = try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) }
         catch CocoaError.fileReadNoSuchFile { return }
-        for file in files {
+        for file in files where safeResume(file) && file.deletingLastPathComponent().path == folder.path {
             let record: CookieResume
             do { record = try JSONDecoder().decode(CookieResume.self, from: Data(contentsOf: file)) }
             catch is DecodingError {
