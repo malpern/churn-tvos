@@ -37,7 +37,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
 		return valid()
 	}
 
-	func post(_ arrivals: [Arrival], image: (String?) -> URL?) async -> Set<String> {
+	func post(_ arrivals: [Arrival], valid: () -> Bool, image: (String?) -> URL?) async -> Set<String> {
 		guard !arrivals.isEmpty, !Task.isCancelled else { return [] }
 		let current = generation
 		let status = await center.notificationSettings().authorizationStatus
@@ -53,17 +53,17 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
 		let artworkDeadline = ContinuousClock.now.advanced(by: .milliseconds(650))
 		var delivered = Set<String>()
         for arrival in arrivals {
-			if Task.isCancelled || generation != current { break }
+			if Task.isCancelled || generation != current || !valid() { break }
             let notice = ReadyNotice(arrival)
             let content = Self.content(notice)
 			if ContinuousClock.now < artworkDeadline, let url = image(notice.imageUrl), let poster = await Self.poster(url, id: notice.id, until: artworkDeadline) {
                 content.attachments = [poster]
             }
-			if Task.isCancelled || generation != current { break }
+			if Task.isCancelled || generation != current || !valid() { break }
 			do {
 				let accepted = try await Self.submit({
 					try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
-				}, valid: { generation == current })
+				}, valid: { generation == current && valid() })
 				if !accepted {
 					center.removePendingNotificationRequests(withIdentifiers: [notice.id])
 					center.removeDeliveredNotifications(withIdentifiers: [notice.id])

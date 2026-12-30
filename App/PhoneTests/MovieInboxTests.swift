@@ -99,12 +99,16 @@ private struct Signal: Sendable {
 		shelf.played(id, positionTicks: 120000000, sent: false)
 	}
 
+	func readyDune() async throws {
+		try await restoreArrival()
+		duneArrived()
+	}
 	func duneArrived() { churn.answer(catalog, ["state":"ok","items":StubChurn.library + [Fixture.duneInLibrary]]) }
-	func restoreArrival() async throws {
+	func restoreArrival(cold:Bool = false) async throws {
 		var list = ArrivalList()
 		list.add(try decode(Fixture.dune), at: .now)
 		defaults.set(try JSONEncoder().encode(list), forKey:"arrivals.sam")
-		await restore()
+		if !cold { await restore() }
 	}
 	func switchAccount() async {
 		let ready = Signal()
@@ -1907,13 +1911,13 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.shouldScheduleRefresh)
 	}
 
-	@Test(arguments: [true,false]) func notificationScope(signOut: Bool) async throws {
+	@Test(arguments:["seen","exit","error"]) func notificationScope(_ mode:String) async throws {
+		let signOut = mode=="exit"
 		let fx = paired()
-		try await fx.restoreArrival()
-		fx.duneArrived()
+		try await fx.readyDune()
 		let gate = Signal()
 		let started = Signal()
-		fx.notices.deliveryFailed = !signOut
+		fx.notices.deliveryFailed = mode=="error"
 		fx.notices.prepare = {
 			started.finish()
 			await gate.wait()
@@ -1921,18 +1925,18 @@ private struct TimingOutArtwork: HTTPTransport {
 		let refresh = Task { await fx.alerts() }
 		await started.wait()
 		if signOut { fx.logout() }
+		if mode=="seen" { fx.model.saw(try #require(fx.arrivals.unseenReady.first)) }
 		gate.finish()
 		await refresh.value
 		#expect(fx.notices.allPosted.isEmpty)
 		#expect(fx.activeCount == 0)
-		#expect(fx.hasArrivalWork == !signOut)
+		#expect(fx.hasArrivalWork == (mode=="error"))
 	}
 
 	@Test(arguments:[404,501]) func upgradedClaim(_ status:Int) async throws {
 		let fx=paired()
 		fx.reply("GET meta",["api":["versions":[1],"current":1],"features":["ready-claim-replay"]])
-		try await fx.restoreArrival()
-		fx.duneArrived()
+		try await fx.readyDune()
 		fx.reply(claim,status:status,[:])
 		await fx.alerts()
 		#expect(fx.notices.allPosted.isEmpty && fx.hasArrivalWork)
@@ -1940,8 +1944,7 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test(arguments:[404,501]) func revokedLegacyClaim(_ status:Int) async throws {
 		let fx=paired()
-		try await fx.restoreArrival()
-		fx.duneArrived()
+		try await fx.readyDune()
 		fx.reply(claim,status:status,[:])
 		let gate=Signal()
 		let started=fx.hold(claim,gate)
@@ -1955,8 +1958,7 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test(arguments:[200,401,403]) func seenOrRevokedClaim(status:Int) async throws {
 		let fx = paired()
-		try await fx.restoreArrival()
-		fx.duneArrived()
+		try await fx.readyDune()
 		if status==401 { fx.reply("GET meta",status:404,[:]) }
 		let gate = Signal()
 		fx.reply(claim,status:status,["keys":[Fixture.duneKey]])
@@ -2101,9 +2103,9 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.downloadWiFi == wifi)
 	}
 
-	@Test func expiredPathBudget() async throws {
+	@Test(arguments:[true,false]) func expiredPathBudget(cold:Bool) async throws {
 		let fx = paired()
-		try await fx.restoreArrival()
+		try await fx.restoreArrival(cold:cold)
 		fx.duneArrived()
 		await fx.model.phoneRefresh(until: .now, alertReserve:.seconds(30))
 		#expect(fx.notices.allPosted.map(\.key) == [Fixture.duneKey])

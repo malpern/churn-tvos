@@ -13,9 +13,9 @@ final class FakeNotices: ReadyNoticing {
     func askIfNeeded() async { asked += 1 }
 	var prepare: (() async -> Void)?
 	var deliveryFailed = false
-	func post(_ arrivals: [Arrival], image: (String?) -> URL?) async -> Set<String> {
+	func post(_ arrivals: [Arrival], valid: () -> Bool, image: (String?) -> URL?) async -> Set<String> {
 		await prepare?()
-		guard !Task.isCancelled, !deliveryFailed else { return [] }
+		guard valid(), !deliveryFailed else { return [] }
 		posted.append(arrivals)
 		return Set(arrivals.map(\.key))
 	}

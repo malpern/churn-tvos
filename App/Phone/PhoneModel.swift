@@ -1312,9 +1312,7 @@ final class PhoneModel {
 		var waiting: [CheckedContinuation<Void, Never>]?
 	}
 	@ObservationIgnored private var lookup = QueueLookup()
-	#if DEBUG
 	var pendingTerminal: Bool { !lookup.terminal.isEmpty }
-	#endif
 	// Throttle within this session only.
 	@ObservationIgnored private var recentLookups: [String: Date] = [:]
 
@@ -1773,7 +1771,9 @@ final class PhoneModel {
 				postingKey = key
 				let delivery = Task { () -> Set<String> in
 					guard generation == signOuts, !Task.isCancelled else { return [] }
-					return await notices.post([arrival]) { ContinuousClock.now < deadline ? self.image($0) : nil }
+					return await notices.post([arrival], valid: {
+						self.signOuts == generation && self.pendingNotices[key]?.arrival.requestedAt == arrival.requestedAt
+					}) { ContinuousClock.now < deadline ? self.image($0) : nil }
 				}
 				noticeDelivery = delivery
 				let delivered = await withTaskCancellationHandler { await delivery.value } onCancel: { delivery.cancel() }
@@ -1883,10 +1883,9 @@ final class PhoneModel {
 							  _ path:@escaping @MainActor @Sendable () async ->Bool) async {
 		guard generation==signOuts, inTime(end) else { return }
 		if phase != .ready {
-			guard inTime(deadline) else { return }
 			beginRestoration()
-			await joinRestoration(until:deadline)
-			guard inTime(deadline), !offlineLaunch else { return }
+			await joinRestoration(until:end)
+			guard !offlineLaunch else { return }
 		} else {
 			guard await validateRestoredSession(foreground:false) else { return }
 		}

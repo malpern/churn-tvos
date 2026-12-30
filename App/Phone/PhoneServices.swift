@@ -7,7 +7,7 @@ import WidgetKit
 @MainActor
 protocol ReadyNoticing: AnyObject {
     func askIfNeeded() async
-	func post(_ arrivals: [Arrival], image: (String?) -> URL?) async -> Set<String>
+	func post(_ arrivals: [Arrival], valid: () -> Bool, image: (String?) -> URL?) async -> Set<String>
     func clear()
     func scheduleCheck(waiting: Bool)
 }
