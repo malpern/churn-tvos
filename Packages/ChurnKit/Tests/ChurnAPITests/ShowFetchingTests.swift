@@ -189,6 +189,18 @@ private func grab(_ request: URLRequest?) throws -> String {
 }
 
 @Suite struct GettingEpisodes {
+    @Test func cancelledSearchCannotStartADownload() async throws {
+        let detail = try show([episode(1, 2)])
+        let transport = FakeTransport([releases([release("two")]), grabbed])
+        let task = Task {
+            try await fetcher(transport).episode(detail.episodes[0], sonarrId: 7) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(transport.requests.allSatisfy { $0.httpMethod == "GET" })
+    }
+
     @Test func oneEpisode() async throws {
         let detail = try show([episode(1, 2)])
         let transport = FakeTransport([releases([release("pack", episodes: 3), release("two")]), grabbed])
