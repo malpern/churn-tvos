@@ -155,7 +155,7 @@ import UIKit
         try await rig.run {
             _ = try await rig.play()
             await rig.offline.remove("j2")
-            try #require(await eventually(.seconds(15)) { rig.player.session?.request.itemId == "j2" })
+            try #require(await eventually(.seconds(15)) { rig.player.session == nil })
             try #require(await eventually { rig.server.requested("POST playback/items/j1/stop") && rig.offline.title("j1")?.unsent == false })
             #expect(rig.offline.title("j1")?.finishedViewing == nil)
             #expect(rig.offline.playableURL("j1") != nil)
@@ -995,6 +995,88 @@ private final class WaitingForStop: HTTPTransport {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
         await session.close()?.value
         #expect(warned)
+    }
+
+    @Test func legacyDownloadsStillAdvance() throws {
+        let rig = try LibraryRig(savedEpisodes:true,secondSeries:nil)
+        defer { rig.stop() }
+        let path = rig.folder.appending(path:"offline.json")
+        var rows = try #require(JSONSerialization.jsonObject(with:Data(contentsOf:path)) as? [[String:Any]])
+        for index in rows.indices { rows[index]["seriesId"] = nil }
+        try JSONSerialization.data(withJSONObject:rows).write(to:path)
+        let reopened = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        #expect(reopened.next(after:"j1")?.id == "j2")
+    }
+
+    @Test func failedFirstWriteAndStopWarns() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:rig.server)
+        var title = try #require(library.title("j1"))
+        title.positionTicks = 99
+        let manager = FileManager.default
+        let path = rig.folder.appending(path:"offline.json")
+        let saved = rig.folder.appending(path:"saved")
+        try manager.moveItem(at:path,to:saved)
+        try manager.createDirectory(at:path,withIntermediateDirectories:false)
+        rig.server.offline = true
+        var warned = false
+        await library.reportPlayback(title,viewing:library.beginViewing(title.id,client:client),kind:.stop,
+                                     report:title.stopReport,client:client) { warned = true }
+        try manager.removeItem(at:path)
+        try manager.moveItem(at:saved,to:path)
+        let reopened = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        #expect(warned || reopened.title(title.id)?.positionTicks == 99)
+    }
+
+    @Test func readOnlyAcknowledgedStopDoesNotReplay() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:rig.server)
+        let title = try #require(library.title("j1"))
+        library.finishEpisode(title,viewing:library.beginViewing(title.id),ticks:42,client:client)
+        await library.remove(title.id)
+        let folder = rig.folder.appending(path:"pending-stops")
+        try FileManager.default.setAttributes([.posixPermissions:0o500],ofItemAtPath:folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path) }
+        await library.syncLocalPositions(client)
+        let reopened = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        #expect(reopened.retiredPosition("j1",client:client) == nil)
+        await reopened.syncLocalPositions(client)
+        #expect(rig.server.requests.filter { $0 == "PUT playback/items/j1/stop" }.count == 1)
+    }
+
+    @Test func readOnlyResumeCannotOverrideNewerPairedStop() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let sam = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:rig.server)
+        let lee = sam.signedIn(with:"lee")
+        func watch(_ client: ChurnClient, _ ticks:Int) async throws {
+            library.selectPairing(client)
+            var title = try #require(library.title("j1"))
+            title.positionTicks = ticks
+            await library.reportPlayback(title,viewing:library.beginViewing(title.id,client:client),kind:.stop,
+                                         report:title.stopReport,client:client,online:false)
+        }
+        try await watch(sam, 11)
+        try await watch(lee, 22)
+        library.selectPairing(sam)
+        _ = await library.syncPosition(try #require(library.title("j1")),client:sam)
+        let folder = try #require(FileManager.default.contentsOfDirectory(at:rig.folder,includingPropertiesForKeys:nil)
+            .first { $0.lastPathComponent.hasPrefix("resume-") })
+        try FileManager.default.setAttributes([.posixPermissions:0o500],ofItemAtPath:folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path) }
+        try await watch(lee, 33)
+        let reopened = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        let latest = try #require(reopened.title("j1"))
+        #expect(latest.positionTicks == 33)
+        #expect(reopened.localResume(latest,client:lee) == nil)
+        await reopened.syncLocalPositions(lee)
+        _ = await reopened.syncPosition(latest,client:lee)
+        #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 2)
     }
 
     @Test func pairedReplaySurvivesReadOnlyOutbox() async throws {

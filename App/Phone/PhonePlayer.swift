@@ -565,12 +565,13 @@ final class ItemSession {
             offline.beginViewing(request.itemId, key: viewing, stream: streamingDownloadedItem, client: client)
             offline.finishedOpening(request.itemId, key: viewing)
         }
-        if UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let client, let next,
-           next.id != savedTitle.id, offline.next(after: savedTitle.id)?.id == next.id {
+        let destination = savedTitle == nil ? next : savedTitle.flatMap { offline.next(after: $0.id) }
+        if UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let client, let destination,
+           savedTitle.seriesId?.isEmpty == false, destination.id != savedTitle.id {
             offline.finishEpisode(savedTitle, viewing: viewing, ticks: Ticks.ticks(max(0, position)), client: client, awaitingClose: true)
         }
         close()
-        ended(next)
+        ended(destination)
     }
 
     private func updateSkipButton() {

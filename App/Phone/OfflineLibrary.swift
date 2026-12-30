@@ -263,9 +263,9 @@ final class OfflineLibrary {
         guard let title = shelf.title(id), title.isEpisode,
               let episodes = shelf.shows.first(where: { $0.name == title.seriesName })?.episodes,
               let index = episodes.firstIndex(where: { $0.id == id }) else { return nil }
-        guard let series = title.seriesId, !series.isEmpty,
-              let next = episodes[(index + 1)...].first(where: {
-                  $0.isReady && $0.seriesId == series && playableURL($0.id) != nil
+        let series = title.seriesId ?? ""
+        guard let next = episodes[(index + 1)...].first(where: {
+                  $0.isReady && ($0.seriesId ?? "") == series && playableURL($0.id) != nil
               }) else { return nil }
         return NextEpisode(id: next.id, name: next.name, seasonNumber: next.seasonNumber ?? 0,
                            episodeNumber: next.episodeNumber ?? 0)
@@ -544,6 +544,7 @@ final class OfflineLibrary {
         do {
             try shelf.markSignedOut()
             try deleteIfPresent(outbox)
+            try deleteIfPresent(retiredAcknowledgements)
             defaults?.removeObject(forKey: "pendingShelfSignOut")
         } catch {
             // In memory the old downloads are already inaccessible.
@@ -658,7 +659,9 @@ final class OfflineLibrary {
     private func savedResume(_ file: URL) -> CookieResume? {
         if let pending = pendingWrites[file] { return pending }
         guard let data = try? Data(contentsOf: file) else { return nil }
-        return try? JSONDecoder().decode(CookieResume.self, from: data)
+        guard let record = try? JSONDecoder().decode(CookieResume.self, from: data),
+              !shelf.titles.contains(where: { $0.supersededResumes?.contains(record.id) == true }) else { return nil }
+        return record
     }
 
     private func confirmResume(_ file: URL, owner: Data, id: UUID) {
@@ -805,6 +808,7 @@ final class OfflineLibrary {
         guard owners[viewing] == nil || owners[viewing] == owner, !protectedPosition(title.id, owner: owner) else { return }
         let previous = shelf.title(title.id).flatMap { receipt(for: $0) }
         let supersedes = resumeOwner(client).flatMap { retiredStop(title.id, $0)?.resume.id }
+        let side = resumeOwner(client).flatMap { cookieFile(title, owner: $0) }.flatMap(savedResume)?.id
         var completed = shelf
         do {
             try completed.update(title.id) {
@@ -814,6 +818,7 @@ final class OfflineLibrary {
                 $0.positionPairing = owner
                 $0.finishedViewing = viewing
                 if let supersedes { $0.supersededStop = supersedes }
+                if let side { $0.supersededResumes = ($0.supersededResumes ?? []).union([side]) }
             }
         } catch {
             // Keep the file and let the normal stop path report this viewing.
@@ -970,11 +975,13 @@ final class OfflineLibrary {
         // Save before waiting on an earlier request, even if the network seems up.
         // A replay start is emitted only after the player has moved.
         let position = UUID()
+        var storageFailure: Error?
         if !preserve, matches(title, viewing: viewing) {
             // Empty data marks an unknown pairing, distinct from legacy shelf rows.
             let owner = owners[viewing] ?? Data()
             let oldReceipt = shelf.title(title.id).flatMap { receipt(for: $0) }
             let supersedes = identity.flatMap { retiredStop(title.id,$0)?.resume.id }
+            let side = identity.flatMap { cookieFile(title, owner: $0) }.flatMap(savedResume)?.id
             var updated = shelf
             do {
                 try updated.update(title.id) {
@@ -987,6 +994,7 @@ final class OfflineLibrary {
                     $0.positionPairing = owner
                     $0.positionID = position
                     if let supersedes { $0.supersededStop = supersedes }
+                    if let side { $0.supersededResumes = ($0.supersededResumes ?? []).union([side]) }
                     $0.pendingStop = stopped(report)
                     $0.unsent = true
                 }
@@ -1009,6 +1017,7 @@ final class OfflineLibrary {
                 }
                 // Playback can continue online unless a previously saved
                 // stop could overwrite its newer position after a relaunch.
+                storageFailure = error
                 let safeToSend = !shelf.persistedUnsent.contains { $0.id == title.id }
                 shelf = updated
                 if !safeToSend || !online || client == nil {
@@ -1032,7 +1041,7 @@ final class OfflineLibrary {
         if client.token == nil, selectedPairing != nil { return }
         let stream = streaming.contains(title.id)
         let generation = downloadGeneration
-        _ = await ordered(title.id) { [self] in
+        let delivered = await ordered(title.id) { [self] in
             // A replay can supersede the viewing while its terminal request
             // waits. Close that session in order, without changing the replay.
             guard generation == downloadGeneration else { return false }
@@ -1053,6 +1062,11 @@ final class OfflineLibrary {
                 applyAcknowledgement(current)
             }
             return true
+        }
+        if !delivered, let storageFailure, generation == downloadGeneration,
+           shelf.title(title.id)?.positionID == position {
+            problems[title.id] = OfflineStorage.failureMessage(storageFailure)
+            replayFailed()
         }
     }
 
@@ -1209,6 +1223,12 @@ final class OfflineLibrary {
 
     // An outbox copy made before removal is redundant while the original
     // download is still on the shelf, even if its viewing has since changed.
+    private var retiredAcknowledgements: URL { directory.appending(path: "stop-receipts") }
+
+    private func acknowledgement(_ stop: RetiredStop) -> URL {
+        retiredAcknowledgements.appending(path: stop.resume.id.uuidString)
+    }
+
     private func stillOnShelf(_ stop: RetiredStop) -> Bool {
         guard let current = shelf.title(stop.item) else { return false }
         if current.supersededStop == stop.resume.id { return true }
@@ -1224,7 +1244,8 @@ final class OfflineLibrary {
         if let pending = pendingRetired[retiredFile(id,owner)] { return pending }
         guard let data = try? Data(contentsOf: retiredFile(id,owner)),
               let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
-              stop.item == id, stop.resume.owner == owner, !stillOnShelf(stop) else { return nil }
+              stop.item == id, stop.resume.owner == owner, !stillOnShelf(stop),
+              !FileManager.default.fileExists(atPath: acknowledgement(stop).path) else { return nil }
         return stop
     }
 
@@ -1286,7 +1307,7 @@ final class OfflineLibrary {
                 try manager.moveItem(at:file, to:quarantine.appending(path:UUID().uuidString))
                 continue
             }
-            guard !record.synchronized else { continue }
+            guard !record.synchronized, title.supersededResumes?.contains(record.id) != true else { continue }
             try retire(title.id, record, source: title)
         }
     }
@@ -1306,6 +1327,14 @@ final class OfflineLibrary {
                 guard generation == downloadGeneration, resumeOwner(client) == owner, pendingRetired[file] == nil,
                       !activePlayback.contains(id), opening[id] == nil,
                       (try? Data(contentsOf: file)) == data else { return false }
+                let receipt = acknowledgement(stop)
+                if manager.fileExists(atPath: receipt.path) {
+                    do {
+                        try manager.removeItem(at: file)
+                        try manager.removeItem(at: receipt)
+                    } catch { return false }
+                    return true
+                }
                 if stillOnShelf(stop) {
                     try? manager.removeItem(at: file)
                     return false
@@ -1362,7 +1391,16 @@ final class OfflineLibrary {
                 catch { return false }
             }
         }
-        try? FileManager.default.removeItem(at: file)
+        do { try FileManager.default.removeItem(at: file) }
+        catch {
+            do {
+                try FileManager.default.createDirectory(at: retiredAcknowledgements, withIntermediateDirectories: true)
+                try Data([1]).write(to: acknowledgement(stop), options: .atomic)
+            } catch {
+                problems[id] = OfflineStorage.failureMessage(error)
+                return false
+            }
+        }
         return true
     }
 

@@ -49,6 +49,8 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     public var positionID: UUID?
     /// The earlier stop replaced by this copy even if its file cannot be deleted.
     public var supersededStop: UUID?
+    /// Side records superseded by paired playback on this copy.
+    public var supersededResumes: Set<UUID>?
     /// A commentary can use a different source and session from the saved file.
     public var pendingStop: PlaybackReport?
     public var finishedViewing: UUID?
