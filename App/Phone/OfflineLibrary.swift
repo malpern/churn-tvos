@@ -263,7 +263,10 @@ final class OfflineLibrary {
         guard let title = shelf.title(id), title.isEpisode,
               let episodes = shelf.shows.first(where: { $0.name == title.seriesName })?.episodes,
               let index = episodes.firstIndex(where: { $0.id == id }) else { return nil }
-        guard let next = episodes[(index + 1)...].first(where: \.isReady) else { return nil }
+        guard let series = title.seriesId, !series.isEmpty,
+              let next = episodes[(index + 1)...].first(where: {
+                  $0.isReady && $0.seriesId == series && playableURL($0.id) != nil
+              }) else { return nil }
         return NextEpisode(id: next.id, name: next.name, seasonNumber: next.seasonNumber ?? 0,
                            episodeNumber: next.episodeNumber ?? 0)
     }
@@ -860,8 +863,9 @@ final class OfflineLibrary {
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
             guard online, (try? await client.report(itemId: id, kind, report, viewing: saved == nil ? nil : viewing,
                                             expectedCookie: pinned)) != nil else { return false }
-            if let saved, generation == downloadGeneration, (try? Data(contentsOf: file)) == saved {
-                try? FileManager.default.removeItem(at: file)
+            if let saved, generation == downloadGeneration, (try? Data(contentsOf: file)) == saved,
+               let stop = try? JSONDecoder().decode(RetiredStop.self, from: saved) {
+                return acknowledgeRetired(stop, file: file, client: client)
             }
             return true
         }
@@ -1249,28 +1253,34 @@ final class OfflineLibrary {
                     }
                 } catch { return false }
                 guard generation == downloadGeneration, (try? Data(contentsOf: file)) == data else { return false }
-                // Opening might be abandoned without recording a new position.
-                guard !activePlayback.contains(id), opening[id] == nil else { return false }
-                // A replacement can have a server seed older than this
-                // stop. Only update that seed, never a newer local viewing.
-                let ticks = stop.completed == true ? 0 : stop.resume.ticks
-                if let copy = title(id), let destination = cookieFile(copy, owner: owner) {
-                    if client.token != nil && copy.positionPairing == pairing(client) {
-                        if !copy.unsent && copy.positionID == nil && copy.finishedViewing == nil {
-                            do { try shelf.update(id) { $0.positionTicks = ticks } }
-                            catch { return false }
-                        }
-                    } else if savedResume(destination)?.report == nil {
-                        let acknowledged = CookieResume(id: stop.resume.id, owner: owner, ticks: ticks,
-                                                        report: report, synchronized: true)
-                        do { try writeResume(acknowledged, to: destination) }
-                        catch { return false }
-                    }
-                }
-                try? manager.removeItem(at: file)
-                return true
+                return acknowledgeRetired(stop, file: file, client: client)
             }
         }
+    }
+
+    private func acknowledgeRetired(_ stop: RetiredStop, file: URL, client: ChurnClient) -> Bool {
+        let id = stop.item, owner = stop.resume.owner
+        guard resumeOwner(client) == owner, let report = stop.resume.report else { return false }
+        // Opening might be abandoned without recording a new position.
+        guard !activePlayback.contains(id), opening[id] == nil else { return false }
+        // A replacement can have a server seed older than this
+        // stop. Only update that seed, never a newer local viewing.
+        let ticks = stop.completed == true ? 0 : stop.resume.ticks
+        if let copy = title(id), let destination = cookieFile(copy, owner: owner) {
+            if client.token != nil && copy.positionPairing == pairing(client) {
+                if !copy.unsent && copy.positionID == nil && copy.finishedViewing == nil {
+                    do { try shelf.update(id) { $0.positionTicks = ticks } }
+                    catch { return false }
+                }
+            } else if savedResume(destination)?.report == nil {
+                let acknowledged = CookieResume(id: stop.resume.id, owner: owner, ticks: ticks,
+                                                report: report, synchronized: true)
+                do { try writeResume(acknowledged, to: destination) }
+                catch { return false }
+            }
+        }
+        try? FileManager.default.removeItem(at: file)
+        return true
     }
 
     private func applyAcknowledgement(_ title: OfflineTitle) {

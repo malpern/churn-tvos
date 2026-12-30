@@ -1103,6 +1103,30 @@ private final class WaitingForStop: HTTPTransport {
         #expect(library.title(first.id)?.positionTicks == 0)
     }
 
+    @Test(arguments: ["other", nil] as [String?])
+    func sameNameIsInsufficient(second: String?) throws {
+        let rig = try LibraryRig(savedEpisodes: true, secondSeries: second)
+        defer { rig.stop() }
+        #expect(rig.offline.next(after: "j1") == nil)
+    }
+
+    @Test func liveStopUpdatesReplacement() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        var title = try #require(library.title("j1"))
+        let key = library.beginViewing(title.id, stream: true, client: client)
+        await library.remove(title.id)
+        rig.server.answer("GET playback/items/j1", Fixture.playback(title.id))
+        await library.download(title.id, seriesId: title.seriesId, client: client)
+        try #require(library.title(title.id) != nil)
+        title.positionTicks = 77
+        await library.reportStream(title.id, viewing: key, kind: .stop, report: title.stopReport, client: client, outlivedCopy: true)
+        #expect(library.title(title.id)?.positionTicks == 77)
+        #expect(library.retiredPosition(title.id, client: client) == nil)
+    }
+
     @Test(arguments: [false, true]) func commentaryAdvancesAfterManualRemoval(confirmed: Bool) async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -2089,7 +2113,7 @@ private class LibraryRig {
     let folder = freshFolder()
     let offline: OfflineLibrary
 
-    init(segments: [String: [String: Double]] = [:], next: String? = nil, savedEpisodes: Bool = false, duration: Double = 8) throws {
+    init(segments: [String: [String: Double]] = [:], next: String? = nil, savedEpisodes: Bool = false, duration: Double = 8, secondSeries: String? = "show") throws {
         let film = try #require(Bundle(for: PlayerFixture.self).url(forResource: "OfflineFixture", withExtension: "mp4"))
         var shelf = OfflineShelf(directory: folder)
         for id in ["j1", "j2"] {
@@ -2107,7 +2131,7 @@ private class LibraryRig {
                 item["seasonNumber"] = 1
                 item["episodeNumber"] = id == "j1" ? 1 : 2
                 let playback = try JSONDecoder().decode(PlaybackItem.self, from: JSONSerialization.data(withJSONObject: item))
-                var title = OfflineTitle(item: playback, seriesId: "show", addedAt: .now)
+                var title = OfflineTitle(item: playback, seriesId: id == "j1" ? "show" : secondSeries, addedAt: .now)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let url = folder.appending(path: id + ".mp4")
                 try FileManager.default.copyItem(at: film, to: url)
@@ -2141,7 +2165,7 @@ private final class Rig: LibraryRig {
     var controller: AVPlayerViewController? { player.controller }
 
     override init(segments: [String: [String: Double]] = [:], next: String? = nil,
-                  savedEpisodes: Bool = false, duration: Double = 8) throws {
+                  savedEpisodes: Bool = false, duration: Double = 8, secondSeries: String? = "show") throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIViewController()

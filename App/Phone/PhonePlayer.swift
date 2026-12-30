@@ -566,7 +566,7 @@ final class ItemSession {
             offline.finishedOpening(request.itemId, key: viewing)
         }
         if UIDevice.current.userInterfaceIdiom == .phone, let savedTitle, let client, let next,
-           next.id != savedTitle.id, offline.playableURL(next.id) != nil {
+           next.id != savedTitle.id, offline.next(after: savedTitle.id)?.id == next.id {
             offline.finishEpisode(savedTitle, viewing: viewing, ticks: Ticks.ticks(max(0, position)), client: client)
         }
         close()
