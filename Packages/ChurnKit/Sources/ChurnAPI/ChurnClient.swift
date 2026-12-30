@@ -180,11 +180,12 @@ public struct ChurnClient: Sendable, Equatable {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            // Automatic cookies take precedence over bearer authentication.
-            request.httpShouldHandleCookies = false
-        }
+		if let token {
+			// The media cookie belongs to playback. Delayed API calls must
+			// never use a newer sign-in's cookie in preference to this token.
+			request.httpShouldHandleCookies = false
+			request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+		}
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)

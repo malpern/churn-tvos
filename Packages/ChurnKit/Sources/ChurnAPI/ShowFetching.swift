@@ -35,6 +35,7 @@ public extension ChurnClient {
         let body = Body(seasonNumber: season, episodeNumber: episode,
                         searchSeasonNumber: release.searchSeasonNumber, releaseId: release.id)
         let req = try request(url("library/shows/sonarr/\(sonarrId)/releases/grab"), method: "POST", body: body)
+        try Task.checkCancellation()
         let (data, response) = try await transport.send(req)
         try Self.check(response, data)
     }
