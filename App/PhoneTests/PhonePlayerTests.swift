@@ -718,15 +718,16 @@ private final class WaitingForStop: HTTPTransport {
         #expect(!FileManager.default.fileExists(atPath: receipt.path))
     }
 
-    @Test func ordinaryStreamKeepsOutgoingStop() async throws {
-        let rig = try LibraryRig()
-        defer { rig.stop() }
-        let library = rig.offline
-        let key = library.beginViewing("j1", stream:true, client:rig.sam)
+    @Test(arguments:[true,false]) func ordinaryStreamKeepsOutgoingStop(online:Bool) async throws {
+        rig.server.offline = true
+        let key = library.beginViewing("j9", stream:true, client:rig.sam)
         let stop = PlaybackReport(positionTicks:42,playSessionId:"stream",mediaSourceId:nil,isPaused:true,playbackMethod:"direct")
-        await library.reportStream("j1",viewing:key,kind:.stop,report:stop,client:rig.sam,online:false)
-        #expect(rig.reopened.retiredPosition("j1",client:rig.sam)==42)
-        #expect(rig.reopened.retiredPosition("j1",client:rig.paired)==nil)
+        await library.reportStream("j9",viewing:key,kind:.stop,report:stop,client:rig.sam,online:online)
+        #expect(rig.reopened.retiredPosition("j9",client:rig.sam)==42)
+        #expect(rig.reopened.retiredPosition("j9",client:rig.paired)==nil)
+        rig.server.offline = false
+        await rig.reopened.syncLocalPositions(rig.sam)
+        #expect(rig.server.body(of:"POST playback/items/j9/stop")?["positionTicks"] as? Int == 42)
     }
 
     @Test(arguments:[true,false]) func queuedStreamStopPrecedesTheNextViewing(removed:Bool) async throws {
@@ -1479,7 +1480,11 @@ private final class WaitingForStop: HTTPTransport {
         let defaults = freshDefaults()
         defaults.set(true,forKey:"pendingShelfSignOut")
         let library = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server,defaults:defaults)
+        let orphan = rig.folder.appending(path:"resume-"+UUID().uuidString)
+        try FileManager.default.createDirectory(at:orphan,withIntermediateDirectories:true)
+        try damage.write(to:orphan.appending(path:"viewer"))
         try library.resetDamagedDownloads()
+        #expect(!FileManager.default.fileExists(atPath:orphan.path))
         #expect(!library.shelf.unreadable)
         #expect(!defaults.bool(forKey:"pendingShelfSignOut"))
         let names = try FileManager.default.contentsOfDirectory(atPath:rig.folder.path)

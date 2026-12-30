@@ -58,7 +58,7 @@ struct DownloadsView: View {
                                 catch { resetFailed = true }
                             }
                         } message: {
-                            Text("This removes saved videos and captions on this device. Your shared library stays unchanged.")
+                            Text("This removes saved videos and captions from this device. Unsynced watch progress for those videos may be lost. Your shared library stays unchanged.")
                         }
                     } else { SavedDownloadsView() }
                 }

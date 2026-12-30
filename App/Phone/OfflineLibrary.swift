@@ -583,6 +583,7 @@ final class OfflineLibrary {
         defaults?.set(true, forKey: "pendingShelfSignOut")
         do {
             try shelf.markSignedOut()
+            try clearResumeFolders()
             try deleteIfPresent(outbox)
             try deleteIfPresent(retiredAcknowledgements)
             defaults?.removeObject(forKey: "pendingShelfSignOut")
@@ -598,6 +599,18 @@ final class OfflineLibrary {
         pendingRetired.removeAll()
     }
 
+    private func clearResumeFolders() throws {
+        let fm = FileManager.default
+        guard (try? fm.destinationOfSymbolicLink(atPath:directory.path)) == nil else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        do {
+            for name in try fm.contentsOfDirectory(atPath:directory.path) where name.hasPrefix("resume-") {
+                try deleteIfPresent(directory.appending(path:name))
+            }
+        } catch CocoaError.fileReadNoSuchFile {}
+    }
+
     // Never follow paths in an index we cannot decode. Keep pending watch
     // reports separate and leave system-managed packages to iOS.
     func resetDamagedDownloads() throws {
@@ -609,6 +622,7 @@ final class OfflineLibrary {
             throw CocoaError(.fileReadUnknown)
         }
         try fm.copyItem(at:index,to:directory.appending(path:"damaged-index-"+UUID().uuidString))
+        try clearResumeFolders()
         for folder in ["files","art","captions"] {
             try deleteIfPresent(directory.appending(path:folder))
         }
@@ -993,7 +1007,7 @@ final class OfflineLibrary {
         // ItemSession waits for movement before starting a replay of a pending stop.
         let replay = kind == .start && retiredStop(id, owner) != nil
         if kind != .start || replay, defaults?.bool(forKey: "pendingShelfSignOut") != true,
-           (!online && kind == .stop) || outlivedCopy || streamAttempts[id] != nil || pendingRetired[file] != nil || FileManager.default.fileExists(atPath: file.path) {
+           kind == .stop || outlivedCopy || streamAttempts[id] != nil || pendingRetired[file] != nil || FileManager.default.fileExists(atPath: file.path) {
             let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
             do { saved = try retire(id, resume) }
             catch {
