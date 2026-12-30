@@ -840,9 +840,13 @@ final class PhoneModel {
     func answerFromAlert(_ device: WaitingDevice, allow: Bool) async {
         // A notification may outlive its pairing. Bind both actions to the
         // original recipient and recheck the session after a cold launch.
-        guard !demo, let recipient = device.alertUserId,
-              !recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let saved = store.load(), let person = saved.current, person.userId == recipient else { return }
+        guard !demo, let saved = store.load(), let person = saved.current else { return }
+        guard let recipient = device.alertUserId,
+              !recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            deviceProblem = String(localized: "Churn couldn’t verify who this alert was for. Open Churn to review the sign-in request.")
+            return
+        }
+        guard person.userId == recipient else { return }
         let generation = signOuts
         let client = ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport)
         do {
