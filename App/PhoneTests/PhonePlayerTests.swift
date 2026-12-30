@@ -942,6 +942,44 @@ private final class WaitingForStop: HTTPTransport {
         #expect(warned)
     }
 
+    @Test func failedRemovalPreservesUnsentHistory() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
+                                     deleteItem: { _ in throw CocoaError(.fileWriteNoPermission) })
+        let first = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: rig.server)
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
+        let pending = library.shelf.unsent
+        await library.remove(first.id)
+        #expect(library.title(first.id)?.isReady == true)
+        try FileManager.default.removeItem(at: #require(rig.offline.playableURL(first.id)))
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        await reopened.download(first.id, seriesId: nil, client: client.signedIn(with: "other"))
+        #expect(reopened.shelf.unsent == pending)
+    }
+
+    @Test func rotatedCookieDoesNotTrapEvictedCopy() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        library.sessionCookie = { $0.signedIn(with: "first").sessionCookie }
+        var first = try #require(library.title("j1"))
+        first.positionTicks = 55
+        await library.reportPlayback(first, viewing: library.beginViewing(first.id, client: client), kind: .stop,
+                                     report: first.stopReport, client: client, online: false)
+        try FileManager.default.removeItem(at: #require(library.playableURL(first.id)))
+        library.sessionCookie = { $0.signedIn(with: "other").sessionCookie }
+        await library.download(first.id, seriesId: nil, client: client)
+        #expect(library.title(first.id)?.downloadID != first.downloadID)
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        reopened.sessionCookie = { $0.signedIn(with: "first").sessionCookie }
+        await reopened.syncLocalPositions(client)
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+    }
+
     @Test func missingVideoAloneDoesNotAcknowledgeACompletion() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -1267,7 +1305,8 @@ private final class WaitingForStop: HTTPTransport {
     @Test func pairedPlaybackCanReplaceLocalOnlyPosition() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
-        let first = try #require(rig.offline.title("j1"))
+        var first = try #require(rig.offline.title("j1"))
+        first.positionTicks = 77
         await rig.offline.reportPlayback(first, viewing: rig.offline.beginViewing(first.id), kind: .stop,
                                          report: first.stopReport, client: nil)
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
@@ -1278,6 +1317,7 @@ private final class WaitingForStop: HTTPTransport {
         let key = reopened.beginViewing(first.id)
         await reopened.reportPlayback(first, viewing: key, kind: .start, report: start.stopReport, client: client, online: false)
         #expect(reopened.title("j1")?.positionTicks == 17)
+        #expect(reopened.title("j1")?.localResumeTicks == 77)
         reopened.finishEpisode(first, viewing: key, ticks: 42, client: client)
         await reopened.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: client)
         #expect(reopened.title("j1") == nil)
