@@ -538,6 +538,27 @@ extension OfflineLibraryTests {
 		#expect(fx.libraryReads == 1)
 	}
 
+	private func age(_ fx:PhoneRig) throws {
+		var row=try #require(fx.saves.first)
+		row.retryUntil = .distantPast
+		fx.defaults.set(try JSONEncoder().encode([row]),forKey:episodeKey)
+		fx.model.restoreEpisodeSaves()
+	}
+
+	@Test func freshCancellation() async throws {
+		let fx=try await request()
+		fx.useWiFi()
+		for state in ["cancelled","downloading"] {
+			fx.reply(library,show(status:state))
+			await fx.poll()
+			try #require(fx.saves.count==1)
+		}
+		available(fx)
+		fx.episode()
+		await fx.poll()
+		#expect(fx.hasEpisode)
+	}
+
 	@Test func backgroundTakesOver() async throws {
 		let fx=try await request()
 		fx.useWiFi()
@@ -560,6 +581,7 @@ extension OfflineLibraryTests {
 
 	@Test(arguments:["cancelled","failed","expired","account","again"]) func abandonedEpisode(_ reason:String) async throws {
 		let fx = try await request(fromSearch:true)
+		try age(fx)
 		fx.useWiFi()
 		if reason == "account" {
 			fx.otherUser()
@@ -657,6 +679,7 @@ extension OfflineLibraryTests {
 
 	@Test(arguments:["failed","cancelled"]) func missingSearch(_ status:String) async throws {
 		let fx=try await request(fromSearch:true)
+		try age(fx)
 		fx.useWiFi()
 		fx.reply(catalog,["state":"ok","items":[["id":"j3","type":"Series","name":"Localized","tvdbId":400001]]])
 		fx.reply(library,show(status:status))
@@ -667,6 +690,7 @@ extension OfflineLibraryTests {
 
 	@Test(arguments:["failed","cancelled"]) func originalSeries(_ status:String) async throws {
 		let fx = try await request()
+		try age(fx)
 		fx.useWiFi()
 		fx.reply(library,show())
 		await fx.poll()

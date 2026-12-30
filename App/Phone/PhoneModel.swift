@@ -951,7 +951,7 @@ final class PhoneModel {
 		var itemID: String?
 		static var deadline:Date { .now + 14*86400 }
 		var expires = deadline
-		var retryUntil: Date?
+		var retryUntil: Date? = .now + 120
 		mutating func renew() {
 			expires = max(Self.deadline, expires + 0.001)
 			// Allow four foreground polls for the old failure to disappear.
