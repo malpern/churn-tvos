@@ -24,6 +24,11 @@ struct ShowEpisodes: View {
             if let current, let button = getting.seasonButton(for: current) {
                 seasonButton(current, title: button.title, detail: button.detail)
             }
+			if UIDevice.current.userInterfaceIdiom == .phone,
+			   getting.episodes(in: season ?? -1).contains(where: { getting.action(for: $0) == .get }) {
+				Text("Get adds an episode to the library, then saves it on this iPhone over Wi-Fi.")
+					.font(.footnote).foregroundStyle(.secondary)
+			}
             if getting.scanning { ProgressView("Scanning for episodes…") }
             if getting.libraryDelayed {
                 Button("Check Library Again") { Task { await getting.checkLibraryAgain() } }
@@ -128,12 +133,40 @@ struct EpisodeRow: View {
     let getting: ShowGetting
     @State private var confirmingCancel = false
 
+	private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+	private var pending: PhoneModel.EpisodeSave? {
+		model.episodeSaves.first { $0.matches(episode, showID: getting.sonarrId) }
+	}
+
+	private var requesting: Bool {
+		phone && model.requesting.contains([model.signOuts,getting.sonarrId ?? -1,episode.seasonNumber,episode.episodeNumber])
+	}
+
+	private func get() {
+		if phone { model.getAndSave(episode, getting:getting, seriesId:seriesId) }
+		else { Task { await getting.getEpisode(episode) } }
+	}
+
     private var playable: String? { episode.playable ? episode.jellyfinId : nil }
 
     var body: some View {
         HStack(alignment: .center, spacing: 4) {
-            play
-            if let id = playable, let seriesId {
+			VStack(alignment: .leading, spacing: 4) {
+				play
+				if let pending {
+					let failed = model.failedRequests["episode." + pending.id.uuidString] != nil ||
+						pending.itemID.flatMap { model.offline.problems[$0] } != nil
+					Text(failed ? "Couldn’t save to iPhone. Retry in Downloads." : "Queued for iPhone")
+						.font(.footnote).foregroundStyle(.secondary)
+						.padding(.leading, layout.episodeStillWidth + 12)
+						.accessibilityActions {
+							if !model.submitting.contains(pending.id) {
+								Button("Cancel iPhone Download") { model.cancelSave(pending.id) }
+							}
+						}
+				}
+			}
+			if pending == nil, let id = playable, let seriesId {
                 DownloadButton(itemId: id, seriesId: seriesId, compact: true)
             }
             action
@@ -155,7 +188,14 @@ struct EpisodeRow: View {
         }
         .sensoryFeedback(.warning, trigger: confirmingCancel) { _, asking in asking }
         .confirmationDialog(Text("Stop downloading this episode?"), isPresented: $confirmingCancel, titleVisibility: .visible) {
-            Button("Stop Download", role: .destructive) { Task { await getting.cancel(episode) } }
+			Button("Stop Download", role: .destructive) {
+				let id = pending?.id
+				Task {
+					await getting.cancel(episode) {
+						if let id { model.cancelSave(id) }
+					}
+				}
+			}
         }
     }
 
@@ -165,8 +205,8 @@ struct EpisodeRow: View {
     @ViewBuilder private func fetch(swiped: Bool) -> some View {
         if getting.action(for: episode) == .get {
             RowAction(full: String(localized: "Get Episode"), short: String(localized: "Get"),
-                      symbol: "arrow.down.circle", swiped: swiped) { Task { await getting.getEpisode(episode) } }
-        } else if let id = playable, let seriesId, model.client != nil {
+					  symbol: phone ? "plus.circle" : "arrow.down.circle", swiped: swiped) { get() }.disabled(requesting)
+		} else if pending == nil, let id = playable, let seriesId, model.client != nil {
             switch saved?.state {
             case nil:
                 RowAction(full: String(localized: "Download to \(ThisDevice.name)"), short: String(localized: "Save"),
@@ -193,13 +233,16 @@ struct EpisodeRow: View {
     @ViewBuilder private var action: some View {
         switch getting.action(for: episode) {
         case .get:
-            Button {
-                Task { await getting.getEpisode(episode) }
-            } label: {
-                Image(systemName: "arrow.down.circle").font(.title2).frame(width: 44, height: 44)
+			Button(action: get) {
+				if phone {
+					Text("Get").font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
+				} else {
+					Image(systemName: "arrow.down.circle").font(.title2).frame(width: 44, height: 44)
+				}
             }
             .buttonStyle(.plain)
             .foregroundStyle(Brand.accent)
+            .disabled(requesting)
             .accessibilityLabel(Text("Get Episode \(episode.episodeNumber)"))
         case .working, .importing:
             ProgressView().frame(width: 44, height: 44)

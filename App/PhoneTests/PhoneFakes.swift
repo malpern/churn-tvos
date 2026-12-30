@@ -32,7 +32,8 @@ final class FakeActivity: LiveActivityShowing {
     private(set) var shown: [(moving: OnItsWaySummary?, arrived: OnItsWaySummary?)] = []
     private(set) var ends = 0
 
-    func show(_ moving: OnItsWaySummary?, arrived: OnItsWaySummary?) async { shown.append((moving, arrived)) }
+    var onShow: (() async -> Void)?
+    func show(_ moving: OnItsWaySummary?, arrived: OnItsWaySummary?) async { shown.append((moving, arrived)); await onShow?() }
     func endAll() async { ends += 1 }
 }
 
@@ -42,7 +43,8 @@ final class FakeSpotlight: LibraryIndexing {
     private(set) var updates: [[String]] = []
     private(set) var removals = 0
 
-    func update(_ library: [ChurnAPI.LibraryItem]) async { updates.append(library.map(\.id)) }
+	var didUpdate: (() -> Void)?
+	func update(_ library: [ChurnAPI.LibraryItem]) async { updates.append(library.map(\.id)); didUpdate?() }
     func removeAll() async { removals += 1 }
 }
 
@@ -67,7 +69,8 @@ final class FakeOwnerCheck {
 /// A phone model with fakes for everything outside it, and the fakes, so a
 /// test can look at what the model did.
 @MainActor
-struct PhoneRig {
+@dynamicMemberLookup struct PhoneRig {
+	subscript<Value>(dynamicMember key: KeyPath<PhoneModel, Value>) -> Value { model[keyPath:key] }
     let churn = StubChurn()
     let store: MemoryPairingStore
     let defaults: UserDefaults
@@ -76,6 +79,7 @@ struct PhoneRig {
     let activity = FakeActivity()
     let spotlight = FakeSpotlight()
     let folder = freshFolder()
+	let transferStarted = AsyncStream<Void>.makeStream()
     /// The widgets' files, in a folder of this test's own.
     let widgets = TopShelfStore(folder: freshFolder())
     let widgetReloads = WidgetReloads()
@@ -89,8 +93,9 @@ struct PhoneRig {
     let tvs = NoTVs()
     let model: PhoneModel
 
-    init(signedIn: Household? = nil, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
-         defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
+	init(signedIn: Household? = nil, phoneDestination: Bool = true, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
+		 deleteItem: ((URL) throws -> Void)? = nil, reconnecting: Task<Void, Never>? = nil,
+		 artwork: (any HTTPTransport)? = nil, defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
          wait: @escaping @Sendable (Duration) async throws -> Void = { _ in
              try Task.checkCancellation()
              await Task.yield()
@@ -99,14 +104,18 @@ struct PhoneRig {
         if let cloudAddress { cloud.set(cloudAddress, forKey: "serverAddress") }
         store = MemoryPairingStore(signedIn)
         if let savedAddress { defaults.set(savedAddress, forKey: "serverAddress") }
-        let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: churn)
+		let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: artwork ?? churn,
+									 startAutomaticTransfer: { [transferStarted] _, wifiOnly in
+										 precondition(wifiOnly)
+										 transferStarted.continuation.yield(())
+									 }, deleteItem: deleteItem, reconnecting: reconnecting)
         model = PhoneModel(services: PhoneServices(
             transport: churn, store: store, defaults: defaults, cloud: cloud, cookies: cookies, notices: notices,
             activity: activity, offline: offline, spotlight: spotlight,
             widgets: widgets, reloadWidgets: { [widgetReloads] in widgetReloads.count += 1 },
             builtInServer: builtInServer, demo: demo,
             wait: wait,
-            confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby, home: home, tvs: tvs))
+			confirmOwner: { [owner] in owner.confirm($0) }, push: push, nearby: nearby, home: home, tvs: tvs), phoneDestination:phoneDestination)
     }
 
     /// Signed in as Sam and showing the library.

@@ -216,6 +216,7 @@ struct MacPosterTile: View {
     @Environment(\.openWindow) private var openWindow
     let item: ChurnAPI.LibraryItem
     var artOnly = false
+	@State private var sending = false
 
     var body: some View {
         NavigationLink(value: Page.title(item)) {
@@ -238,11 +239,15 @@ struct MacPosterTile: View {
         }
         .contextMenu {
             LibraryMenuItems(item: item)
+			if item.type == .movie {
+				Button("Download to iPhone…", systemImage: "iphone.and.arrow.forward") { sending = true }
+			}
             Divider()
             Button("Open in New Window", systemImage: "macwindow.badge.plus") {
                 openWindow(id: "title", value: item.id)
             }
         }
+		.sheet(isPresented: $sending) { SendMovies(session: model.signOuts, selected: [item.id]) }
         .accessibilityElement(children: .combine)
     }
 }
@@ -253,6 +258,7 @@ struct MacLibraryPage: View {
     let kind: ChurnAPI.LibraryItem.Kind
 
     @State private var browse = LibraryBrowse()
+	@State private var sending = false
     private var items: [ChurnAPI.LibraryItem] { kind == .movie ? model.movies : model.shows }
 
     var body: some View {
@@ -276,6 +282,13 @@ struct MacLibraryPage: View {
             }
         }
         .navigationTitle(kind == .movie ? "Movies" : "Shows")
+		.toolbar {
+			if kind == .movie && !items.isEmpty {
+				Button("Download to iPhone…", systemImage: "iphone") { sending = true }
+					.help("Download to iPhone")
+			}
+		}
+		.sheet(isPresented: $sending) { SendMovies(session: model.signOuts, selected: []) }
         .onChange(of: model.user?.id) { previous, _ in browse.accountChanged(from: previous) }
     }
 }

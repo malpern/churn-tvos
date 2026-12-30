@@ -16,6 +16,15 @@ struct PhoneApp: App {
         AppDependencyManager.shared.add(dependency: model)
     }
 
+	private var wantsPhoneChecks: Bool {
+		UIDevice.current.userInterfaceIdiom == .phone && model.phase == .ready && !UnitTests.running && !model.demoMode
+	}
+
+	private static func permitsDownloads(_ path: NWPath) -> Bool {
+		path.status == .satisfied && path.usesInterfaceType(.wifi)
+			&& !path.isExpensive && !path.isConstrained && !path.usesInterfaceType(.cellular)
+	}
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -46,8 +55,19 @@ struct PhoneApp: App {
                     else { await model.becameActive() }
                 }
             }
+			.onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+				if scenePhase == .active && model.waitingForUnlock && !UnitTests.running { Task { await model.start() } }
+			}
+			.task(id: [model.phase == .ready && scenePhase == .active, model.downloadWiFi]) {
+				guard !UnitTests.running, model.phase == .ready, scenePhase == .active else { return }
+				while !Task.isCancelled {
+					await model.checkQueuedDownloads()
+					try? await Task.sleep(for: model.nextQueuePoll)
+				}
+			}
             .task {
                 for await path in NWPathMonitor() {
+					model.downloadWiFi = !model.demoMode && Self.permitsDownloads(path)
                     model.offline.onCellular = path.status == .satisfied
                         && (path.isExpensive || path.usesInterfaceType(.cellular))
                 }
@@ -68,11 +88,26 @@ struct PhoneApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             // Closed with something on its way: look now and then for it.
-            if phase == .background { ReadyNotifications.shared.scheduleCheck(waiting: model.activeCount > 0) }
+			if phase == .background, model.phase != .launching { ReadyNotifications.shared.scheduleCheck(waiting: model.hasArrivalWork || wantsPhoneChecks) }
         }
         .backgroundTask(.appRefresh(ReadyNotifications.refreshTask)) {
-            let waiting = await model.checkInBackground()
-            await ReadyNotifications.shared.scheduleCheck(waiting: waiting)
+			await refreshInBackground()
+		}
+	}
+
+	@MainActor
+	private func refreshInBackground() async {
+		let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+		ReadyNotifications.shared.scheduleCheck(waiting: model.shouldScheduleRefresh)
+		guard UIDevice.current.userInterfaceIdiom == .phone, !UnitTests.running, !model.demoMode else {
+			let waiting = await model.checkScheduledArrivals()
+			ReadyNotifications.shared.scheduleCheck(waiting: waiting)
+			return
+		}
+		defer { ReadyNotifications.shared.scheduleCheck(waiting: model.shouldScheduleRefresh) }
+		await model.phoneRefresh(until: deadline) {
+			for await path in NWPathMonitor() { return Self.permitsDownloads(path) }
+			return false
         }
     }
 }
@@ -119,7 +154,7 @@ struct PhoneTabs: View {
                 }
                 .screenLayout()
             }
-            .badge(model.activeCount + model.offline.downloadingCount)
+			.badge(model.activeCount + model.offline.downloadingCount + model.movieInbox.count + model.episodeSaves.count)
             // Not the old Downloads tab's ID: hiding that one mustn't hide the queue.
             .customizationID("allDownloads")
             Tab(value: .search, role: .search) {
@@ -219,19 +254,14 @@ struct PhoneTabs: View {
         .asksForRatings(above: sizeClass == .regular ? 24 : 72)
         .saysWhenWatchLaterFails(model.watchLater)
         // Download progress, here and on every card, while the app is open.
-        .task {
-            while !Task.isCancelled {
-                await model.refreshDownloads()
-                try? await Task.sleep(for: .seconds(10))
-            }
-        }
+		.watchesDownloads()
     }
 
     /// A tab someone tapped. Links and notifications name their own section.
     private func choose(_ chosen: PhoneTab) {
         if chosen == .downloads, tab != .downloads {
             downloadSection = downloadSection.opening(queueIsEmpty: model.arrivals.items.isEmpty,
-                                                      deviceIsEmpty: model.offline.shelf.titles.isEmpty,
+													  deviceIsEmpty: model.offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty,
                                                       reachable: model.reachable)
         }
         tab = chosen

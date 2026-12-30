@@ -79,7 +79,11 @@ extension PhoneModel {
     /// A `churn://` link: play resumes a movie or episode where it was left
     /// (a show opens its page); title opens the page.
     func open(_ link: DeepLink) {
-        onceReady { [self] in
+		let playback = if case .play = link { true } else { false }
+		onceReady(playback: playback, local: { [weak self] in
+			guard case let .play(id) = link else { return false }
+			return self?.playSaved(id) == true
+		}) { [self] in
             switch link {
             case let .play(itemId):
                 if let show = library.first(where: { $0.id == itemId && $0.type == .series }) {
@@ -97,7 +101,7 @@ extension PhoneModel {
     /// show from its episode in progress or up next, or opens its page when
     /// there is none. Nothing in the library by that name opens Search with it.
     func playSpoken(_ term: String, kind: ChurnAPI.LibraryItem.Kind? = nil) {
-        onceReady { [self] in
+		onceReady(playback: true) { [self] in
             guard let item = SpokenTitle.match(term, in: library, kind: kind) else {
                 destination = .search(term)
                 return
@@ -122,7 +126,7 @@ extension PhoneModel {
     }
 
     func showSearch(_ term: String) {
-        onceReady { [self] in destination = .search(term) }
+		navigateLocally(.search(term))
     }
 
     /// A tapped "Ready to watch.": the title's own page, or On Its Way if it
@@ -140,7 +144,13 @@ extension PhoneModel {
     }
 
     func showOnItsWay() {
-        onceReady { [self] in destination = .onItsWay }
+		navigateLocally(.onItsWay)
+	}
+
+	private func navigateLocally(_ page: Destination) {
+		onceReady(local: { [weak self] in self?.destination = page; return true }) { [weak self] in
+			self?.destination = page
+		}
     }
 
     /// Opens what another of this person's devices handed off. Returns false
@@ -149,7 +159,12 @@ extension PhoneModel {
     func continueActivity(type: String, userInfo: [AnyHashable: Any]?) -> Bool {
         guard let activity = ChurnActivity(type: type, userInfo: userInfo) else { return false }
         if let mine = client?.baseURL, !ChurnActivity.sameChurn(mine, activity.server) { return false }
-        onceReady { [self] in
+		let playback = if case .watching = activity.kind { true } else { false }
+		onceReady(playback: playback, local: { [weak self] in
+			guard let self, let client, ChurnActivity.sameChurn(client.baseURL, activity.server),
+				  case let .watching(request, _) = activity.kind else { return false }
+			return playSaved(request.itemId, at: request.startSeconds)
+		}) { [self] in
             guard let client, ChurnActivity.sameChurn(client.baseURL, activity.server) else { return }
             switch activity.kind {
             case let .title(itemId):

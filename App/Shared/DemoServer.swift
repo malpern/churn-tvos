@@ -33,6 +33,7 @@ final class DemoServer: HTTPTransport {
     private struct State {
         /// Radarr ids of movies got, with when their download started.
         var started: [Int: Date] = [:]
+		var pendingMovie = ProcessInfo.processInfo.environment["CHURN_DEMO_INBOX"] == "1"
         var downloadQuality = "automatic"
         var nextId = 100
         var added: [String: Int] = [:]
@@ -177,9 +178,37 @@ final class DemoServer: HTTPTransport {
                 detail["unnamedAudio"] = [["index": 4, "name": "Track 4: English, stereo"]]
             }
             json = detail
+		case ("GET", "iphone-downloads"):
+			json = ["phones": [["id": "demo", "name": "iPhone"]]]
+		case ("POST", "iphone-downloads"):
+			json = [:] as [String: Any]
+		case ("POST", "iphone-downloads/inbox"):
+			let accepted = (body["received"] as? [String])?.contains("demo") == true
+			let queued = state.withLock { s in
+				if accepted { s.pendingMovie = false }
+				return s.pendingMovie
+			}
+			json = ["phoneId": "demo", "requests": queued ? [["id": "demo", "itemId": "j1"]] : []]
         case let (_, p) where p.hasPrefix("library/shows/jellyfin/"):
-            json = Self.show
+			if p == "library/shows/jellyfin/j3", ProcessInfo.processInfo.environment["CHURN_DEMO_MISSING"] != nil {
+				var show = Self.show
+				show["sonarrId"] = 1
+				show["defaultSeason"] = 3
+				show["seasons"] = [["seasonNumber": 3, "name": "Season 3", "episodeCount": 5, "availableCount": 0]]
+				let got = state.withLock { $0.episodes }
+				show["episodes"] = ["Tomorrow", "Next", "Doors", "Violet", "Children"].enumerated().map { index, title in
+					let key = "1-3-\(index+1)"
+					var ep: [String: Any] = ["key": key, "seasonNumber": 3, "episodeNumber": index+1, "title": title, "availability": "missing", "airDate": "2025-10-16T02:00:00Z"]
+					if got[key] != nil { ep["download"] = ["status": "downloading", "progress": 20] }
+					return ep
+				}
+				json = show
+			} else { json = Self.show }
         case let ("POST", p) where p.hasPrefix("library/shows/sonarr/") && p.hasSuffix("/releases/grab"):
+			if p.hasPrefix("library/shows/sonarr/1/"), ProcessInfo.processInfo.environment["CHURN_DEMO_MISSING"] == "reject" {
+				return try respond(url, status: 502, ["error": ["code": "download_unconfirmed",
+					"message": "Churn couldn’t confirm this download. Check Downloads before trying another copy."]])
+			}
             json = grabEpisodes(sonarrId: Int(p.split(separator: "/")[3]) ?? 0, body)
         case let (_, p) where p.hasPrefix("library/shows/sonarr/") && p.contains("/releases"):
             json = showReleases(query)

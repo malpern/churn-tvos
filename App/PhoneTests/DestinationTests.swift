@@ -64,12 +64,15 @@ import Testing
         #expect(!ran)
     }
 
-    @Test func anOfflineLaunchStillRunsWhatWasWaiting() async {
+	@Test func anOfflineLaunchKeepsLibraryActionsUntilReconnection() async {
         let rig = PhoneRig(signedIn: household())
         rig.churn.offline = true
         var ran = false
         rig.model.onceReady { ran = true }
         await rig.model.start()
+		#expect(!ran)
+		rig.churn.offline = false
+		await rig.model.becameActive()
         #expect(ran)
     }
 

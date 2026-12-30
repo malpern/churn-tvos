@@ -1,15 +1,35 @@
 import ChurnAPI
 import SwiftUI
 
+extension PhoneModel { var retryLaunch:Bool { waitingForUnlock || (phase == .launching && mustVerify) } }
+
 /// Signing in, or the library once signed in.
 struct MacRootView: View {
     @Environment(PhoneModel.self) private var model
+
+	var body: some View {
+		Group {
+			if model.retryLaunch {
+				VStack(spacing: 14) {
+					if model.waitingForUnlock { Label("Unlock your keychain to open Churn.", systemImage: "lock") }
+					else { Text("Churn couldn’t verify your sign-in.") }
+					if model.mustVerify { Button("Sign Out") { model.signOut() } }
+					Button("Try Again") { Task { await model.start() } }
+				}.frame(minWidth: 560, minHeight: 480)
+			} else {
+				content
+			}
+		}
+		.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+			if model.retryLaunch { Task { await model.start() } }
+		}
+	}
 
     #if SHARES_FILMS
     @Environment(Cinema.self) private var cinema
 
     /// The first run until someone is watching, then the library.
-    var body: some View {
+	private var content: some View {
         Group {
             if model.phase == .launching {
                 Color.black.ignoresSafeArea()
@@ -26,7 +46,7 @@ struct MacRootView: View {
         .animation(.smooth, value: cinema.inSetup)
     }
     #else
-    var body: some View {
+	private var content: some View {
         Group {
             if model.phase == .ready {
                 MacMainView()
@@ -228,6 +248,19 @@ struct MacMainView: View {
         }
         .searchable(text: $navigator.query, placement: .toolbar, prompt: Text("Movies, shows and people"))
         .searchFocused($searchFocused)
+		.overlay(alignment: .bottom) {
+			if let event = navigator.phoneConfirmation, event.session == model.signOuts {
+				let text = event.text
+				Label(text, systemImage: "checkmark.circle.fill")
+					.padding().background(.regularMaterial, in: Capsule()).padding()
+					.allowsHitTesting(false)
+					.task(id: event.id) {
+						if #available(macOS 14, *) { AccessibilityNotification.Announcement(text).post() }
+						try? await Task.sleep(for: .seconds(3))
+						if !Task.isCancelled, navigator.phoneConfirmation?.id == event.id { navigator.phoneConfirmation = nil }
+					}
+			}
+		}
         // ⌘F: ready to type, even with the toolbar hidden.
         .onChange(of: navigator.focusFind) {
             NSApp.keyWindow?.toolbar?.isVisible = true

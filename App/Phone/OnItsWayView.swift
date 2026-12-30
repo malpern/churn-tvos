@@ -12,7 +12,11 @@ struct OnItsWayView: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
-                ForEach(model.arrivals.items) { ArrivalCard(arrival: $0) }
+				ForEach(model.arrivals.items) { item in
+					ArrivalCard(arrival:item)
+						.onScrollVisibilityChange { if $0 { model.saw(item) } }
+						.id(item.id + (item.readyAt == nil ? ".waiting" : ".ready"))
+				}
             }
             .padding(.horizontal, layout.margin)
             .padding(.bottom, 24)
