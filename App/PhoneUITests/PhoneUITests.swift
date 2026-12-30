@@ -832,7 +832,15 @@ final class PhoneUITests: XCTestCase {
         // The cast's row runs off the side of a phone.
         let actor = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Hawkins'")).firstMatch
         scrollTo(actor, in: app)
-        if director.frame.maxX > app.frame.maxX { actor.swipeLeft() }
+        // An actor can be partly hittable while its center is under the tab bar.
+        for _ in 0..<3 where actor.frame.maxY > app.frame.maxY - 110 {
+            app.swipeUp(velocity: .slow)
+        }
+        if director.frame.maxX > app.frame.maxX {
+            XCTAssertLessThan(actor.frame.midY, app.frame.maxY - 90)
+            actor.swipeLeft()
+        }
+        XCTAssertTrue(director.wait(for: \.isHittable, toEqual: true, timeout: 5))
         director.tap()
         let story = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lighthouses, and the people'")).firstMatch
         XCTAssertTrue(story.waitForExistence(timeout: 10), app.debugDescription)
@@ -851,9 +859,15 @@ final class PhoneUITests: XCTestCase {
         field.typeText("padington")
         XCTAssertTrue(app.staticTexts["Closest in Your Library"].waitForExistence(timeout: 10))
         attach(app, "search-closest")
-        // iPad can drop keyboard focus after the first result appears.
+    }
+
+    func testAMisspeltSearchOffersACorrection() {
+        let app = signedIn()
+        openTab("Search", in: app)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9) + "severence")
+        field.typeText("severence")
         let offer = app.buttons["Did you mean Severance?"]
         XCTAssertTrue(offer.waitForExistence(timeout: 10))
         attach(app, "search-did-you-mean")
