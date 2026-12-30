@@ -285,10 +285,12 @@ public struct ChurnClient: Sendable, Equatable {
         let query = viewing.map { [URLQueryItem(name: "viewing", value: $0.uuidString)] } ?? []
         let endpoint = url("playback/items/\(itemId)/\(kind.rawValue)", query: query)
         var req = try request(endpoint, method: "POST", body: report)
-        if token == nil, let transport = transport as? URLSessionTransport {
+        // Ordinary reports use URLSession's cookie policy. Replaying a
+        // stored position must still match the session that recorded it.
+        if token == nil, let expected = expectedCookie, let transport = transport as? URLSessionTransport {
             let jar = transport.session.configuration.httpCookieStorage
             let matches = jar?.cookies(for: endpoint)?.filter { $0.name == "churn_session" } ?? []
-            guard let expected = expectedCookie ?? automaticSessionCookie, matches.count == 1,
+            guard automaticSessionCookie?.value == expected.value, matches.count == 1,
                   matches.first?.value == expected.value else { throw URLError(.userAuthenticationRequired) }
             req.httpShouldHandleCookies = false
             req.setValue(HTTPCookie.requestHeaderFields(with: [expected])["Cookie"], forHTTPHeaderField: "Cookie")
