@@ -1127,10 +1127,11 @@ final class PhoneModel {
 				let key="episode."+request.id.uuidString
 				guard !startingEpisodes.contains(request.id) else { break }
 				let episode = detail?.episodes.first { request.matches($0, showID: detail?.sonarrId) }
-				let series=candidate ?? request.seriesId
+				let series=candidate
 				if episodeSaves[index].expires != request.expires { break }
 				if episode?.playable == true || ["queued","downloading","importing"].contains(episode?.download?.status ?? "") {
 					episodeSaves[index].retryUntil=nil
+					if episodeSaves[index].itemID == nil { failedRequests[key] = nil }
 					terminal=nil
 				}
 				if candidate == nil {
@@ -2101,8 +2102,10 @@ final class PhoneModel {
 		let client=ChurnClient(baseURL:saved.baseURL,token:person.token,transport:transport)
 		do {
 			let auth=try await client.session()
-			guard auth.authenticated,auth.user?.id==person.userId,validID(person.userId),
-				  !Task.isCancelled,generation==signOuts,store.load()==saved else { return }
+			guard !Task.isCancelled,generation==signOuts,store.load()==saved else { return }
+			guard auth.authenticated,auth.user?.id==person.userId,validID(person.userId) else {
+				throw URLError(.userAuthenticationRequired)
+			}
 			answeredDevices.insert(device.code)
 			if waitingDevice?.code == device.code { waitingDevice = nil }
             if allow { try await client.approveDevice(device) } else { try await client.denyDevice(device) }

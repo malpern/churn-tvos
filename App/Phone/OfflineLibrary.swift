@@ -290,7 +290,7 @@ final class OfflineLibrary {
 		guard !removing.contains(itemId), previous?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
 		let requiresWiFi = automaticWiFi || previous?.automaticWiFi == true
-		let client = requiresWiFi ? client.wifiOnly : client
+		let client = requiresWiFi || !allowsCellular ? client.wifiOnly : client
         let attempt = UUID()
         preparing[itemId] = attempt
         defer { if preparing[itemId] == attempt { preparing[itemId] = nil } }

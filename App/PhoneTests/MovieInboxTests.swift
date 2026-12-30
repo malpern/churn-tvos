@@ -148,10 +148,11 @@ private struct Signal: Sendable {
 }
 
 extension OfflineLibraryTests {
-	@Test func manualPoster() async {
-		churn.answer(video, Fixture.playback())
-		await library.download("j1", seriesId:nil, client:client)
-		#expect(churn.restricted("GET library/images/j1"))
+	@Test func manualWiFi() async throws {
+		let fx = await ready()
+		try fx.captions("j1")
+		await fx.shelf.download("j1",seriesId:nil,client:try #require(fx.client))
+		for route in [video,video+"/subtitles/2","GET library/images/j1"] { #expect(fx.api.restricted(route)) }
 	}
 
 	@Test(arguments:[true,false]) func retryKeepsWiFi(auto:Bool) async {
@@ -659,6 +660,11 @@ extension OfflineLibraryTests {
 		fx.reply(sonarr,show(number:2))
 		await fx.poll()
 		#expect(status=="failed" ? !fx.failedRequests.isEmpty : fx.saves.isEmpty)
+		if status=="failed" {
+			fx.reply(library,show(status:"downloading"))
+			await fx.poll()
+			#expect(fx.failedRequests.isEmpty)
+		}
 	}
 
 	@Test func lostShowResponse() async throws {
@@ -715,14 +721,15 @@ extension OfflineLibraryTests {
 		#expect(fx.reads(episodeURL) == 1)
 	}
 
-	@Test(arguments:[0,1,2,3]) func renamedSeries(_ mode:Int) async throws {
-		let search=mode>0
+	@Test(arguments:[0,1,2,3,4]) func renamedSeries(_ mode:Int) async throws {
+		let search=mode>0 && mode != 4
 		let fx = try await request(fromSearch:search)
 		fx.useWiFi()
+		if mode==4 { fx.reply(library,status:404,[:]) }
 		if !search { await fx.poll() }
 		fx.reply(catalog,["state":"ok","items":[["id":"other","name":"New","type":"Series","tvdbId":400001]]])
 		if mode==3 { fx.reply(catalog,["state":"ok","items":[["id":"other","name":"New","type":"Series"]]]) }
-		if mode==2 {
+		if mode>=2 && mode != 3 {
 			fx.reply(catalog,["state":"ok","items":[]] as [String:Any])
 			fx.reply(sonarr,show(ready:true))
 		} else { fx.reply("GET library/shows/jellyfin/other",show(ready:true,status:mode==0 ? "failed" : "cancelled")) }
@@ -730,6 +737,7 @@ extension OfflineLibraryTests {
 		fx.useWiFi()
 		await fx.poll()
 		#expect(fx.hasEpisode)
+		if mode==4 { #expect(fx.shelf.title("ep")?.seriesId == nil) }
 	}
 
 	@Test func independentEpisodeLookup() async throws {
@@ -1257,9 +1265,10 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func wrongApprover() async {
 		let fx=paired()
-		fx.signedIn(["id":"other","name":"Other"])
+		fx.signedIn(["id":"other","name":"Other","isAdmin":false])
 		await fx.push.answered(NearbyAndAlertsTests.alertDevice,true)
 		#expect(!fx.sent("POST tv/pair/ABC123/approve"))
+		#expect(fx.deviceProblem != nil)
 	}
 
 	@Test func distinctAccounts() {
