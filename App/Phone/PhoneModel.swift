@@ -654,7 +654,7 @@ final class PhoneModel {
 		catch where Task.isCancelled || attempt != pairingAttempt { return false }
 		guard attempt == pairingAttempt, !Task.isCancelled else { return false }
 		var household = Household(baseURL: baseURL)
-		guard identity.authenticated, let user=identity.user, !user.id.isEmpty,
+		guard identity.authenticated, let user=identity.user, validID(user.id),
 			  approved.user == nil || approved.user?.id == user.id else {
 			throw ChurnError.http(status: 502, code: nil, message: String(localized:"Churn couldn’t confirm the account. Please sign in again."))
 		}
@@ -668,6 +668,8 @@ final class PhoneModel {
 			defaults.removeObject(forKey:"locallySignedOut")
 		}
         personId = userId
+		downloadsOn = identity.downloads ?? true
+		defaults.removeObject(forKey:"identityMissing")
         // This Mac's own Churn is "localhost" only here, never to the person's
         // other devices, which share the address through iCloud.
         if baseURL.host() != "localhost" { server.remember(baseURL.absoluteString) }
@@ -712,9 +714,11 @@ final class PhoneModel {
 	}
 	#endif
 
+	private func validID(_ id:String) -> Bool { !id.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
+
 	private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
 		guard session.authenticated else { throw ChurnError.http(status:401,code:nil,message:nil) }
-		guard let id=session.user?.id, !id.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+		guard let id=session.user?.id, validID(id) else {
 			if self.client != nil { requireNewSignIn(client); return false }
 			defaults.set(true,forKey:"identityMissing")
 			mustVerify=true
@@ -1095,6 +1099,14 @@ final class PhoneModel {
 					else { terminal = nil }
 				}
 				guard let episode, episode.playable, let id = episode.jellyfinId else {
+					if let old = request.itemID, episodeSaves[index].itemID == old,
+					   (candidate == request.seriesId && (detail != nil || candidate.map(missing.contains) == true)) {
+						offline.clearAutomaticProblem(old)
+						episodeSaves[index].itemID = nil
+						if failedRequests[key] != nil {
+							failedRequests[key] = episode?.download == nil ? String(localized:"Episode unavailable. Check the show in Search.") : nil
+						}
+					}
 					if let status=episode?.download?.status, ["failed","cancelled","canceled"].contains(status) {
 						if lookup, candidate != nil { terminal=status; continue }
 						if !lookup, request.needsLookup == true { fallback(request,status) }
@@ -2046,7 +2058,7 @@ final class PhoneModel {
 		guard !locallySignedOut, !demo, let saved=store.load(),let person=saved.current else { return }
 		let client=ChurnClient(baseURL:saved.baseURL,token:person.token,transport:transport)
 		guard let auth=try? await client.session(),auth.authenticated,auth.user?.id==person.userId,
-			  !person.userId.isEmpty,!Task.isCancelled,generation==signOuts,store.load()==saved else { return }
+			  validID(person.userId),!Task.isCancelled,generation==signOuts,store.load()==saved else { return }
         answeredDevices.insert(device.code)
         if waitingDevice?.code == device.code { waitingDevice = nil }
         do {

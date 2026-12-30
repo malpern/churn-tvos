@@ -724,6 +724,9 @@ extension OfflineLibraryTests {
 		} else {
 			await fx.poll()
 			try #require(!fx.failedRequests.isEmpty)
+			fx.reply(library,show())
+			await fx.poll()
+			#expect(fx.saves.first?.itemID == nil)
 		}
 		let id = stale ? "ep" : "new"
 		fx.reply(library,show(ready:true,item:id))
@@ -1291,21 +1294,24 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.client == nil)
 	}
 
-	@Test(arguments:[true,false]) func missingIdentity(_ conflict:Bool) async throws {
+	@Test(arguments:["missing","conflict","blank"]) func missingIdentity(_ mode:String) async throws {
 		let fx = PhoneRig()
 		fx.model.phase = .signIn(StubChurn.baseURL)
 		fx.reply("POST tv/pair/start",Fixture.pairing())
 		fx.reply("GET tv/pair/ABC123",["status":"approved","token":"t"])
-		if conflict {
+		if mode=="blank" { fx.signedIn(["id":" ","name":"Other"]) }
+		else if mode=="conflict" {
 			fx.reply("GET tv/pair/ABC123",Fixture.approved)
 			fx.signedIn(["id":"other","name":"Other"])
 		} else { fx.reply(auth,["authenticated":true]) }
 		fx.model.signIn(presenting:FakeApprovalPage())
 		try #require(await eventually(.seconds(30)) { fx.phase == .ready || fx.message != nil })
 		#expect(fx.store.saved == nil)
-		fx.signedIn(StubChurn.sam)
+		fx.reply(auth,["authenticated":true,"user":StubChurn.sam,"downloads":false])
+		fx.reply(catalog,status:503,[:])
 		fx.model.signIn(presenting:FakeApprovalPage())
 		#expect(await eventually(.seconds(30)) { fx.store.saved?.current?.userId == "sam" })
+		#expect(!fx.model.canDownload)
 	}
 
 	@Test func offlineLinks() async {
