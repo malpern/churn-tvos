@@ -32,7 +32,8 @@ final class FakeActivity: LiveActivityShowing {
     private(set) var shown: [(moving: OnItsWaySummary?, arrived: OnItsWaySummary?)] = []
     private(set) var ends = 0
 
-    func show(_ moving: OnItsWaySummary?, arrived: OnItsWaySummary?) async { shown.append((moving, arrived)) }
+    var onShow: (() async -> Void)?
+    func show(_ moving: OnItsWaySummary?, arrived: OnItsWaySummary?) async { shown.append((moving, arrived)); await onShow?() }
     func endAll() async { ends += 1 }
 }
 

@@ -741,19 +741,29 @@ final class PhoneModel {
 
 	private func validID(_ id:String) -> Bool { !id.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
 
+	private func requireVerification(_ client:ChurnClient) {
+		if self.client != nil {
+			let owner = personId
+			endSession(keepDownloads:true, retry:true)
+			openingClient = client
+			personId = owner
+			phase = .launching
+		}
+		defaults.set(true,forKey:"identityMissing")
+		mustVerify=true
+		message = String(localized:"Couldn’t verify your Churn account. Try again.")
+	}
+
+	private func connectivityFailure(_ error:Error)->Bool {
+		guard let code = (error as? URLError)?.code else { return false }
+		return [.notConnectedToInternet,.networkConnectionLost,.cannotFindHost,.cannotConnectToHost,
+				.dnsLookupFailed,.timedOut,.dataNotAllowed,.internationalRoamingOff].contains(code)
+	}
+
 	private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
 		guard session.authenticated else { throw ChurnError.http(status:401,code:nil,message:nil) }
 		guard let id=session.user?.id, validID(id) else {
-			if self.client != nil {
-				let owner = personId
-				endSession(keepDownloads:true, retry:true)
-				openingClient = client
-				personId = owner
-				phase = .launching
-			}
-			defaults.set(true,forKey:"identityMissing")
-			mustVerify=true
-			message = String(localized:"Couldn’t verify your Churn account. Try again.")
+			requireVerification(client)
 			return false
 		}
 		guard id == personId else { requireNewSignIn(client); return false }
@@ -790,8 +800,9 @@ final class PhoneModel {
 				if loadLibrary { await removalTask?.value }
                 return
             } catch {
-				guard opening == signOuts, loadLibrary else { return }
-				guard !mustVerify else { return }
+				guard opening == signOuts, !Task.isCancelled else { return }
+				guard connectivityFailure(error) else { requireVerification(client); return }
+				guard loadLibrary, !mustVerify else { return }
 				// Revalidate before account writes.
 				offlineLaunch = true
 				reachable = false
@@ -1689,7 +1700,7 @@ final class PhoneModel {
         syncWithChurn(refreshedLibrary: response?.state == .ok && requests != nil)
         // Until Churn's downloads are known, a title still downloading would
         // look arrived; wait for them.
-        let new = downloadsKnown
+        let new = downloadsKnown && response?.state == .ok
             ? arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
             : []
         arrivals.prune(at: .now)
@@ -1809,9 +1820,11 @@ final class PhoneModel {
 
     /// The Lock Screen and Dynamic Island's On Its Way.
     func updateActivity() async {
+        let generation = signOuts
         let moving = OnItsWaySummary.make(arrivals.items, status: { status(of: $0) }, now: .now)
         let arrived = OnItsWaySummary.arrived(arrivals.items)
         await activity.show(moving, arrived: arrived)
+        guard generation == signOuts else { return }
         updateWidgets(onItsWay: moving ?? arrived)
     }
 
@@ -2023,7 +2036,10 @@ final class PhoneModel {
 			signOut()
 			if foreground { await removalTask?.value }
 		} catch {
-			if !Task.isCancelled, current == signOuts { mustVerify = true }
+			if !Task.isCancelled, current == signOuts {
+				if connectivityFailure(error) { mustVerify = true }
+				else { requireVerification(client) }
+			}
 		}
 		return false
 	}

@@ -1647,9 +1647,10 @@ private struct TimingOutArtwork: HTTPTransport {
 		hold.finish()
 	}
 
-	@Test(arguments:[true,false]) func missingRestoredUser(background:Bool) async {
+	@Test(arguments:[true,false],[true,false]) func missingRestoredUser(background:Bool, malformed:Bool) async throws {
 		let fx = paired()
-		fx.reply(auth,["authenticated":true])
+		try await fx.saveMovie()
+		fx.reply(auth,["authenticated":malformed ? "invalid" as Any : true])
 		if background {
 			await fx.restore()
 			fx.reply(feed, ["items":[Fixture.downloading()]])
@@ -2183,6 +2184,43 @@ private struct TimingOutArtwork: HTTPTransport {
 		let attempted = await eventually { fx.api.requests.filter { $0 == logoutRoute }.count == 2 }
 		#expect(attempted)
 		#expect(fx.sent("DELETE sign-in-alerts"))
+	}
+
+	@Test func staleWidget() async throws {
+		let fx = paired()
+		try await fx.restoreArrival(cold:true)
+		fx.reply("GET library/resume",["state":"ok","items":[Fixture.resume("j1")]])
+		fx.reply(feed,["items":[Fixture.downloading()]])
+		await fx.start()
+		await fx.model.refreshDownloads()
+		await fx.model.widgetsSaved()
+		try #require(fx.widgets.loadOnItsWay() != nil)
+		fx.activity.onShow = {
+			fx.activity.onShow = nil
+			fx.logout()
+			fx.model.phase = .signIn(StubChurn.baseURL)
+			fx.idle()
+			await fx.switchAccount()
+			await fx.refresh()
+			await fx.model.widgetsSaved()
+			#expect(fx.widgets.loadOnItsWay()==nil)
+		}
+		await fx.model.updateActivity()
+		await fx.model.widgetsSaved()
+		#expect(fx.widgets.loadOnItsWay()==nil)
+	}
+
+	@Test func staleCatalog() async throws {
+		let fx = paired()
+		try await fx.readyDune()
+		fx.reply(feed,["items":[Fixture.downloading()]])
+		await fx.alerts()
+		try #require(fx.activeCount==1)
+		fx.idle()
+		fx.api.lose(catalog)
+		await fx.alerts()
+		#expect(fx.activeCount==1)
+		#expect(fx.posted.isEmpty)
 	}
 
 	@Test func staleActivity() async throws {
