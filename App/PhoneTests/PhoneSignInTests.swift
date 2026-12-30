@@ -377,17 +377,22 @@ import Testing
 
     @Test func cancellingAndTryingAgainAtOnceKeepsWaiting() async {
         let rig = rigAtSignIn()
+        defer { rig.model.stopWaitingForPhone() }
         rig.model.signInFromPhone()
         #expect(await eventually { rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "ABC123") })
         rig.churn.answer("POST tv/pair/start", Fixture.pairing("XYZ789"))
-        rig.churn.answer("GET tv/pair/XYZ789", ["status": "pending"])
+        // Keep the retry outstanding until teardown. A pending answer
+        // with the yielding test clock polls continuously.
+        let poll = "GET tv/pair/XYZ789"
+        _ = rig.churn.suspend(poll)
         rig.model.stopWaitingForPhone()
         rig.model.signInFromPhone()
         #expect(await eventually { rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "XYZ789") })
         // The first attempt unwinding later doesn't take the screen back.
-        try? await Task.sleep(for: .milliseconds(200))
+        #expect(await eventually { rig.churn.requested(poll) })
         #expect(rig.model.phase == .waitingForPhone(StubChurn.baseURL, code: "XYZ789"))
         #expect(rig.model.message == nil)
+        #expect(rig.churn.requests.filter { $0 == poll }.count == 1)
     }
 
     @Test func itOnlyStartsFromSignIn() async {
