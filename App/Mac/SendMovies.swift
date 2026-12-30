@@ -11,11 +11,12 @@ struct SendMovies: View {
 	@State private var search = ""
 	@State private var phones: [DownloadPhone]?
 	@State private var destination = ""
+	@State private var retry = ""
 	@State private var sending = false
 	@State private var problem: String?
 
-	static func initialPhone(_ phones: [DownloadPhone]) -> String {
-		phones.count == 1 ? phones[0].id : ""
+	static func initialPhone(_ phones: [DownloadPhone], retry:String = "") -> String {
+		retry.isEmpty ? (phones.count == 1 ? phones[0].id : "") : (phones.contains { $0.id==retry } ? retry : "")
 	}
 
 	static func canSend(to destination: String, selected: Set<String>) -> Bool {
@@ -37,7 +38,7 @@ struct SendMovies: View {
 					Button("Try Again") { Task { await load() } }
 				} else {
 					Picker("iPhone", selection: $destination) {
-						if phones.count > 1 { Text("Choose an iPhone").tag("") }
+						if phones.count > 1 || destination.isEmpty { Text("Choose an iPhone").tag("") }
 						ForEach(phones) { phone in
 							let duplicate = phones.filter { $0.name == phone.name }.count > 1
 							Text(verbatim: duplicate ? "\(phone.name) · \(phone.id.prefix(8))" : phone.name).tag(phone.id)
@@ -86,7 +87,7 @@ struct SendMovies: View {
 		do {
 			let found = try await client.downloadPhones()
 			guard session == model.signOuts else { return }
-			destination = Self.initialPhone(found)
+			destination = Self.initialPhone(found,retry:retry)
 			phones = found
 		} catch {
 			guard session == model.signOuts else { return }
@@ -103,6 +104,7 @@ struct SendMovies: View {
 			problem = String(localized: "The library changed. Check your selection and try again.")
 			return
 		}
+		retry=phone.id
 		sending = true
 		defer { sending = false }
 		do {

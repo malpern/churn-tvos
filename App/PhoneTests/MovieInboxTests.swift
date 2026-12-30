@@ -557,8 +557,9 @@ extension OfflineLibraryTests {
 				await fx.model.getAndSave(episode,getting:getting,seriesId:"j3").value
 			}
 			if reason=="again" {
-				try #require(!fx.failedRequests.isEmpty)
+				let old=try #require(fx.saves.first).expires
 				try await getAgain()
+				#expect((fx.saves.first?.expires ?? .distantPast)>old)
 				#expect(fx.failedRequests.isEmpty && fx.saves.count==1)
 				return
 			}
@@ -593,6 +594,7 @@ extension OfflineLibraryTests {
 				#expect(fx.saves.count == 1)
 				gate.finish()
 				await retry.value
+				#expect((fx.saves.first?.expires ?? .distantPast)>request.expires)
 				#expect(fx.reads(grab)==3)
 				#expect(fx.failedRequests.isEmpty)
 				fx.model.cancelSave(request.id)

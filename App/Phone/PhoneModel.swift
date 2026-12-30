@@ -922,7 +922,8 @@ final class PhoneModel {
 		let season: Int
 		let number: Int
 		var itemID: String?
-		var expires = Date.now.addingTimeInterval(14 * 86400)
+		static var deadline:Date { .now + 14*86400 }
+		var expires = deadline
 
 		func matchesShow(_ item: ChurnAPI.LibraryItem) -> Bool {
 			if let tvdbId, let known = item.tvdbId { return known == tvdbId }
@@ -976,6 +977,7 @@ final class PhoneModel {
 					if episodeSaves[i].itemID==nil {
 						failedRequests["episode."+episodeSaves[i].id.uuidString]=nil
 						episodeSaves[i].needsLookup=true
+						episodeSaves[i].expires = EpisodeSave.deadline
 					}
 					return
 				}
@@ -1030,6 +1032,10 @@ final class PhoneModel {
 				submitting.insert(r.id)
 				defer { submitting.remove(r.id) }
 				try await client.grabShowRelease(sonarrId:r.show,season:r.season,episode:r.number,release:release)
+				if session==signOuts,let i=episodeSaves.firstIndex(where:{$0.id==r.id}) {
+					episodeSaves[i].expires = EpisodeSave.deadline
+					failedRequests[key]=nil
+				}
 			}
 			if current() { failedRequests[key]=nil }
 		} catch { if current() { failedRequests[key]=error.localizedDescription } }
