@@ -813,6 +813,7 @@ final class PhoneModel {
 		wakeSessionWaiters()
 		if loadLibrary && !offlineLaunch { activateServices(client) }
 		guard loadLibrary else { return }
+		if offlineLaunch { return finishFirstLook() }
 		let signedOutBefore = signOuts
 		await refresh()
 		// Leave new actions for the next session.
@@ -1739,7 +1740,7 @@ final class PhoneModel {
 			if !keys.isEmpty {
 				let mine: Set<String>?
 				do { mine = demo ? Set(keys) : try await client.authorizedClaim(Array(pending.prefix(200))) }
-				catch let ChurnError.http(status, _, _) where status == 404 || status == 501 {
+				catch ChurnClient.LegacyClaim.unavailable {
 					guard generation == signOuts, await validateRestoredSession(foreground:false) else { return }
 					mine = Set(keys)
 				} catch { return }

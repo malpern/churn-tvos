@@ -1701,7 +1701,10 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func offlineValidation() async {
 		let fx = paired()
 		fx.api.offline = true
+		var calls: Int?
+		fx.model.onceReady(playback:true,local:{ calls = fx.reads(auth); return true }) {}
 		await fx.start()
+		#expect(calls == 1)
 		fx.api.offline = false
 		fx.api.lose(auth)
 		let before = fx.api.requests
@@ -1923,6 +1926,16 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.notices.allPosted.isEmpty)
 		#expect(fx.activeCount == 0)
 		#expect(fx.hasArrivalWork == !signOut)
+	}
+
+	@Test(arguments:[404,501]) func upgradedClaim(_ status:Int) async throws {
+		let fx=paired()
+		fx.reply("GET meta",["api":["versions":[1],"current":1],"features":["ready-claim-replay"]])
+		try await fx.restoreArrival()
+		fx.duneArrived()
+		fx.reply(claim,status:status,[:])
+		await fx.alerts()
+		#expect(fx.notices.allPosted.isEmpty && fx.hasArrivalWork)
 	}
 
 	@Test(arguments:[404,501]) func revokedLegacyClaim(_ status:Int) async throws {

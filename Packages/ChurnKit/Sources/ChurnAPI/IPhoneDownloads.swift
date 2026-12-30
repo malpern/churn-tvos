@@ -21,6 +21,7 @@ public struct PhoneInbox: Decodable, Sendable {
 }
 
 public extension ChurnClient {
+	enum LegacyClaim: Error { case unavailable }
 	/// Durable notification delivery requires an explicit grant. A transient
 	/// failure leaves the request pending. Only older servers lack this endpoint.
 	func authorizedClaim(_ arrivals: [Arrival]) async throws -> Set<String>? {
@@ -33,7 +34,11 @@ public extension ChurnClient {
 			do { replay = try await meta().features.contains("ready-claim-replay") }
 			catch let ChurnError.http(status,_,_) where status == 404 || status == 501 { replay = false }
 			let req = try request(url("ready-alerts/claim"), method: "POST", body: Claim(keys: keys, claimIds: replay ? ids : nil))
-			let result: Claim = try await send(req)
+			let result: Claim
+			do { result = try await send(req) }
+			catch let ChurnError.http(status,_,_) where !replay && (status == 404 || status == 501) {
+				throw LegacyClaim.unavailable
+			}
 			return Set(result.keys).intersection(keys)
 		} catch let ChurnError.http(status, _, _) where status == 401 || status == 403 {
 			return nil
