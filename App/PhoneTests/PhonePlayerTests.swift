@@ -892,6 +892,8 @@ private final class WaitingForStop: HTTPTransport {
         try FileManager.default.removeItem(at: #require(rig.offline.playableURL(first.id)))
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
         let stop = try #require(reopened.shelf.unsent.first)
+        await reopened.download(first.id, seriesId: first.seriesId, client: client.signedIn(with: "another"))
+        #expect(reopened.shelf.unsent.first == stop)
         #expect(await reopened.syncPosition(stop, client: client))
         #expect(rig.server.requested("PUT playback/items/j1/stop"))
     }
@@ -909,7 +911,10 @@ private final class WaitingForStop: HTTPTransport {
         let controller = AVPlayerViewController()
         let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: client,
                                   offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
+        var errors = 0
+        session.failed = { _ in errors += 1 }
         await session.start(in: controller) { _ in cookies.setCookie(other) }
+        #expect(errors == 1)
         #expect(controller.player?.currentItem == nil)
         session.close()
         await session.closingReport?.value
@@ -1341,6 +1346,9 @@ private final class WaitingForStop: HTTPTransport {
         #expect(reopened.localResume(item, client: nil) == 123)
         #expect(reopened.localResume(item, client: sam) == nil)
         #expect(reopened.shelf.unsent == library.shelf.unsent)
+        let pending = try #require(reopened.shelf.unsent.first)
+        #expect(await reopened.syncPosition(pending, client: sam))
+        #expect(reopened.title(item.id) == nil)
     }
 
     @Test func failedResumeWriteBlocksObsoleteUpload() async throws {

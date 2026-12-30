@@ -403,7 +403,14 @@ final class ItemSession {
         do {
             guard !closed, generation == offline.downloadGeneration else { return }
             offline.openingDownload(request.itemId, key: viewing, client: client)
-            defer { offline.finishedOpening(request.itemId, key: viewing) }
+            defer {
+                if !closed, offline.openingChangedAccount(request.itemId, key: viewing) {
+                    reporter = nil
+                    close()
+                    failed(String(localized: "Your sign-in changed. Open this title again."))
+                }
+                offline.finishedOpening(request.itemId, key: viewing)
+            }
             let source: Source
             // A download may hold only the film's own sound.
             let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
@@ -421,7 +428,7 @@ final class ItemSession {
                 // or the first frame. Leave a successor's item alone.
                 if !registered, !closed, !offline.isOpening(request.itemId, key: viewing),
                    player.currentItem === playerItem {
-                    close()
+                    if !offline.openingChangedAccount(request.itemId, key: viewing) { close() }
                     player.replaceCurrentItem(with: nil)
                 }
             }

@@ -269,6 +269,15 @@ final class OfflineLibrary {
         defer { if preparing[itemId] == attempt { preparing[itemId] = nil } }
 
         let generation = downloadGeneration
+        if let previous = shelf.title(itemId), previous.isReady {
+            await syncLocalPositions(client)
+            if previous.unsent { _ = await syncPosition(previous, client: client) }
+            guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
+            if let current = shelf.title(itemId), current.unsent || hasPendingResume(current) {
+                problems[itemId] = String(localized: "This download is waiting for watch history to sync. Try again after reconnecting.")
+                return
+            }
+        }
         problems[itemId] = nil
         do {
             if let previous = shelf.title(itemId) {
@@ -625,6 +634,10 @@ final class OfflineLibrary {
 
     @ObservationIgnored private var opening: [String: Opening] = [:]
 
+    func openingChangedAccount(_ id: String, key: UUID) -> Bool {
+        opening[id]?.key == key && !isOpening(id, key: key)
+    }
+
     func isOpening(_ id: String, key: UUID) -> Bool {
         guard let pending = opening[id], pending.key == key else { return false }
         return pending.cookie == cookieOwner(pending.client)
@@ -783,7 +796,7 @@ final class OfflineLibrary {
         let cookiePosition = UUID()
         if preserve, client != nil || report.positionTicks > 0, activePlayback.contains(title.id), matches(title, viewing: viewing),
            let owner = identity, let file = cookieFile(title, owner: owner) {
-            let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks, report: report)
+            let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks, report: client == nil ? nil : report, synchronized: client == nil)
             do { try writeResume(record, to: file) }
             catch {
                 pendingWrites[file] = record
@@ -995,15 +1008,19 @@ final class OfflineLibrary {
         return handle
     }
 
+    private func hasPendingResume(_ title: OfflineTitle) -> Bool {
+        guard let folder = cookieFolder(title) else { return false }
+        if pendingWrites.keys.contains(where: { $0.deletingLastPathComponent().path == folder.path }) { return true }
+        do {
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            return files.contains { savedResume($0)?.synchronized != true }
+        } catch CocoaError.fileReadNoSuchFile { return false }
+        catch { return true }
+    }
+
     private func applyAcknowledgement(_ title: OfflineTitle) {
         guard shelf.title(title.id) == title else { return }
-        if title.finishedViewing != nil, let folder = cookieFolder(title),
-           pendingWrites.keys.contains(where: { $0.deletingLastPathComponent().path == folder.path }) { return }
-        if title.finishedViewing != nil, let folder = cookieFolder(title),
-           FileManager.default.fileExists(atPath: folder.path) {
-            guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil),
-                  files.allSatisfy({ savedResume($0)?.synchronized == true }) else { return }
-        }
+        if title.finishedViewing != nil, hasPendingResume(title) { return }
         if title.finishedViewing != nil, let receipt = receipt(for: title), title.positionPairing != nil && title.isEpisode && title.isReady {
             // An atomic shelf write can fail even after the video is gone.
             // Keep the receipt until the removal itself has reached disk.
