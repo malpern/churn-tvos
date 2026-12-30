@@ -70,16 +70,23 @@ struct PhoneKeychain {
         return data
     }
 
-	func lookupPairing() throws -> Household? {
-		do {
-			guard let data = try find() else { return nil }
-			return try JSONDecoder().decode(Household.self, from: data)
-		} catch let error as NSError where error.domain == NSOSStatusErrorDomain &&
-			[errSecInteractionNotAllowed,errSecNotAvailable].contains(OSStatus(error.code)) {
-			throw PairingAccessError.locked
-		}
-	}
+    func lookupPairing() throws -> Household? {
+        let data: Data
+        do {
+            guard let saved = try find() else { return nil }
+            data = saved
+        } catch {
+            let status = OSStatus((error as NSError).code)
+            if status == errSecInteractionNotAllowed || status == errSecNotAvailable {
+                throw PairingAccessError.locked
+            }
+            throw PairingAccessError.unreadable(status)
+        }
+        do { return try JSONDecoder().decode(Household.self, from: data) }
+        catch { throw PairingAccessError.damaged }
+    }
 
+    /// Best-effort display only. For startup and recovery use lookupPairing().
     func load() -> Household? { loadData().flatMap(decode) }
 
     func save(_ household: Household) throws { try save(data: JSONEncoder().encode(household)) }

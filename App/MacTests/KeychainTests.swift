@@ -31,14 +31,18 @@ struct KeychainTests {
     @Test func pairingLookupSeparatesMissingLockedAndDamagedItems() throws {
         var calls = KeychainCalls(copy: { _ in (errSecItemNotFound,nil) },
                                   add: { _ in errSecSuccess }, delete: { _ in errSecItemNotFound })
-        func store() -> any PairingStore { PhoneKeychain(system:calls) }
+        func store() -> any PhonePairingStore { PhoneKeychain(system:calls) }
         #expect(try store().lookupPairing() == nil)
         for status in [errSecInteractionNotAllowed,errSecNotAvailable] {
             calls.copy = { _ in (status,nil) }
-            #expect(throws: PairingAccessError.self) { try store().lookupPairing() }
+            #expect(throws: PairingAccessError.locked) { try store().lookupPairing() }
+        }
+        for status in [errSecAuthFailed, errSecUserCanceled] {
+            calls.copy = { _ in (status,nil) }
+            #expect(throws: PairingAccessError.unreadable(status)) { try store().lookupPairing() }
         }
         calls.copy = { _ in (errSecSuccess,Data("[".utf8)) }
-        #expect(throws: DecodingError.self) { try store().lookupPairing() }
+        #expect(throws: PairingAccessError.damaged) { try store().lookupPairing() }
         let data = try JSONEncoder().encode(household())
         calls.copy = { _ in (errSecSuccess,data) }
         #expect(try store().lookupPairing()?.current?.userId == "sam")

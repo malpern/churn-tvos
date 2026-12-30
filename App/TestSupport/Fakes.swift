@@ -131,7 +131,7 @@ final class StubChurn: HTTPTransport {
 }
 
 /// The Keychain's pairing, kept in memory.
-final class MemoryPairingStore: PairingStore {
+final class MemoryPairingStore: PhonePairingStore {
     private(set) var saved: Household?
     private(set) var deletes = 0
 	var pairingTemporarilyUnavailable = false
@@ -142,7 +142,7 @@ final class MemoryPairingStore: PairingStore {
 
 	var damaged = false
 	func lookupPairing() throws -> Household? {
-		if damaged { throw CocoaError(.fileReadCorruptFile) }
+		if damaged { throw PairingAccessError.damaged }
 		if lockOnce || pairingTemporarilyUnavailable {
 			lockOnce = false
 			throw PairingAccessError.locked
