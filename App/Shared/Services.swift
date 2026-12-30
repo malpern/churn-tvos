@@ -3,11 +3,16 @@ import Foundation
 
 /// Where an app keeps its pairing. The apps use the Keychain (`PhoneKeychain`,
 /// `CredentialStore`); unit tests keep it in memory.
+enum PairingAccessError: Error { case locked }
+
 protocol PairingStore {
+	func lookupPairing() throws -> Household?
     func load() -> Household?
     func save(_ household: Household) throws
     func delete()
 }
+
+extension PairingStore { func lookupPairing() throws -> Household? { load() } }
 
 /// Churn's session cookie, which posters and streams need. The apps use
 /// `HTTPCookieStorage.shared`; unit tests a jar of their own.

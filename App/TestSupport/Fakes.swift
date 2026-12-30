@@ -134,18 +134,36 @@ final class StubChurn: HTTPTransport {
 final class MemoryPairingStore: PairingStore {
     private(set) var saved: Household?
     private(set) var deletes = 0
+	var pairingTemporarilyUnavailable = false
     var failsToSave = false
+	var failsToDelete = false
 
     init(_ household: Household? = nil) { saved = household }
 
-    func load() -> Household? { saved }
+	var damaged = false
+	func lookupPairing() throws -> Household? {
+		if damaged { throw CocoaError(.fileReadCorruptFile) }
+		if lockOnce || pairingTemporarilyUnavailable {
+			lockOnce = false
+			throw PairingAccessError.locked
+		}
+		return saved
+	}
+	var lockOnce = false
+	func load() -> Household? {
+		if lockOnce { lockOnce = false; return nil }
+		return pairingTemporarilyUnavailable ? nil : saved
+	}
 
+    var onSave: ((Household) -> Void)?
     func save(_ household: Household) throws {
+        onSave?(household)
         if failsToSave { throw CocoaError(.fileWriteNoPermission) }
         saved = household
     }
 
     func delete() {
+		if failsToDelete { return }
         saved = nil
         deletes += 1
     }
