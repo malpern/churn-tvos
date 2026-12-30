@@ -1856,6 +1856,34 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(!fx.sent(video))
 	}
 
+	@Test(arguments:[503,429,200]) func unavailableSessionDuringPlayback(_ status: Int) async throws {
+		let fx = await ready()
+		try await fx.saveMovie()
+		try #require(fx.model.playSaved("j1"))
+		let session = fx.signOuts
+		let reads = fx.libraryReads
+		fx.reply(auth,status:status,["authenticated":"invalid"])
+		await fx.activate()
+		#expect(fx.playing?.itemId == "j1")
+		#expect(fx.phase == .ready)
+		#expect(fx.signOuts == session)
+		#expect(fx.mustVerify)
+		#expect(fx.libraryReads == reads)
+		fx.signedIn(StubChurn.sam)
+		await fx.activate()
+		#expect(!fx.mustVerify)
+		#expect(fx.playing?.itemId == "j1")
+	}
+
+	@Test(arguments:[503,429]) func unavailableSessionAtLaunch(_ status: Int) async throws {
+		let fx = paired()
+		try await fx.saveMovie()
+		fx.reply(auth,status:status,[:])
+		await fx.start()
+		#expect(fx.model.playSaved("j1"))
+		#expect(!fx.sent(catalog))
+	}
+
 	@Test func newerPositionWins() async throws {
 		let fx = await ready()
 		try await fx.saveMovie()

@@ -762,7 +762,13 @@ final class PhoneModel {
 		message = String(localized:"Couldn’t verify your Churn account. Try again.")
 	}
 
-	private func connectivityFailure(_ error:Error)->Bool {
+	private func sessionUnavailable(_ error: Error) -> Bool {
+		if case let ChurnError.http(status, _, _) = error {
+			return status == 429 || (500...599).contains(status)
+		}
+		// Keep an established player through a malformed response. On a cold
+		// launch there is no verified session, so malformed identity stays blocked.
+		if error is DecodingError { return client != nil && user != nil }
 		guard let code = (error as? URLError)?.code else { return false }
 		return [.notConnectedToInternet,.networkConnectionLost,.cannotFindHost,.cannotConnectToHost,
 				.dnsLookupFailed,.timedOut,.dataNotAllowed,.internationalRoamingOff].contains(code)
@@ -809,7 +815,7 @@ final class PhoneModel {
                 return
             } catch {
 				guard opening == signOuts, !Task.isCancelled else { return }
-				guard connectivityFailure(error) else { requireVerification(client); return }
+				guard sessionUnavailable(error) else { requireVerification(client); return }
 				guard loadLibrary, !mustVerify else { return }
 				// Revalidate before account writes.
 				offlineLaunch = true
@@ -2044,7 +2050,7 @@ final class PhoneModel {
 			if foreground { await removalTask?.value }
 		} catch {
 			if !Task.isCancelled, current == signOuts {
-				if connectivityFailure(error) { mustVerify = true }
+				if sessionUnavailable(error) { mustVerify = true }
 				else { requireVerification(client) }
 			}
 		}
