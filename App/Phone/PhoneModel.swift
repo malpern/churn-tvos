@@ -728,6 +728,7 @@ final class PhoneModel {
 			if self.client != nil { requireNewSignIn(client); return false }
 			defaults.set(true,forKey:"identityMissing")
 			mustVerify=true
+			message = String(localized:"Couldn’t verify your Churn account. Try again.")
 			return false
 		}
 		guard id == personId else { requireNewSignIn(client); return false }
@@ -926,7 +927,7 @@ final class PhoneModel {
 		var expires = deadline
 		var retryUntil: Date?
 		mutating func renew() {
-			expires = Self.deadline
+			expires = max(Self.deadline, expires + 0.001)
 			// Allow four foreground polls for the old failure to disappear.
 			retryUntil = .now + 120
 		}
@@ -1653,7 +1654,7 @@ final class PhoneModel {
 	func saw(_ arrival: Arrival) {
 		guard arrival.readyAt != nil, pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt else { return }
 		pendingNotices[arrival.key] = nil
-		noticeDelivery?.cancel()
+		if postingKey == arrival.key { noticeDelivery?.cancel() }
 	}
 
 	private func persist<T: Collection & Encodable>(_ items:T, _ key:String?) {
@@ -1679,6 +1680,7 @@ final class PhoneModel {
 	}
 	@ObservationIgnored private var noticeDelivery: Task<Set<String>, Never>?
 	private var postingNotices = false
+	private var postingKey: String?
 
 	private func deliverNotices(_ client: ChurnClient, generation: Int) async {
 		guard !postingNotices, !pendingNotices.isEmpty, !Task.isCancelled else { return }
@@ -1709,7 +1711,9 @@ final class PhoneModel {
 				} catch { return }
 				guard generation == signOuts else { return }
 				guard let mine else {
-					pendingNotices = pendingNotices.filter { !keys.contains($0.key) }
+					for a in pending.prefix(200) where pendingNotices[a.key]?.arrival.requestedAt == a.requestedAt {
+						pendingNotices[a.key] = nil
+					}
 					mustVerify = true
 					_ = await validateRestoredSession(foreground:false)
 					return
@@ -1724,27 +1728,26 @@ final class PhoneModel {
 				}
 			}
 			guard !Task.isCancelled else { return }
-			// Resume only outstanding grants.
-			while !Task.isCancelled {
+			prune()
+			let deadline = ContinuousClock.now + .milliseconds(650)
+			for arrival in pending {
+				let key = arrival.key
+				guard generation == signOuts, !Task.isCancelled else { return }
+				guard let notice = pendingNotices[key], notice.claimed,
+					  notice.arrival.requestedAt == arrival.requestedAt else { continue }
+				postingKey = key
 				let delivery = Task { () -> Set<String> in
 					guard generation == signOuts, !Task.isCancelled else { return [] }
-					prune()
-					let ready = pending.filter {
-						pendingNotices[$0.key]?.claimed == true && pendingNotices[$0.key]?.arrival.requestedAt == $0.requestedAt
-					}
-					guard !ready.isEmpty else { return [] }
-					return await notices.post(ready) { self.image($0) }
+					return await notices.post([arrival]) { ContinuousClock.now < deadline ? self.image($0) : nil }
 				}
 				noticeDelivery = delivery
 				let delivered = await withTaskCancellationHandler { await delivery.value } onCancel: { delivery.cancel() }
 				guard generation == signOuts else { return }
 				noticeDelivery = nil
-				for arrival in pending where delivered.contains(arrival.key) {
-					if pendingNotices[arrival.key]?.arrival.requestedAt == arrival.requestedAt {
-						pendingNotices[arrival.key] = nil
-					}
+				postingKey = nil
+				if delivered.contains(key), pendingNotices[key]?.arrival.requestedAt == arrival.requestedAt {
+					pendingNotices[key] = nil
 				}
-				if !delivery.isCancelled { break }
 			}
 		}
     }

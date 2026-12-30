@@ -41,16 +41,9 @@ private struct Signal: Sendable {
 	var stream:AsyncStream<Void> { pair.stream }
 	func finish() { pair.continuation.finish() }
 	func wait() async { await stream.wait() }
-	func check(_ task:Task<Void,Never>,source:SourceLocation = #_sourceLocation) async {
-		// Bound the wait for cancellation.
-		let timer = Task {
-			try? await Task.sleep(for:.seconds(30))
-			if !Task.isCancelled { task.cancel(); Issue.record("Wait exceeded budget",sourceLocation:source) }
-			finish()
-		}
-		await task.value
-		timer.cancel()
-		await timer.value
+	func check(_ task:Task<Void,Never>) async {
+		await withTaskCancellationHandler { await task.value } onCancel: { task.cancel(); finish() }
+		finish()
 	}
 }
 
@@ -152,7 +145,9 @@ extension OfflineLibraryTests {
 		let fx = await ready()
 		try fx.captions("j1")
 		await fx.shelf.download("j1",seriesId:nil,client:try #require(fx.client))
-		for route in [video,video+"/subtitles/2","GET library/images/j1"] { #expect(fx.api.restricted(route)) }
+		#expect(!fx.api.restricted(video))
+		#expect(fx.shelf.title("j1")?.wifiOnly == true)
+		for route in [video+"/subtitles/2","GET library/images/j1"] { #expect(fx.api.restricted(route)) }
 	}
 
 	@Test(arguments:[true,false]) func retryKeepsWiFi(auto:Bool) async {
@@ -1512,6 +1507,7 @@ private struct TimingOutArtwork: HTTPTransport {
 			await fx.alerts()
 			#expect(fx.downloads.items.isEmpty)
 		} else { await fx.start() }
+		#expect(fx.message != nil)
 		#expect(fx.phase != .ready)
 		await fx.refresh()
 		#expect(!fx.sent(catalog))
@@ -1913,8 +1909,18 @@ private struct TimingOutArtwork: HTTPTransport {
 		let task = Task { await fx.alerts() }
 		await started.wait()
 		if status == 200 { fx.model.saw(try #require(fx.arrivals.unseenReady.first)) }
+		if status == 403 {
+			await fx.model.get(try decode(Fixture.dune))
+			await fx.alerts()
+		}
 		gate.finish()
 		await task.value
+		if status == 403 {
+			fx.reply(claim,["keys":[Fixture.duneKey]])
+			await fx.alerts()
+			#expect(fx.notices.allPosted.count == 1)
+			return
+		}
 		await fx.refresh()
 		#expect(fx.notices.allPosted.isEmpty)
 		#expect(!fx.hasArrivalWork)

@@ -290,7 +290,8 @@ final class OfflineLibrary {
 		guard !removing.contains(itemId), previous?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
 		let requiresWiFi = automaticWiFi || previous?.automaticWiFi == true
-		let client = requiresWiFi || !allowsCellular ? client.wifiOnly : client
+		// Manual Get needs the stream URL to enqueue a waiting Wi-Fi task.
+		let client = requiresWiFi ? client.wifiOnly : client
         let attempt = UUID()
         preparing[itemId] = attempt
         defer { if preparing[itemId] == attempt { preparing[itemId] = nil } }
@@ -368,7 +369,7 @@ final class OfflineLibrary {
                 }
             }
 			if Task.isCancelled { return }
-			try? await saveCaptions(item, for: title, client: client)
+			try? await saveCaptions(item, for: title, client: wifiOnly ? client.wifiOnly : client)
 			if Task.isCancelled || !matchesSavedTransfer(title) { return }
 			try? await saveArtwork(title, client: client)
         } catch {
