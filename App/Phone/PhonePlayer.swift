@@ -120,22 +120,29 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         closeSession()
         let session = ItemSession(request: request, client: client, offline: offline,
                                   churnPosition: churnPosition(request.itemId), tmdbId: tmdbId(request.itemId), coordinate: coordinate)
-        session.ended = { [weak self] next in
+        session.ended = { [weak self, weak session] next in
+            guard let session, self?.session === session else { return }
             if let next {
                 self?.load(PlayRequest(itemId: next.id, title: next.name))
             } else {
                 self?.dismiss()
             }
         }
-        session.failed = { [weak self] message in self?.show(problem: message, title: request.title) }
+        session.failed = { [weak self, weak session] message in
+            guard let session, self?.session === session else { return }
+            self?.show(problem: message, title: request.title, session: session)
+        }
         session.inPictureInPicture = inPictureInPicture
         self.session = session
         Task { await session.start(in: controller) }
     }
 
-    private func show(problem: String, title: String) {
+    private func show(problem: String, title: String, session: ItemSession) {
         let alert = UIAlertController(title: String(localized: "Can't play \(title)"), message: problem, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak self] _ in self?.dismiss() })
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak self, weak session] _ in
+            guard let session, self?.session === session else { return }
+            self?.dismiss()
+        })
         // In Picture in Picture the player itself isn't on screen.
         let shower = inPictureInPicture ? presenter() : controller
         shower?.present(alert, animated: true)

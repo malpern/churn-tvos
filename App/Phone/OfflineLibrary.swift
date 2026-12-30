@@ -294,7 +294,8 @@ final class OfflineLibrary {
     /// Asks Churn for the stream at download quality and saves it.
     func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil) async {
         if case .downloading = shelf.title(itemId)?.state { return }
-        guard !shelf.unreadable, defaults?.bool(forKey: "pendingShelfSignOut") != true,
+        guard selectedPairing == nil || selectedPairing == pairing(client),
+              !shelf.unreadable, defaults?.bool(forKey: "pendingShelfSignOut") != true,
               !removing.contains(itemId), shelf.title(itemId)?.removalRequested != true,
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
         guard localFile("art", itemId, "jpg") != nil, localFile("captions", itemId, "vtt") != nil else {
@@ -314,6 +315,7 @@ final class OfflineLibrary {
         let generation = downloadGeneration
         if let previous = shelf.title(itemId) {
             await syncLocalPositions(client)
+            guard preparing[itemId] == attempt else { return }
             if previous.unsent, previous.positionPairing?.isEmpty == false { _ = await syncPosition(previous, client: client) }
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
             if let current = shelf.title(itemId), current.unsent, current.positionPairing?.isEmpty == false,
@@ -399,6 +401,7 @@ final class OfflineLibrary {
                 task?.resume()
             }
             await saveArtwork(title, client: client)
+            guard matchesSavedTransfer(title) else { return }
             await saveCaptions(item, for: title, client: client)
         } catch {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
@@ -590,8 +593,7 @@ final class OfflineLibrary {
         acknowledged.removeAll()
         streaming.removeAll()
         streamAttempts.removeAll()
-        preparing.removeAll()
-        preparationSeeds.removeAll()
+        invalidatePairingWork()
         cookieOwners.removeAll()
         pendingWrites.removeAll()
         pendingRetired.removeAll()
@@ -621,7 +623,17 @@ final class OfflineLibrary {
     @ObservationIgnored private var selectedPairing: Data?
 
     func selectPairing(_ client: ChurnClient?) {
-        selectedPairing = client.flatMap(pairing)
+        let next = client.flatMap(pairing)
+        guard next != selectedPairing else { return }
+        selectedPairing = next
+        invalidatePairingWork()
+    }
+
+    private func invalidatePairingWork() {
+        preparing.removeAll()
+        preparationSeeds.removeAll()
+        for (_, task) in reports.values { task.cancel() }
+        reports.removeAll()
     }
 
     private func pairing(_ client: ChurnClient) -> Data? {
@@ -899,6 +911,7 @@ final class OfflineLibrary {
         let key = UUID()
         let task = Task {
             _ = await previous?.value
+            guard !Task.isCancelled else { return false }
             return await send()
         }
         reports[id] = (key, task)
@@ -1076,7 +1089,7 @@ final class OfflineLibrary {
                 if let owner = identity, let file = cookieFile(title, owner: owner) {
                     pendingWrites[file] = nil
                     discardRetired(title.id,owner:owner)
-                    try? FileManager.default.removeItem(at: file)
+                    if safeResume(file) { try? FileManager.default.removeItem(at: file) }
                 }
                 if let oldReceipt { try? FileManager.default.removeItem(at: oldReceipt) }
             } catch {
@@ -1827,7 +1840,7 @@ final class OfflineLibrary {
 
     private func matchesSavedTransfer(_ title: OfflineTitle) -> Bool {
         let current = shelf.title(title.id)
-        return current?.downloadID == title.downloadID && current?.removalRequested != true
+        return preparing[title.id] == title.downloadID && current?.downloadID == title.downloadID && current?.removalRequested != true
     }
 }
 

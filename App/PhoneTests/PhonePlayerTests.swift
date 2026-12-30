@@ -18,6 +18,7 @@ import UIKit
         try await rig.run {
             let file = try #require(rig.offline.playableURL("j1"))
             let session = try await rig.play(PlayRequest(itemId: "j1", title: "Show"), disconnected: skipCredits)
+            let failure = try #require(rig.lastFailure)
             if skipCredits {
                 let button = try #require(session.skipButton?.button)
                 try #require(await eventually { !button.isHidden })
@@ -26,6 +27,8 @@ import UIKit
             try #require(await eventually(.seconds(15)) {
                 rig.player.session?.request.itemId == "j2" && (rig.player.session?.position ?? 0) > 0
             })
+            failure("Could not save the earlier episode")
+            #expect(rig.controller?.presentedViewController == nil)
             let phone = UIDevice.current.userInterfaceIdiom == .phone
             #expect(rig.offline.playableURL("j2") != nil)
             if !skipCredits && phone {
@@ -1145,9 +1148,17 @@ private final class WaitingForStop: HTTPTransport {
         let isolated = rig.folder.appending(path:"isolated")
         try manager.createDirectory(at:isolated,withIntermediateDirectories:true)
         try manager.createSymbolicLink(at:folder,withDestinationURL:isolated)
-        let sentinel = isolated.appending(path:"j1.jpg")
+        let sentinel = isolated.appending(path:resume ? "646576696365" : "j1.jpg")
         try Data([1]).write(to:sentinel)
-        #expect(rig.offline.artwork("j1") == nil)
+        if resume {
+            var title = try #require(rig.offline.title("j1"))
+            title.positionTicks = 77
+            await rig.offline.reportPlayback(title, viewing:rig.offline.beginViewing("j1",client:nil),
+                kind:.stop,report:title.stopReport,client:nil,online:false)
+            #expect(try Data(contentsOf:sentinel) == Data([1]))
+        } else {
+            #expect(rig.offline.artwork("j1") == nil)
+        }
         await rig.offline.remove("j1")
         #expect(manager.fileExists(atPath:sentinel.path))
     }
@@ -1950,6 +1961,22 @@ private final class WaitingForStop: HTTPTransport {
         #expect(manager.fileExists(atPath:sentinel.path))
     }
 
+    @Test func suspendedDownloadCannotSwitchPairings() async throws {
+        let rig = try LibraryRig()
+        defer { rig.stop() }
+        let library = rig.offline
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let slow = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:transport)
+        library.selectPairing(slow)
+        let first = Task { await library.download("j1",seriesId:nil,client:slow) }
+        try #require(await eventually { transport.waiting != nil })
+        library.selectPairing(ChurnClient(baseURL:StubChurn.baseURL,token:"lee",transport:rig.server))
+        transport.release()
+        await first.value
+        #expect(library.title("j1") == nil)
+    }
+
     @Test func suspendedPreparationDoesNotBlockNextAccount() async throws {
         let rig = try LibraryRig()
         defer { rig.stop() }
@@ -2234,6 +2261,7 @@ private final class WaitingForStop: HTTPTransport {
         let queued = Task { await library.syncPosition(stop, client: slow) }
         try #require(await eventually { library.reportTicket("j1") != ticket })
         await library.removeAll()
+        #expect(library.reportTicket("j1") == nil)
         transport.release()
         #expect(await !first.value)
         #expect(await !queued.value)
@@ -2715,6 +2743,7 @@ private final class Rig: LibraryRig {
     let player: PhonePlayer
     private(set) var closed = 0
     private let window: UIWindow
+    var lastFailure: ((String) -> Void)?
     var controller: AVPlayerViewController? { player.controller }
 
     override init(segments: [String: [String: Double]] = [:], next: String? = nil,
@@ -2744,6 +2773,7 @@ private final class Rig: LibraryRig {
                        offline: offline) { _ in nil }
         let session = try #require(player.session)
         let failed = session.failed
+        lastFailure = failed
         session.failed = { Issue.record("Didn't play: \($0)"); failed($0) }
         try #require(await eventually { session.skipButton != nil && session.position > 0
             && self.controller?.player?.timeControlStatus == .playing })
