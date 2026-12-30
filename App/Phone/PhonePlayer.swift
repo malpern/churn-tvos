@@ -85,6 +85,7 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         self.offline = offline
         offline.pairingWillChange = { [weak self, weak offline] in
             guard let offline, self?.offline === offline else { return }
+            self?.session?.saveBeforeSwitch()
             self?.closeSession(ask: false)
             self?.stop()
         }
@@ -166,7 +167,7 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
 
     private func closeSession(ask: Bool = true) {
         if let session {
-            lastReport = session.close()
+            lastReport = session.close() ?? session.closingReport
             if ask { watched(session.question) }
         }
         session = nil
@@ -303,7 +304,28 @@ final class ItemSession {
         }
     }
     private var pausedByLeaving = false
+    private var streamItem: PlaybackItem?
     private var reporter: PlaybackReporter?
+
+    // Commit locally on this actor before selectPairing invalidates the viewing.
+    func saveBeforeSwitch() {
+        guard !closed, let client else { return }
+        let ticks = Ticks.ticks(max(0,position))
+        Task.immediate { @MainActor [self] in
+            if var title = savedTitle {
+                title.positionTicks = ticks
+                await offline.reportPlayback(title,viewing:viewing,kind:.stop,report:title.stopReport,client:client,online:false)
+            } else if let item = streamItem {
+                let stop = PlaybackReport(positionTicks:ticks,playSessionId:item.playSessionId,mediaSourceId:item.mediaSourceId,
+                                          isPaused:true,playbackMethod:item.playbackMethod.rawValue)
+                if let title = offline.title(item.id), title.isReady {
+                    await offline.reportPlayback(title,viewing:viewing,kind:.stop,report:stop,client:client,online:false)
+                } else {
+                    await offline.reportStream(item.id,viewing:viewing,kind:.stop,report:stop,client:client,online:false)
+                }
+            }
+        }
+    }
     private var captions: CaptionsDriver?
     private var timeObserver: Any?
     private var tokens: [any NSObjectProtocol] = []
@@ -388,6 +410,7 @@ final class ItemSession {
         let stream = try await ChurnStream.open(request.itemId, quality: offline.playbackQuality(),
                                                 audio: request.audio, client: client)
         let item = stream.item
+        streamItem = item
         let itemId = item.id
         let (offline, viewing) = (offline, viewing)
         // Cookie commentary shares only its own local resume record.

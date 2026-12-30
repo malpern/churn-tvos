@@ -980,7 +980,7 @@ final class OfflineLibrary {
             if let saved, (try? Data(contentsOf: file)) != saved {
                 // Progress or stop can already have persisted a more recent
                 // position for the very same stream while start was queued.
-                guard kind == .start, retiredStop(id,owner)?.resume.id == viewing else { return false }
+                guard kind == .start, retiredStop(id,owner)?.resume.id == viewing || shelf.title(id)?.supersededStop == viewing else { return false }
             }
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
             guard online, (try? await client.report(itemId: id, kind, report, viewing: kind == .stop && saved != nil ? viewing : nil,
@@ -1021,7 +1021,10 @@ final class OfflineLibrary {
         let pinned = client.flatMap(sessionCookie)
         let identity = defaults?.bool(forKey: "pendingShelfSignOut") == true ? nil : reportingOwner(client, cookie: pinned)
         if cookieOnly {
-            guard let identity else { return }
+            guard let identity else {
+                playbackWarning = String(localized:"Churn couldn’t save your position. Sign in again to save watch history.")
+                return
+            }
             if let original = cookieOwners[viewing], original != identity { return }
         }
         // Commentary continues as a stream after the saved copy disappears.
@@ -1217,6 +1220,7 @@ final class OfflineLibrary {
                opening[title.id] == nil, !activePlayback.contains(title.id) {
                 // Older servers can record progress but cannot authorize cleanup.
                 do { try await client.report(itemId: title.id, .stop, title.stopReport, viewing: viewing) }
+                catch ChurnError.http(401,_,_) { return false }
                 catch { return continueOnStorageError }
                 guard generation == downloadGeneration, shelf.title(title.id) == title else { return true }
                 if opening[title.id] != nil || activePlayback.contains(title.id) {
