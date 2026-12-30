@@ -473,6 +473,15 @@ final class PhoneModel {
         phase = .address
     }
 
+    func waitForPairing() async {
+        guard let task = pairingTask else { return }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
     /// Signs in the way an Apple TV does, without a password in the app:
     /// Churn makes a pairing code and its one-step sign-in page opens in a
     /// browser sheet, where Continue and a passkey approve this device (or the

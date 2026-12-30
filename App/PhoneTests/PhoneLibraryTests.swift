@@ -5,6 +5,28 @@ import Testing
 
 @MainActor
 @Suite struct PhoneLibraryTests {
+    @Test(.timeLimit(.minutes(1))) func refreshStartsBothLibraryReadsTogether() async {
+        let rig = await PhoneRig.ready()
+        let release = AsyncStream<Void>.makeStream()
+        let library = rig.churn.suspend("GET library", until: release.stream)
+        let second = AsyncStream<Void>.makeStream()
+        rig.churn.answer("GET library/resume", ["state": "ok", "items": [Fixture.resume("j1")]])
+        let resume = rig.churn.suspend("GET library/resume", until: second.stream)
+        let refresh = Task { await rig.model.refresh() }
+        defer {
+            release.continuation.finish()
+            second.continuation.finish()
+            refresh.cancel()
+        }
+        for await _ in library { break }
+        for await _ in resume { break }
+        #expect(!Task.isCancelled)
+        release.continuation.finish()
+        second.continuation.finish()
+        await refresh.value
+        #expect(rig.model.continueWatching.map(\.id) == ["j1"])
+    }
+
     @Test func refreshLoadsContinueWatching() async {
         let rig = await PhoneRig.ready()
         rig.churn.answer("GET library/resume", ["state": "ok", "items": [Fixture.resume("j1"), Fixture.resume("e1", series: "j3")]])

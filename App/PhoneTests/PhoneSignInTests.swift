@@ -152,12 +152,33 @@ import Testing
         return rig
     }
 
-    @Test func approvingSignsInAndSavesIt() async {
+    @Test(.timeLimit(.minutes(1))) func cancelledWaitEndsSuspendedPairing() async {
+        let rig = rigAtSignIn()
+        let release = AsyncStream<Void>.makeStream()
+        let began = rig.churn.suspend("POST tv/pair/start", until: release.stream)
+        rig.model.signIn(presenting: FakeApprovalPage())
+        defer { release.continuation.finish() }
+        for await _ in began { break }
+        let waiter = Task { await rig.model.waitForPairing() }
+        waiter.cancel()
+        let ended = AsyncStream<Void>.makeStream()
+        let observer = Task {
+            await waiter.value
+            ended.continuation.finish()
+        }
+        defer { observer.cancel() }
+        for await _ in ended.stream { break }
+        #expect(!Task.isCancelled)
+        #expect(rig.store.saved == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func approvingSignsInAndSavesIt() async {
         let rig = rigAtSignIn()
         rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
         let page = FakeApprovalPage()
         rig.model.signIn(presenting: page)
-        #expect(await eventually(.seconds(30)) { rig.model.phase == .ready && !rig.model.library.isEmpty })
+        await rig.model.waitForPairing()
+        #expect(rig.model.phase == .ready && !rig.model.library.isEmpty)
         #expect(page.opened == [URL(string: "https://churn.test/pair/ABC123")!])
         #expect(rig.store.saved?.current?.token == "new-token")
         #expect(rig.store.saved?.current?.userId == "sam")
@@ -287,14 +308,15 @@ import Testing
         #expect(rig.store.saved == nil)
     }
 
-    @Test func theDemoSavesNothing() async {
+    @Test(.timeLimit(.minutes(1))) func theDemoSavesNothing() async {
         let rig = PhoneRig(demo: true)
         rig.model.phase = .signIn(StubChurn.baseURL)
         rig.churn.answer("POST tv/pair/start", Fixture.pairing())
         rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
         let page = FakeApprovalPage()
         rig.model.signIn(presenting: page)
-        #expect(await eventually { rig.model.phase == .ready && !rig.model.library.isEmpty })
+        await rig.model.waitForPairing()
+        #expect(rig.model.phase == .ready && !rig.model.library.isEmpty)
         #expect(page.opened.isEmpty)
         #expect(rig.store.saved == nil)
     }
