@@ -47,6 +47,13 @@ mac() {
 
 ui() {
   local scheme=$1; shift
+  # With one simulator slot Xcode can finish the first destination and
+  # never start the second. Give each its own complete run in that mode.
+  if [[ "${BUILD_SLOT_SIMULATORS:-}" = 1 && $# -gt 1 ]]; then
+    local device
+    for device in "$@"; do ui "$scheme" "$device"; done
+    return
+  fi
   echo "== $scheme unit and UI tests on: $*"
   local platform=iOS dests=()
   [ "$scheme" = Churn ] && platform=tvOS
