@@ -1856,7 +1856,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(!fx.sent(video))
 	}
 
-	@Test(arguments:[503,429,200]) func unavailableSessionDuringPlayback(_ status: Int) async throws {
+	@Test(arguments:[503,429,200,403,404,408]) func unavailableSessionDuringPlayback(_ status: Int) async throws {
 		let fx = await ready()
 		try await fx.saveMovie()
 		try #require(fx.model.playSaved("j1"))

@@ -763,12 +763,12 @@ final class PhoneModel {
 	}
 
 	private func sessionUnavailable(_ error: Error) -> Bool {
+		// A failed check cannot revoke an established session. Explicit
+		// rejection and changed or missing identities are handled separately.
+		if client != nil && user != nil { return true }
 		if case let ChurnError.http(status, _, _) = error {
 			return status == 429 || (500...599).contains(status)
 		}
-		// Keep an established player through a malformed response. On a cold
-		// launch there is no verified session, so malformed identity stays blocked.
-		if error is DecodingError { return client != nil && user != nil }
 		guard let code = (error as? URLError)?.code else { return false }
 		return [.notConnectedToInternet,.networkConnectionLost,.cannotFindHost,.cannotConnectToHost,
 				.dnsLookupFailed,.timedOut,.dataNotAllowed,.internationalRoamingOff].contains(code)
@@ -1267,6 +1267,13 @@ final class PhoneModel {
 				else { finishSave(request,terminal) }
 			}
 		}
+	}
+
+	// Space out idle checks without reusing credentials for a later transfer.
+	var nextQueuePoll: Duration {
+		if mustVerify || offlineLaunch || !episodeSaves.isEmpty || !movieInbox.isEmpty ||
+			!pendingReceipts.isEmpty || hasArrivalWork { return .seconds(30) }
+		return .seconds(60)
 	}
 
 	func checkQueuedDownloads(verified:Int?=nil,until deadline: Instant? = nil,

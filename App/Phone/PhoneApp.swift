@@ -62,7 +62,7 @@ struct PhoneApp: App {
 				guard !UnitTests.running, model.phase == .ready, scenePhase == .active else { return }
 				while !Task.isCancelled {
 					await model.checkQueuedDownloads()
-					try? await Task.sleep(for: .seconds(30))
+					try? await Task.sleep(for: model.nextQueuePoll)
 				}
 			}
             .task {
