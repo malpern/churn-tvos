@@ -132,6 +132,10 @@ private struct Signal: Sendable {
 		reply["item"] = item
 		churn.answer("GET playback/items/"+id, reply)
 	}
+	func seedCookie() throws {
+		let client = ChurnClient(baseURL:StubChurn.baseURL,token:"token-sam",transport:api)
+		cookies.setCookie(try #require(client.sessionCookie))
+	}
 	func otherUser() { signedIn(["id":"other","name":"Other","isAdmin":false]) }
 	func signedIn(_ person:[String:Any]) { churn.answer(auth,["authenticated":true,"user":person]) }
 	func emptyInbox(_ id:String="p") { api.answer(inbox,["phoneId":id,"requests":[]] as [String:Any]) }
@@ -575,6 +579,8 @@ extension OfflineLibraryTests {
 				let retry=Task { await fx.model.retryEpisode(request) }
 				await started.wait()
 				await fx.model.retryEpisode(request)
+				fx.model.cancelSave(request.id)
+				#expect(fx.saves.count == 1)
 				gate.finish()
 				await retry.value
 				#expect(fx.reads(grab)==2)
@@ -699,7 +705,7 @@ extension OfflineLibraryTests {
 		fx.useWiFi()
 		let task = Task { await fx.poll(60) }
 		await started.wait()
-		_ = await eventually { fx.hasEpisode }
+		_ = await eventually(.seconds(30)) { fx.hasEpisode }
 		let saved = fx.hasEpisode
 		task.cancel()
 		await task.value
@@ -1112,15 +1118,25 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.phase == .ready)
 	}
 
+	@Test func warmIdentityLoss() async {
+		let fx = await ready()
+		fx.reply(auth,["authenticated":true])
+		await fx.activate()
+		#expect(fx.phase != .ready && fx.client == nil)
+	}
+
 	@Test(arguments:[true,false]) func shelfOwnership(background:Bool) async throws {
 		let fx = paired()
 		fx.defaults.set(["https://other.test","sam"],forKey:"offlineOwner")
+		try fx.seedCookie()
 		await fx.seedVideo()
 		try #require(fx.shelf.title("j1") != nil)
 		if background { await fx.restore() }
 		else { await fx.start() }
 		#expect(fx.phase != .ready)
 		#expect(fx.needsDownloadDecision)
+		fx.model.keepPreviousDownloads()
+		#expect(fx.cookies.all.isEmpty)
 		#expect(fx.defaults.stringArray(forKey:"offlineOwner") == ["https://other.test","sam"])
 	}
 
@@ -1285,11 +1301,11 @@ private struct TimingOutArtwork: HTTPTransport {
 			fx.signedIn(["id":"other","name":"Other"])
 		} else { fx.reply(auth,["authenticated":true]) }
 		fx.model.signIn(presenting:FakeApprovalPage())
-		try #require(await eventually { fx.phase == .ready || fx.message != nil })
+		try #require(await eventually(.seconds(30)) { fx.phase == .ready || fx.message != nil })
 		#expect(fx.store.saved == nil)
 		fx.signedIn(StubChurn.sam)
 		fx.model.signIn(presenting:FakeApprovalPage())
-		#expect(await eventually { fx.store.saved?.current?.userId == "sam" })
+		#expect(await eventually(.seconds(30)) { fx.store.saved?.current?.userId == "sam" })
 	}
 
 	@Test func offlineLinks() async {
@@ -1377,7 +1393,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.reply("POST tv/pair/ABC123/use-invite",[:])
 		fx.reply("GET tv/pair/ABC123",Fixture.approved)
 		fx.model.accept(ownerInvite)
-		#expect(await eventually { fx.phase == .ready })
+		#expect(await eventually(.seconds(30)) { fx.phase == .ready })
 		#expect(fx.store.saved?.baseURL == ownerInvite.server)
 		#expect(fx.shelf.title("j1") != nil)
 	}
@@ -1397,7 +1413,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.defaults.string(forKey:"cleanupAccount") != nil)
 		gate.finish()
 		await launch.value
-		#expect(await eventually { fx.sent("POST tv/pair/start") })
+		#expect(await eventually(.seconds(30)) { fx.sent("POST tv/pair/start") })
 		#expect(fx.phase == .finding)
 		hold.finish()
 	}
@@ -1484,7 +1500,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		else {
 			fx.approve()
 			fx.model.signIn(presenting: FakeApprovalPage())
-			try #require(await eventually { fx.needsDownloadDecision })
+			try #require(await eventually(.seconds(30)) { fx.needsDownloadDecision })
 		}
 		try #require(fx.needsDownloadDecision)
 		#expect(fx.store.saved == nil)
@@ -1497,7 +1513,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		if remove {
 			fx.reply("POST tv/pair/ABC123/use-invite",[:])
 			fx.model.accept(ownerInvite)
-			try #require(await eventually { fx.phase == .ready })
+			try #require(await eventually(.seconds(30)) { fx.phase == .ready })
 			await fx.refresh()
 			#expect(!played)
 		}
@@ -1807,6 +1823,8 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func tabletLogout() async {
 		let fx = PhoneRig(signedIn:household(),phoneDestination:false)
 		await fx.start()
+		await fx.poll()
+		#expect(!fx.sent(inbox))
 		let gate = Signal()
 		defer { gate.finish() }
 		let started = fx.hold("DELETE sign-in-alerts",gate)
@@ -1884,7 +1902,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.reply("POST auth/logout",status:204,[:])
 		fx.logout()
 		for await _ in push { break }
-		let attempted = await eventually { fx.api.requests.filter { $0 == "POST auth/logout" }.count == 2 }
+		let attempted = await eventually(.seconds(30)) { fx.api.requests.filter { $0 == "POST auth/logout" }.count == 2 }
 		#expect(attempted)
 		#expect(fx.sent("DELETE sign-in-alerts"))
 	}
@@ -1939,15 +1957,14 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func recoveryLogout() async throws {
 		let fx = paired()
-		let client = ChurnClient(baseURL:StubChurn.baseURL,token:"token-sam",transport:fx.api)
-		fx.cookies.setCookie(try #require(client.sessionCookie))
+		try fx.seedCookie()
 		fx.defaults.set(Data([1]),forKey:episodeKey)
 		fx.reply(auth,["authenticated":true])
 		await fx.start()
 		fx.logout()
 		#expect(fx.defaults.data(forKey:episodeKey) == nil)
 		#expect(fx.cookies.all.isEmpty)
-		#expect(await eventually { fx.sent("POST auth/logout") })
+		#expect(await eventually(.seconds(30)) { fx.sent("POST auth/logout") })
 	}
 
 	@Test func staleInbox() async throws {

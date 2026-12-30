@@ -625,7 +625,11 @@ final class PhoneModel {
 		   !defaults.bool(forKey:"offlineCleanupRequired"),
 		   owner != [baseURL.absoluteString,userId] {
 			message = String(localized:"Churn can’t verify that the downloads on this device belong to this account. Remove them to sign in again, or cancel to keep them. Your shared library won’t change.")
-			if restoring { forgetPairing() }
+			if restoring {
+				if let cookie = openingClient?.sessionCookie { cookies.deleteCookie(cookie) }
+				openingClient = nil
+				forgetPairing()
+			}
 			needsDownloadDecision = true
 			phase = .launching
 			clearAccountSurfaces()
@@ -711,6 +715,7 @@ final class PhoneModel {
 	private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
 		guard session.authenticated else { throw ChurnError.http(status:401,code:nil,message:nil) }
 		guard let id=session.user?.id, !id.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+			if self.client != nil { requireNewSignIn(client); return false }
 			defaults.set(true,forKey:"identityMissing")
 			mustVerify=true
 			return false
@@ -1002,13 +1007,19 @@ final class PhoneModel {
 					failedRequests[key]=String(localized:"No matching download. Retry later.")
 					return
 				}
+				// Once submitted the shared request cannot be recalled locally.
+				submitting.insert(r.id)
+				defer { submitting.remove(r.id) }
 				try await client.grabShowRelease(sonarrId:r.show,season:r.season,episode:r.number,release:release)
 			}
 			if current() { failedRequests[key]=nil }
 		} catch { if current() { failedRequests[key]=error.localizedDescription } }
 	}
 
+	private(set) var submitting = Set<UUID>()
+
 	func cancelSave(_ id: UUID) {
+		guard !submitting.contains(id) else { return }
 		if let item = episodeSaves.first(where: { $0.id == id })?.itemID {
 			offline.clearAutomaticProblem(item)
 		}
@@ -1078,7 +1089,7 @@ final class PhoneModel {
 				let key="episode."+request.id.uuidString
 				guard !startingEpisodes.contains(request.id) else { break }
 				let episode = detail?.episodes.first { request.matches($0, showID: detail?.sonarrId) }
-				let series=candidate
+				let series=candidate ?? request.seriesId
 				if candidate == nil {
 					if episode == nil && conclusive { self.lookup.absent.insert(request.id) }
 					else { terminal = nil }
@@ -1138,6 +1149,11 @@ final class PhoneModel {
 							  waitUntil: @escaping @Sendable (Instant) async -> Void = { instant in
 								  try? await Task.sleep(until: instant, clock: .continuous)
 							  }) async {
+		if !phoneDestination {
+			guard downloadWiFi, offline.shelf.titles.contains(where: {
+				$0.pendingCaptions == true || $0.pendingArtwork == true
+			}) else { return }
+		}
 		if let old=queueTask,old.isCancelled,deadline == nil { await old.value }
 		guard phase == .ready, let client, queueTask?.isCancelled != false, inTime(deadline) else { return }
 		let session = signOuts
@@ -1181,6 +1197,7 @@ final class PhoneModel {
 		guard inTime(deadline), session == signOuts else { return }
 		// Run both queues independently.
 		let wifiClient = client.wifiOnly
+		if !phoneDestination { return await resumeExtras(wifiClient, session:session, deadline:deadline) }
 		async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
 		async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
 		let known = episodeSaves.filter { $0.seriesId != nil }

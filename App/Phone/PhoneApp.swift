@@ -53,8 +53,7 @@ struct PhoneApp: App {
 				if model.waitingForUnlock && !UnitTests.running { Task { await model.start() } }
 			}
 			.task(id: [model.phase == .ready && scenePhase == .active, model.downloadWiFi]) {
-				guard !UnitTests.running, UIDevice.current.userInterfaceIdiom == .phone,
-					  model.phase == .ready, scenePhase == .active else { return }
+				guard !UnitTests.running, model.phase == .ready, scenePhase == .active else { return }
 				while !Task.isCancelled {
 					await model.checkQueuedDownloads()
 					try? await Task.sleep(for: .seconds(30))

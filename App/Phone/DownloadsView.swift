@@ -121,6 +121,7 @@ private struct SavedDownloadsView: View {
 							Button("Cancel iPhone Download", systemImage: "xmark.circle") {
 								model.cancelSave(request.id)
 							}
+							.disabled(model.submitting.contains(request.id))
 							.labelStyle(.iconOnly)
 							.accessibilityLabel("Cancel iPhone Download, \(request.name), season \(request.season), episode \(request.number)")
 						}
