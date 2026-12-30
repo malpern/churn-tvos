@@ -1314,6 +1314,60 @@ private final class WaitingForStop: HTTPTransport {
         #expect(session.resumePosition(reopened.title(stop.id), server: nil) != 42)
     }
 
+    @Test func cookieDownloadSeedsOnlyTheFetchingSession() async throws {
+        let rig = try LibraryRig(duration: 100)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        rig.offline.sessionCookie = { $0.signedIn(with: "sam-cookie").sessionCookie }
+        await rig.offline.download("j1", seriesId: nil, client: client)
+        let item = try #require(rig.offline.title("j1"))
+        #expect(item.positionTicks == 0)
+        #expect(rig.offline.localResume(item, client: client) == Ticks.ticks(40))
+        rig.offline.sessionCookie = { $0.signedIn(with: "lee-cookie").sessionCookie }
+        #expect(rig.offline.localResume(item, client: client) == nil)
+    }
+
+    @Test func deviceOnlyResumeSurvivesAPairedStop() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        var item = try #require(library.title("j1"))
+        let sam = ChurnClient(baseURL: StubChurn.baseURL, token: "sam", transport: rig.server)
+        library.finishEpisode(item, viewing: library.beginViewing(item.id), ticks: Ticks.ticks(8), client: sam)
+        item.positionTicks = 123
+        await library.reportPlayback(item, viewing: library.beginViewing(item.id), kind: .stop,
+                                     report: item.stopReport, client: nil, online: false)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        #expect(reopened.localResume(item, client: nil) == 123)
+        #expect(reopened.localResume(item, client: sam) == nil)
+        #expect(reopened.shelf.unsent == library.shelf.unsent)
+    }
+
+    @Test func failedResumeWriteBlocksObsoleteUpload() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let library = rig.offline
+        var item = try #require(library.title("j1"))
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: rig.server)
+        library.sessionCookie = { $0.signedIn(with: "sam-cookie").sessionCookie }
+        item.positionTicks = 12
+        await library.reportPlayback(item, viewing: library.beginViewing(item.id), kind: .stop,
+                                     report: item.stopReport, client: client, online: false)
+        let folder = try #require(FileManager.default.contentsOfDirectory(at: rig.folder, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix("resume-") })
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        var warned = false
+        item.positionTicks = 42
+        await library.reportPlayback(item, viewing: library.beginViewing(item.id), kind: .stop,
+                                     report: item.stopReport, client: client) { warned = true }
+        #expect(warned)
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        await library.syncLocalPositions(client)
+        #expect(rig.server.body(of: "POST playback/items/j1/stop")?["positionTicks"] as? Int == 42)
+    }
+
     @Test func newDownloadIsNotLegacyHistory() async throws {
         let rig = try LibraryRig(duration: 100)
         defer { rig.stop() }

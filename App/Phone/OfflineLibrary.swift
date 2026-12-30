@@ -278,7 +278,9 @@ final class OfflineLibrary {
                     $0.bytes = nil
                 }
             }
+            let initialOwner = client.token == nil ? cookieOwner(client) : nil
             let item = try await client.playback(itemId: itemId, quality: Self.quality)
+            if client.token == nil, initialOwner != cookieOwner(client) { throw URLError(.userAuthenticationRequired) }
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
             guard item.id == itemId, let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
@@ -295,10 +297,14 @@ final class OfflineLibrary {
             }
             var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
             title.positionPairing = pairing(client) ?? Data()
+            let initialTicks = title.positionTicks
             if title.positionPairing?.isEmpty == true { title.positionTicks = 0 }
             title.downloadID = attempt
             let wifiOnly = !allowsCellular
             title.wifiOnly = wifiOnly
+            if let owner = initialOwner, initialTicks > 0, let file = cookieFile(title, owner: owner) {
+                try writeResume(CookieResume(id: UUID(), owner: owner, ticks: initialTicks, synchronized: true), to: file)
+            }
             try shelf.add(title)
             let description = Self.taskDescription(for: title)
             switch item.playbackMethod {
@@ -454,7 +460,10 @@ final class OfflineLibrary {
         try remaining.remove(id)
         shelf = remaining
         if let file = receipt(for: title) { try? FileManager.default.removeItem(at: file) }
-        if let folder = cookieFolder(title) { try? FileManager.default.removeItem(at: folder) }
+        if let folder = cookieFolder(title) {
+            pendingWrites = pendingWrites.filter { $0.key.deletingLastPathComponent().path != folder.path }
+            try? FileManager.default.removeItem(at: folder)
+        }
         if !streaming.contains(id) { retireViewing(id) }
         acknowledged[id] = nil
         removeDownloadDetails(id)
@@ -475,6 +484,7 @@ final class OfflineLibrary {
         acknowledged.removeAll()
         streaming.removeAll()
         cookieOwners.removeAll()
+        pendingWrites.removeAll()
         owners.removeAll()
         viewings.removeAll()
         activePlayback.removeAll()
@@ -542,13 +552,22 @@ final class OfflineLibrary {
 
 
     private func resumeOwner(_ client: ChurnClient?) -> Data? {
-        guard let client else { return nil }
+        guard let client else { return selectedPairing == nil ? Data("device".utf8) : nil }
         guard let owner = pairing(client) else { return cookieOwner(client) }
         guard selectedPairing == nil || selectedPairing == owner else { return nil }
         return Data(SHA256.hash(data: Data("paired".utf8) + owner))
     }
 
+    @ObservationIgnored private var pendingWrites: [URL: CookieResume] = [:]
+
+    private func writeResume(_ record: CookieResume, to file: URL) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(record).write(to: file, options: .atomic)
+        pendingWrites[file] = nil
+    }
+
     private func savedResume(_ file: URL) -> CookieResume? {
+        if let pending = pendingWrites[file] { return pending }
         guard let data = try? Data(contentsOf: file) else { return nil }
         return try? JSONDecoder().decode(CookieResume.self, from: data)
     }
@@ -556,13 +575,15 @@ final class OfflineLibrary {
     private func confirmResume(_ file: URL, owner: Data, id: UUID) {
         guard var saved = savedResume(file), saved.owner == owner, saved.id == id else { return }
         saved.synchronized = true
-        try? JSONEncoder().encode(saved).write(to: file, options: .atomic)
+        do { try writeResume(saved, to: file) }
+        catch { pendingWrites[file] = saved }
     }
 
     func syncLocalPositions(_ client: ChurnClient) async {
         guard let owner = resumeOwner(client) else { return }
         let generation = downloadGeneration
         let pinned = sessionCookie(client)
+        for (file, record) in pendingWrites { try? writeResume(record, to: file) }
         for title in shelf.titles where title.isReady {
             guard let file = cookieFile(title, owner: owner),
                   let saved = savedResume(file), saved.owner == owner, !saved.synchronized,
@@ -570,7 +591,7 @@ final class OfflineLibrary {
             _ = await ordered(title.id) { [self] in
                 guard generation == downloadGeneration, sameCopy(title), owner == resumeOwner(client),
                       !activePlayback.contains(title.id), opening[title.id] == nil,
-                      let current = savedResume(file), current.id == saved.id, !current.synchronized,
+                      pendingWrites[file] == nil, let current = savedResume(file), current.id == saved.id, !current.synchronized,
                       (try? await client.report(itemId: title.id, .stop, report, viewing: saved.id,
                                                 expectedCookie: pinned)) != nil,
                       generation == downloadGeneration, sameCopy(title) else { return false }
@@ -760,11 +781,15 @@ final class OfflineLibrary {
         }
         let preserve = cookieOnly || protectedPosition(title.id, owner: owners[viewing])
         let cookiePosition = UUID()
-        if preserve, activePlayback.contains(title.id), matches(title, viewing: viewing),
+        if preserve, client != nil || report.positionTicks > 0, activePlayback.contains(title.id), matches(title, viewing: viewing),
            let owner = identity, let file = cookieFile(title, owner: owner) {
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks, report: report)
-            try? JSONEncoder().encode(record).write(to: file, options: .atomic)
+            do { try writeResume(record, to: file) }
+            catch {
+                pendingWrites[file] = record
+                replayFailed()
+                return
+            }
         }
         let replay = !preserve && kind == .start && activePlayback.contains(title.id) && shelf.title(title.id)?.finishedViewing != nil
         // A very short replay can finish before its first progress sample.
@@ -812,6 +837,7 @@ final class OfflineLibrary {
                 }
                 shelf = updated
                 if let owner = identity, let file = cookieFile(title, owner: owner) {
+                    pendingWrites[file] = nil
                     try? FileManager.default.removeItem(at: file)
                 }
                 if let oldReceipt { try? FileManager.default.removeItem(at: oldReceipt) }
@@ -971,6 +997,8 @@ final class OfflineLibrary {
 
     private func applyAcknowledgement(_ title: OfflineTitle) {
         guard shelf.title(title.id) == title else { return }
+        if title.finishedViewing != nil, let folder = cookieFolder(title),
+           pendingWrites.keys.contains(where: { $0.deletingLastPathComponent().path == folder.path }) { return }
         if title.finishedViewing != nil, let folder = cookieFolder(title),
            FileManager.default.fileExists(atPath: folder.path) {
             guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil),
