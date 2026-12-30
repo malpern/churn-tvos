@@ -435,9 +435,9 @@ final class ItemSession {
             defer {
                 // Sign-out can invalidate the opening during preparation, seek
                 // or the first frame. Leave a successor's item alone.
-                if !registered, !closed, !offline.isOpening(request.itemId, key: viewing),
-                   player.currentItem === playerItem {
-                    if !offline.openingChangedAccount(request.itemId, key: viewing) { close() }
+                if !registered, !closed, player.currentItem === playerItem {
+                    if !offline.isOpening(request.itemId, key: viewing),
+                       !offline.openingChangedAccount(request.itemId, key: viewing) { close() }
                     player.replaceCurrentItem(with: nil)
                 }
             }
@@ -497,6 +497,8 @@ final class ItemSession {
             await reporter?.start(position: position, now: now)
         } catch {
             guard !closed, generation == offline.downloadGeneration else { return }
+            reporter = nil
+            close()
             failed(error.localizedDescription)
         }
     }

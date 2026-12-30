@@ -1241,9 +1241,18 @@ final class OfflineLibrary {
         (title.finishedViewing ?? title.positionID).map { directory.appending(path: "ack-" + $0.uuidString) }
     }
 
+    private func regularReceipt(_ file: URL) -> Bool {
+        let manager = FileManager.default
+        let parent = file.deletingLastPathComponent()
+        guard (try? manager.destinationOfSymbolicLink(atPath:parent.path)) == nil,
+              (try? manager.destinationOfSymbolicLink(atPath:file.path)) == nil,
+              (try? manager.attributesOfItem(atPath:file.path)[.type] as? FileAttributeType) == .typeRegular else { return false }
+        return (try? Data(contentsOf:file)) == Data([1])
+    }
+
     private func hasReceipt(_ title: OfflineTitle) -> Bool {
         guard let file = receipt(for: title) else { return false }
-        return (try? Data(contentsOf: file)) == Data([1])
+        return regularReceipt(file)
     }
 
     private func reserveReceipt(_ title: OfflineTitle) throws -> FileHandle? {
@@ -1251,6 +1260,9 @@ final class OfflineLibrary {
         // A reservation alone never authorizes removal.
         // Always recreate a pending reservation. Even an interrupted prepare
         // can safely retry with the same persistent viewing identity.
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath:file.path)) != nil {
+            try FileManager.default.removeItem(at:file)
+        }
         if let existing = try? Data(contentsOf: file), !existing.isEmpty, existing != Data([0]) {
             let quarantine = directory.appending(path:"damaged-receipt-" + UUID().uuidString)
             try FileManager.default.moveItem(at:file,to:quarantine)
@@ -1328,7 +1340,7 @@ final class OfflineLibrary {
         guard safeOutbox, let data = try? Data(contentsOf: retiredFile(id,owner)),
               let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
               stop.item == id, stop.resume.owner == owner, includingSource || !stillOnShelf(stop),
-              !FileManager.default.fileExists(atPath: acknowledgement(stop).path) else { return nil }
+              !regularReceipt(acknowledgement(stop)) else { return nil }
         return stop
     }
 
@@ -1367,6 +1379,9 @@ final class OfflineLibrary {
     private func markObsolete(_ obsolete: UUID?) throws {
         if let obsolete {
             // Supersession must outlive the row when the old file resisted deletion.
+            guard (try? FileManager.default.destinationOfSymbolicLink(atPath:retiredAcknowledgements.path)) == nil else {
+                throw CocoaError(.fileWriteInvalidFileName)
+            }
             try FileManager.default.createDirectory(at: retiredAcknowledgements, withIntermediateDirectories: true)
             try Data([1]).write(to: retiredAcknowledgements.appending(path: obsolete.uuidString), options: .atomic)
         }
@@ -1427,7 +1442,7 @@ final class OfflineLibrary {
                       !activePlayback.contains(id), opening[id] == nil,
                       (try? Data(contentsOf: file)) == data else { return false }
                 let receipt = acknowledgement(stop)
-                if manager.fileExists(atPath: receipt.path) {
+                if regularReceipt(receipt) {
                     do {
                         try manager.removeItem(at: file)
                         try manager.removeItem(at: receipt)
@@ -1494,8 +1509,7 @@ final class OfflineLibrary {
         do { try FileManager.default.removeItem(at: file) }
         catch {
             do {
-                try FileManager.default.createDirectory(at: retiredAcknowledgements, withIntermediateDirectories: true)
-                try Data([1]).write(to: acknowledgement(stop), options: .atomic)
+                try markObsolete(stop.resume.id)
             } catch {
                 problems[id] = OfflineStorage.failureMessage(error)
                 return false

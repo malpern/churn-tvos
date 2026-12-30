@@ -1549,7 +1549,36 @@ private final class WaitingForStop: HTTPTransport {
         #expect(recovered.shelf.titles.isEmpty)
     }
 
-    @Test func noFrameAfterRemovingPendingCompletion() async throws {
+    @Test(arguments:[true,false]) func linkedReceiptsCannotAuthorizeDeletion(shelf:Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let manager = FileManager.default
+        let library = rig.offline
+        let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:rig.server)
+        let item = try #require(library.title("j1"))
+        let key = library.beginViewing(item.id)
+        library.finishEpisode(item,viewing:key,ticks:42,client:client)
+        let other = rig.folder.appending(path:"other")
+        try manager.createDirectory(at:other,withIntermediateDirectories:true)
+        let file = other.appending(path:key.uuidString)
+        try Data([1]).write(to:file)
+        if shelf {
+            try manager.createSymbolicLink(at:rig.folder.appending(path:"ack-"+key.uuidString),withDestinationURL:file)
+        } else {
+            await library.remove(item.id)
+            try manager.createSymbolicLink(at:rig.folder.appending(path:"stop-receipts"),withDestinationURL:other)
+        }
+        let restored = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        if shelf { #expect(restored.title(item.id)?.unsent == true) }
+        else {
+            #expect(restored.retiredPosition(item.id,client:client) == 0)
+            await restored.syncLocalPositions(client)
+            #expect(rig.server.requested("PUT playback/items/j1/stop"))
+        }
+        #expect(manager.fileExists(atPath:file.path))
+    }
+
+    @Test(arguments:[true,false]) func noFrameAfterRemovingPendingCompletion(cancel:Bool) async throws {
         let rig = try LibraryRig(savedEpisodes:true)
         defer { rig.stop() }
         let library = rig.offline
@@ -1561,10 +1590,15 @@ private final class WaitingForStop: HTTPTransport {
                                   offline:library, churnPosition:nil, coordinate:{ _,_ in })
         let controller = AVPlayerViewController()
         var opened = false
-        await session.start(in:controller) { _ in
-            opened = true
-            Task { @MainActor in session.close() }
+        let task = Task { @MainActor in
+            await session.start(in:controller) { _ in
+                opened = true
+                if cancel { withUnsafeCurrentTask { $0?.cancel() } }
+                else { Task { @MainActor in session.close() } }
+            }
         }
+        await task.value
+        if cancel { #expect(controller.player?.currentItem == nil) }
         await session.closingReport?.value
         #expect(opened)
         #expect(!rig.server.requested("POST playback/items/j1/start"))
