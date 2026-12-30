@@ -284,7 +284,7 @@ final class OfflineLibrary {
 
     /// Asks Churn for the stream at download quality and saves it.
 	func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, automaticWiFi: Bool = false,
-				  stillRequested: () -> Bool = { true }, didStart: () -> Void = {}) async {
+				  allowed: () -> Bool = { true }, stillRequested: () -> Bool = { true }, didStart: () -> Void = {}) async {
 		let previous = shelf.title(itemId)
 		if case .downloading = previous?.state { return }
 		guard !removing.contains(itemId), previous?.removalRequested != true,
@@ -370,7 +370,7 @@ final class OfflineLibrary {
             }
 			if Task.isCancelled { return }
 			try? await saveCaptions(item, for: title, client: wifiOnly ? client.wifiOnly : client)
-			if Task.isCancelled || !matchesSavedTransfer(title) { return }
+			if Task.isCancelled || !allowed() || !matchesSavedTransfer(title) { return }
 			try? await saveArtwork(title, client: client)
         } catch {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }

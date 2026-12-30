@@ -15,6 +15,11 @@ import Testing
 	if wifi { fx.useWiFi() }
 	return fx
 }
+@MainActor private func received() async -> PhoneRig {
+	let fx = await offered()
+	await fx.poll()
+	return fx
+}
 @MainActor private func offered() async -> PhoneRig {
 	let fx = await ready()
 	fx.movie()
@@ -28,6 +33,12 @@ private extension AsyncStream where Element == Void {
 }
 
 @MainActor private var episodeKey:String { "episodeSaves."+PhoneModel.scope(StubChurn.baseURL.absoluteString,"sam") }
+private let logoutRoute = "POST auth/logout"
+private let cleanupKey = "offlineCleanupRequired"
+private let pairStart = "POST tv/pair/start"
+private let pairPoll = "GET tv/pair/ABC123"
+private let subtitles = "GET playback/items/j1/subtitles/2"
+private let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n"
 private let inbox = "POST iphone-downloads/inbox"
 private let auth = "GET auth/session"
 private let catalog = "GET library"
@@ -48,8 +59,14 @@ private struct Signal: Sendable {
 }
 
 @MainActor private extension PhoneRig {
+	var posted:[Arrival] { notices.allPosted }
+	var film:OfflineTitle? { shelf.title("j1") }
+	var movieIssue:String? { shelf.problems["j1"] }
+	var episodeIssue:String? { shelf.problems["ep"] }
 	var api:StubChurn { churn }
 	var incoming:[MovieTransfer] { model.movieInbox }
+	func pending() throws -> PhoneModel.EpisodeSave { try #require(saves.first) }
+	func reloadSaves() { model.restoreEpisodeSaves() }
 	var saves:[PhoneModel.EpisodeSave] { model.episodeSaves }
 	func reply(_ route:String,status:Int=200,_ json:Any) { churn.answer(route,status:status,json) }
 	func sent(_ route:String)->Bool { churn.requested(route) }
@@ -58,14 +75,14 @@ private struct Signal: Sendable {
 	var hasMovie:Bool { shelf.hasTransferOrCopy("j1") }
 	var shelf: OfflineLibrary { model.offline }
 	func approve() {
-		reply("POST tv/pair/start",Fixture.pairing())
-		reply("GET tv/pair/ABC123",Fixture.approved)
+		reply(pairStart,Fixture.pairing())
+		reply(pairPoll,Fixture.approved)
 	}
 	func pairHere() async -> Bool {
 		approve()
 		return await model.signInHere(StubChurn.baseURL){_ in}
 	}
-	func requireCleanup() { defaults.set(true,forKey:"offlineCleanupRequired") }
+	func requireCleanup() { defaults.set(true,forKey:cleanupKey) }
 	func logout() { model.signOut() }
 	func idle() { reply(feed,["items":[] as [Any]]) }
 	func useWiFi() { model.downloadWiFi = true }
@@ -80,6 +97,12 @@ private struct Signal: Sendable {
 	func alerts() async { _ = await model.checkBackgroundArrivals() }
 	func restore() async { await model.restoreBackgroundSession() }
 
+	func downloadPair(_ client:ChurnClient) async throws {
+		for id in ["j1","j2"] {
+			try captions(id)
+			await shelf.download(id,seriesId:nil,client:client,automaticWiFi:true)
+		}
+	}
 	func episode() { churn.answer(episodeURL,Fixture.playback("ep")) }
 	func videoReady() { churn.answer(video, Fixture.playback()) }
 
@@ -116,8 +139,8 @@ private struct Signal: Sendable {
 		var person = StubChurn.sam
 		person["id"] = "other"
 		churn.answer(auth, ["authenticated":true,"user":person])
-		churn.answer("POST tv/pair/start", Fixture.pairing())
-		churn.answer("GET tv/pair/ABC123", ["status":"approved","token":"next","user":person])
+		churn.answer(pairStart, Fixture.pairing())
+		churn.answer(pairPoll, ["status":"approved","token":"next","user":person])
 		model.signIn(presenting: FakeApprovalPage())
 		await ready.wait()
 		#expect(store.saved?.current?.userId == "other")
@@ -137,6 +160,9 @@ private struct Signal: Sendable {
 	func signedIn(_ person:[String:Any]) { churn.answer(auth,["authenticated":true,"user":person]) }
 	func emptyInbox(_ id:String="p") { api.answer(inbox,["phoneId":id,"requests":[]] as [String:Any]) }
 	func inboxOutage() { churn.answer(inbox,status:503,[:]) }
+	func permission(_ on:Bool) { reply(auth,["authenticated":true,"user":StubChurn.sam,"downloads":on]) }
+	func disconnect() { api.offline=true }
+	func reconnect() { api.offline=false }
 	func revoke() { churn.answer(auth, status:401, [:]) }
 	func playbackOutage() { churn.answer(video, status:503, [:]) }
 	func movie(phone:String="p", id:String="one", item:String="j1") {
@@ -150,7 +176,7 @@ extension OfflineLibraryTests {
 		try fx.captions("j1")
 		await fx.shelf.download("j1",seriesId:nil,client:try #require(fx.client))
 		#expect(!fx.api.restricted(video))
-		#expect(fx.shelf.title("j1")?.wifiOnly == true)
+		#expect(fx.film?.wifiOnly == true)
 		for route in [video+"/subtitles/2","GET library/images/j1"] { #expect(fx.api.restricted(route)) }
 	}
 
@@ -198,12 +224,12 @@ extension OfflineLibraryTests {
 		let client = try #require(fx.client)
 		fx.playbackOutage()
 		await fx.shelf.download("j1", seriesId: nil, client: client)
-		try #require(fx.shelf.problems["j1"] != nil)
+		try #require(fx.movieIssue != nil)
 		fx.movie()
 		await fx.poll()
-		#expect(fx.shelf.problems["j1"] != nil)
+		#expect(fx.movieIssue != nil)
 		await fx.model.dismissTransfer(try #require(fx.incoming.first))
-		#expect(fx.shelf.problems["j1"] != nil)
+		#expect(fx.movieIssue != nil)
 	}
 
 	@Test func fairBackgroundTurns() async {
@@ -265,18 +291,17 @@ extension OfflineLibraryTests {
 		fx.api.lose(video)
 		fx.useWiFi()
 		await fx.poll()
-		#expect(fx.shelf.problems["j1"] == nil)
+		#expect(fx.movieIssue == nil)
 		#expect(fx.failedRequests.isEmpty)
 		await fx.poll()
 		#expect(fx.hasMovie)
 	}
 
 	@Test func durableCancellation() async throws {
-		let fx = await offered()
-		await fx.poll()
+		let fx = await received()
 		let entry = try #require(fx.incoming.first)
 		fx.inboxOutage()
-		fx.reply("POST auth/logout", status:503, [:])
+		fx.reply(logoutRoute, status:503, [:])
 		await fx.model.dismissTransfer(entry)
 		fx.logout()
 		let next = paired(fx.defaults)
@@ -295,7 +320,7 @@ extension OfflineLibraryTests {
 		fx.requireCleanup()
 		await fx.model.phoneRefresh(until: .now + .seconds(30)) { true }
 		#expect(fx.phase == .launching)
-		#expect(fx.defaults.bool(forKey: "offlineCleanupRequired"))
+		#expect(fx.defaults.bool(forKey: cleanupKey))
 	}
 
 	@Test func expiredRefresh() async {
@@ -303,7 +328,7 @@ extension OfflineLibraryTests {
 		fx.requireCleanup()
 		await fx.model.phoneRefresh(until: .now) { true }
 		#expect(fx.phase == .launching)
-		#expect(fx.defaults.bool(forKey: "offlineCleanupRequired"))
+		#expect(fx.defaults.bool(forKey: cleanupKey))
 		#expect(!fx.downloadWiFi)
 	}
 
@@ -323,7 +348,7 @@ extension OfflineLibraryTests {
 		fx.movie(phone:"phone")
 		fx.playbackOutage()
 		await fx.poll()
-		#expect(fx.shelf.problems["j1"] != nil)
+		#expect(fx.movieIssue != nil)
 		let next = paired(fx.defaults)
 		await next.start()
 		next.movie(phone:"phone")
@@ -344,7 +369,7 @@ extension OfflineLibraryTests {
 		task.cancel()
 		gate.finish()
 		await task.value
-		#expect(fx.sent("GET playback/items/j1/subtitles/2") || fx.shelf.title("j1")?.pendingCaptions == true)
+		#expect(fx.sent(subtitles) || fx.film?.pendingCaptions == true)
 	}
 
 	@Test func subtitlesAfterCancellation() async throws {
@@ -354,16 +379,16 @@ extension OfflineLibraryTests {
 		fx.useWiFi()
 		fx.movie(phone:"phone")
 		try fx.captions("j1")
-		fx.reply("GET playback/items/j1/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+		fx.reply(subtitles, vtt)
 		let poll = Task { await fx.poll() }
 		await art.started.wait()
-		let transfer = try #require(fx.shelf.title("j1")?.downloadID)
+		let transfer = try #require(fx.film?.downloadID)
 		poll.cancel()
 		art.resume.finish()
 		await poll.value
 		await fx.poll()
-		#expect(fx.shelf.title("j1")?.downloadID == transfer)
-		#expect(fx.api.restricted("GET playback/items/j1/subtitles/2"))
+		#expect(fx.film?.downloadID == transfer)
+		#expect(fx.api.restricted(subtitles))
 		#expect(fx.shelf.captions("j1")?.contains("Hello") == true)
 	}
 
@@ -395,8 +420,7 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func confirmsCachedRequest() async {
-		let fx = await offered()
-		await fx.poll()
+		let fx = await received()
 		fx.inboxOutage()
 		fx.videoReady()
 		fx.useWiFi()
@@ -413,19 +437,19 @@ extension OfflineLibraryTests {
 		let client = try #require(fx.client)
 		let other = client.signedIn(with: "next")
 		fx.cookies.setCookie(try #require(other.sessionCookie))
-		fx.reply("POST auth/logout", [:])
+		fx.reply(logoutRoute, [:])
 		try await client.signOutPhone()
-		#expect(fx.api.cookieFree("POST auth/logout"))
+		#expect(fx.api.cookieFree(logoutRoute))
 	}
 
 	@Test(arguments:[true,false]) func cleanupBeforeRestore(paired:Bool) async throws {
 		let fx = PhoneRig(signedIn: paired ? household() : nil)
 		await fx.seedVideo()
-		try #require(fx.shelf.title("j1") != nil)
+		try #require(fx.film != nil)
 		fx.requireCleanup()
 		if paired { await fx.restore() } else { await fx.start() }
-		#expect(fx.shelf.title("j1") == nil)
-		#expect(!fx.defaults.bool(forKey: "offlineCleanupRequired"))
+		#expect(fx.film == nil)
+		#expect(!fx.defaults.bool(forKey: cleanupKey))
 	}
 
 	@Test func revocationClearsTransfers() async throws {
@@ -474,6 +498,12 @@ extension OfflineLibraryTests {
 				"episodes": [episode]]
 	}
 
+	private func onWiFi() async throws -> PhoneRig {
+		let fx=try await request()
+		fx.useWiFi()
+		return fx
+	}
+
 	private func request(logout:Bool=false,late:Bool=false,revoked:Bool=false,outage:Bool=false,rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
 		let fx = revoked || outage ? await restored() : await ready()
 		fx.reply(library, show())
@@ -520,9 +550,9 @@ extension OfflineLibraryTests {
 
 	@Test func changedTransferOwner() async {
 		let fx=paired()
-		fx.api.offline=true
+		fx.disconnect()
 		await fx.start()
-		fx.api.offline=false
+		fx.reconnect()
 		fx.otherUser()
 		#expect((try? await fx.model.transferClient(fx.model.signOuts)) == nil)
 	}
@@ -539,10 +569,41 @@ extension OfflineLibraryTests {
 	}
 
 	private func age(_ fx:PhoneRig) throws {
-		var row=try #require(fx.saves.first)
+		var row=try fx.pending()
 		row.retryUntil = .distantPast
 		fx.defaults.set(try JSONEncoder().encode([row]),forKey:episodeKey)
-		fx.model.restoreEpisodeSaves()
+		fx.reloadSaves()
+	}
+
+	@Test func revokedDuringCaptions() async throws {
+		let fx=await ready(wifi:true)
+		fx.movie()
+		try fx.captions("j1")
+		let gate=Signal()
+		let started=fx.hold(subtitles,gate)
+		let task=Task { await fx.poll() }
+		await started.wait()
+		fx.permission(false)
+		_ = try? await fx.model.transferClient(fx.model.signOuts)
+		gate.finish()
+		await task.value
+		#expect(!fx.sent("GET library/images/j1"))
+	}
+
+	@Test func disabledDownloads() async throws {
+		let fx=try await request()
+		fx.movie()
+		await fx.poll()
+		fx.useWiFi()
+		available(fx)
+		fx.episode()
+		fx.videoReady()
+		for on in [false,true] {
+			fx.permission(on)
+			await fx.poll()
+			#expect(fx.hasMovie==on && fx.hasEpisode==on)
+			if !on { #expect(!fx.incoming.isEmpty && !fx.saves.isEmpty) }
+		}
 	}
 
 	@Test func freshCancellation() async throws {
@@ -591,8 +652,8 @@ extension OfflineLibraryTests {
 			record[0]["expires"] = 0
 			let key=episodeKey
 			fx.defaults.set(try JSONSerialization.data(withJSONObject:record),forKey:key)
-			fx.api.offline = true
-			fx.model.restoreEpisodeSaves()
+			fx.disconnect()
+			fx.reloadSaves()
 			#expect(fx.saves.isEmpty)
 		} else {
 			fx.reply(sonarr,show(status:reason=="again" ? "failed":reason))
@@ -604,11 +665,11 @@ extension OfflineLibraryTests {
 				await fx.model.getAndSave(episode,getting:getting,seriesId:"j3").value
 			}
 			if reason=="again" {
-				let old=try #require(fx.saves.first).expires
+				let old=try fx.pending().expires
 				try await getAgain()
 				#expect((fx.saves.first?.expires ?? .distantPast)>old)
 				#expect(fx.failedRequests.isEmpty && fx.saves.count==1)
-				let id=try #require(fx.saves.first).id
+				let id=try fx.pending().id
 				let gate=Signal()
 				let started=fx.hold(grab,gate)
 				let task=Task { try await getAgain() }
@@ -688,7 +749,7 @@ extension OfflineLibraryTests {
 		#expect(status=="failed" ? !fx.failedRequests.isEmpty : fx.saves.isEmpty)
 	}
 
-	@Test(arguments:["failed","cancelled"]) func originalSeries(_ status:String) async throws {
+	@Test(arguments:["failed","cancelled"],[1,2]) func originalSeries(_ status:String,_ number:Int) async throws {
 		let fx = try await request()
 		try age(fx)
 		fx.useWiFi()
@@ -698,7 +759,7 @@ extension OfflineLibraryTests {
 		fx.reply(library,show(status:status))
 		await fx.poll()
 		#expect(fx.saves.count == 1 && fx.failedRequests.isEmpty)
-		fx.reply(sonarr,show(number:2))
+		fx.reply(sonarr,show(number:number))
 		await fx.poll()
 		#expect(status=="failed" ? !fx.failedRequests.isEmpty : fx.saves.isEmpty)
 		if status=="failed" {
@@ -709,8 +770,7 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func lostShowResponse() async throws {
-		let fx = try await request()
-		fx.useWiFi()
+		let fx = try await onWiFi()
 		fx.api.lose(library)
 		let reads = fx.libraryReads
 		await fx.poll()
@@ -719,8 +779,7 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func episodeRevocation() async throws {
-		let fx = try await request()
-		fx.useWiFi()
+		let fx = try await onWiFi()
 		available(fx)
 		fx.reply(auth, ["authenticated":false])
 		await fx.poll()
@@ -729,8 +788,7 @@ extension OfflineLibraryTests {
 	}
 
 	@Test(arguments:["downloading","completed"]) func knownDownload(_ status:String) async throws {
-		let fx = try await request()
-		fx.useWiFi()
+		let fx = try await onWiFi()
 		fx.reply(library,show(status:status))
 		await fx.poll()
 		#expect((fx.saves.first?.needsLookup == true) == (status=="completed"))
@@ -739,7 +797,7 @@ extension OfflineLibraryTests {
 	@Test func saveAfterImport() async throws {
 		let fx = try await request()
 		let model = fx.model
-		let pending = try #require(fx.saves.first)
+		let pending = try fx.pending()
 		model.restoreEpisodeSaves()
 		#expect(fx.saves.first?.id == pending.id)
 		fx.episode()
@@ -785,13 +843,12 @@ extension OfflineLibraryTests {
 	}
 
 	@Test func independentEpisodeLookup() async throws {
-		let fx = try await request()
-		fx.useWiFi()
+		let fx = try await onWiFi()
 		await fx.poll()
-		let known = try #require(fx.saves.first)
+		let known = try fx.pending()
 		let pending = PhoneModel.EpisodeSave(id: UUID(), show: 10, seriesId: nil, tvdbId: nil, name: "Other", season: 1, number: 1)
 		fx.defaults.set(try JSONEncoder().encode([pending, known]), forKey: episodeKey)
-		fx.model.restoreEpisodeSaves()
+		fx.reloadSaves()
 		try #require(fx.saves.count == 2)
 		available(fx)
 		fx.episode()
@@ -806,8 +863,7 @@ extension OfflineLibraryTests {
 	}
 
 	@Test(arguments:[true,false]) func staleCancellation(_ slow:Bool) async throws {
-		let fx = try await request()
-		fx.useWiFi()
+		let fx = try await onWiFi()
 		fx.reply(library,show())
 		await fx.poll()
 		fx.reply(library,show(ready:true))
@@ -848,7 +904,7 @@ extension OfflineLibraryTests {
 		if stale {
 			let client = try #require(fx.client)
 			await fx.shelf.download("ep",seriesId:"j3",client:client,automaticWiFi:true)
-			try #require(fx.shelf.problems["ep"] != nil)
+			try #require(fx.episodeIssue != nil)
 		} else {
 			await fx.poll()
 			try #require(!fx.failedRequests.isEmpty)
@@ -881,19 +937,18 @@ extension OfflineLibraryTests {
 	}
 
 	@Test(arguments:[200,503]) func reboundDuringPlayback(_ status:Int) async throws {
-		let fx = try await request()
-		fx.useWiFi()
+		let fx = try await onWiFi()
 		available(fx)
 		fx.reply(episodeURL,status:status,Fixture.playback("ep"))
 		let gate = Signal()
 		let start = fx.hold(episodeURL,gate)
 		let task = Task { await fx.poll() }
 		await start.wait()
-		var row = try #require(fx.saves.first)
+		var row = try fx.pending()
 		row.seriesId = "replacement"
 		row.itemID = "new"
 		fx.defaults.set(try JSONEncoder().encode([row]),forKey:episodeKey)
-		fx.model.restoreEpisodeSaves()
+		fx.reloadSaves()
 		gate.finish()
 		await task.value
 		#expect(fx.saves.first?.itemID == "new")
@@ -914,7 +969,7 @@ extension OfflineLibraryTests {
 		#expect(fx.sent(playback))
 		#expect(!fx.hasEpisode)
 		#expect(fx.saves.count == 1)
-		#expect(fx.shelf.problems["ep"] == nil)
+		#expect(fx.episodeIssue == nil)
 	}
 
 	@Test func expiredBudget() async throws {
@@ -933,9 +988,9 @@ extension OfflineLibraryTests {
 
 	@Test func cancelPreservesLibrary() async throws {
 		let fx = try await request()
-		let pending = try #require(fx.saves.first)
+		let pending = try fx.pending()
 		fx.model.cancelSave(pending.id)
-		fx.model.restoreEpisodeSaves()
+		fx.reloadSaves()
 		#expect(fx.saves.isEmpty)
 		#expect(!fx.api.requests.contains { $0.hasPrefix("DELETE") })
 	}
@@ -1010,7 +1065,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		denied = false
 		await fx.start()
 		#expect(fx.phase == .ready)
-		#expect(fx.shelf.title("j1") == nil)
+		#expect(fx.film == nil)
 	}
 
 	@Test func joinedOpening() async {
@@ -1050,7 +1105,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.spotlight.didUpdate = { indexed.finish() }
 		let suspended = fx.api.suspend("GET library/resume")
 		let refresh = Task { await fx.refresh() }
-		for await _ in suspended { break }
+		await suspended.wait()
 		await indexed.wait()
 		await Task.yield()
 		fx.logout()
@@ -1060,16 +1115,21 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.movies.isEmpty)
 	}
 
-	@Test func revokedBackgroundActions() async {
+	@Test(arguments:[true,false]) func revokedActions(background:Bool) async {
 		let fx = paired()
 		fx.revoke()
 		var ran = false
 		fx.model.onceReady { ran = true }
-		_ = await fx.model.checkInBackground()
+		if background {
+			_ = await fx.model.checkInBackground()
+			#expect(!ran)
+			await fx.activate()
+			#expect(fx.phase != .ready)
+		} else {
+			await fx.start()
+			await fx.switchAccount()
+		}
 		#expect(!ran)
-		await fx.activate()
-		#expect(!ran)
-		#expect(fx.phase != .ready)
 	}
 
 	@Test func revalidateOnRefresh() async {
@@ -1149,11 +1209,8 @@ private struct TimingOutArtwork: HTTPTransport {
 		await fx.start()
 		let shelf = fx.shelf
 		let client = try #require(fx.client?.wifiOnly)
-		for id in ["j1","j2"] {
-			try fx.captions(id)
-			await shelf.download(id,seriesId:nil,client:client,automaticWiFi:true)
-		}
-		fx.reply("GET playback/items/j2/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+		try await fx.downloadPair(client)
+		fx.reply("GET playback/items/j2/subtitles/2", vtt)
 		await shelf.resumeExtras(client) { true }
 		#expect(shelf.title("j1")?.retryExtrasAfter != nil)
 		#expect(shelf.captions("j2")?.contains("Hello") == true)
@@ -1163,10 +1220,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = await ready()
 		let shelf = fx.shelf
 		let client = try #require(fx.client?.wifiOnly)
-		for id in ["j1","j2"] {
-			try fx.captions(id)
-			await shelf.download(id,seriesId:nil,client:client,automaticWiFi:true)
-		}
+		try await fx.downloadPair(client)
 		let first = try #require(shelf.shelf.titles.first?.id)
 		let next = first == "j1" ? "j2" : "j1"
 		do {
@@ -1176,7 +1230,7 @@ private struct TimingOutArtwork: HTTPTransport {
 			task.cancel()
 			await task.value
 		}
-		fx.reply("GET playback/items/"+next+"/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+		fx.reply("GET playback/items/"+next+"/subtitles/2", vtt)
 		let reopened = OfflineLibrary(directory: fx.folder, sessions:nil, artwork:fx.churn)
 		let started = fx.api.suspend("GET playback/items/"+first)
 		let task = Task { await reopened.resumeExtras(client) { true } }
@@ -1211,7 +1265,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test(arguments:[true,false]) func localPlaybackWins(savedFirst:Bool) async throws {
 		let fx = await restored()
 		try await fx.saveMovie()
-		fx.api.offline = true
+		fx.disconnect()
 		fx.model.showSearch("dune")
 		fx.model.showOnItsWay()
 		for id in savedFirst ? ["j1","j2"] : ["j2","j1"] { fx.model.open(.play(itemId:id)) }
@@ -1219,11 +1273,11 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.destination == .onItsWay)
 		#expect(fx.playing?.itemId == "j1")
 		#expect(fx.playing?.startSeconds == nil)
-		fx.api.offline = false
+		fx.reconnect()
 		try await fx.saveMovie("j2")
-		fx.api.offline = true
+		fx.disconnect()
 		fx.model.open(.play(itemId:"j2"))
-		fx.api.offline = false
+		fx.reconnect()
 		await fx.refresh()
 		#expect(fx.playing?.itemId == "j1")
 		#expect(fx.playCount == 1)
@@ -1232,7 +1286,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func resumeShortcut() async throws {
 		let fx = paired()
 		try await fx.saveMovie()
-		fx.api.offline = true
+		fx.disconnect()
 		fx.model.onceReady(local: { fx.model.playSaved("j1") }) {
 			if let item = fx.library.first(where: { $0.id == "j1" }) { fx.model.playOrOpen(item) }
 		}
@@ -1257,9 +1311,9 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect(fx.phase != .ready && fx.client == nil)
 		#expect(fx.store.deletes == 0)
 		if logout {
-			fx.reply("POST auth/logout",[:])
+			fx.reply(logoutRoute,[:])
 			fx.logout()
-			#expect(await eventually { fx.sent("POST auth/logout") })
+			#expect(await eventually { fx.sent(logoutRoute) })
 			return
 		}
 		fx.signedIn(StubChurn.sam)
@@ -1283,7 +1337,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.defaults.set(["https://other.test","sam"],forKey:"offlineOwner")
 		try fx.seedCookie()
 		await fx.seedVideo()
-		try #require(fx.shelf.title("j1") != nil)
+		try #require(fx.film != nil)
 		if background { await fx.restore() }
 		else { await fx.start() }
 		#expect(fx.phase != .ready)
@@ -1318,7 +1372,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func demoIsolation() async {
 		let fx = PhoneRig(demo:true)
 		fx.logout()
-		#expect(!fx.defaults.bool(forKey:"offlineCleanupRequired"))
+		#expect(!fx.defaults.bool(forKey:cleanupKey))
 	}
 
 	@Test func cancelledRemoval() async throws {
@@ -1333,7 +1387,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		await fx.model.removePreviousDownloads()
 		try #require(fx.needsDownloadDecision)
 		fx.model.keepPreviousDownloads()
-		#expect(!fx.defaults.bool(forKey:"offlineCleanupRequired"))
+		#expect(!fx.defaults.bool(forKey:cleanupKey))
 		#expect(fx.store.saved == nil)
 		#expect(fx.defaults.stringArray(forKey:"offlineOwner") == ["old","account"])
 	}
@@ -1363,7 +1417,7 @@ private struct TimingOutArtwork: HTTPTransport {
 			let restart = freshDefaults()
 			override func set(_ value: Bool, forKey key: String) {
 				super.set(value,forKey:key)
-				if key == "offlineCleanupRequired" {
+				if key == cleanupKey {
 					restart.set(bool(forKey:"locallySignedOut"),forKey:"locallySignedOut")
 					restart.set(value,forKey:key)
 					for (k,v) in dictionaryRepresentation() where k.hasPrefix("episodeSaves.") || k == "cleanupAccount" { restart.set(v,forKey:k) }
@@ -1384,7 +1438,7 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func failedKeychainDelete() async {
 		let fx = await ready()
-		fx.api.offline = true
+		fx.disconnect()
 		fx.store.failsToDelete = true
 		fx.logout()
 		let next = PhoneRig(signedIn:fx.store.saved,defaults:fx.defaults)
@@ -1422,8 +1476,8 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func abandonedPairing() async {
 		let fx = PhoneRig()
-		fx.reply("POST tv/pair/start",Fixture.pairing())
-		fx.reply("GET tv/pair/ABC123",["status":"approved","token":"t"])
+		fx.reply(pairStart,Fixture.pairing())
+		fx.reply(pairPoll,["status":"approved","token":"t"])
 		let gate = Signal()
 		let started = fx.api.suspend(auth,until:gate.stream,completed:true)
 		let attempt = Task { await fx.model.signInHere(StubChurn.baseURL) { _ in } }
@@ -1455,17 +1509,17 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test(arguments:["missing","conflict","blank"]) func missingIdentity(_ mode:String) async throws {
 		let fx = PhoneRig()
 		fx.model.phase = .signIn(StubChurn.baseURL)
-		fx.reply("POST tv/pair/start",Fixture.pairing())
-		fx.reply("GET tv/pair/ABC123",["status":"approved","token":"t"])
+		fx.reply(pairStart,Fixture.pairing())
+		fx.reply(pairPoll,["status":"approved","token":"t"])
 		if mode=="blank" { fx.signedIn(["id":" ","name":"Other"]) }
 		else if mode=="conflict" {
-			fx.reply("GET tv/pair/ABC123",Fixture.approved)
+			fx.reply(pairPoll,Fixture.approved)
 			fx.signedIn(["id":"other","name":"Other"])
 		} else { fx.reply(auth,["authenticated":true]) }
 		fx.model.signIn(presenting:FakeApprovalPage())
 		try #require(await eventually { fx.phase == .ready || fx.message != nil })
 		#expect(fx.store.saved == nil)
-		fx.reply(auth,["authenticated":true,"user":StubChurn.sam,"downloads":false])
+		fx.permission(false)
 		fx.reply(catalog,status:503,[:])
 		fx.model.signIn(presenting:FakeApprovalPage())
 		#expect(await eventually { fx.store.saved?.current?.userId == "sam" })
@@ -1474,12 +1528,12 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func offlineLinks() async {
 		let fx = paired()
-		fx.api.offline = true
+		fx.disconnect()
 		fx.model.open(.play(itemId:"j1"))
 		fx.model.open(.title(itemId:"j3"))
 		await fx.start()
 		#expect(fx.playing == nil)
-		fx.api.offline = false
+		fx.reconnect()
 		await fx.activate()
 		#expect(fx.playing?.itemId == "j1")
 		#expect(fx.destination != nil)
@@ -1507,7 +1561,7 @@ private struct TimingOutArtwork: HTTPTransport {
 				if let first = fx.arrivals.unseenReady.first { fx.model.saw(first) }
 			}
 			await fx.alerts()
-			#expect(fx.notices.allPosted.count == 1)
+			#expect(fx.posted.count == 1)
 			return
 		}
 		if mode == "revoked" {
@@ -1516,7 +1570,7 @@ private struct TimingOutArtwork: HTTPTransport {
 			fx.notices.deliveryFailed = false
 			fx.revoke()
 			await fx.refresh()
-			#expect(fx.notices.allPosted.isEmpty)
+			#expect(fx.posted.isEmpty)
 			return
 		}
 		if mode == "deny" {
@@ -1525,7 +1579,7 @@ private struct TimingOutArtwork: HTTPTransport {
 			await fx.alerts()
 			fx.notices.deliveryFailed=false
 			await fx.alerts()
-			#expect(fx.notices.allPosted.map(\.key)==[Fixture.duneKey])
+			#expect(fx.posted.map(\.key)==[Fixture.duneKey])
 			return
 		}
 		fx.notices.deliveryFailed = false
@@ -1534,15 +1588,15 @@ private struct TimingOutArtwork: HTTPTransport {
 		let started = fx.api.suspend(claim)
 		let task = Task { await fx.model.checkBackgroundArrivals() }
 		await started.wait()
-		#expect(fx.notices.allPosted.count == 1)
+		#expect(fx.posted.count == 1)
 		task.cancel()
 		_ = await task.value
 		await fx.alerts()
 		#expect(fx.hasArrivalWork)
 		fx.reply(claim,["keys":[String]()])
 		await fx.alerts()
-		#expect(!fx.hasArrivalWork && fx.notices.allPosted.count == 1)
-		#expect(fx.notices.allPosted.contains { $0.key == Fixture.duneKey })
+		#expect(!fx.hasArrivalWork && fx.posted.count == 1)
+		#expect(fx.posted.contains { $0.key == Fixture.duneKey })
 	}
 
 	private var ownerInvite: Invitation {
@@ -1556,13 +1610,13 @@ private struct TimingOutArtwork: HTTPTransport {
 		await fx.start()
 		try #require(fx.needsDownloadDecision)
 		fx.model.keepPreviousDownloads()
-		fx.reply("POST tv/pair/start",Fixture.pairing())
+		fx.reply(pairStart,Fixture.pairing())
 		fx.reply("POST tv/pair/ABC123/use-invite",[:])
-		fx.reply("GET tv/pair/ABC123",Fixture.approved)
+		fx.reply(pairPoll,Fixture.approved)
 		fx.model.accept(ownerInvite)
 		#expect(await eventually { fx.phase == .ready })
 		#expect(fx.store.saved?.baseURL == ownerInvite.server)
-		#expect(fx.shelf.title("j1") != nil)
+		#expect(fx.film != nil)
 	}
 
 	@Test func invitationDuringRevocation() async {
@@ -1574,13 +1628,13 @@ private struct TimingOutArtwork: HTTPTransport {
 		let launch=Task { await fx.start(); signal.finish() }
 		await signal.wait()
 		let hold = Signal()
-		_ = fx.hold("POST tv/pair/start",hold)
+		_ = fx.hold(pairStart,hold)
 		fx.model.accept(ownerInvite)
 		#expect(fx.phase == .finding)
 		#expect(fx.defaults.string(forKey:"cleanupAccount") != nil)
 		gate.finish()
 		await launch.value
-		#expect(await eventually { fx.sent("POST tv/pair/start") })
+		#expect(await eventually { fx.sent(pairStart) })
 		#expect(fx.phase == .finding)
 		hold.finish()
 	}
@@ -1611,23 +1665,23 @@ private struct TimingOutArtwork: HTTPTransport {
 		let provisional = UUID().uuidString
 		let fx = PhoneRig(signedIn: household([(provisional,"")], current: provisional))
 		await fx.seedVideo()
-		try #require(fx.shelf.title("j1") != nil)
+		try #require(fx.film != nil)
 		fx.signedIn(StubChurn.sam)
 		await fx.start()
 		#expect(fx.phase != .ready)
-		#expect(fx.shelf.title("j1") != nil)
-		#expect(!fx.defaults.bool(forKey:"offlineCleanupRequired"))
+		#expect(fx.film != nil)
+		#expect(!fx.defaults.bool(forKey:cleanupKey))
 		#expect(fx.defaults.stringArray(forKey:"offlineOwner") == nil)
 	}
 
 	@Test func offlineDownloads() async {
 		let fx = paired()
-		fx.api.offline = true
+		fx.disconnect()
 		fx.model.open(.title(itemId:"j1"))
 		fx.model.showOnItsWay()
 		await fx.start()
 		#expect(fx.destination == .onItsWay)
-		fx.api.offline=false
+		fx.reconnect()
 		await fx.refresh()
 		#expect(fx.destination == .onItsWay)
 	}
@@ -1662,7 +1716,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test(arguments:[true,false]) func unownedShelf(remove:Bool) async throws {
 		let fx = PhoneRig()
 		await fx.seedVideo()
-		try #require(fx.shelf.title("j1") != nil)
+		try #require(fx.film != nil)
 		fx.model.phase = .signIn(StubChurn.baseURL)
 		if remove { #expect(!(await fx.pairHere())) }
 		else {
@@ -1676,7 +1730,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.model.onceReady { played = true }
 		if remove { await fx.model.removePreviousDownloads() }
 		else { fx.model.keepPreviousDownloads() }
-		#expect((fx.shelf.title("j1") == nil) == remove)
+		#expect((fx.film == nil) == remove)
 		#expect(fx.phase == .address)
 		if remove {
 			fx.reply("POST tv/pair/ABC123/use-invite",[:])
@@ -1709,7 +1763,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		task.cancel()
 		await task.value
 		if removed { fx.videoReady() }
-		fx.reply("GET playback/items/j1/subtitles/2", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n")
+		fx.reply(subtitles, vtt)
 		await shelf.resumeExtras(client) { true }
 		#expect(shelf.title("j1")?.pendingCaptions != true)
 		if !removed { #expect(shelf.captions("j1")?.contains("Hello") == true) }
@@ -1727,11 +1781,11 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test(arguments:[0,1,2]) func offlineQueueLookup(_ mode:Int) async {
 		let background = mode == 1
 		let fx = paired()
-		fx.api.offline = true
+		fx.disconnect()
 		fx.model.playSpoken("the bear")
 		fx.reply("GET library/resume", ["state":"ok","items":[Fixture.resume("e1",series:"j3")]])
 		await fx.start()
-		fx.api.offline = false
+		fx.reconnect()
 		fx.useWiFi()
 		if mode != 2 { fx.movie() }
 		await fx.model.checkQueuedDownloads(until:background ? .now + .seconds(10) : nil)
@@ -1746,12 +1800,12 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func offlineValidation() async {
 		let fx = paired()
-		fx.api.offline = true
+		fx.disconnect()
 		var calls: Int?
 		fx.model.onceReady(playback:true,local:{ calls = fx.reads(auth); return true }) {}
 		await fx.start()
 		#expect(calls == 1)
-		fx.api.offline = false
+		fx.reconnect()
 		fx.api.lose(auth)
 		let before = fx.api.requests
 		await fx.model.refreshDownloads()
@@ -1775,7 +1829,7 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func offlineTapError() async {
 		let fx = await restored()
-		fx.api.offline = true
+		fx.disconnect()
 		await fx.activate()
 		await fx.model.download("j1",seriesId:nil)?.value
 		#expect(fx.shelf.problem("j1") != nil)
@@ -1809,10 +1863,10 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = await restored()
 		var count = 0
 		fx.model.onceReady { count += 1 }
-		fx.api.offline = true
+		fx.disconnect()
 		await fx.activate()
 		#expect(count == 0)
-		fx.api.offline = false
+		fx.reconnect()
 		await fx.refresh()
 		#expect(count == 1)
 	}
@@ -1832,7 +1886,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		defer { gate.finish() }
 		let suspended = fx.hold(video,gate)
 		let poll = Task { await fx.poll() }
-		for await _ in suspended { break }
+		await suspended.wait()
 		let request = try #require(fx.incoming.first)
 		if cancel {
 			await fx.model.dismissTransfer(request)
@@ -1868,8 +1922,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func staleMovies() async {
-		let fx = await offered()
-		await fx.poll()
+		let fx = await received()
 		fx.useWiFi()
 		fx.videoReady()
 		let started = fx.api.suspend(inbox)
@@ -1899,12 +1952,11 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.logout()
 		release.finish()
 		await task.value
-		#expect(fx.shelf.title("j1") == nil)
+		#expect(fx.film == nil)
 	}
 
 	@Test func offlineCancellation() async throws {
-		let fx = await offered()
-		await fx.poll()
+		let fx = await received()
 		try #require(fx.incoming.count == 1)
 		let cold = paired(fx.defaults)
 		cold.churn.offline = true
@@ -1933,8 +1985,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func staleCancellation() async throws {
-		let fx = await offered()
-		await fx.poll()
+		let fx = await received()
 		let request = try #require(fx.incoming.first)
 		await fx.model.dismissTransfer(request)
 		fx.useWiFi()
@@ -1970,7 +2021,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		if mode=="seen" { fx.model.saw(try #require(fx.arrivals.unseenReady.first)) }
 		gate.finish()
 		await refresh.value
-		#expect(fx.notices.allPosted.isEmpty)
+		#expect(fx.posted.isEmpty)
 		#expect(fx.activeCount == 0)
 		#expect(fx.hasArrivalWork == (mode=="error"))
 	}
@@ -1981,7 +2032,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		try await fx.readyDune()
 		fx.reply(claim,status:status,[:])
 		await fx.alerts()
-		#expect(fx.notices.allPosted.isEmpty && fx.hasArrivalWork)
+		#expect(fx.posted.isEmpty && fx.hasArrivalWork)
 	}
 
 	@Test(arguments:[404,501]) func revokedLegacyClaim(_ status:Int) async throws {
@@ -1995,7 +2046,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.revoke()
 		gate.finish()
 		await call.value
-		#expect(fx.notices.allPosted.isEmpty)
+		#expect(fx.posted.isEmpty)
 	}
 
 	@Test(arguments:[200,401,403]) func seenOrRevokedClaim(status:Int) async throws {
@@ -2017,11 +2068,11 @@ private struct TimingOutArtwork: HTTPTransport {
 		if status == 403 {
 			fx.reply(claim,["keys":[Fixture.duneKey]])
 			await fx.alerts()
-			#expect(fx.notices.allPosted.count == 1)
+			#expect(fx.posted.count == 1)
 			return
 		}
 		await fx.refresh()
-		#expect(fx.notices.allPosted.isEmpty)
+		#expect(fx.posted.isEmpty)
 		#expect(!fx.hasArrivalWork)
 	}
 
@@ -2035,7 +2086,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let started = fx.hold("DELETE sign-in-alerts",gate)
 		fx.logout()
 		await started.wait()
-		#expect(!fx.sent("POST auth/logout"))
+		#expect(!fx.sent(logoutRoute))
 	}
 
 	@Test(arguments:[0,1,2,3]) func durableClaim(mode:Int) async throws {
@@ -2055,7 +2106,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		task.cancel()
 		await task.value
 		#expect(fx.reads(auth)==before+1)
-		#expect(fx.notices.allPosted.isEmpty)
+		#expect(fx.posted.isEmpty)
 		let next = paired(defaults)
 		if mode==3 { next.reply("GET meta",meta); next.reply(claim,["keys":[Fixture.duneKey]]) }
 		if denied || granted { next.api.answer(claim,["keys":[String]()]) }
@@ -2117,11 +2168,11 @@ private struct TimingOutArtwork: HTTPTransport {
 		let gate = Signal()
 		defer { gate.finish() }
 		let push = fx.hold("DELETE live-activity",gate)
-		fx.api.lose("POST auth/logout")
-		fx.reply("POST auth/logout",status:204,[:])
+		fx.api.lose(logoutRoute)
+		fx.reply(logoutRoute,status:204,[:])
 		fx.logout()
 		for await _ in push { break }
-		let attempted = await eventually { fx.api.requests.filter { $0 == "POST auth/logout" }.count == 2 }
+		let attempted = await eventually { fx.api.requests.filter { $0 == logoutRoute }.count == 2 }
 		#expect(attempted)
 		#expect(fx.sent("DELETE sign-in-alerts"))
 	}
@@ -2150,18 +2201,8 @@ private struct TimingOutArtwork: HTTPTransport {
 		try await fx.restoreArrival(cold:cold)
 		fx.duneArrived()
 		await fx.model.phoneRefresh(until: .now, alertReserve:.seconds(30))
-		#expect(fx.notices.allPosted.map(\.key) == [Fixture.duneKey])
+		#expect(fx.posted.map(\.key) == [Fixture.duneKey])
 		#expect(!fx.sent(inbox))
-	}
-
-	@Test func revokedActions() async {
-		let fx = paired()
-		fx.revoke()
-		var ran = false
-		fx.model.onceReady { ran = true }
-		await fx.start()
-		await fx.switchAccount()
-		#expect(!ran)
 	}
 
 	@Test func receiptRotation() async throws {
@@ -2183,7 +2224,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.logout()
 		#expect(fx.defaults.data(forKey:episodeKey) == nil)
 		#expect(fx.cookies.all.isEmpty)
-		#expect(await eventually { fx.sent("POST auth/logout") })
+		#expect(await eventually { fx.sent(logoutRoute) })
 	}
 
 	@Test func staleInbox() async throws {
@@ -2256,7 +2297,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = await ready()
 		let pending = PhoneModel.EpisodeSave(id: UUID(), show: 10, seriesId: nil, tvdbId: nil, name: "Other", season: 1, number: 1)
 		fx.defaults.set(try JSONEncoder().encode([pending]), forKey: episodeKey)
-		fx.model.restoreEpisodeSaves()
+		fx.reloadSaves()
 		fx.useWiFi()
 		fx.movie(item:"new")
 		let reads = { fx.libraryReads }
@@ -2273,10 +2314,10 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.movie(phone:"phone")
 		fx.playbackOutage()
 		await fx.poll()
-		#expect(fx.shelf.problems["j1"] != nil)
+		#expect(fx.movieIssue != nil)
 		fx.emptyInbox("phone")
 		await fx.poll()
-		#expect(fx.shelf.problems["j1"] == nil)
+		#expect(fx.movieIssue == nil)
 		#expect(fx.failedRequests["one"] == nil)
 	}
 
@@ -2304,8 +2345,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func expiredRequests() async {
-		let fx = await offered()
-		await fx.poll()
+		let fx = await received()
 		#expect(fx.incoming.count == 1)
 		fx.emptyInbox()
 		fx.useWiFi()
@@ -2352,8 +2392,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	}
 
 	@Test func liveRevocation() async throws {
-		let fx = await offered()
-		await fx.poll()
+		let fx = await received()
 		try #require(!fx.incoming.isEmpty)
 		fx.reply(inbox, status: 401, [:])
 		await fx.poll()
@@ -2367,7 +2406,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.movie()
 		fx.playbackOutage()
 		await fx.poll()
-		try #require(fx.shelf.problems["j1"] != nil)
+		try #require(fx.movieIssue != nil)
 		fx.videoReady()
 		fx.movie(id:"two")
 		await fx.poll()
@@ -2409,7 +2448,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.playbackOutage()
 		await fx.poll()
 		await fx.poll()
-		#expect(fx.shelf.problems["j1"] != nil)
+		#expect(fx.movieIssue != nil)
 		#expect(fx.reads(video) == 2)
 	}
 
