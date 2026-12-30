@@ -388,7 +388,6 @@ private final class WaitingForStop: HTTPTransport {
         rig.offline.played("j1", positionTicks: 42, sent: false)
         let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: client,
                                   offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
-        defer { session.close() }
         let controller = AVPlayerViewController()
         var removal: Task<Void, Never>?
         await session.start(in: controller) { player in
@@ -398,6 +397,7 @@ private final class WaitingForStop: HTTPTransport {
         await removal?.value
         #expect(controller.player?.currentItem == nil)
         #expect(session.close() == nil)
+        await session.closingReport?.value
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -432,7 +432,6 @@ private final class WaitingForStop: HTTPTransport {
         let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", audio: 1), client: client,
                                   offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
         let controller = AVPlayerViewController()
-        defer { session.close() }
         await session.start(in: controller)
         await session.close()?.value
         #expect(rig.server.requested("POST playback/items/j1/start"))
@@ -451,12 +450,16 @@ private final class WaitingForStop: HTTPTransport {
         let controller = AVPlayerViewController()
         let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", startSeconds: 7.99),
                                   client: client, offline: rig.offline, churnPosition: nil, coordinate: { _, _ in })
-        defer { session.close() }
         var next: NextEpisode?
         session.ended = { next = $0 }
         await session.start(in: controller)
-        try #require(await eventually { next?.id == "j2" })
-        #expect(await eventually(.seconds(2)) { rig.offline.title("j1") == nil })
+        let advanced = await eventually { next?.id == "j2" }
+        session.close()
+        await session.closingReport?.value
+        #expect(advanced)
+        #expect(rig.offline.title("j1") == nil)
+        #expect(rig.server.requests.filter { $0.hasPrefix("POST playback/items/j1/") && !$0.hasSuffix("/progress") }
+                == ["POST playback/items/j1/start", "POST playback/items/j1/stop"])
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -477,7 +480,6 @@ private final class WaitingForStop: HTTPTransport {
         let controller = AVPlayerViewController()
         var failed = false
         session.failed = { _ in failed = true }
-        defer { session.close() }
         await session.start(in: controller)
         #expect(failed)
         #expect(controller.player?.rate == 0)
@@ -503,7 +505,8 @@ private final class WaitingForStop: HTTPTransport {
         var failed = false
         session.failed = { _ in failed = true }
         await session.start(in: AVPlayerViewController())
-        session.close()
+        await session.close()?.value
+        await session.closingReport?.value
         #expect(failed)
         #expect(library.title("j1") == stop)
     }
@@ -1135,6 +1138,84 @@ private final class WaitingForStop: HTTPTransport {
         #expect(await library.syncPosition(stop, client: lee))
         #expect(rig.server.requests.isEmpty)
         #expect(OfflineShelf(directory: rig.folder).unsent == [stop])
+        var fresh = stop
+        fresh.positionTicks = 11
+        await library.reportPlayback(stop, viewing: library.beginViewing(stop.id), kind: .stop,
+                                     report: fresh.stopReport, client: lee)
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let local = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: nil,
+                                offline: reopened, churnPosition: nil, coordinate: { _, _ in })
+        #expect(local.resumePosition(reopened.title(stop.id), server: nil) == 42)
+        #expect(session.resumePosition(reopened.title(stop.id), server: nil) != 42)
+    }
+
+    @Test func newDownloadIsNotLegacyHistory() async throws {
+        let rig = try LibraryRig(duration: 100)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        await rig.offline.download("j1", seriesId: nil, client: client)
+        let item = try #require(rig.offline.title("j1"))
+        #expect(rig.offline.ownsPosition(item, client: client))
+        #expect(!rig.offline.ownsPosition(item, client: nil))
+    }
+
+    @Test func rejectedCompletionCanRetryAfterRestart() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
+        let pending = try #require(library.shelf.unsent.first)
+        rig.server.answer("POST playback/items/j1/stop", status: 503, [:] as [String: Any])
+        #expect(await !library.syncPosition(pending, client: client))
+        rig.server.answer("POST playback/items/j1/stop", [:] as [String: Any])
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let retry = try #require(reopened.shelf.unsent.first)
+        #expect(await reopened.syncPosition(retry, client: client))
+        #expect(reopened.title("j1") == nil)
+    }
+
+    @Test func gatewayTimeoutRequiresReconciliation() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let library = rig.offline
+        let first = try #require(library.title("j1"))
+        library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
+        let pending = try #require(library.shelf.unsent.first)
+        rig.server.answer("POST playback/items/j1/stop", status: 504, [:] as [String: Any])
+        #expect(await !library.syncPosition(pending, client: client))
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let retry = try #require(reopened.shelf.unsent.first)
+        #expect(await !reopened.syncPosition(retry, client: client))
+        #expect(rig.server.requested("GET library/shows/jellyfin/show"))
+        #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
+        #expect(reopened.playableURL("j1") != nil)
+    }
+
+    @Test func ambiguousCompletionChecksWatchStateAfterRelaunch() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: PairingReportCheck(server: rig.server))
+        let library = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server,
+                                     deleteItem: { _ in throw CocoaError(.fileWriteNoPermission) })
+        let first = try #require(library.title("j1"))
+        let key = library.beginViewing(first.id)
+        library.finishEpisode(first, viewing: key, ticks: 42, client: client)
+        let pending = try #require(library.shelf.unsent.first)
+        #expect(await library.syncPosition(pending, client: client))
+        // Simulate termination with only the original reservation durable.
+        try Data([0]).write(to: rig.folder.appending(path: "ack-" + key.uuidString))
+        let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let retry = try #require(reopened.shelf.unsent.first)
+        let episode: [String: Any] = ["key": "1", "seasonNumber": 1, "episodeNumber": 1,
+                                       "title": "First", "availability": "jellyfin", "jellyfinId": "j1", "played": true]
+        rig.server.answer("GET library/shows/jellyfin/show",
+                          ["series": ["title": "Show"], "seasons": [], "episodes": [episode]] as [String: Any])
+        #expect(await reopened.syncPosition(retry, client: client))
+        #expect(rig.server.requests.filter { $0 == "POST playback/items/j1/stop" }.count == 1)
+        #expect(reopened.title("j1") == nil)
     }
 
     @Test func unavailableReceiptStorageDoesNotRepeatTheStop() async throws {
@@ -1301,6 +1382,7 @@ private final class WaitingForStop: HTTPTransport {
         let library = rig.offline
         let first = try #require(library.title("j1"))
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: PairingReportCheck(server: rig.server))
+        _ = try await client.playback(itemId: first.id)
         let key = library.beginViewing(first.id)
         library.finishEpisode(first, viewing: key, ticks: Ticks.ticks(8), client: client)
         let stop = try #require(library.shelf.unsent.first)

@@ -292,6 +292,7 @@ final class ItemSession {
     private var tokens: [any NSObjectProtocol] = []
     private var rateObservation: NSKeyValueObservation?
     private var lastPaused: Bool?
+    private(set) var closingReport: Task<Void, Never>?
     private var closed = false
 
     init(request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary, churnPosition: Int?, tmdbId: Int? = nil,
@@ -331,7 +332,9 @@ final class ItemSession {
     }
 
     func resumePosition(_ download: OfflineTitle?, server: Int?) -> Int? {
-        guard let download, download.isReady, offline.ownsPosition(download, client: client) else { return server }
+        guard let download, download.isReady else { return server }
+        if let local = offline.localResume(download, client: client) { return local }
+        guard offline.ownsPosition(download, client: client) else { return server }
         if download.finishedViewing != nil { return 0 }
         return OfflineStart.positionTicks(local: download, churn: server)
     }
@@ -500,10 +503,11 @@ final class ItemSession {
         // Read now: the player goes on to the next episode.
         let (stopped, time) = (position, now)
         let needsStart = endedDuringStartup
-        return Task { [reporter] in
+        closingReport = Task { [reporter] in
             if needsStart { await reporter?.start(position: stopped, now: time) }
             await reporter?.stop(position: stopped, now: time)
         }
+        return closingReport
     }
 
     private func observe(_ player: AVPlayer, _ playerItem: AVPlayerItem) {

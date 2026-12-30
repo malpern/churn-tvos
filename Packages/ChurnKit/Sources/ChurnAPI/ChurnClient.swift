@@ -162,7 +162,11 @@ public struct ChurnClient: Sendable, Equatable {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            // Automatic cookies take precedence over bearer authentication.
+            request.httpShouldHandleCookies = false
+        }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
@@ -244,9 +248,7 @@ public struct ChurnClient: Sendable, Equatable {
     }
 
     public func report(itemId: String, _ kind: PlaybackReport.Kind, _ report: PlaybackReport) async throws {
-        var req = try request(url("playback/items/\(itemId)/\(kind.rawValue)"), method: "POST", body: report)
-        // A shared session cookie would take precedence over the selected pairing.
-        if token != nil { req.httpShouldHandleCookies = false }
+        let req = try request(url("playback/items/\(itemId)/\(kind.rawValue)"), method: "POST", body: report)
         let (data, response) = try await transport.send(req)
         try Self.check(response, data)
     }

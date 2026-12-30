@@ -43,6 +43,8 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
     public var unsent: Bool
     /// Only this pairing can acknowledge a finished iPhone episode and remove it.
     public var positionPairing: Data?
+    /// A pre-pairing resume point, never sent to a signed-in viewer's server.
+    public var localResumeTicks: Int?
     public var positionID: UUID?
     /// A commentary can use a different source and session from the saved file.
     public var pendingStop: PlaybackReport?

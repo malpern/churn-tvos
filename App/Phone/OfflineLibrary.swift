@@ -294,6 +294,8 @@ final class OfflineLibrary {
                 return
             }
             var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
+            title.positionPairing = pairing(client) ?? Data()
+            if title.positionPairing?.isEmpty == true { title.positionTicks = 0 }
             title.downloadID = attempt
             let wifiOnly = !allowsCellular
             title.wifiOnly = wifiOnly
@@ -508,6 +510,11 @@ final class OfflineLibrary {
         return title.positionPairing?.isEmpty ?? true
     }
 
+    func localResume(_ title: OfflineTitle, client: ChurnClient?) -> Int? {
+        guard client == nil, selectedPairing == nil else { return nil }
+        return title.localResumeTicks
+    }
+
     private func protectedPosition(_ id: String, owner: Data?) -> Bool {
         guard let current = shelf.title(id), current.unsent, let original = current.positionPairing else { return false }
         return !original.isEmpty && original != owner
@@ -649,6 +656,17 @@ final class OfflineLibrary {
         let cookieOnly = client.map { pairing($0) == nil } ?? false
         let preserve = cookieOnly || protectedPosition(title.id, owner: owners[viewing])
         let replay = !preserve && kind == .start && activePlayback.contains(title.id) && shelf.title(title.id)?.finishedViewing != nil
+        // A very short replay can finish before its first progress sample.
+        // Its completion is already durable. Report the start without replacing it.
+        if kind == .start, shelf.title(title.id)?.finishedViewing == viewing, matches(title, viewing: viewing) {
+            guard online, let client, pairing(client) == owners[viewing] else { return }
+            let generation = downloadGeneration
+            _ = await ordered(title.id) { [self] in
+                guard generation == downloadGeneration, matches(title, viewing: viewing) else { return false }
+                return (try? await client.report(itemId: title.id, .start, report)) != nil
+            }
+            return
+        }
         if !preserve, !replay, let current = shelf.title(title.id), let finished = current.finishedViewing, matches(title, viewing: viewing) {
             if kind == .stop {
                 activePlayback.remove(title.id)
@@ -668,6 +686,10 @@ final class OfflineLibrary {
             var updated = shelf
             do {
                 try updated.update(title.id) {
+                    if $0.positionPairing == nil, $0.positionTicks > 0, !owner.isEmpty {
+                        $0.localResumeTicks = $0.positionTicks
+                    }
+                    if owner.isEmpty { $0.localResumeTicks = nil }
                     $0.finishedViewing = nil
                     $0.positionTicks = report.positionTicks
                     $0.positionPairing = owner
@@ -753,13 +775,44 @@ final class OfflineLibrary {
         if !shelf.persistedUnsent.contains(title) {
             do { try shelf.save() } catch { return continueOnStorageError }
         }
+        // A prior process may have exited after the server committed the stop
+        // but before it could confirm that on disk. Never replay over a newer
+        // viewing. Only the original account and exact episode can confirm it.
+        if let file = receipt(for: title), (try? Data(contentsOf: file)) == Data([0]) {
+            guard let series = title.seriesId,
+                  let show = try? await client.show(jellyfinId: series),
+                  let episode = show.episodes.first(where: { $0.jellyfinId == title.id }),
+                  generation == downloadGeneration, shelf.title(title.id) == title,
+                  episode.played == true else { return continueOnStorageError }
+            acknowledged[title.id] = title
+            resolveDeferredWork(title.id)
+            return true
+        }
         // Reserve and flush the byte before issuing the stop. Keep its file
         // open across the request, including if the directory becomes unavailable.
         let reservation: FileHandle?
         do { reservation = try reserveReceipt(title) } catch { return continueOnStorageError }
         defer { try? reservation?.close() }
-        guard (try? await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)) != nil,
-              generation == downloadGeneration else { return false }
+        do {
+            try await client.report(itemId: title.id, .stop, title.pendingStop ?? title.stopReport)
+        } catch {
+            // Explicit rejection or a failure to connect is safe to retry.
+            // A timeout or lost response requires reconciliation instead.
+            let rejected: Bool
+            switch error {
+            case let ChurnError.http(status, _, _):
+                rejected = (400...499).contains(status) && status != 408 || status == 503
+            case let network as URLError:
+                rejected = [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost,
+                            .dnsLookupFailed].contains(network.code)
+            default: rejected = false
+            }
+            if rejected, let file = receipt(for: title) {
+                try? FileManager.default.removeItem(at: file)
+            }
+            return false
+        }
+        guard generation == downloadGeneration else { return false }
         guard shelf.title(title.id) == title else { return true }
         if let reservation {
             do {
@@ -787,12 +840,7 @@ final class OfflineLibrary {
     private func reserveReceipt(_ title: OfflineTitle) throws -> FileHandle? {
         guard let file = receipt(for: title) else { return nil }
         // A reservation alone never authorizes removal.
-        // Do not overwrite an acknowledgement we could not read.
-        do {
-            let existing = try Data(contentsOf: file)
-            guard existing == Data([0]) else { throw CocoaError(.fileReadCorruptFile) }
-        } catch CocoaError.fileReadNoSuchFile {}
-        try Data([0]).write(to: file, options: .atomic)
+        try Data([0]).write(to: file, options: .withoutOverwriting)
         let handle = try FileHandle(forWritingTo: file)
         try handle.synchronize()
         return handle
