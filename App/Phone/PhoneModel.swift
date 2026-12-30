@@ -1063,6 +1063,7 @@ final class PhoneModel {
 				let episode = detail?.episodes.first { request.matches($0, showID: detail?.sonarrId) }
 				let series=candidate
 				guard let episode, episode.playable, let id = episode.jellyfinId else {
+					if !lookup, request.needsLookup == true { break }
 					if episode?.download?.status == "failed" {
 						episodeSaves[index].needsLookup = nil
 						episodeSaves[index].itemID=nil

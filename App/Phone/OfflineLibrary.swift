@@ -536,15 +536,15 @@ final class OfflineLibrary {
 	func invalidatePreparations() {
 		downloadGeneration += 1
 		preparing.removeAll()
+		storagePrompt = nil
+		restarting.removeAll()
+		automaticProblems.removeAll()
+		problems.removeAll()
 	}
 
     /// Signing out takes the household's downloads with it.
     func removeAll() async {
-        storagePrompt = nil
         invalidatePreparations()
-        restarting.removeAll()
-        automaticProblems.removeAll()
-        problems.removeAll()
         for title in shelf.titles { await remove(title.id) }
     }
 
