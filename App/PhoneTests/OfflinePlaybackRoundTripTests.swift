@@ -70,7 +70,7 @@ import Testing
         player.seek(to: sought, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
         try #require(await eventually(.seconds(5)) { abs(player.currentTime().seconds - 4) < 0.1 },
                      "The player did not reach the position it was sent to")
-        session.close()
+        await session.close()?.value
         try #require(await eventually {
             abs((saved.shelf.unsent.first?.positionTicks ?? 0) - Ticks.ticks(4)) < Ticks.ticks(0.1)
         }, "Closing the player should save its seek position for later delivery")

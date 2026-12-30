@@ -1112,7 +1112,31 @@ private final class WaitingForStop: HTTPTransport {
         #expect(!rig.server.requested("PUT playback/items/j1/stop"))
     }
 
-    @Test func streamStopAfterTransferFinishes() async throws {
+    @Test func rotatingCookieCannotPairAStopWithAnotherViewer() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL:StubChurn.baseURL, transport:rig.server)
+        let sam = try #require(client.signedIn(with:"sam").sessionCookie)
+        let lee = try #require(client.signedIn(with:"lee").sessionCookie)
+        library.sessionCookie = { _ in sam }
+        var title = try #require(library.title("j1"))
+        title.positionTicks = 77
+        await library.reportPlayback(title,viewing:library.beginViewing("j1",client:client),
+                                     kind:.stop,report:title.stopReport,client:client,online:false)
+        var reads = 0
+        library.sessionCookie = { _ in
+            reads += 1
+            return reads == 2 ? lee : sam
+        }
+        await library.syncLocalPositions(client)
+        #expect(!rig.server.requested("POST playback/items/j1/stop"))
+        library.sessionCookie = { _ in sam }
+        await library.syncLocalPositions(client)
+        #expect(rig.server.requested("POST playback/items/j1/stop"))
+    }
+
+    @Test(arguments:[true,false]) func streamStopAroundTransferCompletion(early:Bool) async throws {
         let rig = try LibraryRig(savedEpisodes:true)
         defer { rig.stop() }
         let library = rig.offline
@@ -1122,12 +1146,16 @@ private final class WaitingForStop: HTTPTransport {
         var title = try #require(library.title("j1"))
         try #require(!title.isReady)
         let viewing = library.beginViewing("j1",stream:true,client:client)
+        title.positionTicks = 77
+        func stop() async {
+            await library.reportStream("j1",viewing:viewing,kind:.stop,report:title.stopReport,client:client,online:false)
+        }
+        if early { await stop() }
         let url = rig.folder.appending(path:"arrival.mp4")
         try Data([1]).write(to:url)
         library.fileArrived("j1",at:url,response:HTTPURLResponse(url:StubChurn.baseURL,statusCode:200,httpVersion:nil,headerFields:nil))
         library.finished("j1",error:nil)
-        title.positionTicks = 77
-        await library.reportStream("j1",viewing:viewing,kind:.stop,report:title.stopReport,client:client,online:false)
+        if !early { await stop() }
         let reopened = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
         #expect(reopened.title("j1")?.positionTicks == 77)
         #expect(reopened.title("j1")?.unsent == true)
@@ -1195,7 +1223,11 @@ private final class WaitingForStop: HTTPTransport {
             let restored = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
             #expect(restored.retiredPosition(first.id,client:client) == nil)
             #expect(restored.title(first.id)?.positionTicks == 83)
-            await restored.syncLocalPositions(client)
+            _ = await restored.syncPosition(try #require(restored.title("j1")), client:client)
+            await restored.remove("j1")
+            #expect(restored.title("j1") == nil)
+            let reopened = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+            await reopened.syncLocalPositions(client)
             #expect(!rig.server.requested("PUT playback/items/j1/stop"))
             return
         }

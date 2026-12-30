@@ -642,19 +642,24 @@ final class OfflineLibrary {
     @ObservationIgnored var sessionCookie: (ChurnClient) -> HTTPCookie? = { $0.automaticSessionCookie }
 
     private func cookieOwner(_ client: ChurnClient?) -> Data? {
-        guard selectedPairing == nil, let client, let cookie = sessionCookie(client) else { return nil }
+        guard let client else { return nil }
+        return cookieOwner(client, cookie: sessionCookie(client))
+    }
+
+    private func cookieOwner(_ client: ChurnClient, cookie: HTTPCookie?) -> Data? {
+        guard selectedPairing == nil, let cookie else { return nil }
         return Data(SHA256.hash(data: Data((client.baseURL.absoluteString + "\0" + cookie.value).utf8)))
     }
 
 
     private func resumeOwner(_ client: ChurnClient?) -> Data? {
         guard defaults?.bool(forKey: "pendingShelfSignOut") != true else { return nil }
-        return reportingOwner(client)
+        return reportingOwner(client, cookie: client.flatMap(sessionCookie))
     }
 
-    private func reportingOwner(_ client: ChurnClient?) -> Data? {
+    private func reportingOwner(_ client: ChurnClient?, cookie: HTTPCookie?) -> Data? {
         guard let client else { return Data("device".utf8) }
-        guard let owner = pairing(client) else { return cookieOwner(client) }
+        guard let owner = pairing(client) else { return cookieOwner(client, cookie: cookie) }
         guard selectedPairing == nil || selectedPairing == owner else { return nil }
         return Data(SHA256.hash(data: Data("paired".utf8) + owner))
     }
@@ -683,9 +688,10 @@ final class OfflineLibrary {
     }
 
     func syncLocalPositions(_ client: ChurnClient) async {
-        guard !shelf.unreadable, let owner = resumeOwner(client) else { return }
-        let generation = downloadGeneration
         let pinned = sessionCookie(client)
+        guard !shelf.unreadable, defaults?.bool(forKey: "pendingShelfSignOut") != true,
+              let owner = reportingOwner(client, cookie: pinned) else { return }
+        let generation = downloadGeneration
         for (file, record) in pendingWrites where record.owner == owner { try? writeResume(record, to: file) }
         await syncRetired(client, owner: owner, generation: generation, pinned: pinned)
         guard generation == downloadGeneration, resumeOwner(client) == owner else { return }
@@ -809,7 +815,10 @@ final class OfflineLibrary {
     }
 
     private func matches(_ title: OfflineTitle, viewing: UUID) -> Bool {
-        viewings[title.id] == viewing && sameCopy(title)
+        guard viewings[title.id] == viewing else { return false }
+        if let attempt = streamAttempts[title.id], title.downloadID == attempt,
+           shelf.title(title.id)?.downloadID == attempt, shelf.title(title.id)?.signedOut != true { return true }
+        return sameCopy(title)
     }
 
     func sameCopy(_ title: OfflineTitle) -> Bool {
@@ -822,7 +831,7 @@ final class OfflineLibrary {
         guard title.isEpisode, ticks > 0, matches(title, viewing: viewing), let owner = pairing(client) else { return }
         guard owners[viewing] == nil || owners[viewing] == owner, !protectedPosition(title.id, owner: owner) else { return }
         let previous = shelf.title(title.id).flatMap { receipt(for: $0) }
-        let supersedes = resumeOwner(client).flatMap { retiredStop(title.id, $0)?.resume.id }
+        let supersedes = resumeOwner(client).flatMap { retiredStop(title.id, $0, includingSource: true)?.resume.id }
         let side = resumeOwner(client).flatMap { cookieFile(title, owner: $0) }.flatMap(savedResume)?.id
         var completed = shelf
         do {
@@ -871,7 +880,7 @@ final class OfflineLibrary {
     func reportStream(_ id: String, viewing: UUID, kind: PlaybackReport.Kind, report: PlaybackReport, client: ChurnClient,
                       online: Bool = true, outlivedCopy: Bool = false) async {
         if !outlivedCopy, let attempt = streamAttempts[id], let copy = title(id),
-           copy.downloadID == attempt, copy.isReady {
+           copy.downloadID == attempt, copy.isReady || (client.token != nil && kind != .start) {
             await reportPlayback(copy, viewing: viewing, kind: kind, report: report, client: client, online: online)
             return
         }
@@ -886,16 +895,16 @@ final class OfflineLibrary {
         }
         let generation = downloadGeneration
         let identity = cookieOwners[viewing]
-        let owner = reportingOwner(client)
         let pinned = sessionCookie(client)
-        guard let owner, client.token != nil || (identity != nil && identity == cookieOwner(client)) else { return }
+        guard let owner = reportingOwner(client, cookie: pinned),
+              client.token != nil || identity == owner else { return }
         // Publish synchronously. A newer viewing can supersede this stop
         // while the network waits for earlier requests in the same session.
         let file = retiredFile(id, owner)
         var saved: Data?
         // A start alone does not establish that playback advanced.
         if kind != .start, defaults?.bool(forKey: "pendingShelfSignOut") != true,
-           outlivedCopy || pendingRetired[file] != nil || FileManager.default.fileExists(atPath: file.path) {
+           outlivedCopy || streamAttempts[id] != nil || pendingRetired[file] != nil || FileManager.default.fileExists(atPath: file.path) {
             let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
             do { saved = try retire(id, resume) }
             catch {
@@ -905,7 +914,7 @@ final class OfflineLibrary {
             }
         }
         _ = await ordered(id) { [self] in
-            guard generation == downloadGeneration, owner == reportingOwner(client) else { return false }
+            guard generation == downloadGeneration, owner == reportingOwner(client, cookie: sessionCookie(client)) else { return false }
             if let saved, (try? Data(contentsOf: file)) != saved { return false }
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
             guard online, (try? await client.report(itemId: id, kind, report, viewing: kind == .stop && saved != nil ? viewing : nil,
@@ -943,13 +952,13 @@ final class OfflineLibrary {
         // Only unsent cookie positions override the server for this same session.
         let cookieOnly = client.map { pairing($0) == nil } ?? false
         let pinned = client.flatMap(sessionCookie)
-        let identity = resumeOwner(client)
+        let identity = defaults?.bool(forKey: "pendingShelfSignOut") == true ? nil : reportingOwner(client, cookie: pinned)
         if cookieOnly {
             guard let identity else { return }
             if let original = cookieOwners[viewing], original != identity { return }
         }
         // Commentary continues as a stream after the saved copy disappears.
-        if !sameCopy(title), let client {
+        if !matches(title, viewing: viewing), let client {
             await reportStream(title.id, viewing: viewing, kind: kind, report: report, client: client, online: online, outlivedCopy: true)
             return
         }
@@ -958,7 +967,7 @@ final class OfflineLibrary {
         if preserve, client != nil || report.positionTicks > 0, activePlayback.contains(title.id), matches(title, viewing: viewing),
            let owner = identity, let file = cookieFile(title, owner: owner) {
             let record = CookieResume(id: cookiePosition, owner: owner, ticks: report.positionTicks, report: client == nil ? nil : stopped(report), synchronized: client == nil,
-                                      supersedes: retiredStop(title.id, owner)?.resume.id)
+                                      supersedes: retiredStop(title.id, owner, includingSource: true)?.resume.id)
             do {
                 try writeResume(record, to: file)
                 pendingRetired[retiredFile(title.id, owner)] = nil
@@ -1000,7 +1009,7 @@ final class OfflineLibrary {
             // Empty data marks an unknown pairing, distinct from legacy shelf rows.
             let owner = owners[viewing] ?? Data()
             let oldReceipt = shelf.title(title.id).flatMap { receipt(for: $0) }
-            let supersedes = identity.flatMap { retiredStop(title.id,$0)?.resume.id }
+            let supersedes = identity.flatMap { retiredStop(title.id, $0, includingSource: true)?.resume.id }
             let side = identity.flatMap { cookieFile(title, owner: $0) }.flatMap(savedResume)?.id
             var updated = shelf
             do {
@@ -1260,11 +1269,11 @@ final class OfflineLibrary {
 
     private var outbox: URL { directory.appending(path: "pending-stops") }
 
-    private func retiredStop(_ id: String, _ owner: Data) -> RetiredStop? {
+    private func retiredStop(_ id: String, _ owner: Data, includingSource: Bool = false) -> RetiredStop? {
         if let pending = pendingRetired[retiredFile(id,owner)] { return pending }
         guard let data = try? Data(contentsOf: retiredFile(id,owner)),
               let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
-              stop.item == id, stop.resume.owner == owner, !stillOnShelf(stop),
+              stop.item == id, stop.resume.owner == owner, includingSource || !stillOnShelf(stop),
               !FileManager.default.fileExists(atPath: acknowledgement(stop).path) else { return nil }
         return stop
     }
