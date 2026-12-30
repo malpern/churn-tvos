@@ -17,6 +17,9 @@ final class StubChurn: HTTPTransport {
         var seen: [String] = []
         var queries: [String] = []
         var bodies: [String: Data] = [:]
+		var cookieFree = Set<String>()
+		var restricted = Set<String>()
+		var gates: [String:(AsyncStream<Void>.Continuation,AsyncStream<Void>?,Bool)] = [:]
         var offline = false
         var unreachable: Set<String> = []
         /// Answers to lose on the way back, by route.
@@ -83,20 +86,44 @@ final class StubChurn: HTTPTransport {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
+	func cookieFree(_ route: String) -> Bool { state.withLock { $0.cookieFree.contains(route) } }
+
+	func restricted(_ route: String) -> Bool { state.withLock { $0.restricted.contains(route) } }
+
+	func suspend(_ route: String, until release: AsyncStream<Void>? = nil, completed: Bool = false) -> AsyncStream<Void> {
+		let pair = AsyncStream<Void>.makeStream()
+		state.withLock { $0.gates[route]=(pair.continuation,release,completed) }
+		return pair.stream
+	}
+
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
         let path = url.path.replacingOccurrences(of: "/api/v1/", with: "")
         let route = "\(request.httpMethod ?? "GET") \(path)"
-        let (answer, offline) = state.withLock { s -> (Answer?, Bool) in
+		let (answer, offline, gate) = state.withLock { s in
+			let gate = s.gates.removeValue(forKey:route)
             s.seen.append(route)
+			if !request.httpShouldHandleCookies { s.cookieFree.insert(route) } else { s.cookieFree.remove(route) }
+			if !request.allowsCellularAccess && !request.allowsExpensiveNetworkAccess && !request.allowsConstrainedNetworkAccess {
+				s.restricted.insert(route)
+			} else { s.restricted.remove(route) }
             s.queries.append(url.query() ?? "")
             if let body = request.httpBody { s.bodies[route] = body }
             if let left = s.losing[route], left > 0 {
                 s.losing[route] = left - 1
-                return (nil, true)
+				return (nil as Answer?, true, gate)
             }
-            return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""))
+			return (s.answers[route], s.offline || s.unreachable.contains(url.host() ?? ""), gate)
         }
+		if let (gate,release,completed) = gate {
+			gate.yield(())
+			gate.finish()
+			let hold = AsyncStream<Void>.makeStream()
+			defer { hold.continuation.finish() }
+			let wait = release ?? hold.stream
+			for await _ in wait { break }
+			if !completed { try Task.checkCancellation() }
+		}
         if offline { throw URLError(.notConnectedToInternet) }
         let found = answer ?? Answer(status: 404, body: Data(#"{"error":{"code":"not_found","message":"Not here."}}"#.utf8))
         return (found.body, HTTPURLResponse(url: url, statusCode: found.status, httpVersion: nil, headerFields: nil)!)
