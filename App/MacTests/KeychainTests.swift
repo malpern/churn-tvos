@@ -28,6 +28,26 @@ struct KeychainTests {
         #expect(mac.protected.count == 1 && mac.login.count == 1)
     }
 
+    @Test func pairingLookupSeparatesMissingLockedAndDamagedItems() throws {
+        var calls = KeychainCalls(copy: { _ in (errSecItemNotFound,nil) },
+                                  add: { _ in errSecSuccess }, delete: { _ in errSecItemNotFound })
+        func store() -> any PhonePairingStore { PhoneKeychain(system:calls) }
+        #expect(try store().lookupPairing() == nil)
+        for status in [errSecInteractionNotAllowed,errSecNotAvailable] {
+            calls.copy = { _ in (status,nil) }
+            #expect(throws: PairingAccessError.locked) { try store().lookupPairing() }
+        }
+        for status in [errSecAuthFailed, errSecUserCanceled] {
+            calls.copy = { _ in (status,nil) }
+            #expect(throws: PairingAccessError.unreadable(status)) { try store().lookupPairing() }
+        }
+        calls.copy = { _ in (errSecSuccess,Data("[".utf8)) }
+        #expect(throws: PairingAccessError.damaged) { try store().lookupPairing() }
+        let data = try JSONEncoder().encode(household())
+        calls.copy = { _ in (errSecSuccess,data) }
+        #expect(try store().lookupPairing()?.current?.userId == "sam")
+    }
+
     /// "Won't say" isn't "nothing there": saving then would replace a sign-in that works.
     @Test func aLockedKeychainIsntAnEmptyOne() throws {
         var calls = KeychainCalls(copy: { _ in (errSecItemNotFound, nil) }, add: { _ in errSecSuccess }, delete: { _ in errSecItemNotFound })

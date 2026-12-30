@@ -3,16 +3,22 @@ import Foundation
 
 /// Where an app keeps its pairing. The apps use the Keychain (`PhoneKeychain`,
 /// `CredentialStore`); unit tests keep it in memory.
-enum PairingAccessError: Error { case locked }
-
 protocol PairingStore {
-	func lookupPairing() throws -> Household?
     func load() -> Household?
     func save(_ household: Household) throws
     func delete()
 }
 
-extension PairingStore { func lookupPairing() throws -> Household? { load() } }
+enum PairingAccessError: Error, Equatable {
+    case locked, unreadable(Int32), damaged
+}
+
+/// Phone and Mac startup must distinguish a missing pairing from a failed read.
+/// The TV has a separate store and migration path.
+protocol PhonePairingStore: PairingStore {
+    /// Only a missing item returns nil. Do not replace data after a failed read.
+    func lookupPairing() throws -> Household?
+}
 
 /// Churn's session cookie, which posters and streams need. The apps use
 /// `HTTPCookieStorage.shared`; unit tests a jar of their own.
@@ -34,7 +40,8 @@ enum UnitTests {
 
 /// A pairing kept in memory only: the demo's, so a demo launch never
 /// touches the real pairing in the Keychain.
-final class InMemoryPairingStore: PairingStore {
+final class InMemoryPairingStore: PhonePairingStore {
+    func lookupPairing() -> Household? { household }
     private var household: Household?
 
     func load() -> Household? { household }
