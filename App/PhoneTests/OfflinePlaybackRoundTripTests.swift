@@ -43,6 +43,7 @@ import Testing
 
         server.api.offline = true
         let saved = OfflineLibrary(directory: cache, sessions: nil, artwork: server)
+        saved.onlineForPlayback = { false }
         let offline = model(server: server, offline: saved)
         await offline.start()
         #expect(offline.reachable == false)
@@ -74,6 +75,8 @@ import Testing
             abs((saved.shelf.unsent.first?.positionTicks ?? 0) - Ticks.ticks(4)) < Ticks.ticks(0.1)
         }, "Closing the player should save its seek position for later delivery")
 
+        #expect(!server.api.requests.contains { $0.hasPrefix("POST playback/") })
+
         // A new model and shelf stand in for the next app launch. A failed
         // sync must leave the saved position on disk for the next refresh.
         let reopened = OfflineLibrary(directory: cache, sessions: nil, artwork: server)
@@ -83,6 +86,7 @@ import Testing
         #expect(server.position == nil)
 
         server.api.offline = false
+        reopened.onlineForPlayback = { true }
         await nextLaunch.refresh()
         #expect(server.position == queued)
         #expect(reopened.shelf.unsent.isEmpty)

@@ -1103,7 +1103,56 @@ private final class WaitingForStop: HTTPTransport {
         #expect(restored.title(title.id)?.positionTicks == 99)
         #expect(restored.retiredPosition(title.id,client:client) == nil)
         await restored.syncLocalPositions(client)
+        _ = await restored.syncPosition(try #require(restored.title(title.id)),client:client)
+        await restored.remove(title.id)
+        #expect(restored.title(title.id) == nil)
+        let reopened = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        await reopened.syncLocalPositions(client)
+        #expect(reopened.retiredPosition(title.id,client:client) == nil)
         #expect(!rig.server.requested("PUT playback/items/j1/stop"))
+    }
+
+    @Test func streamStopAfterTransferFinishes() async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:rig.server)
+        await library.remove("j1")
+        await library.download("j1",seriesId:"show",client:client)
+        var title = try #require(library.title("j1"))
+        try #require(!title.isReady)
+        let viewing = library.beginViewing("j1",stream:true,client:client)
+        let url = rig.folder.appending(path:"arrival.mp4")
+        try Data([1]).write(to:url)
+        library.fileArrived("j1",at:url,response:HTTPURLResponse(url:StubChurn.baseURL,statusCode:200,httpVersion:nil,headerFields:nil))
+        library.finished("j1",error:nil)
+        title.positionTicks = 77
+        await library.reportStream("j1",viewing:viewing,kind:.stop,report:title.stopReport,client:client,online:false)
+        let reopened = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        #expect(reopened.title("j1")?.positionTicks == 77)
+        #expect(reopened.title("j1")?.unsent == true)
+    }
+
+    @Test(arguments:[true,false]) func delayedReplacementUsesAcknowledgedStop(syncFirst:Bool) async throws {
+        let rig = try LibraryRig(savedEpisodes:true)
+        defer { rig.stop() }
+        let slow = WaitingForStop(rig.server)
+        defer { slow.release() }
+        let library = rig.offline
+        let client = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:rig.server)
+        let delayed = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:slow)
+        var original = try #require(library.title("j1"))
+        original.positionTicks = 77
+        await library.reportPlayback(original,viewing:library.beginViewing("j1",client:client),kind:.stop,report:original.stopReport,client:client,online:false)
+        await library.remove("j1")
+        let download = Task { await library.download("j1",seriesId:"show",client:delayed) }
+        try #require(await eventually { slow.waiting != nil })
+        if syncFirst { await library.syncLocalPositions(client) }
+        slow.release()
+        await download.value
+        await library.syncLocalPositions(client)
+        #expect(library.title("j1")?.positionTicks == 77)
+        #expect(library.retiredPosition("j1",client:client) == nil)
     }
 
     @Test func corruptSideRecordDoesNotBlockRemoval() async throws {

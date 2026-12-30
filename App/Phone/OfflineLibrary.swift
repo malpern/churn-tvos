@@ -23,6 +23,8 @@ final class OfflineLibrary {
     private(set) var storagePrompt: OfflineStoragePrompt?
     @ObservationIgnored private let availableBytes: (() -> Int64?)?
     @ObservationIgnored private let deleteItem: (URL) throws -> Void
+    // A stop can arrive after the playback response was prepared on the server.
+    @ObservationIgnored private var preparationSeeds: [UUID: (owner: Data, ticks: Int)] = [:]
     @ObservationIgnored private var preparing: [String: UUID] = [:]
     @ObservationIgnored private var removing: Set<String> = []
     @ObservationIgnored private(set) var downloadGeneration = 0
@@ -281,7 +283,10 @@ final class OfflineLibrary {
               playableURL(itemId) == nil, preparing[itemId] == nil else { return }
         let attempt = UUID()
         preparing[itemId] = attempt
-        defer { if preparing[itemId] == attempt { preparing[itemId] = nil } }
+        defer {
+            preparationSeeds[attempt] = nil
+            if preparing[itemId] == attempt { preparing[itemId] = nil }
+        }
 
         let generation = downloadGeneration
         if let previous = shelf.title(itemId) {
@@ -320,6 +325,9 @@ final class OfflineLibrary {
             }
             var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
             title.positionPairing = pairing(client) ?? Data()
+            if let seed = preparationSeeds[attempt], seed.owner == resumeOwner(client) {
+                title.positionTicks = seed.ticks
+            }
             let initialTicks = title.positionTicks
             if title.positionPairing?.isEmpty == true { title.positionTicks = 0 }
             title.downloadID = attempt
@@ -557,6 +565,8 @@ final class OfflineLibrary {
         legacyStops.removeAll()
         acknowledged.removeAll()
         streaming.removeAll()
+        streamAttempts.removeAll()
+        preparationSeeds.removeAll()
         cookieOwners.removeAll()
         pendingWrites.removeAll()
         pendingRetired.removeAll()
@@ -598,6 +608,7 @@ final class OfflineLibrary {
     @ObservationIgnored var playbackQuality: @Sendable () -> PlaybackQuality = { NetworkWatch.shared.quality }
     @ObservationIgnored var onlineForPlayback: @Sendable () -> Bool = { NetworkWatch.shared.isOnline }
     #endif
+    @ObservationIgnored private var streamAttempts: [String: UUID] = [:]
     @ObservationIgnored private var streaming: Set<String> = []
     func ownsPosition(_ title: OfflineTitle, client: ChurnClient?) -> Bool {
         if let client {
@@ -776,7 +787,10 @@ final class OfflineLibrary {
     func beginViewing(_ id: String, key: UUID = UUID(), stream: Bool = false, client: ChurnClient? = nil) -> UUID {
         if shelf.title(id)?.isReady == true { preparing[id] = nil }
         retireViewing(id)
-        if stream { streaming.insert(id) }
+        if stream {
+            streaming.insert(id)
+            streamAttempts[id] = shelf.title(id)?.downloadID ?? preparing[id]
+        }
         viewings[id] = key
         owners[key] = client.flatMap(pairing)
         if let client, client.token == nil { cookieOwners[key] = cookieOwner(client) ?? Data() }
@@ -786,6 +800,7 @@ final class OfflineLibrary {
 
     private func retireViewing(_ id: String) {
         streaming.remove(id)
+        streamAttempts[id] = nil
         if let old = viewings.removeValue(forKey: id) {
             owners[old] = nil
             cookieOwners[old] = nil
@@ -855,6 +870,11 @@ final class OfflineLibrary {
 
     func reportStream(_ id: String, viewing: UUID, kind: PlaybackReport.Kind, report: PlaybackReport, client: ChurnClient,
                       online: Bool = true, outlivedCopy: Bool = false) async {
+        if !outlivedCopy, let attempt = streamAttempts[id], let copy = title(id),
+           copy.downloadID == attempt, copy.isReady {
+            await reportPlayback(copy, viewing: viewing, kind: kind, report: report, client: client, online: online)
+            return
+        }
         // A preceding commentary stop can still be in flight after the file is gone.
         guard viewings[id] == viewing, activePlayback.contains(id) else { return }
         if kind == .stop { activePlayback.remove(id) }
@@ -1281,6 +1301,11 @@ final class OfflineLibrary {
     // Keep each viewer's latest stop independently of an evicted or completed
     // video. Only the credential that wrote it can send it.
     private func preserveReports(_ title: OfflineTitle) throws {
+        if let obsolete = title.supersededStop {
+            // Supersession must outlive the row when the old file resisted deletion.
+            try FileManager.default.createDirectory(at: retiredAcknowledgements, withIntermediateDirectories: true)
+            try Data([1]).write(to: retiredAcknowledgements.appending(path: obsolete.uuidString), options: .atomic)
+        }
         if title.unsent, acknowledged[title.id] != title, !hasReceipt(title),
            let pairing = title.positionPairing, !pairing.isEmpty {
             let owner = Data(SHA256.hash(data: Data("paired".utf8) + pairing))
@@ -1378,6 +1403,7 @@ final class OfflineLibrary {
         // A replacement can have a server seed older than this
         // stop. Only update that seed, never a newer local viewing.
         let ticks = stop.completed == true ? 0 : stop.resume.ticks
+        if let attempt = preparing[id] { preparationSeeds[attempt] = (owner, ticks) }
         if let copy = title(id), let destination = cookieFile(copy, owner: owner) {
             if client.token != nil && copy.positionPairing == pairing(client) {
                 if !copy.unsent && copy.positionID == nil && copy.finishedViewing == nil {
