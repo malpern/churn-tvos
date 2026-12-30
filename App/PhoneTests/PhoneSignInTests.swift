@@ -562,6 +562,11 @@ import Testing
         rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
         rig.model.accept(invitation)
         #expect(await eventually { rig.model.phase == .ready })
+        let oldAlert = WaitingDevice(code:"ABC123",deviceName:"Churn",expiresAt:"")
+        await rig.push.answered(oldAlert,false)
+        #expect(!rig.churn.requested("POST tv/pair/ABC123/deny"))
+        #expect(rig.model.waitingDevice == nil)
+        rig.model.deviceProblem = nil
         await rig.model.checkWaitingDevices()
         #expect(rig.model.waitingDevice == nil)
         #expect(await eventually { rig.churn.requested("POST tv/pair/ABC123/deny") })

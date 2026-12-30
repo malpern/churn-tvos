@@ -365,3 +365,13 @@ iPad and Apple TV apps. Items 1 to 8 are made on `malpern/churn` branch `ui/app-
 - Specific empty states ("No matches for …", with a clear-search action), and explicit handling
   of expired, used and refused pairing codes.
 - Empty rows such as Continue Watching are hidden rather than left blank.
+
+### Sign-in notifications
+
+Deploy the server that includes `churnSignIn.userId` before shipping the
+account-bound alert buttons. The server route test in
+`server/backend/test/sign-in-alerts.test.ts` checks the recipient in the
+APNs payload. The phone checks it against both the saved account and a
+live session. For notifications delivered before the update, verify that
+neither button sends an answer. An active app can offer a fresh request
+through its normal in-app confirmation.

@@ -210,7 +210,14 @@ public struct ChurnClient: Sendable, Equatable {
     }
 
     public func meta() async throws -> Meta { try await send(request(url("meta"))) }
-    public func session() async throws -> SessionResponse { try await send(request(url("auth/session"))) }
+    public func session() async throws -> SessionResponse {
+        let (data, response) = try await transport.send(request(url("auth/session")))
+        try Self.check(response, data)
+        var result = try JSONDecoder().decode(SessionResponse.self, from: data)
+        result.registrationRequired = result.authenticated &&
+            response.value(forHTTPHeaderField: "Churn-Registration-Required") == "true"
+        return result
+    }
     public func library() async throws -> LibraryResponse { try await send(request(url("library"))) }
     public func continueWatching() async throws -> ContinueWatchingResponse {
         try await send(request(url("library/resume")))

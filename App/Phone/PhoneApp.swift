@@ -39,7 +39,13 @@ struct PhoneApp: App {
             .sensoryFeedback(trigger: model.outcome) { _, outcome in
                 outcome.map { $0.succeeded ? .success : .error }
             }
-            .task { if !UnitTests.running { await model.start() } }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                guard phase == .active, !UnitTests.running else { return }
+                Task {
+                    if model.phase == .launching { await model.start() }
+                    else { await model.becameActive() }
+                }
+            }
             .task {
                 for await path in NWPathMonitor() {
                     model.offline.onCellular = path.status == .satisfied
@@ -63,7 +69,6 @@ struct PhoneApp: App {
         .onChange(of: scenePhase) { _, phase in
             // Closed with something on its way: look now and then for it.
             if phase == .background { ReadyNotifications.shared.scheduleCheck(waiting: model.activeCount > 0) }
-            if phase == .active { Task { await model.becameActive() } }
         }
         .backgroundTask(.appRefresh(ReadyNotifications.refreshTask)) {
             let waiting = await model.checkInBackground()

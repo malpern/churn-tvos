@@ -27,6 +27,7 @@ public struct AuthUser: Decodable, Sendable, Hashable {
 }
 
 public struct SessionResponse: Decodable, Sendable {
+    public internal(set) var registrationRequired: Bool?
     public let authenticated: Bool
     public let user: AuthUser?
     /// Churn can get new titles. False where nothing downloads, so the apps
@@ -52,7 +53,10 @@ public struct WaitingDevice: Decodable, Sendable, Hashable, Identifiable {
     public let expiresAt: String
     public var id: String { code }
 
-    public init(code: String, deviceName: String, expiresAt: String) {
+    public let alertUserId: String?
+
+    public init(code: String, deviceName: String, expiresAt: String, alertUserId: String? = nil) {
+        self.alertUserId = alertUserId
         self.code = code
         self.deviceName = deviceName
         self.expiresAt = expiresAt

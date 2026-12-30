@@ -22,6 +22,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// The arrival a tapped notice asked to open.
     var opened: String?
 
+	@ObservationIgnored private var generation = 0
     private var center: UNUserNotificationCenter { .current() }
 
     /// Asks once, the first time it matters.
@@ -30,17 +31,48 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
         _ = try? await center.requestAuthorization(options: [.alert, .sound])
     }
 
-    func post(_ arrivals: [Arrival], image: (String?) -> URL?) async {
-        guard !arrivals.isEmpty,
-              await center.notificationSettings().authorizationStatus == .authorized else { return }
+	static func submit(_ add: () async throws -> Void, valid: () -> Bool = { true }) async throws -> Bool {
+		try await add()
+		// A successful submission may have sounded already, even at expiry.
+		return valid()
+	}
+
+	func post(_ arrivals: [Arrival], valid: () -> Bool, image: (String?) -> URL?) async -> Set<String> {
+		guard !arrivals.isEmpty, !Task.isCancelled else { return [] }
+		let current = generation
+		let status = await center.notificationSettings().authorizationStatus
+		guard !Task.isCancelled, current == generation else { return [] }
+		var permitted = status == .authorized || status == .provisional
+		#if os(iOS)
+		if status == .ephemeral { permitted = true }
+		#endif
+		guard permitted else {
+			return status == .denied ? Set(arrivals.map(\.key)) : []
+		}
+		// One short artwork budget for the batch. Text delivery takes priority.
+		let artworkDeadline = ContinuousClock.now.advanced(by: .milliseconds(650))
+		var delivered = Set<String>()
         for arrival in arrivals {
+			if Task.isCancelled || generation != current || !valid() { break }
             let notice = ReadyNotice(arrival)
             let content = Self.content(notice)
-            if let url = image(notice.imageUrl), let poster = await Self.poster(url, id: notice.id) {
+			if ContinuousClock.now < artworkDeadline, let url = image(notice.imageUrl), let poster = await Self.poster(url, id: notice.id, until: artworkDeadline) {
                 content.attachments = [poster]
             }
-            try? await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
+			if Task.isCancelled || generation != current || !valid() { break }
+			do {
+				let accepted = try await Self.submit({
+					try await center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
+				}, valid: { generation == current && valid() })
+				if !accepted {
+					center.removePendingNotificationRequests(withIdentifiers: [notice.id])
+					center.removeDeliveredNotifications(withIdentifiers: [notice.id])
+					break
+				}
+				delivered.insert(arrival.key)
+			} catch { continue }
         }
+		return delivered
     }
 
     /// Arrivals respect Focus. Reserve Time Sensitive delivery for VPN warnings.
@@ -56,6 +88,7 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     /// Clears notices already seen in On Its Way, or after signing out.
     func clear() {
+		generation += 1
         center.getDeliveredNotifications { delivered in
             let ids = delivered.map(\.request)
                 .filter { ReadyNotice.key(id: $0.identifier, userInfo: $0.content.userInfo) != nil }
@@ -65,10 +98,25 @@ final class ReadyNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// The poster, saved where the notification can take it (it moves the file).
-    private static func poster(_ url: URL, id: String) async -> UNNotificationAttachment? {
-        // URLSession.shared sends Churn's session cookie, which signing in set.
-        guard let (data, response) = try? await URLSession.shared.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200, Self.isImage(data) else { return nil }
+	static func posterBytes(load: @escaping @Sendable () async -> Data?,
+							expire: @escaping @Sendable () async -> Void) async -> Data? {
+		await withTaskGroup(of: Data?.self) { group in
+			group.addTask { await load() }
+			group.addTask { await expire(); return nil }
+			defer { group.cancelAll() }
+			return await group.next() ?? nil
+		}
+	}
+
+	private static func poster(_ url: URL, id: String, until deadline: ContinuousClock.Instant) async -> UNNotificationAttachment? {
+		let bytes = await posterBytes {
+			guard let (data, response) = try? await URLSession.shared.data(from: url),
+				  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+			return data
+		} expire: {
+			try? await Task.sleep(until:deadline, clock:.continuous)
+		}
+		guard let data = bytes, !Task.isCancelled, Self.isImage(data) else { return nil }
         let file = FileManager.default.temporaryDirectory
             .appending(path: "\(id.replacingOccurrences(of: ":", with: "-"))-\(UUID().uuidString).jpg")
         guard (try? data.write(to: file)) != nil else { return nil }
@@ -185,7 +233,7 @@ final class RemotePush: RemotePushing {
               !code.isEmpty else { return nil }
         let name = info["deviceName"] as? String
         return WaitingDevice(code: code, deviceName: name?.isEmpty == false ? name! : String(localized: "the TV"),
-                             expiresAt: "")
+                             expiresAt: "", alertUserId: info["userId"] as? String)
     }
 
     func register() {
