@@ -43,7 +43,9 @@ struct CrossDeviceResumeTests {
             let playerModel = fixture.phoneModel(transport: transport, offline: offline)
             await playerModel.start()
             try #require(!playerModel.reachable)
-            try await watchAndSeek(offline, id: fixture.itemID)
+            // Match PhoneApp: losing connectivity does not remove the pairing.
+            let client = try #require(playerModel.client)
+            try await watchAndSeek(offline, id: fixture.itemID, client: client)
 
             // Simulate the next launch while still offline. The queued stop
             // must survive both reopening the shelf and a failed delivery.
@@ -70,10 +72,10 @@ struct CrossDeviceResumeTests {
         await cleanUp(library, id: fixture.itemID)
     }
 
-    private func watchAndSeek(_ library: OfflineLibrary, id: String) async throws {
+    private func watchAndSeek(_ library: OfflineLibrary, id: String, client: ChurnClient) async throws {
         let controller = AVPlayerViewController()
         let session = ItemSession(request: PlayRequest(itemId: id, title: "Holiday Resume"),
-                                  client: nil, offline: library, churnPosition: nil, coordinate: { _, _ in })
+                                  client: client, offline: library, churnPosition: nil, coordinate: { _, _ in })
         defer { session.close() }
         var failure: String?
         session.failed = { failure = $0 }
@@ -169,7 +171,7 @@ private struct ResumeFixture {
 
 #if os(iOS)
 /// Disconnect just the iPhone client. The fixture is still reachable by the
-/// other devices, and the phone player has no network client while offline.
+/// other devices, and the paired phone client stays disconnected while offline.
 private final class DisconnectableTransport: HTTPTransport {
     private let network: URLSessionTransport
     private let offline = Mutex(false)
