@@ -77,11 +77,29 @@ jobs:
           trap 'xcrun simctl delete "$simulator" || echo "::warning::Could not delete CI simulator $simulator"' EXIT
           xcrun simctl list devices available | grep -F "$simulator"
           run_dir=$(mktemp -d "$RUNNER_TEMP/churn-ios.XXXXXX")
-          result="$run_dir/ChurnPhone.xcresult"
-          if ! "${build[@]}" xcodebuild test -project App/Churn.xcodeproj -scheme ChurnPhone \
-            -destination "platform=iOS Simulator,id=$simulator" \
-            -parallel-testing-enabled YES -parallel-testing-worker-count 2 \
-            -only-testing:ChurnPhoneTests -resultBundlePath "$result" -quiet; then
-            xcrun xcresulttool get test-results summary --path "$result" || true
-            exit 1
-          fi
+          # Hundreds of tests starting video players and sign-ins together on
+          # the same main actor can starve both. Keep random, parallel execution
+          # within each group. Derive the exclusions from the exact same list
+          # so new suites always run in the remaining group.
+          groups=(PhonePlayerTests CompletionHistoryTests)
+          playback=()
+          remaining=(-only-testing:ChurnPhoneTests)
+          for suite in "${groups[@]}"; do
+            playback+=("-only-testing:ChurnPhoneTests/$suite")
+            remaining+=("-skip-testing:ChurnPhoneTests/$suite")
+          done
+          run_group() {
+            local result="$run_dir/$1.xcresult"
+            shift
+            if ! "${build[@]}" xcodebuild test -project App/Churn.xcodeproj -scheme ChurnPhone \
+              -destination "platform=iOS Simulator,id=$simulator" \
+              -parallel-testing-enabled YES -parallel-testing-worker-count 2 \
+              "$@" -resultBundlePath "$result" -quiet; then
+              xcrun xcresulttool get test-results summary --path "$result" || true
+              return 1
+            fi
+            xcrun xcresulttool get test-results summary --path "$result" |
+              jq -e '.passedTests > 0 and .failedTests == 0'
+          }
+          run_group playback "${playback[@]}"
+          run_group remaining "${remaining[@]}"
