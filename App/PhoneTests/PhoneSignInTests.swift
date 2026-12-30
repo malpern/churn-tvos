@@ -152,12 +152,13 @@ import Testing
         return rig
     }
 
-    @Test func approvingSignsInAndSavesIt() async {
+    @Test(.timeLimit(.minutes(1))) func approvingSignsInAndSavesIt() async {
         let rig = rigAtSignIn()
         rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
         let page = FakeApprovalPage()
         rig.model.signIn(presenting: page)
-        #expect(await eventually(.seconds(30)) { rig.model.phase == .ready && !rig.model.library.isEmpty })
+        await rig.model.waitForPairing()
+        #expect(rig.model.phase == .ready && !rig.model.library.isEmpty)
         #expect(page.opened == [URL(string: "https://churn.test/pair/ABC123")!])
         #expect(rig.store.saved?.current?.token == "new-token")
         #expect(rig.store.saved?.current?.userId == "sam")
@@ -287,14 +288,15 @@ import Testing
         #expect(rig.store.saved == nil)
     }
 
-    @Test func theDemoSavesNothing() async {
+    @Test(.timeLimit(.minutes(1))) func theDemoSavesNothing() async {
         let rig = PhoneRig(demo: true)
         rig.model.phase = .signIn(StubChurn.baseURL)
         rig.churn.answer("POST tv/pair/start", Fixture.pairing())
         rig.churn.answer("GET tv/pair/ABC123", Fixture.approved)
         let page = FakeApprovalPage()
         rig.model.signIn(presenting: page)
-        #expect(await eventually { rig.model.phase == .ready && !rig.model.library.isEmpty })
+        await rig.model.waitForPairing()
+        #expect(rig.model.phase == .ready && !rig.model.library.isEmpty)
         #expect(page.opened.isEmpty)
         #expect(rig.store.saved == nil)
     }
