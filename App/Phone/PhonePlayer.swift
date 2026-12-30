@@ -383,7 +383,9 @@ final class ItemSession {
                     self?.replaySaveFailed()
                 }
             } else {
-                await offline.reportStream(itemId, viewing: viewing, kind: kind, report: report, client: client)
+                await offline.reportStream(itemId, viewing: viewing, kind: kind, report: report, client: client) {
+                    self?.replaySaveFailed()
+                }
             }
         }
         return Source(item: stream.playerItem(),

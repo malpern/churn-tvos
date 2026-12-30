@@ -590,6 +590,7 @@ final class OfflineLibrary {
         acknowledged.removeAll()
         streaming.removeAll()
         streamAttempts.removeAll()
+        preparing.removeAll()
         preparationSeeds.removeAll()
         cookieOwners.removeAll()
         pendingWrites.removeAll()
@@ -913,10 +914,11 @@ final class OfflineLibrary {
     }
 
     func reportStream(_ id: String, viewing: UUID, kind: PlaybackReport.Kind, report: PlaybackReport, client: ChurnClient,
-                      online: Bool = true, outlivedCopy: Bool = false) async {
+                      online: Bool = true, outlivedCopy: Bool = false,
+                      replayFailed: @MainActor () -> Void = {}) async {
         if !outlivedCopy, let attempt = streamAttempts[id], let copy = title(id),
            copy.downloadID == attempt, copy.isReady || (client.token != nil && kind != .start) {
-            await reportPlayback(copy, viewing: viewing, kind: kind, report: report, client: client, online: online)
+            await reportPlayback(copy, viewing: viewing, kind: kind, report: report, client: client, online: online, replayFailed: replayFailed)
             return
         }
         // A preceding commentary stop can still be in flight after the file is gone.
@@ -944,14 +946,22 @@ final class OfflineLibrary {
             let resume = CookieResume(id: viewing, owner: owner, ticks: report.positionTicks, report: stopped(report))
             do { saved = try retire(id, resume) }
             catch {
+                if let prior = retiredStop(id,owner), prior.resume.id != viewing {
+                    try? markObsolete(prior.resume.id)
+                }
                 pendingRetired[file] = RetiredStop(item:id, resume:resume)
                 problems[id] = OfflineStorage.failureMessage(error)
+                replayFailed()
                 return
             }
         }
         _ = await ordered(id) { [self] in
             guard generation == downloadGeneration, owner == reportingOwner(client, cookie: sessionCookie(client)) else { return false }
-            if let saved, (try? Data(contentsOf: file)) != saved { return false }
+            if let saved, (try? Data(contentsOf: file)) != saved {
+                // Progress or stop can already have persisted a more recent
+                // position for the very same stream while start was queued.
+                guard kind == .start, retiredStop(id,owner)?.resume.id == viewing else { return false }
+            }
             guard kind != .progress || (viewings[id] == viewing && activePlayback.contains(id)) else { return true }
             guard online, (try? await client.report(itemId: id, kind, report, viewing: kind == .stop && saved != nil ? viewing : nil,
                                             expectedCookie: pinned)) != nil else { return false }
@@ -995,7 +1005,7 @@ final class OfflineLibrary {
         }
         // Commentary continues as a stream after the saved copy disappears.
         if !matches(title, viewing: viewing), let client {
-            await reportStream(title.id, viewing: viewing, kind: kind, report: report, client: client, online: online, outlivedCopy: true)
+            await reportStream(title.id, viewing: viewing, kind: kind, report: report, client: client, online: online, outlivedCopy: true, replayFailed: replayFailed)
             return
         }
         let preserve = cookieOnly || protectedPosition(title.id, owner: owners[viewing])
@@ -1006,8 +1016,7 @@ final class OfflineLibrary {
                                       supersedes: retiredStop(title.id, owner, includingSource: true)?.resume.id)
             do {
                 try writeResume(record, to: file)
-                pendingRetired[retiredFile(title.id, owner)] = nil
-                try? FileManager.default.removeItem(at: retiredFile(title.id, owner))
+                discardRetired(title.id,owner:owner)
             }
             catch {
                 pendingWrites[file] = record
@@ -1066,8 +1075,7 @@ final class OfflineLibrary {
                 shelf = updated
                 if let owner = identity, let file = cookieFile(title, owner: owner) {
                     pendingWrites[file] = nil
-                    pendingRetired[retiredFile(title.id, owner)] = nil
-                    try? FileManager.default.removeItem(at: retiredFile(title.id, owner))
+                    discardRetired(title.id,owner:owner)
                     try? FileManager.default.removeItem(at: file)
                 }
                 if let oldReceipt { try? FileManager.default.removeItem(at: oldReceipt) }
@@ -1091,6 +1099,7 @@ final class OfflineLibrary {
                        let key = previous.positionID, previous.positionPairing == current.positionPairing {
                         let stop = CookieResume(id: position, owner: identity, ticks: report.positionTicks, report: stopped(report))
                         do {
+                            guard safeOutbox else { throw CocoaError(.fileWriteInvalidFileName) }
                             try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
                             try JSONEncoder().encode(stop).write(to: recoveryFile(key), options: .atomic)
                         } catch { problems[title.id] = OfflineStorage.failureMessage(error) }
@@ -1259,7 +1268,7 @@ final class OfflineLibrary {
     }
 
     private func recoverPositions() {
-        guard !shelf.unreadable else { return }
+        guard !shelf.unreadable, safeOutbox else { return }
         for title in shelf.unsent {
             guard let key = title.positionID, title.finishedViewing == nil,
                   let pairing = title.positionPairing, !pairing.isEmpty,
@@ -1305,10 +1314,18 @@ final class OfflineLibrary {
     @ObservationIgnored private var pendingRetired: [URL: RetiredStop] = [:]
 
     private var outbox: URL { directory.appending(path: "pending-stops") }
+    private var safeOutbox: Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath:outbox.path)) == nil
+    }
+    private func discardRetired(_ item: String, owner: Data) {
+        let file = retiredFile(item,owner)
+        pendingRetired[file] = nil
+        if safeOutbox { try? FileManager.default.removeItem(at:file) }
+    }
 
     private func retiredStop(_ id: String, _ owner: Data, includingSource: Bool = false) -> RetiredStop? {
         if let pending = pendingRetired[retiredFile(id,owner)] { return pending }
-        guard let data = try? Data(contentsOf: retiredFile(id,owner)),
+        guard safeOutbox, let data = try? Data(contentsOf: retiredFile(id,owner)),
               let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
               stop.item == id, stop.resume.owner == owner, includingSource || !stillOnShelf(stop),
               !FileManager.default.fileExists(atPath: acknowledgement(stop).path) else { return nil }
@@ -1335,6 +1352,7 @@ final class OfflineLibrary {
 
     @discardableResult
     private func retire(_ item: String, _ resume: CookieResume, completed: Bool = false, source: OfflineTitle? = nil) throws -> Data {
+        guard safeOutbox else { throw CocoaError(.fileWriteInvalidFileName) }
         let data = try JSONEncoder().encode(RetiredStop(item: item, resume: resume, completed: completed,
                                                        source: source.flatMap(cookieFolder)?.lastPathComponent))
         try FileManager.default.createDirectory(at: outbox, withIntermediateDirectories: true)
@@ -1380,6 +1398,9 @@ final class OfflineLibrary {
                 // Keep damaged bytes isolated until sign-out. A read error,
                 // unlike malformed JSON, can still be temporary and must retry.
                 let quarantine = outbox.appending(path:"quarantine")
+                guard safeOutbox, (try? manager.destinationOfSymbolicLink(atPath:quarantine.path)) == nil else {
+                    throw CocoaError(.fileWriteInvalidFileName)
+                }
                 try manager.createDirectory(at:quarantine, withIntermediateDirectories:true)
                 try manager.moveItem(at:file, to:quarantine.appending(path:UUID().uuidString))
                 continue
@@ -1395,14 +1416,14 @@ final class OfflineLibrary {
         for stop in pendingRetired.values where stop.resume.owner == owner {
             try? retire(stop.item, stop.resume)
         }
-        guard let files = try? manager.contentsOfDirectory(at: outbox, includingPropertiesForKeys: nil) else { return }
+        guard safeOutbox, let files = try? manager.contentsOfDirectory(at: outbox, includingPropertiesForKeys: nil) else { return }
         for file in files {
-            guard let data = try? Data(contentsOf: file),
+            guard safeOutbox, (try? manager.destinationOfSymbolicLink(atPath:file.path)) == nil, let data = try? Data(contentsOf: file),
                   let stop = try? JSONDecoder().decode(RetiredStop.self, from: data),
                   stop.resume.owner == owner, let report = stop.resume.report else { continue }
             let id = stop.item
             _ = await ordered(id) { [self] in
-                guard generation == downloadGeneration, resumeOwner(client) == owner, pendingRetired[file] == nil,
+                guard safeOutbox, generation == downloadGeneration, resumeOwner(client) == owner, pendingRetired[file] == nil,
                       !activePlayback.contains(id), opening[id] == nil,
                       (try? Data(contentsOf: file)) == data else { return false }
                 let receipt = acknowledgement(stop)
@@ -1487,6 +1508,7 @@ final class OfflineLibrary {
     private func invalidateDuplicate(_ title: OfflineTitle) throws {
         guard let pairing = title.positionPairing, let id = title.finishedViewing ?? title.positionID else { return }
         let owner = Data(SHA256.hash(data: Data("paired".utf8) + pairing))
+        guard safeOutbox else { throw CocoaError(.fileWriteInvalidFileName) }
         let file = retiredFile(title.id, owner)
         let data: Data
         do { data = try Data(contentsOf: file) }

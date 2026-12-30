@@ -1903,7 +1903,37 @@ private final class WaitingForStop: HTTPTransport {
         #expect(library.title("j2")?.unsent == false)
     }
 
-    @Test func replayAfterRemovalSurvivesTermination() async throws {
+    @Test func linkedOutboxIsNotUsed() throws {
+        let rig = try LibraryRig()
+        defer { rig.stop() }
+        let manager = FileManager.default
+        let other = rig.folder.appending(path:"other")
+        try manager.createDirectory(at:other,withIntermediateDirectories:true)
+        try manager.createSymbolicLink(at:rig.folder.appending(path:"pending-stops"),withDestinationURL:other)
+        let sentinel = other.appending(path:"recover-other")
+        try Data([1]).write(to:sentinel)
+        _ = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
+        #expect(manager.fileExists(atPath:sentinel.path))
+    }
+
+    @Test func suspendedPreparationDoesNotBlockNextAccount() async throws {
+        let rig = try LibraryRig()
+        defer { rig.stop() }
+        let library = rig.offline
+        let transport = WaitingForStop(rig.server)
+        defer { transport.release() }
+        let slow = ChurnClient(baseURL:StubChurn.baseURL,token:"sam",transport:transport)
+        let first = Task { await library.download("j1",seriesId:nil,client:slow) }
+        try #require(await eventually { transport.waiting != nil })
+        library.prepareSignOut()
+        let next = ChurnClient(baseURL:StubChurn.baseURL,token:"lee",transport:rig.server)
+        await library.download("j1",seriesId:nil,client:next)
+        #expect(rig.server.requested("GET playback/items/j1"))
+        transport.release()
+        await first.value
+    }
+
+    @Test(arguments:[true,false]) func replayAfterRemovalSurvivesTermination(readOnly: Bool) async throws {
         let rig = try LibraryRig(savedEpisodes:true)
         defer { rig.stop() }
         let library = rig.offline
@@ -1913,9 +1943,14 @@ private final class WaitingForStop: HTTPTransport {
         await library.remove(item.id)
         let next = library.beginViewing(item.id,stream:true,client:client)
         item.positionTicks = 77
-        await library.reportStream(item.id,viewing:next,kind:.start,report:item.stopReport,client:client)
+        let folder = rig.folder.appending(path:"pending-stops")
+        if readOnly { try FileManager.default.setAttributes([.posixPermissions:0o500],ofItemAtPath:folder.path) }
+        defer { try? FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path) }
+        var warned = false
+        await library.reportStream(item.id,viewing:next,kind:.start,report:item.stopReport,client:client) { warned = true }
+        #expect(warned == readOnly)
         let restored = OfflineLibrary(directory:rig.folder,sessions:nil,artwork:rig.server)
-        #expect(restored.retiredPosition(item.id,client:client) == 77)
+        #expect(restored.retiredPosition(item.id,client:client) == (readOnly ? nil : 77))
         await restored.syncLocalPositions(client)
         #expect(!rig.server.requested("PUT playback/items/j1/stop"))
     }
@@ -2027,8 +2062,9 @@ private final class WaitingForStop: HTTPTransport {
         #expect(rig.server.requests.count == 1)
     }
 
-    @Test(arguments: [false, true])
-    func queuedStreamStartMustPrecedeItsStop(downloaded: Bool) async throws {
+    @Test(arguments: ["none","saved","removed"])
+    func queuedStreamStartMustPrecedeItsStop(mode: String) async throws {
+        let downloaded = mode != "none"
         let rig = try LibraryRig(savedEpisodes: downloaded)
         defer { rig.stop() }
         let library = rig.offline
@@ -2040,8 +2076,14 @@ private final class WaitingForStop: HTTPTransport {
         let old = library.beginViewing("j1", stream: true)
         let previous = Task { await library.reportStream("j1", viewing: old, kind: .stop, report: report, client: slow) }
         try #require(await eventually { transport.waiting != nil })
+        if mode == "removed" {
+            let title = try #require(library.title("j1"))
+            library.finishEpisode(title,viewing:library.beginViewing(title.id),ticks:42,client:client)
+            await library.remove(title.id)
+        }
         let key = library.beginViewing("j1", stream: true)
         func send(_ kind: PlaybackReport.Kind) async {
+            let report = PlaybackReport(positionTicks: kind == .start ? 5 : 42, playSessionId:"stream", mediaSourceId:nil, isPaused:true, playbackMethod:"direct")
             if let title = library.title("j1") {
                 await library.reportPlayback(title, viewing: key, kind: kind, report: report, client: client)
             } else {

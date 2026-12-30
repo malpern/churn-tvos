@@ -75,7 +75,7 @@ import Testing
             abs((saved.shelf.unsent.first?.positionTicks ?? 0) - Ticks.ticks(4)) < Ticks.ticks(0.1)
         }, "Closing the player should save its seek position for later delivery")
 
-        #expect(!server.api.requests.contains { $0.hasPrefix("POST playback/") })
+        #expect(!server.api.requests.contains { $0.hasPrefix("POST playback/") || $0.hasPrefix("PUT playback/") })
 
         // A new model and shelf stand in for the next app launch. A failed
         // sync must leave the saved position on disk for the next refresh.
