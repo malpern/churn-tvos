@@ -7,10 +7,10 @@ import Testing
 /// Each request takes a quarter of a second, so these stay few.
 @MainActor
 @Suite struct DemoServerTests {
-    private func demoRig() -> (PhoneModel, MemoryPairingStore) {
+    private func demoRig(_ transport: any HTTPTransport = DemoServer()) -> (PhoneModel, MemoryPairingStore) {
         let store = MemoryPairingStore()
         let model = PhoneModel(services: PhoneServices(
-            transport: DemoServer(), store: store, defaults: freshDefaults(), cookies: MemoryCookieJar(),
+            transport: transport, store: store, defaults: freshDefaults(), cookies: MemoryCookieJar(),
             notices: FakeNotices(), activity: FakeActivity(),
             offline: OfflineLibrary(directory: freshFolder(), sessions: nil, artwork: StubChurn()),
             builtInServer: nil, demo: true, wait: { _ in try Task.checkCancellation() }))
@@ -93,7 +93,8 @@ import Testing
     }
 
     @Test func gettingAMovieInTheDemoStartsADownload() async throws {
-        let (model, _) = demoRig()
+        let transport = OverlappingMovies()
+        let (model, _) = demoRig(transport)
         await model.start()
 		try #require(await model.signInHere(Demo.baseURL) { _ in })
 		let client = try #require(model.client)
@@ -104,6 +105,7 @@ import Testing
 		let first = Task { await model.get(dune) }
 		await model.get(other)
 		await first.value
+		#expect(await transport.overlapped)
 		let second = try #require(model.arrivals[other.key])
 		#expect(second.started == true)
 		#expect(second.arrId != model.arrivals[dune.key]?.arrId)
@@ -113,5 +115,32 @@ import Testing
             Issue.record("expected a download, got \(model.status(of: arrival))")
             return
         }
+    }
+}
+
+/// Hold the first movie until the second request reaches the same transport.
+private actor OverlappingMovies: HTTPTransport {
+    private let demo = DemoServer()
+    private let release = AsyncStream<Void>.makeStream()
+    private var waiting = false
+    private(set) var overlapped = false
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if request.httpMethod == "POST", request.url?.lastPathComponent == "requests" {
+            if waiting {
+                overlapped = true
+                release.continuation.finish()
+            } else {
+                waiting = true
+                let timer = Task { [release] in
+                    try await Task.sleep(for: .seconds(15))
+                    release.continuation.finish()
+                }
+                defer { timer.cancel(); waiting = false }
+                for await _ in release.stream {}
+                guard overlapped else { throw URLError(.timedOut) }
+            }
+        }
+        return try await demo.send(request)
     }
 }
