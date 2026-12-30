@@ -162,10 +162,14 @@ public struct ChurnClient: Sendable, Equatable {
         guard token == nil, let transport = transport as? URLSessionTransport else { return nil }
         let config = transport.session.configuration
         guard config.httpShouldSetCookies,
-              let matches = config.httpCookieStorage?.cookies(for: url("playback/items"))?.filter({
-                  $0.name == "churn_session" && !$0.value.isEmpty
+              let matches = config.httpCookieStorage?.cookies?.filter({
+                  $0.name == "churn_session" && !$0.value.isEmpty &&
+                  $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == baseURL.host
               }), matches.count == 1 else { return nil }
-        return matches.first
+        guard let cookie = matches.first, config.httpCookieStorage?.cookies(for: url("playback/items"))?.contains(where: {
+            $0.name == cookie.name && $0.value == cookie.value
+        }) == true else { return nil }
+        return cookie
     }
 
     // MARK: Requests
@@ -273,8 +277,19 @@ public struct ChurnClient: Sendable, Equatable {
         }
     }
 
-    public func report(itemId: String, _ kind: PlaybackReport.Kind, _ report: PlaybackReport) async throws {
-        let req = try request(url("playback/items/\(itemId)/\(kind.rawValue)"), method: "POST", body: report)
+    public func report(itemId: String, _ kind: PlaybackReport.Kind, _ report: PlaybackReport,
+                       viewing: UUID? = nil, expectedCookie: HTTPCookie? = nil) async throws {
+        let query = viewing.map { [URLQueryItem(name: "viewing", value: $0.uuidString)] } ?? []
+        let endpoint = url("playback/items/\(itemId)/\(kind.rawValue)", query: query)
+        var req = try request(endpoint, method: "POST", body: report)
+        if token == nil, let transport = transport as? URLSessionTransport {
+            let jar = transport.session.configuration.httpCookieStorage
+            let matches = jar?.cookies(for: endpoint)?.filter { $0.name == "churn_session" } ?? []
+            guard let expected = expectedCookie ?? automaticSessionCookie, matches.count == 1,
+                  matches.first?.value == expected.value else { throw URLError(.userAuthenticationRequired) }
+            req.httpShouldHandleCookies = false
+            req.setValue(HTTPCookie.requestHeaderFields(with: [expected])["Cookie"], forHTTPHeaderField: "Cookie")
+        }
         let (data, response) = try await transport.send(req)
         try Self.check(response, data)
     }

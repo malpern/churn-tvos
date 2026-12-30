@@ -969,9 +969,26 @@ private final class WaitingForStop: HTTPTransport {
         let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show"), client: client,
                                   offline: reopened, churnPosition: nil, coordinate: { _, _ in })
         #expect(session.resumePosition(first, server: 99) == 99)
+        #expect(session.resumePosition(first, server: nil) == 42)
     }
 
-    @Test(arguments: [404, 200])
+    @Test func itemScopedCookieCannotChangeTheReportAccount() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let jar = try #require(session.configuration.httpCookieStorage)
+        let client = ChurnClient(baseURL: StubChurn.baseURL, transport: URLSessionTransport(session: session))
+        let cookie = try #require(client.signedIn(with: "sam-cookie").sessionCookie)
+        jar.setCookie(cookie)
+        var properties = try #require(cookie.properties)
+        properties[.path] = "/api/v1/playback/items/j1"
+        properties[.value] = "other-cookie"
+        jar.setCookie(try #require(HTTPCookie(properties: properties)))
+        #expect(client.automaticSessionCookie == nil)
+    }
+
+    @Test(arguments: [404, 405, 200])
     func unsupportedCompletionDoesNotBlockAnOrdinaryStop(status: Int) async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
@@ -986,7 +1003,9 @@ private final class WaitingForStop: HTTPTransport {
                                defaults: freshDefaults(), cookies: MemoryCookieJar(), notices: FakeNotices(),
                                activity: FakeActivity(), offline: library, spotlight: nil))
         await model.start()
-        #expect(library.title("j1")?.unsent == true)
+        #expect(library.title("j1")?.unsent == (status == 200))
+        #expect(rig.server.requested("POST playback/items/j1/stop") == (status != 200))
+        #expect(library.playableURL("j1") != nil)
         #expect(rig.server.requested("POST playback/items/j2/stop"))
         #expect(library.title("j2")?.unsent == false)
     }
@@ -1010,6 +1029,22 @@ private final class WaitingForStop: HTTPTransport {
         #expect(library.title("j1")?.unsent == true)
         #expect(rig.server.requested("PUT playback/items/j2/stop"))
         #expect(library.title("j2") == nil)
+    }
+
+    @Test func liveStopRetryUsesThePersistedPositionID() async throws {
+        let rig = try LibraryRig(savedEpisodes: true)
+        defer { rig.stop() }
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
+        let first = try #require(rig.offline.title("j1"))
+        rig.server.lose("POST playback/items/j1/stop")
+        await rig.offline.reportPlayback(first, viewing: rig.offline.beginViewing(first.id), kind: .stop,
+                                         report: first.stopReport, client: client)
+        let recovered = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
+        let pending = try #require(recovered.shelf.unsent.first)
+        let id = try #require(pending.positionID)
+        #expect(await recovered.syncPosition(pending, client: client))
+        #expect(rig.server.queries == Array(repeating: "viewing=" + id.uuidString, count: 2))
+        #expect(recovered.playableURL(first.id) != nil)
     }
 
     @Test func ordinaryStopRetriesOnlyTheShelfWrite() async throws {
@@ -1273,7 +1308,7 @@ private final class WaitingForStop: HTTPTransport {
         #expect(reopened.title("j1") == nil)
     }
 
-    @Test func changedWatchStateRetiresTheOldStopWithoutDeletingTheFile() async throws {
+    @Test func uncertainDeliveryPreservesTheDownloadAndPendingStop() async throws {
         let rig = try LibraryRig(savedEpisodes: true)
         defer { rig.stop() }
         let client = ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server)
@@ -1282,11 +1317,11 @@ private final class WaitingForStop: HTTPTransport {
         library.finishEpisode(first, viewing: library.beginViewing(first.id), ticks: 42, client: client)
         let pending = try #require(library.shelf.unsent.first)
         rig.server.answer("PUT playback/items/j1/stop", status: 409,
-                          ["error": ["code": "viewing_superseded", "message": "Watch state changed"]])
-        #expect(await library.syncPosition(pending, client: client))
+                          ["error": ["code": "viewing_uncertain", "message": "Watch state changed"]])
+        #expect(await !library.syncPosition(pending, client: client))
         let reopened = OfflineLibrary(directory: rig.folder, sessions: nil, artwork: rig.server)
-        #expect(reopened.shelf.unsent.isEmpty)
-        #expect(reopened.title(first.id)?.finishedViewing == nil)
+        #expect(reopened.shelf.unsent == [pending])
+        #expect(reopened.title(first.id)?.finishedViewing == pending.finishedViewing)
         #expect(reopened.playableURL(first.id) != nil)
     }
 
@@ -1434,7 +1469,7 @@ private final class WaitingForStop: HTTPTransport {
         let ticks = try #require(rig.server.body(of: "POST playback/items/j1/start")?["positionTicks"] as? Int)
         #expect(ticks < Ticks.ticks(1))
         #expect(rig.server.requested("POST playback/items/j1/stop"))
-        #expect(rig.offline.localResume(first, client: client) == nil)
+        #expect(rig.offline.localResume(first, client: client, server: 99) == 99)
     }
 
     @Test func cookieClientCanReportWithoutConfirmingPairedCleanup() async throws {
