@@ -51,6 +51,7 @@ let base = URL(string: "https://churn.example.net")!
         let request = try #require(fake.requests.first)
         #expect(request.url?.absoluteString == "https://churn.example.net/api/v1/library")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer device-token")
+        #expect(!request.httpShouldHandleCookies)
     }
 
     @Test func asksChurnToOpenATitleOnAClosedTV() async throws {
