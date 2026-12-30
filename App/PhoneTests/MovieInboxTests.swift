@@ -1979,7 +1979,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = paired()
 		fx.inboxOutage()
 		fx.revoke()
-		await fx.background(8)
+		await fx.background(60)
 		#expect(fx.phase != .ready)
 		#expect(fx.store.saved == nil)
 		#expect(fx.client == nil)

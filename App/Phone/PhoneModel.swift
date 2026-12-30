@@ -134,7 +134,7 @@ final class PhoneModel {
     @ObservationIgnored private var downloadsKnown = false
     /// When the library was last loaded. Internal so tests can age it.
     @ObservationIgnored var lastLibraryCheck = Date.distantPast
-	@ObservationIgnored private var lastLibraryAttempt = Date.distantPast
+	@ObservationIgnored private var lastAttempt = Date.distantPast
     /// Open this long with no reload: look again, for what others added.
     static let libraryMaxAge: TimeInterval = 300
     /// Back in front after this long: look again.
@@ -1347,7 +1347,7 @@ final class PhoneModel {
 		libraryLoaded = false
 		destination = nil
 		lastLibraryCheck = .distantPast
-		lastLibraryAttempt = .distantPast
+		lastAttempt = .distantPast
 	}
 
 	@discardableResult
@@ -1506,7 +1506,7 @@ final class PhoneModel {
 		if foreground && (mustVerify || offlineLaunch) {
 			guard await validateRestoredSession(foreground:foreground), generation == signOuts else { return }
 		}
-		lastLibraryAttempt = .now
+		lastAttempt = .now
         // First, where anything watched offline stopped, so Continue
         // Watching (here and on the TV) includes it.
         await sendOfflinePositions(client)
@@ -1545,6 +1545,7 @@ final class PhoneModel {
         if let requests { requested = requests }
 		if response?.state == .ok, requests != nil {
 			lastLibraryCheck = .now
+			lastAttempt = .distantPast
 			completed()
 			#if os(iOS)
 			if !demo { defaults.set(lastLibraryCheck, forKey: receiptKey + ".lastCheck") }
@@ -2065,11 +2066,11 @@ final class PhoneModel {
 			  generation == signOuts, !offlineLaunch, !mustVerify else { return }
         let now = Date.now
         let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
-											at: now, lastCheck: max(lastLibraryCheck,lastLibraryAttempt))
+											at: now, lastCheck: max(lastLibraryCheck,lastAttempt))
         if latest != downloads { downloads = latest }
         downloadsKnown = true
         syncWithChurn()
-		if due || (now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastLibraryAttempt) >= 60) {
+		if due || (now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60) {
             await refresh()
         } else {
             await updateActivity()
