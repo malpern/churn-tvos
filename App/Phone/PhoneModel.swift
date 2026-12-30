@@ -838,17 +838,23 @@ final class PhoneModel {
     /// may have been launched in the background for this, before it has
     /// opened anyone's library, so the saved sign-in is used directly.
     func answerFromAlert(_ device: WaitingDevice, allow: Bool) async {
-        guard !demo else { return }
-        let client = client ?? store.load().flatMap { saved in
-            saved.current.map { ChurnClient(baseURL: saved.baseURL, token: $0.token, transport: transport) }
-        }
-        guard let client else { return }
-        answeredDevices.insert(device.code)
-        if waitingDevice?.code == device.code { waitingDevice = nil }
+        // A notification may outlive its pairing. Bind both actions to the
+        // original recipient and recheck the session after a cold launch.
+        guard !demo, let recipient = device.alertUserId,
+              !recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let saved = store.load(), let person = saved.current, person.userId == recipient else { return }
+        let generation = signOuts
+        let client = ChurnClient(baseURL: saved.baseURL, token: person.token, transport: transport)
         do {
+            let auth = try await client.session()
+            guard !Task.isCancelled, generation == signOuts, store.load() == saved,
+                  auth.authenticated, auth.user?.id == recipient else { return }
+            answeredDevices.insert(device.code)
+            if waitingDevice?.code == device.code { waitingDevice = nil }
             if allow { try await client.approveDevice(device) } else { try await client.denyDevice(device) }
         } catch {
             // Shown the next time the app is opened.
+            guard generation == signOuts, store.load() == saved else { return }
             if allow { deviceProblem = Self.describe(error, signingIn: device.deviceName) }
         }
     }

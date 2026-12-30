@@ -121,7 +121,16 @@ import Testing
 
     // MARK: Sign In and Don't Allow on the alert
 
-    static let alertDevice = WaitingDevice(code: "ABC123", deviceName: "Living Room TV", expiresAt: "")
+    static let alertDevice = WaitingDevice(code: "ABC123", deviceName: "Living Room TV", expiresAt: "", alertUserId: "sam")
+
+    @Test(arguments:[true,false]) func oldAlertCannotAnswerAsTheNewAccount(allow: Bool) async throws {
+        let rig = PhoneRig(signedIn: household())
+        for data in [["code":"ABC123","userId":"lee"], ["code":"ABC123"]] {
+            let device = try #require(RemotePush.device(["churnSignIn":data]))
+            await rig.push.answered(device, allow)
+        }
+        #expect(rig.churn.requests.isEmpty)
+    }
 
     @Test func signInOnTheAlertApprovesIt() async {
         let rig = await PhoneRig.ready()
@@ -176,7 +185,8 @@ import Testing
         #expect(RemotePush.answer(RemotePush.allowAction) == true)
         #expect(RemotePush.answer(RemotePush.denyAction) == false)
         #expect(RemotePush.answer("com.apple.UNNotificationDefaultActionIdentifier") == nil)
-        let device = RemotePush.device(["churnSignIn": ["code": "ABC123", "deviceName": "Living Room TV"]])
+        let device = RemotePush.device(["churnSignIn": ["code": "ABC123", "deviceName": "Living Room TV", "userId":"sam"]])
+        #expect(device?.alertUserId == "sam")
         #expect(device?.code == "ABC123")
         #expect(device?.deviceName == "Living Room TV")
         #expect(RemotePush.device(["churnSignIn": ["code": "XYZ789"]])?.deviceName == "the TV")
