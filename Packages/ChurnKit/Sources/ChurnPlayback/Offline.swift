@@ -42,10 +42,23 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
 	public var pendingCaptions: Bool?
     /// Keep tracking a cancelled transfer until its final callback releases its file.
     public var removalRequested: Bool?
+    public var signedOut: Bool?
     /// Where playback stopped on this device.
     public var positionTicks: Int
     /// The position hasn't reached Churn yet: watched offline.
     public var unsent: Bool
+    /// Only this pairing can acknowledge a finished iPhone episode and remove it.
+    public var positionPairing: Data?
+    /// A pre-pairing resume point, never sent to a signed-in viewer's server.
+    public var localResumeTicks: Int?
+    public var positionID: UUID?
+    /// The earlier stop replaced by this copy even if its file cannot be deleted.
+    public var supersededStop: UUID?
+    /// Side records superseded by paired playback on this copy.
+    public var supersededResumes: Set<UUID>?
+    /// A commentary can use a different source and session from the saved file.
+    public var pendingStop: PlaybackReport?
+    public var finishedViewing: UUID?
 
     public init(item: PlaybackItem, seriesId: String?, addedAt: Date) {
         id = item.id
@@ -81,15 +94,26 @@ public struct OfflineTitle: Codable, Sendable, Hashable, Identifiable {
 /// away is still known on the next launch.
 public struct OfflineShelf: Sendable {
     public private(set) var titles: [OfflineTitle] = []
+    /// The last successful write can differ from memory after a storage failure.
+    public private(set) var persistedUnsent: [OfflineTitle] = []
     private let file: URL
+    public private(set) var unreadable = false
+    public private(set) var damaged = false
 
     /// - Parameter directory: where the list is kept; the caller owns it (the
     ///   app's Application Support, a temporary directory in tests).
     public init(directory: URL) {
         file = directory.appending(path: "offline.json")
-        if let data = try? Data(contentsOf: file),
-           let saved = try? JSONDecoder().decode([OfflineTitle].self, from: data) {
-            titles = saved
+        do {
+            titles = try JSONDecoder().decode([OfflineTitle].self, from: Data(contentsOf: file))
+            persistedUnsent = unsent
+        } catch is DecodingError {
+            damaged = true
+            unreadable = true
+        } catch CocoaError.fileReadNoSuchFile {
+            // No downloads yet.
+        } catch {
+            unreadable = true
         }
     }
 
@@ -97,12 +121,12 @@ public struct OfflineShelf: Sendable {
 
     /// Movies, newest first.
     public var movies: [OfflineTitle] {
-        titles.filter { !$0.isEpisode }.sorted { $0.addedAt > $1.addedAt }
+        titles.filter { $0.signedOut != true && !$0.isEpisode }.sorted { $0.addedAt > $1.addedAt }
     }
 
     /// Episodes by show, each show's in order, shows newest first.
     public var shows: [(name: String, episodes: [OfflineTitle])] {
-        let grouped = Dictionary(grouping: titles.filter(\.isEpisode)) { $0.seriesName ?? "" }
+        let grouped = Dictionary(grouping: titles.filter { $0.signedOut != true && $0.isEpisode }) { $0.seriesName ?? "" }
         return grouped
             .map { name, episodes in
                 (name, episodes.sorted { ($0.seasonNumber ?? 0, $0.episodeNumber ?? 0) < ($1.seasonNumber ?? 0, $1.episodeNumber ?? 0) })
@@ -113,7 +137,15 @@ public struct OfflineShelf: Sendable {
     public var totalBytes: Int64 { titles.compactMap(\.bytes).reduce(0, +) }
 
     /// Titles whose offline position hasn't reached Churn.
-    public var unsent: [OfflineTitle] { titles.filter(\.unsent) }
+    public var unsent: [OfflineTitle] { titles.filter { $0.signedOut != true && $0.unsent } }
+
+    public mutating func markSignedOut() throws {
+        for i in titles.indices {
+            titles[i].signedOut = true
+            titles[i].removalRequested = true
+        }
+        try save()
+    }
 
     public mutating func add(_ title: OfflineTitle) throws {
         titles.removeAll { $0.id == title.id }
@@ -141,6 +173,7 @@ public struct OfflineShelf: Sendable {
         try update(id) {
             $0.positionTicks = positionTicks
             $0.unsent = !sent
+            $0.pendingStop = nil
         }
     }
 
@@ -156,9 +189,12 @@ public struct OfflineShelf: Sendable {
         try save()
     }
 
-    private func save() throws {
+    /// Retry a failed atomic write before synchronizing with the server.
+    public mutating func save() throws {
+        guard !unreadable else { throw CocoaError(.fileReadCorruptFile) }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(titles).write(to: file, options: .atomic)
+        persistedUnsent = unsent
     }
 }
 

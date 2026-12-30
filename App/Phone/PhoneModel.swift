@@ -47,7 +47,9 @@ final class PhoneModel {
 		let text: String
 	}
 
-    private(set) var client: ChurnClient?
+    private(set) var client: ChurnClient? {
+        didSet { offline.selectPairing(client) }
+    }
     private(set) var user: AuthUser?
     /// What Churn said about getting new titles; nil until it has.
     private var downloadsOn: Bool?
@@ -1487,14 +1489,14 @@ final class PhoneModel {
 
 	@discardableResult
 	private func beginDownloadRemoval() -> Task<Void, Never> {
-		offline.invalidatePreparations()
+		offline.prepareSignOut()
 		let previous = removalTask
 		let task = Task { [offline] in
 			await previous?.value
 			#if os(iOS)
 			await offline.waitForTransfers()
 			#endif
-			await offline.removeAll()
+			await offline.finishSignOut()
 		}
 		removalTask = task
 		return task
@@ -2042,6 +2044,9 @@ final class PhoneModel {
     /// The app came back to the front: reload if it has been a while, so
     /// what others added or watched elsewhere shows without a manual refresh.
     func becameActive() async {
+        #if os(iOS)
+        offline.retryShelfRead()
+        #endif
 		if phase == .launching && (backgroundOpening != nil || waitingForUnlock || mustVerify) { return await start() }
 		let generation = signOuts
 		guard generation == signOuts, phase == .ready else { return }
@@ -2385,12 +2390,12 @@ final class PhoneModel {
     // MARK: Watching
 
     private func sendOfflinePositions(_ client: ChurnClient) async {
-		let generation = signOuts
+        let session = signOuts
+        let generation = offline.downloadGeneration
+        guard await offline.syncLocalPositions(client) else { return }
         for title in offline.shelf.unsent {
-			guard generation == signOuts, offline.title(title.id) == title,
-				  (try? await client.report(itemId: title.id, .stop, title.stopReport)) != nil,
-				  generation == signOuts, offline.title(title.id) == title else { return }
-            offline.played(title.id, positionTicks: title.positionTicks, sent: true)
+            guard session == signOuts, self.client == client, generation == offline.downloadGeneration else { return }
+            if await !offline.syncPosition(title, client: client, continueOnStorageError: true) { return }
         }
     }
 
