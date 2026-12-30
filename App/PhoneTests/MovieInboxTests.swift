@@ -48,6 +48,7 @@ private struct Signal: Sendable {
 	var api:StubChurn { churn }
 	func reply(_ route:String,status:Int=200,_ json:Any) { churn.answer(route,status:status,json) }
 	func sent(_ route:String)->Bool { churn.requested(route) }
+	func hold(_ route:String,_ gate:Signal)->AsyncStream<Void> { churn.suspend(route,until:gate.stream) }
 	func holdAuth(_ gate:Signal)->AsyncStream<Void> { churn.suspend(auth,until:gate.stream) }
 	var hasEpisode:Bool { shelf.hasTransferOrCopy("ep") }
 	var hasMovie:Bool { shelf.hasTransferOrCopy("j1") }
@@ -118,8 +119,8 @@ private struct Signal: Sendable {
 	func signedIn(_ person:[String:Any]) { churn.answer(auth,["authenticated":true,"user":person]) }
 	func emptyInbox(_ id:String="p") { api.answer(inbox,["phoneId":id,"requests":[]] as [String:Any]) }
 	func inboxOutage() { churn.answer(inbox,status:503,[:]) }
-	func revoke() { churn.answer(auth, status:401, [:] as [String:String]) }
-	func playbackOutage() { churn.answer(video, status:503, [:] as [String:String]) }
+	func revoke() { churn.answer(auth, status:401, [:]) }
+	func playbackOutage() { churn.answer(video, status:503, [:]) }
 	func offerMovie(phone:String="p", id:String="one", item:String="j1") {
 		churn.answer(inbox, ["phoneId": phone, "requests": [["id": id, "itemId": item]]])
 	}
@@ -250,7 +251,7 @@ extension OfflineLibraryTests {
 		await fx.poll()
 		let entry = try #require(fx.movieInbox.first)
 		fx.inboxOutage()
-		fx.reply("POST auth/logout", status:503, [:] as [String:String])
+		fx.reply("POST auth/logout", status:503, [:])
 		await fx.model.dismissTransfer(entry)
 		fx.logout()
 		let next = paired(fx.defaults)
@@ -374,7 +375,7 @@ extension OfflineLibraryTests {
 		let client = try #require(fx.client)
 		let other = client.signedIn(with: "next")
 		fx.cookies.setCookie(try #require(other.sessionCookie))
-		fx.reply("POST auth/logout", [:] as [String:String])
+		fx.reply("POST auth/logout", [:])
 		try await client.signOutPhone()
 		#expect(fx.api.cookieFree("POST auth/logout"))
 	}
@@ -412,7 +413,7 @@ extension OfflineLibraryTests {
 		fx.reply("GET iphone-downloads", ["phones": [["id": "one", "name": "iPhone"]]])
 		let phones = try await client.downloadPhones()
 		#expect(phones.map(\.id) == ["one"])
-		fx.reply("POST iphone-downloads", status: 204, [:] as [String: String])
+		fx.reply("POST iphone-downloads", status: 204, [:])
 		try await client.queueMovies(["j1", "j2"], on: "one")
 		let body = fx.api.body(of: "POST iphone-downloads")
 		#expect(body?["phoneId"] as? String == "one")
@@ -435,14 +436,14 @@ extension OfflineLibraryTests {
 				"episodes": [episode]]
 	}
 
-	private func request(logout:Bool=false,revoked:Bool=false,rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
-		let fx = revoked ? await PhoneRig.restored() : await ready()
+	private func request(logout:Bool=false,revoked:Bool=false,outage:Bool=false,rejected: Bool = false, fromSearch: Bool = false) async throws -> PhoneRig {
+		let fx = revoked || outage ? await PhoneRig.restored() : await ready()
 		fx.reply(library, show())
 		let release: [String: Any] = ["id": "one", "title": "Show.S28E01.1080p.WEB-DL.x264", "canGrab": true,
 									  "seeders": 40, "sizeBytes": 2000000000, "mappedEpisodeCount": 1, "searchSeasonNumber": 28]
 		fx.reply("GET library/shows/sonarr/7/releases", ["state": "ready", "fetchedAt": "2026-12-06T11:00:00.000Z",
 																  "groups": [["tier": 2, "label": "1080p", "releases": [release]]]])
-		fx.reply(grab, status: rejected ? 502 : 204, [:] as [String: String])
+		fx.reply(grab, status: rejected ? 502 : 204, [:])
 		let source: ShowGetting.Source
 		if fromSearch {
 			let result = try JSONDecoder().decode(SearchResult.self, from: Data(#"{"key":"show","kind":"series","title":"Localized","tvdbId":400001}"#.utf8))
@@ -455,13 +456,30 @@ extension OfflineLibraryTests {
 		let getting = try #require(fx.model.showGetting(source))
 		await getting.load()
 		let episode = try #require(getting.detail?.episodes.first)
+		if outage { fx.api.lose(auth) }
 		if revoked { fx.revoke() }
 		let tap=fx.model.getAndSave(episode,getting:getting,seriesId:fromSearch ? nil : "j3")
 		if logout { fx.logout() }
 		await tap.value
+		if outage {
+			#expect(getting.notice != nil)
+			#expect(!fx.sent(grab))
+			return fx
+		}
 		if logout || revoked { return fx }
 		try #require(fx.sent(grab))
 		return fx
+	}
+
+	@Test func validationOutage() async throws { _ = try await request(outage:true) }
+
+	@Test func libraryOutage() async {
+		let fx = await PhoneRig.restored()
+		fx.reply(activityRoute, ["items":[] as [Any]])
+		fx.reply(catalog,status:503,[:])
+		await fx.model.refreshDownloads()
+		await fx.model.refreshDownloads()
+		#expect(fx.libraryReads == 1)
 	}
 
 	@Test func backgroundTakesOver() async throws {
@@ -526,7 +544,7 @@ extension OfflineLibraryTests {
 				}
 				fx.reply(retryRoute,["state":"searching","groups":[]] as [String:Any])
 				let gate=Signal()
-				let started=fx.api.suspend(grab,until:gate.stream)
+				let started=fx.hold(grab,gate)
 				let retry=Task { await fx.model.retryEpisode(request) }
 				await started.wait()
 				await fx.model.retryEpisode(request)
@@ -645,7 +663,7 @@ extension OfflineLibraryTests {
 		let fx = try await request()
 		fx.useWiFi()
 		available(fx)
-		fx.reply(episodeVideo,status:503,[:] as [String:String])
+		fx.reply(episodeVideo,status:503,[:])
 		if stale {
 			let client = try #require(fx.client)
 			await fx.shelf.download("ep",seriesId:"j3",client:client,automaticWiFi:true)
@@ -680,7 +698,7 @@ extension OfflineLibraryTests {
 		available(fx)
 		fx.reply(episodeVideo,status:status,Fixture.playback("ep"))
 		let gate = Signal()
-		let start = fx.api.suspend(episodeVideo,until:gate.stream)
+		let start = fx.hold(episodeVideo,gate)
 		let task = Task { await fx.poll() }
 		await start.wait()
 		var row = try #require(fx.episodeSaves.first)
@@ -1270,7 +1288,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		}
 		if mode == "deny" {
 			bothArrived()
-			fx.reply(claim,status:403,[:] as [String:String])
+			fx.reply(claim,status:403,[:])
 			await fx.checkAlerts()
 			fx.notices.deliveryFailed=false
 			await fx.checkAlerts()
@@ -1279,7 +1297,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		}
 		fx.notices.deliveryFailed = false
 		bothArrived()
-		fx.reply(claim,status:503,[:] as [String:String])
+		fx.reply(claim,status:503,[:])
 		let started = fx.api.suspend(claim)
 		let task = Task { await fx.model.checkBackgroundArrivals() }
 		await started.wait()
@@ -1303,7 +1321,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		try #require(fx.needsDownloadDecision)
 		fx.model.keepPreviousDownloads()
 		fx.reply("POST tv/pair/start",Fixture.pairing())
-		fx.reply("POST tv/pair/ABC123/use-invite",[:] as [String:Any])
+		fx.reply("POST tv/pair/ABC123/use-invite",[:])
 		fx.reply("GET tv/pair/ABC123",Fixture.approved)
 		fx.model.accept(ownerInvite)
 		#expect(await eventually { fx.phase == .ready })
@@ -1320,7 +1338,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let launch=Task { await fx.start(); signal.finish() }
 		await signal.wait()
 		let hold = Signal()
-		_ = fx.api.suspend("POST tv/pair/start",until:hold.stream)
+		_ = fx.hold("POST tv/pair/start",hold)
 		fx.model.accept(ownerInvite)
 		#expect(fx.phase == .finding)
 		#expect(fx.defaults.string(forKey:"cleanupAccount") != nil)
@@ -1418,7 +1436,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		#expect((fx.shelf.title("j1") == nil) == remove)
 		#expect(fx.phase == .address)
 		if remove {
-			fx.reply("POST tv/pair/ABC123/use-invite",[:] as [String:Any])
+			fx.reply("POST tv/pair/ABC123/use-invite",[:])
 			fx.model.accept(ownerInvite)
 			try #require(await eventually { fx.phase == .ready })
 			await fx.refresh()
@@ -1497,7 +1515,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let gate = Signal()
 		fx.offerPlayback()
 		fx.reply("GET playback/items/j2",Fixture.playback("j2"))
-		let start = fx.api.suspend(video,until:gate.stream)
+		let start = fx.hold(video,gate)
 		let first = fx.model.download("j1",seriesId:nil)
 		await start.wait()
 		await fx.model.download("j2",seriesId:nil)?.value
@@ -1528,9 +1546,9 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = await ready()
 		try await fx.saveMovie()
 		let stop = "POST playback/items/j1/stop"
-		fx.reply(stop, [:] as [String:Any])
+		fx.reply(stop, [:])
 		let gate = Signal()
-		let sent = fx.api.suspend(stop,until:gate.stream)
+		let sent = fx.hold(stop,gate)
 		let refresh = Task { await fx.refresh() }
 		await sent.wait()
 		fx.shelf.played("j1",positionTicks:240000000,sent:false)
@@ -1564,7 +1582,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.offerPlayback()
 		let gate = Signal()
 		defer { gate.finish() }
-		let suspended = fx.api.suspend(video, until: gate.stream)
+		let suspended = fx.hold(video,gate)
 		let poll = Task { await fx.poll() }
 		for await _ in suspended { break }
 		let request = try #require(fx.movieInbox.first)
@@ -1628,7 +1646,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let client = try #require(fx.client)
 		let release = Signal()
 		fx.offerPlayback()
-		let started = fx.api.suspend(video,until:release.stream)
+		let started = fx.hold(video,release)
 		let task = Task { await fx.shelf.download("j1",seriesId:nil,client:client) }
 		await started.wait()
 		fx.logout()
@@ -1659,7 +1677,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = paired()
 		fx.reply("GET library/resume",["state":"ok","items":[Fixture.resume("j1")]])
 		let gate = Signal()
-		let started = fx.api.suspend("GET library/images/j1",until:gate.stream)
+		let started = fx.hold("GET library/images/j1",gate)
 		await fx.start()
 		await started.wait()
 		let waiter = Task { await fx.model.widgetsSaved() }
@@ -1684,7 +1702,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func boundedArrival() async {
 		let fx = await ready()
 		let gate = Signal()
-		let started = fx.api.suspend(activityRoute,until:gate.stream)
+		let started = fx.hold(activityRoute,gate)
 		let refresh = Task { await fx.model.phoneRefresh(until:.now, alertTimeout:{ _ in await started.wait() }) }
 		await gate.check(refresh)
 		#expect(fx.shouldScheduleRefresh)
@@ -1717,7 +1735,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.duneArrived()
 		let gate = Signal()
 		fx.reply(claim,status:status,["keys":[Fixture.duneKey]])
-		let started = fx.api.suspend(claim,until:gate.stream)
+		let started = fx.hold(claim,gate)
 		let task = Task { await fx.checkAlerts() }
 		await started.wait()
 		if status == 200 { fx.model.saw(try #require(fx.arrivals.unseenReady.first)) }
@@ -1733,7 +1751,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		await fx.start()
 		let gate = Signal()
 		defer { gate.finish() }
-		let started = fx.api.suspend("DELETE sign-in-alerts",until:gate.stream)
+		let started = fx.hold("DELETE sign-in-alerts",gate)
 		fx.logout()
 		await started.wait()
 		#expect(!fx.sent("POST auth/logout"))
@@ -1803,9 +1821,9 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = await ready()
 		let gate = Signal()
 		defer { gate.finish() }
-		let push = fx.api.suspend("DELETE live-activity",until:gate.stream)
+		let push = fx.hold("DELETE live-activity",gate)
 		fx.api.lose("POST auth/logout")
-		fx.reply("POST auth/logout",status:204,[:] as [String:String])
+		fx.reply("POST auth/logout",status:204,[:])
 		fx.logout()
 		for await _ in push { break }
 		let attempted = await eventually { fx.api.requests.filter { $0 == "POST auth/logout" }.count == 2 }
@@ -1846,7 +1864,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let oldClient = try #require(fx.client)
 		let gate = Signal()
 		defer { gate.finish() }
-		let started = fx.api.suspend(inbox, until:gate.stream)
+		let started = fx.hold(inbox,gate)
 		let old = Task { await fx.poll() }
 		await started.wait()
 		fx.logout()
@@ -2011,7 +2029,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.offerMovie()
 		await fx.poll()
 		try #require(!fx.movieInbox.isEmpty)
-		fx.reply(inbox, status: 401, [:] as [String: String])
+		fx.reply(inbox, status: 401, [:])
 		await fx.poll()
 		#expect(fx.client == nil)
 		#expect(fx.movieInbox.isEmpty)

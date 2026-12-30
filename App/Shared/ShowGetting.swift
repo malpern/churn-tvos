@@ -264,6 +264,8 @@ final class ShowGetting {
         await finish()
     }
 
+    func connectionFailed() { notice = String(localized: "Couldn’t connect to Churn. Tap Get to try again.") }
+
     func uses(_ current: ChurnClient?) -> Bool { current == client }
 
     func getEpisode(_ episode: ShowEpisode, onStarted: () -> Void = {}) async {

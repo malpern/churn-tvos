@@ -34,8 +34,7 @@ final class OfflineLibrary {
 	func waitForTransfers() async {
 		guard let reconnecting else { return }
 		onReconnectWait?()
-		// Expiring background work can stop waiting without cancelling
-		// the shared session reconnect needed by the next foreground launch.
+		// Keep shared reconnects alive for foreground use.
 		let finished = AsyncStream<Void>.makeStream()
 		Task {
 			await reconnecting.value
@@ -533,7 +532,7 @@ final class OfflineLibrary {
         problems[id] = nil
     }
 
-	/// Revoke lookups immediately, even if session reconnection delays removal.
+	// Revoke lookups before awaiting removal.
 	func invalidatePreparations() {
 		downloadGeneration += 1
 		preparing.removeAll()
@@ -814,8 +813,7 @@ final class OfflineLibrary {
 		for title in pending.prefix(3) {
 			func eligible() -> Bool { !Task.isCancelled && allowed() && matchesSavedTransfer(title) }
 			guard eligible() else { return }
-			// Sort interrupted attempts behind untouched titles even after
-			// relaunch. They remain immediately eligible on the next pass.
+			// Resume interrupted transfers after untouched titles.
 			try? shelf.update(title.id) { $0.retryExtrasAfter = now }
 			if title.pendingCaptions == true {
 				do {

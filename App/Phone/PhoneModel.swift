@@ -134,6 +134,7 @@ final class PhoneModel {
     @ObservationIgnored private var downloadsKnown = false
     /// When the library was last loaded. Internal so tests can age it.
     @ObservationIgnored var lastLibraryCheck = Date.distantPast
+    @ObservationIgnored private var lastLibraryAttempt = Date.distantPast
     /// Open this long with no reload: look again, for what others added.
     static let libraryMaxAge: TimeInterval = 300
     /// Back in front after this long: look again.
@@ -230,8 +231,8 @@ final class PhoneModel {
 
 	typealias Instant = ContinuousClock.Instant
 
-	/// Wait only for sign-in, never for the window's full library refresh.
-	/// Only the last waiter may abandon a background lookup.
+	// Wait only for sign-in.
+	// Cancel only after the last waiter.
 	private func joinRestoration(until deadline: Instant? = nil) async {
 		guard restoringSession, phase != .ready else { return }
 		let id = UUID()
@@ -263,7 +264,7 @@ final class PhoneModel {
 		guard needsDownloadDecision else { return }
 		needsDownloadDecision = false
 		resetForegroundActions()
-		// Optional removal must never authorize a later sign-out cleanup.
+		// Never carry optional removal into sign-out.
 		await beginDownloadRemoval().value
         guard phase == .launching else { return }
 		if !offline.shelf.titles.isEmpty {
@@ -618,7 +619,7 @@ final class PhoneModel {
 	#if os(iOS)
 	private func canUseDownloads(_ baseURL: URL, _ userId: String, restoring: Bool) -> Bool {
 		let owner = defaults.stringArray(forKey:"offlineOwner")
-		// A pre-upgrade shelf can only be adopted with its existing pairing.
+		// Only the original pairing may adopt a legacy shelf.
 		if restoring && owner == nil { return true }
 		if !demo, !offline.shelf.titles.isEmpty,
 		   !defaults.bool(forKey:"offlineCleanupRequired"),
@@ -747,7 +748,7 @@ final class PhoneModel {
                 return
             } catch {
                 guard opening == signOuts, loadLibrary else { return }
-                // Offline: keep local copies, but revalidate before account writes.
+                // Revalidate before account writes.
                 offlineLaunch = true
                 reachable = false
             }
@@ -780,7 +781,7 @@ final class PhoneModel {
 		guard loadLibrary else { return }
 		let signedOutBefore = signOuts
 		await refresh()
-		// Signed out while that look ran: what waits now is for the next sign-in.
+		// Leave new actions for the next session.
 		guard signOuts == signedOutBefore else { return }
 		finishFirstLook()
 	}
@@ -819,8 +820,7 @@ final class PhoneModel {
 	}
 
 	private func finishFirstLook(loaded: Bool = false) {
-		// A background restore may read the library but never consumes
-		// foreground actions. Offline copies stay available while we wait.
+		// Leave foreground actions for the next activation.
 		guard !libraryLoaded else { return }
 		triedForeground = true
 		if !loaded || needsForegroundValidation || offlineLaunch {
@@ -870,8 +870,7 @@ final class PhoneModel {
 	}
 
 	#if os(iOS)
-	// A matching movie must come from this user's library, never a URL or
-	// stream supplied by the sending Mac.
+	// Resolve only against this account’s library.
 	private(set) var downloadPhoneCode: String?
 	private(set) var movieInbox: [MovieTransfer] = [] {
 		didSet { persist(movieInbox, accountKey("phoneMovieReceipts").map { $0 + ".inbox" }) }
@@ -939,7 +938,12 @@ final class PhoneModel {
 		return Task {
 			guard session == signOuts, phase == .ready, getting.uses(client) else { return }
 			if needsForegroundValidation || offlineLaunch {
-				guard await validateRestoredSession() else { return }
+				guard await validateRestoredSession() else {
+					if session == signOuts, phase == .ready, getting.uses(client), !Task.isCancelled {
+						getting.connectionFailed()
+					}
+					return
+				}
 			}
 			guard session == signOuts, getting.uses(client), canDownload, !Task.isCancelled else { return }
 			guard let show = getting.sonarrId, let name = getting.detail?.series.title else { return }
@@ -1009,8 +1013,7 @@ final class PhoneModel {
 		episodeSaves.removeAll { $0.id == id }
 	}
 
-	// Keep a separate starting position for each queue across short iOS
-	// refreshes, including cold launches. Never reorder the visible list.
+	// Persist each queue cursor without reordering the list.
 	func backgroundOrder<Element>(_ entries: [Element], queue: String, background: Bool) -> [Element] {
 		guard background, !demo, entries.count > 1 else { return entries }
 		let key = receiptKey + "." + queue + ".offset"
@@ -1032,8 +1035,7 @@ final class PhoneModel {
 		var checked = Set<String>(), missing = Set<String>()
 		for request in backgroundOrder(requests, queue: lookup ? "lookup" : "episodes", background: deadline != nil) {
 			guard session == signOuts, downloadWiFi, inTime(deadline) else { return }
-			// A request from search may predate the show's first library entry.
-			// A title is only a lookup hint. Require the same server show ID.
+			// Search can precede indexing. Verify the show ID.
 			var candidates = lookup
 				? shows.filter { $0.id != request.seriesId && request.matchesShow($0) }.map(\.id)
 				: request.seriesId.map { [$0] } ?? []
@@ -1154,7 +1156,7 @@ final class PhoneModel {
 		}
 		await offline.waitForTransfers()
 		guard inTime(deadline), session == signOuts else { return }
-		// A slow inbox must not prevent episode saves, or vice versa.
+		// Run both queues independently.
 		let wifiClient = client.wifiOnly
 		async let extras: Void = resumeExtras(wifiClient, session: session, deadline: deadline)
 		async let movies: Void = checkMovieSaves(client, session: session, deadline: deadline)
@@ -1180,7 +1182,7 @@ final class PhoneModel {
 		var waiting: [CheckedContinuation<Void, Never>]?
 	}
 	@ObservationIgnored private var lookup = QueueLookup()
-	// Throttle only within the session that actually holds the library.
+	// Throttle within this session only.
 	@ObservationIgnored private var recentLookups: [String: Date] = [:]
 
 	private func refreshQueuedLibrary(_ client: ChurnClient, session: Int, ids: [String]) async {
@@ -1274,7 +1276,7 @@ final class PhoneModel {
 		do {
 			let entries = try await client.phoneInbox(received: receipts)
 			guard !Task.isCancelled, session == signOuts else { return false }
-			// Cancellations made during the request still need their own receipt.
+			// Retain receipts for concurrent cancellations.
 			let pending = pendingReceipts
 			let outstanding = Set(entries.requests.map(\.id))
 			pendingReceipts = pending.filter { !receipts.contains($0) || outstanding.contains($0) }
@@ -1284,8 +1286,7 @@ final class PhoneModel {
 				freshMovieRequests.insert(request.id)
 			}
 			freshMovieRequests.formIntersection(incoming.map(\.id))
-			// The server returns the entire outstanding queue for this phone
-			// after receipts and expiry. An absent request is no longer active.
+			// Missing requests have expired or been acknowledged.
 			let active = Set(incoming.map(\.id))
 			let items = Set(incoming.map(\.itemId))
 			for retired in movieInbox where !items.contains(retired.itemId) {
@@ -1298,7 +1299,7 @@ final class PhoneModel {
 		} catch let error as ChurnError where error.isUnauthorized {
 			if !Task.isCancelled, session == signOuts { signOut() }
 		} catch {
-			// Preserve receipts until the server is reachable again.
+			// Retry receipts on reconnect.
 		}
 		return false
 	}
@@ -1325,6 +1326,7 @@ final class PhoneModel {
 		libraryLoaded = false
 		destination = nil
 		lastLibraryCheck = .distantPast
+		lastLibraryAttempt = .distantPast
 	}
 
 	@discardableResult
@@ -1354,8 +1356,7 @@ final class PhoneModel {
 		}
 	}
 
-	// Older pairings could store a generated ID when the server omitted
-	// the person. A mismatch proves neither revocation nor shelf ownership.
+	// A generated legacy ID cannot establish ownership.
 	private func requireNewSignIn(_ session: ChurnClient) {
 		if let cookie = session.sessionCookie { cookies.deleteCookie(cookie) }
 		endSession(keepDownloads: true)
@@ -1395,8 +1396,7 @@ final class PhoneModel {
 		failedRequests = [:]
 		freshMovieRequests.removeAll()
 		movieInbox = []
-		// Keep unsent acknowledgements scoped to this server and account.
-		// Logout can fail offline. Only the inbox response confirms receipt.
+		// Retain account-scoped receipts until the server confirms.
 		demoReceipts = []
 		#endif
         // Churn stops pushing to this device's Live Activity; asked before
@@ -1407,8 +1407,7 @@ final class PhoneModel {
                 try? await client.unregisterSignInAlerts()
             }
 			#if os(iOS)
-			// Revoke the captured session independently of push cleanup.
-			// Keep credentials only in memory while retrying transient outages.
+			// Retry revocation separately, with credentials in memory.
 			if phoneDestination, !demo {
 				Task { [wait] in
 					for delay in [0, 1, 5, 30, 120] {
@@ -1476,6 +1475,7 @@ final class PhoneModel {
         if foreground && (needsForegroundValidation || offlineLaunch) {
             guard await validateRestoredSession(foreground:foreground), generation == signOuts else { return }
         }
+        lastLibraryAttempt = .now
         // First, where anything watched offline stopped, so Continue
         // Watching (here and on the TV) includes it.
         await sendOfflinePositions(client)
@@ -1526,7 +1526,7 @@ final class PhoneModel {
             ? arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
             : []
         arrivals.prune(at: .now)
-        // Record undelivered notices before advancing the arrival list.
+        // Persist notices before advancing arrivals.
         for arrival in new { pendingNotices[arrival.key] = PendingNotice(arrival: arrival) }
         saveArrivals()
         await deliverNotices(client, generation: generation)
@@ -1588,7 +1588,7 @@ final class PhoneModel {
 			}
 			let keys = claimed ? [] : pending.prefix(200).map(\.key)
 			if !keys.isEmpty {
-				// Use the existing server contract and local fallback when unreachable.
+				// Fall back locally if unreachable.
 				let mine: Set<String>?
 				do { mine = demo ? Set(keys) : try await client.authorizedClaim(keys) }
 				catch { return }
@@ -1599,7 +1599,7 @@ final class PhoneModel {
 					_ = await validateRestoredSession(foreground:false)
 					return
 				}
-				// Persist a confirmed grant even when the refresh just expired.
+				// Save grants even after expiry.
 				prune()
 				for arrival in pending where keys.contains(arrival.key) {
 					let key = arrival.key
@@ -1609,7 +1609,7 @@ final class PhoneModel {
 				}
 			}
 			guard !Task.isCancelled else { return }
-			// A visible title can interrupt the batch. Resume only outstanding grants.
+			// Resume only outstanding grants.
 			while !Task.isCancelled {
 				let delivery = Task { () -> Set<String> in
 					guard generation == signOuts, !Task.isCancelled else { return [] }
@@ -1693,7 +1693,7 @@ final class PhoneModel {
 		catch { return false }
 	}
 
-	/// Keep an existing scheduling request until a complete check says it is safe to stop.
+	// Only a complete check can stop scheduling.
 	func checkScheduledArrivals() async -> Bool {
 		let generation = signOuts
 		await restoreBackgroundSession()
@@ -1818,7 +1818,7 @@ final class PhoneModel {
     /// Waits for the widgets' files to be written.
 	func widgetsSaved() async {
 		guard let widgetsTask, !Task.isCancelled else { return }
-		// The foreground may still need this artwork after a refresh expires.
+		// Foreground may still need the artwork.
 		let finished = AsyncStream<Void>.makeStream()
 		Task {
 			await widgetsTask.value
@@ -2033,11 +2033,11 @@ final class PhoneModel {
               generation == signOuts, !offlineLaunch, !needsForegroundValidation else { return }
         let now = Date.now
         let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
-                                            at: now, lastCheck: lastLibraryCheck)
+                                            at: now, lastCheck: max(lastLibraryCheck,lastLibraryAttempt))
         if latest != downloads { downloads = latest }
         downloadsKnown = true
         syncWithChurn()
-        if due || now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge {
+        if due || (now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastLibraryAttempt) >= 60) {
             await refresh()
         } else {
             await updateActivity()
