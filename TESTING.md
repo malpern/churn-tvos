@@ -70,6 +70,8 @@ apps share:
 
 GitHub Actions runs these and the iPhone app's unit tests on every push and pull request
 (`.github/workflows/tests.yml`). Everything else runs on the mini before every merge (below).
+The iPhone tests run on GitHub's Macs (`xcode-27`) since 2026-12-31, when apps stopped opening in the
+mini's simulators. If a job there never starts or times out, that is not a test result: run it again.
 
 ### App unit tests (`App/PhoneTests`, `App/MacTests`, `App/TVTests`)
 
