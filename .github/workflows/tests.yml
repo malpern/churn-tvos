@@ -77,14 +77,23 @@ jobs:
             xcodebuild -downloadPlatform iOS -buildVersion "$IOS_SIMULATOR_VERSION" -architectureVariant arm64
             runtime=$(runtime_id)
           fi
-          simulator=$(xcrun simctl create "Churn CI $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro "$runtime")
-          trap 'xcrun simctl delete "$simulator" || echo "::warning::Could not delete CI simulator $simulator"' EXIT
-          xcrun simctl list devices available | grep -F "$simulator"
-          # A new simulator spends its first minute setting itself up. Tests that start
-          # sooner find no window. The copies the tests run in are made from this one.
-          xcrun simctl bootstatus "$simulator" -b | tail -1
-          xcrun simctl shutdown "$simulator"
+          # One simulator is kept between runs. Tests run in copies of it, so they leave it
+          # as it was. A new one can take minutes to set itself up, or never finish, and
+          # tests started sooner find no window. Starting it again gets it past that.
+          name="Churn CI iPhone $IOS_SIMULATOR_VERSION"
+          simulator=$(xcrun simctl list devices available --json | jq -r --arg name "$name" --arg runtime "$runtime" \
+            'first(.devices[$runtime][]? | select(.name == $name) | .udid) // empty')
+          if [ -z "$simulator" ]; then
+            simulator=$(xcrun simctl create "$name" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro "$runtime")
+          fi
+          ready=
+          for try in 1 2 3; do
+            if perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl bootstatus "$simulator" -b >/dev/null; then ready=1; fi
+            xcrun simctl shutdown "$simulator" || true
+            if [ -n "$ready" ]; then break; fi
+            echo "::warning::The simulator did not finish setting itself up, try $try"
+          done
+          [ -n "$ready" ] || { echo "::error::The simulator never finished setting itself up"; exit 1; }
           run_dir=$(mktemp -d "$RUNNER_TEMP/churn-ios.XXXXXX")
           # Hundreds of tests starting video players and sign-ins together on
           # the same main actor can starve both. Keep random, parallel execution
