@@ -1800,7 +1800,21 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.reconnect()
 		fx.useWiFi()
 		if mode != 2 { fx.movie() }
-		await fx.model.checkQueuedDownloads(until:background ? .now + .seconds(10) : nil)
+		// This case needs a live background budget through the lookup. Keep its
+		// deadline beyond the suite timeout and let completion cancel the waiter.
+		// staleMovies and expiredBudget exercise cancellation and expiry separately.
+		let expiry = Signal()
+		defer { expiry.finish() }
+		let deadlines = AsyncStream<ContinuousClock.Instant>.makeStream()
+		let budget: ContinuousClock.Instant? = background ? .now + .seconds(120) : nil
+		await fx.model.checkQueuedDownloads(until: budget) { deadline in
+			deadlines.continuation.yield(deadline)
+			await expiry.wait()
+		}
+		deadlines.continuation.finish()
+		var observed = deadlines.stream.makeAsyncIterator()
+		let deadline = await observed.next()
+		#expect(deadline == budget)
 		#expect(!fx.library.isEmpty)
 		#expect((fx.push.registered > 0) == !background)
 		#expect(fx.playCount == (background ? 0 : 1))
@@ -2277,7 +2291,15 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = paired()
 		try await fx.restoreArrival(cold:cold)
 		fx.duneArrived()
-		await fx.model.phoneRefresh(until: .now, alertReserve:.seconds(30))
+		// Only the network path budget has expired. Hold the alert timer
+		// open even if other tests occupy the main actor. boundedArrival
+		// separately fires that timer while the feed is still pending.
+		let expiry = Signal()
+		defer { expiry.finish() }
+		await fx.model.phoneRefresh(until: .now, path: {
+			Issue.record("An expired path budget must not start a network check")
+			return false
+		}, alertReserve: .seconds(120), alertTimeout: { _ in await expiry.wait() })
 		#expect(fx.posted.map(\.key) == [Fixture.duneKey])
 		#expect(!fx.sent(inbox))
 	}

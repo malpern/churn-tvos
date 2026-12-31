@@ -134,6 +134,10 @@ final class PhoneModel {
     @ObservationIgnored private let wait: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var requested: [RequestedItem]?
     @ObservationIgnored private var downloadsKnown = false
+    @ObservationIgnored private(set) var downloadWatchers: Set<UUID> = []
+    @ObservationIgnored private var downloadMonitor: Task<Void, Never>?
+    @ObservationIgnored private var pollingSession: Int?
+    @ObservationIgnored var downloadPause: @MainActor @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// When the library was last loaded. Internal so tests can age it.
     @ObservationIgnored var lastLibraryCheck = Date.distantPast
 	@ObservationIgnored private var lastAttempt = Date.distantPast
@@ -2116,10 +2120,10 @@ final class PhoneModel {
         func current() -> Bool {
             generation == signOuts && !locallySignedOut && (saved == nil || store.load() == saved)
         }
-        guard phase == .ready, !mustVerify, !offlineLaunch, !signingInDevice, let client, !demo else { return }
+        guard !Task.isCancelled, phase == .ready, !mustVerify, !offlineLaunch, !signingInDevice, let client, !demo else { return }
         guard !asksElsewhere() else { return waitingDevice = nil }
 		var currentSession: Bool {
-			current() && !mustVerify && !offlineLaunch && phase == .ready && !signingInDevice
+			!Task.isCancelled && current() && !mustVerify && !offlineLaunch && phase == .ready && !signingInDevice
 		}
 		guard let waiting = try? await client.waitingDevices(), currentSession else { return }
         for device in waiting where saved == nil && ownCodes.remove(device.code) != nil {
@@ -2260,6 +2264,34 @@ final class PhoneModel {
         return String(localized: "Churn couldn't sign in \(name). Try again from it.")
     }
 
+    /// Pages and windows share one timer. A new page can wake it early, but
+    /// joins an update already in progress. Explicit user actions stay independent.
+    func watchDownloads(_ id: UUID, active: Bool) {
+        if !active {
+            guard downloadWatchers.remove(id) != nil, downloadWatchers.isEmpty else { return }
+            downloadMonitor?.cancel()
+            pollingSession = nil
+            return
+        }
+        guard downloadWatchers.insert(id).inserted, pollingSession != signOuts else { return }
+        let previous = downloadMonitor
+        previous?.cancel()
+        pollingSession = signOuts
+        downloadMonitor = Task { [weak self, pause = downloadPause] in
+            // Even a cancelled request can still be finishing a library update.
+            // Drain it before polling again after a rapid close and reopen.
+            await previous?.value
+            while !Task.isCancelled {
+                guard self != nil else { return }
+                self?.pollingSession = self?.signOuts
+                if self?.phase == .ready { await self?.refreshDownloads() }
+                guard !Task.isCancelled else { return }
+                self?.pollingSession = nil
+                do { try await pause(.seconds(10)) } catch { return }
+            }
+        }
+    }
+
 	func refreshDownloads(active:Bool = true) async {
 		guard active, !Task.isCancelled else { return }
 		let generation = signOuts
@@ -2267,14 +2299,15 @@ final class PhoneModel {
 			guard await validateRestoredSession(), generation == signOuts else { return }
 		}
         await checkWaitingDevices()
-		guard generation == signOuts, let client, let latest = try? await client.downloads(),
-			  generation == signOuts, !offlineLaunch, !mustVerify else { return }
+		guard !Task.isCancelled, generation == signOuts, let client, let latest = try? await client.downloads(),
+			  !Task.isCancelled, generation == signOuts, !offlineLaunch, !mustVerify else { return }
         let now = Date.now
         let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
 											at: now, lastCheck: max(lastLibraryCheck,lastAttempt))
         if latest != downloads { downloads = latest }
         downloadsKnown = true
         syncWithChurn()
+        guard !Task.isCancelled else { return }
 		if due || (now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60) {
             await refresh()
         } else {
