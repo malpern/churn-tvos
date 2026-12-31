@@ -1805,9 +1805,16 @@ private struct TimingOutArtwork: HTTPTransport {
 		// staleMovies and expiredBudget exercise cancellation and expiry separately.
 		let expiry = Signal()
 		defer { expiry.finish() }
-		await fx.model.checkQueuedDownloads(until: background ? .now + .seconds(120) : nil) { _ in
+		let deadlines = AsyncStream<ContinuousClock.Instant>.makeStream()
+		let budget: ContinuousClock.Instant? = background ? .now + .seconds(120) : nil
+		await fx.model.checkQueuedDownloads(until: budget) { deadline in
+			deadlines.continuation.yield(deadline)
 			await expiry.wait()
 		}
+		deadlines.continuation.finish()
+		var observed = deadlines.stream.makeAsyncIterator()
+		let deadline = await observed.next()
+		#expect(deadline == budget)
 		#expect(!fx.library.isEmpty)
 		#expect((fx.push.registered > 0) == !background)
 		#expect(fx.playCount == (background ? 0 : 1))

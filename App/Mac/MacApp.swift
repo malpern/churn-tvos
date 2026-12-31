@@ -37,7 +37,8 @@ struct MacApp: App {
             await model.start()
             // Download progress and arrivals, for as long as the app runs:
             // the menu bar and notifications keep up with no window open.
-            model.watchDownloads(UUID(), active: true)
+            let appLifetimeWatcher = UUID()
+            model.watchDownloads(appLifetimeWatcher, active: true)
         }
     }
 

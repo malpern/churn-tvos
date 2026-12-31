@@ -2270,14 +2270,17 @@ final class PhoneModel {
         if !active {
             guard downloadWatchers.remove(id) != nil, downloadWatchers.isEmpty else { return }
             downloadMonitor?.cancel()
-            downloadMonitor = nil
             pollingSession = nil
             return
         }
         guard downloadWatchers.insert(id).inserted, pollingSession != signOuts else { return }
-        downloadMonitor?.cancel()
+        let previous = downloadMonitor
+        previous?.cancel()
         pollingSession = signOuts
         downloadMonitor = Task { [weak self, pause = downloadPause] in
+            // Even a cancelled request can still be finishing a library update.
+            // Drain it before polling again after a rapid close and reopen.
+            await previous?.value
             while !Task.isCancelled {
                 guard self != nil else { return }
                 self?.pollingSession = self?.signOuts
