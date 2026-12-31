@@ -81,11 +81,19 @@ jobs:
           # the same main actor can starve both. Keep random, parallel execution
           # within each group. Derive the exclusions from the exact same list
           # so new suites always run in the remaining group.
+          # The startup tests need turns on the main actor to finish sign-in.
+          # They timed out alongside hundreds of other tests on the Mini.
           groups=(PhonePlayerTests CompletionHistoryTests)
+          startup_suites=(PhoneAtHomeTests PhonePairingTests PhoneOnItsWayTests DemoServerTests DiscoveryTests)
+          startup=()
           playback=()
           remaining=(-only-testing:ChurnPhoneTests)
           for suite in "${groups[@]}"; do
             playback+=("-only-testing:ChurnPhoneTests/$suite")
+            remaining+=("-skip-testing:ChurnPhoneTests/$suite")
+          done
+          for suite in "${startup_suites[@]}"; do
+            startup+=("-only-testing:ChurnPhoneTests/$suite")
             remaining+=("-skip-testing:ChurnPhoneTests/$suite")
           done
           run_group() {
@@ -102,4 +110,5 @@ jobs:
               jq -e '.passedTests > 0 and .failedTests == 0'
           }
           run_group playback "${playback[@]}"
+          run_group startup "${startup[@]}"
           run_group remaining "${remaining[@]}"
