@@ -27,6 +27,11 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
+      - name: Lint (new problems only)
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          command -v swiftlint >/dev/null || brew install swiftlint
+          Scripts/lint.sh
       - name: Unit tests (parallel, random order)
         working-directory: Packages/ChurnKit
         run: swift test --parallel

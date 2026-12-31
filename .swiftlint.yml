@@ -1,0 +1,19 @@
+# A few rules, each for a fault that crashes the app or hides a failure. Style is not checked.
+# Problems that were already here are in .swiftlint-baseline.json; only new ones fail.
+# Tests have their own shorter list in .swiftlint-tests.yml. Run both with Scripts/lint.sh.
+# When a mistake repeats, add the rule that catches it here rather than a sentence in AGENTS.md.
+only_rules:
+  - force_try
+  - force_cast
+  - force_unwrapping
+  - unhandled_throwing_task
+  - custom_rules
+included: [App, Packages, MacServer]
+excluded: ["**/.build", "App/Tools", "**/*Tests"]
+custom_rules:
+  ignored_save:
+    name: "A save or delete that can fail unseen"
+    regex: '(?<!\()try\?\s+(await\s+)?([\w.]+\.)?(save|write|createDirectory|moveItem|copyItem|replaceItem\w*)\('
+    match_kinds: [keyword, identifier]
+    message: "If this fails, nobody finds out. Handle or log it, or say why it doesn't matter beside a swiftlint:disable:next."
+    severity: error
