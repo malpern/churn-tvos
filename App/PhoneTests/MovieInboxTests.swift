@@ -2291,7 +2291,15 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = paired()
 		try await fx.restoreArrival(cold:cold)
 		fx.duneArrived()
-		await fx.model.phoneRefresh(until: .now, alertReserve:.seconds(30))
+		// Only the network path budget has expired. Hold the alert timer
+		// open even if other tests occupy the main actor. boundedArrival
+		// separately fires that timer while the feed is still pending.
+		let expiry = Signal()
+		defer { expiry.finish() }
+		await fx.model.phoneRefresh(until: .now, path: {
+			Issue.record("An expired path budget must not start a network check")
+			return false
+		}, alertReserve: .seconds(120), alertTimeout: { _ in await expiry.wait() })
 		#expect(fx.posted.map(\.key) == [Fixture.duneKey])
 		#expect(!fx.sent(inbox))
 	}
