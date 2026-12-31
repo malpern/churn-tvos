@@ -20,6 +20,6 @@ custom_rules:
     severity: error
   empty_catch:
     name: "An error thrown away"
-    regex: 'catch(\s+let\s+\w+)?\s*\{\s*\}'
+    regex: '\bcatch\b[^{\n]*\{\s*\}'
     message: "Nobody finds out this failed. Handle or log it, or say why it doesn't matter in a comment inside."
     severity: error

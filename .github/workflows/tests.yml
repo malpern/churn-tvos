@@ -81,6 +81,10 @@ jobs:
             com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro "$runtime")
           trap 'xcrun simctl delete "$simulator" || echo "::warning::Could not delete CI simulator $simulator"' EXIT
           xcrun simctl list devices available | grep -F "$simulator"
+          # A new simulator spends its first minute setting itself up. Tests that start
+          # sooner find no window. The copies the tests run in are made from this one.
+          xcrun simctl bootstatus "$simulator" -b | tail -1
+          xcrun simctl shutdown "$simulator"
           run_dir=$(mktemp -d "$RUNNER_TEMP/churn-ios.XXXXXX")
           # Hundreds of tests starting video players and sign-ins together on
           # the same main actor can starve both. Keep random, parallel execution
