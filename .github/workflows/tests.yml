@@ -6,7 +6,7 @@ name: Tests
 # session, which the mini's runner doesn't have and GitHub often couldn't supply.
 # They run on the mini before every merge instead (TESTING.md, "Before every merge").
 #
-# ChurnKit runs on the Mac mini's runner ("churn-mini", as the clawd account) for
+# The iPhone tests run on GitHub's Macs. ChurnKit runs on the Mac mini's runner ("churn-mini", as the clawd account) for
 # pushes and for pull requests from this repo's own branches: it starts at once
 # and keeps its build cache. A pull request from a fork never runs on the mini,
 # since this repo is public and the mini holds signing keys; it runs on GitHub's
@@ -27,6 +27,11 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
+      - name: Lint (new problems only)
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          command -v swiftlint >/dev/null || brew install swiftlint
+          Scripts/lint.sh
       - name: Unit tests (parallel, random order)
         working-directory: Packages/ChurnKit
         run: swift test --parallel
@@ -37,9 +42,9 @@ jobs:
         run: swift test --parallel
 
   iphone-app:
-    # Run trusted branches on the existing Mini runner. Hosted runners keep
-    # outside contributions away from the release machine.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","churn-mini"]') || 'xcode-27' }}
+    # On GitHub's Macs, not the Mini: since 2026-12-31 no app, Apple's included, opens in the
+    # Mini's simulators. The Mini needs a restart. The steps below still work there.
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
       IOS_SIMULATOR_VERSION: '27.3'
@@ -72,10 +77,23 @@ jobs:
             xcodebuild -downloadPlatform iOS -buildVersion "$IOS_SIMULATOR_VERSION" -architectureVariant arm64
             runtime=$(runtime_id)
           fi
-          simulator=$(xcrun simctl create "Churn CI $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro "$runtime")
-          trap 'xcrun simctl delete "$simulator" || echo "::warning::Could not delete CI simulator $simulator"' EXIT
-          xcrun simctl list devices available | grep -F "$simulator"
+          # One simulator is kept between runs. Tests run in copies of it, so they leave it
+          # as it was. A new one can take minutes to set itself up, or never finish, and
+          # tests started sooner find no window. Starting it again gets it past that.
+          name="Churn CI iPhone $IOS_SIMULATOR_VERSION"
+          simulator=$(xcrun simctl list devices available --json | jq -r --arg name "$name" --arg runtime "$runtime" \
+            'first(.devices[$runtime][]? | select(.name == $name) | .udid) // empty')
+          if [ -z "$simulator" ]; then
+            simulator=$(xcrun simctl create "$name" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro "$runtime")
+          fi
+          ready=
+          for try in 1 2 3; do
+            if perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl bootstatus "$simulator" -b >/dev/null; then ready=1; fi
+            xcrun simctl shutdown "$simulator" || true
+            if [ -n "$ready" ]; then break; fi
+            echo "::warning::The simulator did not finish setting itself up, try $try"
+          done
+          [ -n "$ready" ] || { echo "::error::The simulator never finished setting itself up"; exit 1; }
           run_dir=$(mktemp -d "$RUNNER_TEMP/churn-ios.XXXXXX")
           # Hundreds of tests starting video players and sign-ins together on
           # the same main actor can starve both. Keep random, parallel execution
@@ -83,8 +101,10 @@ jobs:
           # so new suites always run in the remaining group.
           # The startup tests need turns on the main actor to finish sign-in.
           # They timed out alongside hundreds of other tests on the Mini.
+          # The last two hold the app to real limits of 10 to 15 seconds.
           groups=(PhonePlayerTests CompletionHistoryTests)
-          startup_suites=(PhoneAtHomeTests PhonePairingTests PhoneOnItsWayTests DemoServerTests DiscoveryTests)
+          startup_suites=(PhoneAtHomeTests PhonePairingTests PhoneOnItsWayTests DemoServerTests DiscoveryTests
+            PhoneQueueRecoveryTests PlayOnTVWireTests)
           startup=()
           playback=()
           remaining=(-only-testing:ChurnPhoneTests)

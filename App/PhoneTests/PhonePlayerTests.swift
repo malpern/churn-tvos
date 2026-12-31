@@ -12,6 +12,12 @@ import UIKit
 /// so these call what the system calls.
 @MainActor
 @Suite(.serialized) struct PhonePlayerTests {
+    /// The player needs a window, and on a busy Mac the tests can start before the app has its first one.
+    init() async throws {
+        try #require(await eventually(.seconds(10)) { !UIApplication.shared.connectedScenes.isEmpty },
+                     "The simulator never opened the app's window")
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [true, false])
     func advancingRemovesOnlyTheFinishedIPhoneDownloadAfterSync(skipCredits: Bool) async throws {
         let rig = try Rig(segments: ["outro": ["startSec": 0, "endSec": 8]], savedEpisodes: true)

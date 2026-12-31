@@ -1,0 +1,11 @@
+# The tests' own rules. Problems that were already here are in .swiftlint-tests-baseline.json.
+only_rules:
+  - unhandled_throwing_task
+  - custom_rules
+included: ["App/*Tests", "App/TestSupport", "App/UITestSupport", "Packages/ChurnKit/Tests", "MacServer/Tests"]
+custom_rules:
+  waits_by_the_clock:
+    name: "A test that waits a fixed time"
+    regex: '(Task|Thread|[cC]lock)\.sleep\(|\bu?sleep\(\d|\.run\(until:'
+    message: "Wait for the thing itself. A fixed wait is too short on a busy Mac and too long on every other."
+    severity: error

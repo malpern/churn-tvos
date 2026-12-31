@@ -5,6 +5,7 @@ dashboard in `malpern/churn`). It says what is checked automatically, what a per
 by hand, and where coverage is still missing.
 
 ```bash
+Scripts/lint.sh          # a few rules for real faults, new problems only, in a second
 Scripts/test.sh          # everything automated in this repo
 Scripts/test.sh unit     # ChurnKit unit tests only, in seconds
 Scripts/test.sh apps     # the apps' own unit tests, iPhone, Mac and Apple TV
@@ -314,12 +315,9 @@ household's Churn.
 
 ## 3. Gaps, in priority order
 
-1. **The web app has no browser tests.** Its 612 backend and 70 frontend Vitest tests check
-   logic only. No rendered flow is tested, and nothing checks a narrow window. Add Playwright
-   in `malpern/churn`, against the backend with Jellyfin and Servarr stubbed, at a phone and a
-   desktop viewport. Start with five flows: sign in, open a title and Play, Request, approve a
-   pairing (the TV and iPhone apps depend on it), and On Its Way. Run them in
-   `dashboard-image.yml`.
+1. **The web page is tested in a browser on made-up answers only** (`server/frontend/e2e` in `malpern/churn`,
+   at a desktop and a phone width). Nothing runs it against the real backend, and playing a film in the
+   browser is still checked by hand.
 2. **No test plays a video through the Mac app's own windows.** Its player is tested underneath
    (`PlaybackRegressionTests`), and `MacWindowTests` covers search only.
 3. **Platform-specific code.** The Keychain stores, `CaptionPreference` and many SwiftUI views need additional coverage.
