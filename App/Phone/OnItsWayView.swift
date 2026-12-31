@@ -35,7 +35,7 @@ struct OnItsWayView: View {
                 }
             }
         }
-        .refreshable {
+        .refreshesWhenPulled {
             await model.refreshDownloads()
             await model.refresh()
         }

@@ -42,7 +42,7 @@ struct LibraryPage: View {
                                        description: Text("They appear here once they're in Churn's library."))
             }
         }
-        .refreshable { await model.refresh() }
+        .refreshesWhenPulled { await model.refresh() }
         .navigationTitle(kind == .movies ? "Movies" : "Shows")
         .onChange(of: model.user?.id) { previous, _ in browse.accountChanged(from: previous) }
         .searchable(text: $browse.query, prompt: "Search Library")

@@ -934,7 +934,13 @@ final class PhoneUITests: XCTestCase {
         openTab("Downloads", in: app)
         app.segmentedControls.firstMatch.buttons["On Its Way"].tap()
         let tile = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Severance' AND label CONTAINS 'Choose seasons'")).firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 20), "The show isn't in On Its Way:\n\(app.debugDescription)")
+        // Churn is asked for newly added shows every few minutes, or when the list is pulled down.
+        if !tile.exists {
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+            _ = tile.waitForExistence(timeout: 8)
+        }
+        XCTAssertTrue(tile.exists, "The show isn't in On Its Way:\n\(app.debugDescription)")
         attach(app, "choose-seasons")
         tile.tap()
         XCTAssertTrue(getSeason.waitForExistence(timeout: 10), "The tile didn't open the show.")

@@ -74,6 +74,12 @@ struct PageView: View {
 extension View {
     /// Opens the app's pages from links inside this stack.
     func opensPages() -> some View { navigationDestination(for: Page.self) { PageView(page: $0).discoverMetrics() } }
+
+    /// Pull to refresh that always finishes. SwiftUI can cancel the pull's own task when the
+    /// list redraws, which stopped the refresh partway and left the page as it was.
+    func refreshesWhenPulled(_ refresh: @escaping @MainActor () async -> Void) -> some View {
+        refreshable { await Task { await refresh() }.value }
+    }
 }
 
 // MARK: Sizes
@@ -323,7 +329,7 @@ struct DiscoverPage: View {
         }
         .navigationTitle("Discover")
         .task { await load() }
-        .refreshable { await load() }
+        .refreshesWhenPulled { await load() }
         .watchesDownloads()
     }
 

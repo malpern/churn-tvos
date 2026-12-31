@@ -51,7 +51,7 @@ struct HomeView: View {
                                            description: Text("Movies and shows in Churn's library appear here."))
                 }
             }
-            .refreshable { await model.refresh() }
+            .refreshesWhenPulled { await model.refresh() }
             .navigationTitle("Home")
             .opensPages()
             .toolbar {
