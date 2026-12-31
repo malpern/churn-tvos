@@ -81,7 +81,7 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | --- | --- | --- |
 | iPhone and iPad | Start-up, finding Churn, typed addresses | `PhoneStartTests`, `PhoneAddressTests` |
 | | Signing in by pairing, refusal, expiry, closing the page, signing out | `PhonePairingTests`, `PhoneSignOutTests` |
-| | Library, Continue Watching, offline positions, the Live Activity token | `PhoneLibraryTests` |
+| | Library, Continue Watching, offline positions, the Live Activity token and one download timer across pages | `PhoneLibraryTests` |
 | | Getting movies and shows, On Its Way, ready notices, background checks | `PhoneGettingTests`, `PhoneOnItsWayTests`, `PhoneBackgroundTests` |
 | | Preview action contrast in both appearances and wrapped titles at the minimum grid width | `MoviePreviewTests` |
 | | Downloads for offline, when to update the Live Activity | `OfflineLibraryTests`, `LiveActivityTests` |
@@ -129,6 +129,7 @@ never takes the keyboard from whoever is using the Mac.
 | --- | --- |
 | ⌘F puts the cursor in the search field, from any section | `findPutsTheCursorInTheSearchField` |
 | ⌘F shows a hidden toolbar first | `findShowsAHiddenToolbar` |
+| Two active windows share one download check | `activeWindowsShareDownloadUpdates` |
 | Pausing a film offers What to Notice, and playing on takes it away | `pausingAFilmOffersWhatToNotice` |
 
 ### iPhone and iPad UI tests (`App/PhoneUITests`)
@@ -198,12 +199,15 @@ Everything runs on the mini, on the exact commit being merged, and a red result 
 | --- | --- |
 | Shared code | `Scripts/test.sh unit` |
 | Mac app | `Scripts/test.sh mac` |
-| iPhone and iPad, unit and UI | `Scripts/test.sh phone` |
+| iPhone, unit and UI | `Scripts/test.sh iphone` |
+| iPad, unit and UI | `Scripts/test.sh ipad` |
 | Apple TV, in the simulator | `Scripts/test.sh tv` |
 | Fire TV, on Android 7.1 and 12 | `Scripts/test.sh firetv` |
 | Resume across devices | `python3 -B Scripts/test-cross-device-resume.py` |
 
-Each regenerates the Xcode project, so each needs a checkout of its own to run beside the others.
+The release checks run on the named iPhone and iPad in turn. Both must pass.
+For local work, `Scripts/test.sh phone` still runs both suites.
+Each check that regenerates the Xcode project needs its own checkout.
 On the mini, `churn-ship check <pull request>` does that: clean checkouts of the commit, at
 once, with the result recorded on the commit as the status **Mini / all tests**. `churn-ship app
 <pull request>` then merges, uploads each app that changed and waits until TestFlight has it.

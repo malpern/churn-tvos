@@ -6,6 +6,8 @@
 #   Scripts/test.sh            # all of it
 #   Scripts/test.sh unit       # ChurnKit only (seconds; also what CI runs)
 #   Scripts/test.sh apps       # the apps' unit tests, iPhone, Mac and Apple TV (a few minutes)
+#   Scripts/test.sh iphone     # iPhone only, unit and UI tests
+#   Scripts/test.sh ipad       # iPad only, unit and UI tests
 #   Scripts/test.sh phone      # iPhone and iPad: unit and UI tests
 #   Scripts/test.sh tv         # Apple TV: unit and UI tests
 #   Scripts/test.sh mac        # Mac: unit tests (runs on this Mac, no simulator)
@@ -58,7 +60,7 @@ ui() {
   local platform=iOS dests=()
   # Even one parallel worker creates a clone that can lose iPad ⌘T.
   # Run on the named device itself when only one simulator was requested.
-  if [[ "${BUILD_SLOT_SIMULATORS:-}" = 1 && "$scheme" = ChurnPhone ]]; then
+  if [[ $# -eq 1 && "$scheme" = ChurnPhone ]]; then
     dests+=(-parallel-testing-enabled NO)
   fi
   [ "$scheme" = Churn ] && platform=tvOS
@@ -77,12 +79,14 @@ firetv() {
 case "$WHAT" in
   unit) unit ;;
   apps) project; appunit ChurnPhone ChurnPhoneTests iOS "$IPHONE_SIM"; mac; appunit Churn ChurnTVTests tvOS "$TV_SIM" ;;
+  iphone) project; ui ChurnPhone "$IPHONE_SIM" ;;
+  ipad) project; ui ChurnPhone "$IPAD_SIM" ;;
   phone) project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM" ;;
   tv) project; ui Churn "$TV_SIM" ;;
   mac) project; mac ;;
   firetv) firetv ;;
   all) unit; project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM"; ui Churn "$TV_SIM"; mac
     if [ -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}" ]; then firetv; else echo "== NOT RUN: Fire TV, as the Android SDK isn't installed"; fi ;;
-  *) echo "usage: Scripts/test.sh [all|unit|apps|phone|tv|mac|firetv]" >&2; exit 2 ;;
+  *) echo "usage: Scripts/test.sh [all|unit|apps|phone|iphone|ipad|tv|mac|firetv]" >&2; exit 2 ;;
 esac
 echo "== passed: $WHAT"
