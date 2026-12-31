@@ -49,12 +49,12 @@ struct ArrivalCard: View {
 
     var body: some View {
         let status = model.status(of: arrival)
-        Button {
-            if status.canRetry { confirming = true }
-        } label: {
-            PosterCard(url: model.image(arrival.imageUrl), title: arrival.title,
-                       symbol: arrival.kind == .movie ? "film" : "tv", status: status) {
-                status.text.foregroundStyle(status.tint)
+        Group {
+            if arrival.kind == .series {
+                NavigationLink(value: Page.show(arrival, in: model.library)) { card(status) }
+                    .accessibilityHint(Text("Opens the show to choose seasons or episodes"))
+            } else {
+                Button { if status.canRetry { confirming = true } } label: { card(status) }
             }
         }
         .buttonStyle(.plain)
@@ -66,6 +66,13 @@ struct ArrivalCard: View {
         } message: {
             if case let .noCopy(detail?) = status { Text(verbatim: detail) }
             else if case let .failed(message) = status { Text(verbatim: message) }
+        }
+    }
+
+    private func card(_ status: Arrival.Status) -> some View {
+        PosterCard(url: model.image(arrival.imageUrl), title: arrival.title,
+                   symbol: arrival.kind == .movie ? "film" : "tv", status: status) {
+            status.text.foregroundStyle(status.tint)
         }
     }
 }

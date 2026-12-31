@@ -916,6 +916,30 @@ final class PhoneUITests: XCTestCase {
         attach(app, "on-its-way")
     }
 
+    /// Opening a show from search adds it, with nothing downloading. Its tile
+    /// has to lead back to where its seasons are got.
+    func testAShowOnItsWayOpensItsSeasons() {
+        let app = signedIn()
+        openTab("Search", in: app)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("severance")
+        let result = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Severance'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        XCTAssertTrue(app.buttons["Get All Seasons"].firstMatch.waitForExistence(timeout: 10))
+
+        openTab("Downloads", in: app)
+        app.segmentedControls.firstMatch.buttons["On Its Way"].tap()
+        let tile = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Severance' AND label CONTAINS 'Choose seasons'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 20), "The show isn't in On Its Way:\n\(app.debugDescription)")
+        attach(app, "choose-seasons")
+        tile.tap()
+        XCTAssertTrue(app.buttons["Get All Seasons"].firstMatch.waitForExistence(timeout: 10), "The tile didn't open the show.")
+        attach(app, "choose-seasons-page")
+    }
+
     // MARK: Helpers
 
     /// Launches the demo and signs in. The intro animates the sign-in button

@@ -109,7 +109,7 @@ extension Arrival.Status {
         case .attention: Text("Needs attention")
         case .starting: Text("Starting")
         case .notStarted: Text("Not downloading")
-        case .requested: Text("Requested")
+        case .requested: Text("Choose seasons")
         case .noCopy: Text("No copy found")
         case .failed: Text("Didn't work")
         case .ready: Text("Ready to watch")

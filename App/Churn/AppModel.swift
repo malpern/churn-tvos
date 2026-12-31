@@ -693,7 +693,7 @@ final class AppModel {
 
     /// One press. A movie is added to Churn and its download started, with
     /// the release the web's Download button would pick; a show is added, and
-    /// its seasons are picked on the web.
+    /// its seasons are picked on its page.
     func get(_ result: SearchResult, quality: DownloadQuality? = nil) async {
         guard let client, fetchSteps[result.key] == nil else { return }
         let key = result.key

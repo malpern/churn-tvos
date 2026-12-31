@@ -2385,7 +2385,7 @@ final class PhoneModel {
     }
 
     /// One tap, as on the TV: a movie is added and the preferred copy starts downloading; a show is added, and its
-    /// seasons are chosen on the web.
+    /// seasons are chosen on its page.
     func get(_ result: SearchResult, quality: DownloadQuality? = nil) async {
         guard let client, fetchSteps[result.key] == nil else { return }
         let key = result.key

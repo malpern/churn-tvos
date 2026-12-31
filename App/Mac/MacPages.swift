@@ -321,8 +321,8 @@ struct MacOnItsWayPage: View {
     }
 }
 
-/// Something on its way. A ready one opens its page; one that didn't work
-/// offers to try again.
+/// Something on its way. A ready one opens its page, and a show always
+/// does, to choose seasons; a movie that didn't work offers to try again.
 struct MacArrivalTile: View {
     @Environment(PhoneModel.self) private var model
     @Environment(MacNavigator.self) private var navigator
@@ -334,6 +334,8 @@ struct MacArrivalTile: View {
         Button {
             if let item = model.library.item(for: arrival) {
                 navigator.open(item)
+            } else if arrival.kind == .series {
+                navigator.open(.show(arrival, in: model.library))
             } else if status.canRetry {
                 confirming = true
             }

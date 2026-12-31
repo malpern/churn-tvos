@@ -35,7 +35,7 @@ struct DownloadsView: View {
         NavigationStack {
             Group {
                 switch showing {
-                case .onItsWay: OnItsWayView(findSomething: findSomething)
+                case .onItsWay: OnItsWayView(findSomething: findSomething).opensPages()
                 case .onDevice:
                     if model.offline.shelf.unreadable {
                         ContentUnavailableView {

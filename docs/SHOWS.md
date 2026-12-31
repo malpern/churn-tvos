@@ -1,6 +1,6 @@
 # Getting shows by season and episode: design
 
-Status: design, 2026-12-08. Not built.
+Status: built. A show waiting in On Its Way says "Choose seasons" and opens its page.
 
 ## The problem
 

@@ -66,7 +66,9 @@ final class MacNavigator {
     }
 
     /// Opens a page, in the section showing if it has pages, else in Home.
-    func open(_ item: ChurnAPI.LibraryItem) {
+    func open(_ item: ChurnAPI.LibraryItem) { open(.title(item)) }
+
+    func open(_ page: Page) {
         let target: Section = switch current {
         case .home, .discover, .movies, .shows, .find: current
         case .onItsWay: .home
@@ -74,7 +76,7 @@ final class MacNavigator {
         section = target
         var path = paths[target] ?? []
         // Already showing it: stay, rather than open it twice.
-        if path.last != .title(item) { path.append(.title(item)) }
+        if path.last != page { path.append(page) }
         paths[target] = path
     }
 
