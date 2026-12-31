@@ -2304,6 +2304,7 @@ final class PhoneModel {
         if latest != downloads { downloads = latest }
         downloadsKnown = true
         syncWithChurn()
+        guard !Task.isCancelled else { return }
 		if due || (now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60) {
             await refresh()
         } else {

@@ -11,6 +11,14 @@ import Testing
 @Suite struct MacWindowTests {
     @Test(.timeLimit(.minutes(1))) func activeWindowsShareDownloadUpdates() async throws {
         let rig = await PhoneRig.ready()
+        let tick = AsyncStream<Void>.makeStream()
+        rig.model.downloadPause = { _ in
+            for await _ in tick.stream { break }
+        }
+        defer {
+            for id in rig.model.downloadWatchers { rig.model.watchDownloads(id, active: false) }
+            tick.continuation.finish()
+        }
         let before = rig.churn.requests.count
         rig.churn.answer("GET activity", ["items": [Fixture.downloading()]])
         let release = AsyncStream<Void>.makeStream()
