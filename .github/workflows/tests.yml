@@ -6,7 +6,7 @@ name: Tests
 # session, which the mini's runner doesn't have and GitHub often couldn't supply.
 # They run on the mini before every merge instead (TESTING.md, "Before every merge").
 #
-# ChurnKit runs on the Mac mini's runner ("churn-mini", as the clawd account) for
+# The iPhone tests run on GitHub's Macs. ChurnKit runs on the Mac mini's runner ("churn-mini", as the clawd account) for
 # pushes and for pull requests from this repo's own branches: it starts at once
 # and keeps its build cache. A pull request from a fork never runs on the mini,
 # since this repo is public and the mini holds signing keys; it runs on GitHub's
@@ -42,9 +42,9 @@ jobs:
         run: swift test --parallel
 
   iphone-app:
-    # Run trusted branches on the existing Mini runner. Hosted runners keep
-    # outside contributions away from the release machine.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","churn-mini"]') || 'xcode-27' }}
+    # On GitHub's Macs, not the Mini: since 2026-12-31 no app, Apple's included, opens in the
+    # Mini's simulators. The Mini needs a restart. The steps below still work there.
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
       IOS_SIMULATOR_VERSION: '27.3'
@@ -101,8 +101,10 @@ jobs:
           # so new suites always run in the remaining group.
           # The startup tests need turns on the main actor to finish sign-in.
           # They timed out alongside hundreds of other tests on the Mini.
+          # The last two hold the app to real limits of 10 to 15 seconds.
           groups=(PhonePlayerTests CompletionHistoryTests)
-          startup_suites=(PhoneAtHomeTests PhonePairingTests PhoneOnItsWayTests DemoServerTests DiscoveryTests)
+          startup_suites=(PhoneAtHomeTests PhonePairingTests PhoneOnItsWayTests DemoServerTests DiscoveryTests
+            PhoneQueueRecoveryTests PlayOnTVWireTests)
           startup=()
           playback=()
           remaining=(-only-testing:ChurnPhoneTests)
