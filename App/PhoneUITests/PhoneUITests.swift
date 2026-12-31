@@ -920,6 +920,7 @@ final class PhoneUITests: XCTestCase {
     /// has to lead back to where its seasons are got.
     func testAShowOnItsWayOpensItsSeasons() {
         let app = signedIn()
+        let getSeason = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Get Season 1'")).firstMatch
         openTab("Search", in: app)
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -928,7 +929,7 @@ final class PhoneUITests: XCTestCase {
         let result = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Severance'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 10))
         result.tap()
-        XCTAssertTrue(app.buttons["Get All Seasons"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(getSeason.waitForExistence(timeout: 10))
 
         openTab("Downloads", in: app)
         app.segmentedControls.firstMatch.buttons["On Its Way"].tap()
@@ -936,7 +937,7 @@ final class PhoneUITests: XCTestCase {
         XCTAssertTrue(tile.waitForExistence(timeout: 20), "The show isn't in On Its Way:\n\(app.debugDescription)")
         attach(app, "choose-seasons")
         tile.tap()
-        XCTAssertTrue(app.buttons["Get All Seasons"].firstMatch.waitForExistence(timeout: 10), "The tile didn't open the show.")
+        XCTAssertTrue(getSeason.waitForExistence(timeout: 10), "The tile didn't open the show.")
         attach(app, "choose-seasons-page")
 
         // The widget's link shows the list, not the show left open there.
