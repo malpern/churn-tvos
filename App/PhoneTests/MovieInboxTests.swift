@@ -1800,7 +1800,14 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.reconnect()
 		fx.useWiFi()
 		if mode != 2 { fx.movie() }
-		await fx.model.checkQueuedDownloads(until:background ? .now + .seconds(10) : nil)
+		// This case needs a live background budget through the lookup. Keep its
+		// deadline beyond the suite timeout and let completion cancel the waiter.
+		// staleMovies and expiredBudget exercise cancellation and expiry separately.
+		let expiry = Signal()
+		defer { expiry.finish() }
+		await fx.model.checkQueuedDownloads(until: background ? .now + .seconds(120) : nil) { _ in
+			await expiry.wait()
+		}
 		#expect(!fx.library.isEmpty)
 		#expect((fx.push.registered > 0) == !background)
 		#expect(fx.playCount == (background ? 0 : 1))
