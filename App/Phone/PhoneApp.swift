@@ -121,6 +121,7 @@ struct PhoneTabs: View {
     @State private var focusSearch = false
     @State private var player = PhonePlayer()
     @State private var homePath: [Page] = []
+    @State private var downloadsPath: [Page] = []
     @State private var query = ""
     /// The sidebar's order and what's hidden, as the person arranged it.
     @AppStorage("sidebarCustomization") private var customization: TabViewCustomization
@@ -148,7 +149,7 @@ struct PhoneTabs: View {
             }
             .customizationID("discover")
             Tab("Downloads", systemImage: "arrow.down.circle", value: .downloads) {
-                DownloadsView(section: $downloadSection) {
+                DownloadsView(section: $downloadSection, path: $downloadsPath) {
                     tab = .search
                     focusSearch = true
                 }
@@ -269,6 +270,8 @@ struct PhoneTabs: View {
 
     private func showDownloads(_ section: DownloadSection) {
         downloadSection = section
+        // A show left open there would cover the list this was asked to show.
+        downloadsPath = []
         tab = .downloads
     }
 }

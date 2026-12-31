@@ -50,8 +50,8 @@ struct ArrivalCard: View {
     var body: some View {
         let status = model.status(of: arrival)
         Group {
-            if arrival.kind == .series {
-                NavigationLink(value: Page.show(arrival, in: model.library)) { card(status) }
+            if let page = Page.show(arrival, in: model.library) {
+                NavigationLink(value: page) { card(status) }
                     .accessibilityHint(Text("Opens the show to choose seasons or episodes"))
             } else {
                 Button { if status.canRetry { confirming = true } } label: { card(status) }

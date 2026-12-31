@@ -69,7 +69,7 @@ import Testing
         let json = #"{"kind":"series","arrId":7,"title":"Severance","tvdbId":371980,"available":false}"#
         let asked = try JSONDecoder().decode(RequestedItem.self, from: Data(json.utf8))
         let severance = Arrival(asked, at: .now)
-        let page = Page.show(severance, in: [movie, show])
+        let page = try #require(Page.show(severance, in: [movie, show]))
         #expect(page == .show(ShowRoute(result: severance.result)))
         #expect(severance.result.tvdbId == 371_980)
 
@@ -78,6 +78,13 @@ import Testing
         nav.open(page)
         #expect(nav.current == .home)
         #expect(nav.paths[.home] == [page])
+    }
+
+    /// Its page would only say it couldn't be added.
+    @Test func aDownloadNotMatchedToAShowYetOpensNothing() throws {
+        let json = #"{"key":"b","kind":"series","title":"Some.Show.S01","arrId":9,"status":"downloading","progress":4}"#
+        let download = try JSONDecoder().decode(Download.self, from: Data(json.utf8))
+        #expect(Page.show(Arrival(download, at: .now), in: [movie, show]) == nil)
     }
 
     @Test func aShowPartlyInTheLibraryOpensTheLibrarysPage() throws {

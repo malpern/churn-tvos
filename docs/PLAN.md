@@ -202,7 +202,7 @@ have the focus at launch. With the top tab bar it does, every time.
   converts it), but plain audio comes first; never AV1, Xvid, MPEG-2, VC-1, 10-bit H.264
   or a Dolby Vision disc remux unless nothing else exists. A search older than six hours
   that found nothing is run again. A movie requested earlier and never downloaded can be
-  pressed again. A show is only added; its seasons are picked on the web.
+  pressed again. A show is only added; its seasons are picked on its page.
 - **On its way**, a row on Home, is a view of what Churn is getting, however it was
   started: everything Churn is downloading (`/api/activity`) and everything anyone has
   requested that isn't in the library yet (`/api/library/requested`), plus what was

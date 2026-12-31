@@ -45,7 +45,7 @@ struct AppServices {
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
         let demo = Demo.isOn(environment)
-        let demoArrivals = environment["CHURN_DEMO_ARRIVALS"] == "1"
+        let demoArrivals = demo && environment["CHURN_DEMO_ARRIVALS"] == "1"
         let transport: any HTTPTransport = demo ? DemoServer(artwork: ProcessInfo.processInfo.environment["CHURN_DEMO_IMAGES"] != "0") : URLSessionTransport()
         #else
         let demo = false, demoArrivals = false

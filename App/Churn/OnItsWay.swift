@@ -130,7 +130,7 @@ struct ArrivalCard: View {
             NavigationLink(value: item) { label(status) }
                 .buttonStyle(.borderless)
                 .focusedValue(\.shelfBackdrop, model.imageURL(item.id, .backdrop, width: 1920))
-        } else if arrival.kind == .series {
+        } else if arrival.kind == .series, arrival.tvdbId != nil {
             // The page search opens, where its seasons and episodes are got.
             NavigationLink(value: ShowRoute(result: arrival.result)) { label(status) }
                 .buttonStyle(.borderless)

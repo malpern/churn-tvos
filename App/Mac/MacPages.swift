@@ -334,8 +334,8 @@ struct MacArrivalTile: View {
         Button {
             if let item = model.library.item(for: arrival) {
                 navigator.open(item)
-            } else if arrival.kind == .series {
-                navigator.open(.show(arrival, in: model.library))
+            } else if let page = Page.show(arrival, in: model.library) {
+                navigator.open(page)
             } else if status.canRetry {
                 confirming = true
             }

@@ -27,9 +27,12 @@ enum Page: Hashable {
     case movie(SearchResult)
 
     /// The page of a show on its way, where its seasons are got: the library's
-    /// once some of it is here, else the one search opens.
-    static func show(_ arrival: Arrival, in library: [ChurnAPI.LibraryItem]) -> Page {
-        library.item(for: arrival).map(Page.title) ?? .show(ShowRoute(result: arrival.result))
+    /// once some of it is here, else the one search opens. None for a movie, or
+    /// for a download Churn hasn't matched to a show yet.
+    static func show(_ arrival: Arrival, in library: [ChurnAPI.LibraryItem]) -> Page? {
+        guard arrival.kind == .series else { return nil }
+        if let item = library.item(for: arrival) { return .title(item) }
+        return arrival.tvdbId == nil ? nil : .show(ShowRoute(result: arrival.result))
     }
 }
 

@@ -938,6 +938,11 @@ final class PhoneUITests: XCTestCase {
         tile.tap()
         XCTAssertTrue(app.buttons["Get All Seasons"].firstMatch.waitForExistence(timeout: 10), "The tile didn't open the show.")
         attach(app, "choose-seasons-page")
+
+        // The widget's link shows the list, not the show left open there.
+        XCUIDevice.shared.system.open(URL(string: "churn://on-its-way")!)
+        XCTAssertTrue(tile.waitForExistence(timeout: 10), "The link landed on the show:\n\(app.debugDescription)")
+        XCTAssertTrue(tile.isHittable)
     }
 
     // MARK: Helpers
