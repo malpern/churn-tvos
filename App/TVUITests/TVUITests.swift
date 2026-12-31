@@ -720,7 +720,9 @@ final class TVUITests: XCTestCase {
         let app = launched(["CHURN_DEMO_ARRIVALS": "1"])
         let tile = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Severance' AND label CONTAINS 'Choose seasons'")).firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 20), app.debugDescription)
-        step(.down, atMost: 12, toReach: tile)
+        let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Arrival, Ready to watch'")).firstMatch
+        step(.down, atMost: 12, toReach: first)
+        step(.right, atMost: 6, toReach: tile)
         picture("choose-seasons")
         remote.press(.select)
         XCTAssertTrue(app.buttons["Get All Seasons"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
