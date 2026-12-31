@@ -9,11 +9,17 @@ only_rules:
   - unhandled_throwing_task
   - custom_rules
 included: [App, Packages, MacServer]
-excluded: ["**/.build", "App/Tools", "**/*Tests"]
+excluded: ["**/.build", "App/Tools", "**/*Tests", "App/TestSupport", "App/UITestSupport"]
 custom_rules:
   ignored_save:
-    name: "A save or delete that can fail unseen"
-    regex: '(?<!\()try\?\s+(await\s+)?([\w.]+\.)?(save|write|createDirectory|moveItem|copyItem|replaceItem\w*)\('
-    match_kinds: [keyword, identifier]
+    name: "A save that can fail unseen"
+    # Comparing the result with nil handles it.
+    regex: 'try\?(?![^\n]*[!=]= nil)[^\n]*\.(save|write|createDirectory|moveItem|copyItem|replaceItem\w*)\('
+    excluded_match_kinds: [comment]
     message: "If this fails, nobody finds out. Handle or log it, or say why it doesn't matter beside a swiftlint:disable:next."
+    severity: error
+  empty_catch:
+    name: "An error thrown away"
+    regex: 'catch(\s+let\s+\w+)?\s*\{\s*\}'
+    message: "Nobody finds out this failed. Handle or log it, or say why it doesn't matter in a comment inside."
     severity: error

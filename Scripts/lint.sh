@@ -5,8 +5,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 failed=0
+notes="$(mktemp)"
+trap 'rm -f "$notes"' EXIT
 for name in .swiftlint .swiftlint-tests; do
-  swiftlint lint --strict --quiet --config "$name.yml" --baseline "$name-baseline.json" || failed=1
+  swiftlint lint --strict --quiet --config "$name.yml" --baseline "$name-baseline.json" 2>"$notes" || failed=1
+  # A rule that is misspelt or broken is only a remark to swiftlint, and would never run.
+  if [ -s "$notes" ]; then cat "$notes" >&2; failed=1; fi
 done
 [ "$failed" = 0 ] || exit 1
 if [ "${1:-}" = fixed ]; then

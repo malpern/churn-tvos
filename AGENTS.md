@@ -19,15 +19,17 @@ Scripts/test.sh phone  # or tv, mac, firetv
 
 On Micah's Macs, run every build and test through `build-slot`.
 
-Then use it, in every app it reaches. A Debug build in a simulator opens on a demo Churn held in memory, with
-nothing real behind it. **`TESTING.md` is the map**: which flows exist in each app, the test that reaches each
+Then use it, in every app it reaches, always on the demo: a Churn held in memory, with nothing real behind it. A
+Debug build in a simulator opens on it by itself. **The Mac app does not: without `CHURN_DEMO=1` it reaches the
+real, live server.** Fire TV's switch is in `FireTV/README.md`. **`TESTING.md` is the map**: which flows exist in each app, the test that reaches each
 one, and what only a person can check. Those tests show which buttons to press. Add a new flow to that map with
 its test. Never touch a real Apple TV; use the simulator.
 
-Some of the demo's settings, given as environment variables at launch. `grep -rhoE 'CHURN_DEMO_[A-Z_]+' App | sort -u` lists the rest:
+Some of the demo's settings, given as environment variables at launch. `grep -rhoE 'CHURN_DEMO[A-Z_]*' App | sort -u` lists the rest:
 
 | Setting | Shows |
 | --- | --- |
+| `CHURN_DEMO=1` | The demo. Required for the Mac app |
 | `CHURN_DEMO_IMAGES=0` | No posters, for tests that must stay offline. Leave it out when you look at a screen |
 | `CHURN_DEMO_ADMIN=1` | What an administrator sees |
 | `CHURN_DEMO_ARRIVALS=1` | Apple TV: downloads in every state |
@@ -39,8 +41,8 @@ screen that changed. A fix brings a test that fails without it: take the fix out
 
 First make it impossible (a type, a better function), then a lint rule in `.swiftlint.yml` or
 `.swiftlint-tests.yml`, then a test. Write it here only if none of those can catch it. Fire TV's own lint already
-fails on any warning. Problems older than a rule are in the two baseline files: never add to them. After fixing
-some, run `Scripts/lint.sh fixed`.
+fails on any warning. Problems older than a rule are in the two baseline files: never add to them. Changing a
+listed line brings its problem back as new: fix it then. After fixing some, run `Scripts/lint.sh fixed`.
 
 ## Reviews
 
