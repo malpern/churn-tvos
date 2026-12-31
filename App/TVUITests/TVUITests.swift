@@ -715,6 +715,25 @@ final class TVUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [covered], timeout: 15), .completed)
     }
 
+    /// A show with nothing downloading was a dead end here: pressing it did nothing.
+    func testAShowOnItsWayOpensItsSeasons() {
+        let app = launched(["CHURN_DEMO_ARRIVALS": "1"])
+        let tile = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Severance' AND label CONTAINS 'Choose seasons'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 20), app.debugDescription)
+        step(.down, atMost: 12, toReach: tile)
+        picture("choose-seasons")
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["Get All Seasons"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        picture("choose-seasons-page")
+    }
+
+    private func picture(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// Presses until the element has focus, looking before each press so as
     /// not to pass it. The caller says what should have focus at the end.
     private func press(_ button: XCUIRemote.Button, atMost presses: Int, toReach element: XCUIElement) {

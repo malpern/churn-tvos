@@ -759,6 +759,9 @@ final class AppModel {
         list.add(result(movies[0], id: movies[0].tmdbId!), at: .now)  // in the library: ready
         for i in 0..<5 { list.add(result(movies[(i + 1) % movies.count], id: 900_000 + i), at: .now) }
         list.update("movie:900004") { $0.problem = .noCopy(nil) }
+        // Added with nothing downloading: its page offers the seasons.
+        list.add(decode(["key": "series:371980", "kind": "series", "title": "Severance", "year": 2022,
+                         "inLibrary": true, "tvdbId": 371_980]), at: .now)
         arrivals = list
         fetchSteps = ["movie:900003": .finding]
         downloads = Downloads([download(900_002, "downloading", 42, "00:12:30"),
