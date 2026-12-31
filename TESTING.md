@@ -133,8 +133,10 @@ never takes the keyboard from whoever is using the Mac.
 
 ### iPhone and iPad UI tests (`App/PhoneUITests`)
 
-XCUITest against the demo Churn. They run on an iPhone and an iPad simulator at once, with one
-clone per test. Tests for one kind of device skip on the other.
+XCUITest against the demo Churn. By default the iPhone and iPad suites run together.
+When Micah requests one simulator at a time (`BUILD_SLOT_SIMULATORS=1`), the full suites run
+on the named iPhone and then the named iPad. This avoids a stall between destinations and
+keeps the iPad keyboard shortcut test on a simulator that receives ⌘T. Tests for one kind of device skip on the other.
 
 A test that runs past three minutes fails by name, with its recording: open that before blaming the
 simulator. While a test's movie plays, taps don't wait for the app's animations to end

@@ -56,6 +56,11 @@ ui() {
   fi
   echo "== $scheme unit and UI tests on: $*"
   local platform=iOS dests=()
+  # Even one parallel worker creates a clone that can lose iPad ⌘T.
+  # Run on the named device itself when only one simulator was requested.
+  if [[ "${BUILD_SLOT_SIMULATORS:-}" = 1 && "$scheme" = ChurnPhone ]]; then
+    dests+=(-parallel-testing-enabled NO)
+  fi
   [ "$scheme" = Churn ] && platform=tvOS
   for sim in "$@"; do dests+=(-destination "platform=$platform Simulator,name=$sim"); done
   # A UI test takes under a minute. One that hangs fails after three, by name,
