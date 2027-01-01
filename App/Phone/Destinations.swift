@@ -79,8 +79,8 @@ extension PhoneModel {
     /// A `churn://` link: play resumes a movie or episode where it was left
     /// (a show opens its page); title opens the page.
     func open(_ link: DeepLink) {
-		let playback = if case .play = link { true } else { false }
-		onceReady(playback: playback, local: { [weak self] in
+		let request: PlayRequest? = if case let .play(id) = link { PlayRequest(itemId: id, title: name(of: id)) } else { nil }
+		onceReady(playback: request != nil, request: request, local: { [weak self] in
 			guard case let .play(id) = link else { return false }
 			return self?.playSaved(id) == true
 		}) { [self] in
@@ -101,7 +101,7 @@ extension PhoneModel {
     /// show from its episode in progress or up next, or opens its page when
     /// there is none. Nothing in the library by that name opens Search with it.
     func playSpoken(_ term: String, kind: ChurnAPI.LibraryItem.Kind? = nil) {
-		onceReady(playback: true) { [self] in
+		onceReady(playback: true, request: PlayRequest(itemId: "", title: "")) { [self] in
             guard let item = SpokenTitle.match(term, in: library, kind: kind) else {
                 destination = .search(term)
                 return
@@ -159,8 +159,8 @@ extension PhoneModel {
     func continueActivity(type: String, userInfo: [AnyHashable: Any]?) -> Bool {
         guard let activity = ChurnActivity(type: type, userInfo: userInfo) else { return false }
         if let mine = client?.baseURL, !ChurnActivity.sameChurn(mine, activity.server) { return false }
-		let playback = if case .watching = activity.kind { true } else { false }
-		onceReady(playback: playback, local: { [weak self] in
+		let request: PlayRequest? = if case let .watching(request, _) = activity.kind { request } else { nil }
+		onceReady(playback: request != nil, request: request, local: { [weak self] in
 			guard let self, let client, ChurnActivity.sameChurn(client.baseURL, activity.server),
 				  case let .watching(request, _) = activity.kind else { return false }
 			return playSaved(request.itemId, at: request.startSeconds)

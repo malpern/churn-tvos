@@ -121,7 +121,9 @@ struct MacPlayerWindow: View {
             .alert("You're Offline", isPresented: .constant(needsConnection)) {
                 Button("OK") { dismiss() }
             } message: {
-                Text("\((playback.current ?? request).title) needs a connection to play.")
+                let title = (playback.current ?? request).title
+                if title.isEmpty { Text("Playing that needs a connection.") }
+                else { Text("\(title) needs a connection to play.") }
             }
             .task {
                 let session = model.signOuts

@@ -187,7 +187,7 @@ final class PhoneModel {
     /// already looking for Churn may start over and waste it.
     @ObservationIgnored private var usingInvite: (id: UUID, invitation: Invitation)?
     /// Asked for before anyone was signed in: done once the library opens.
-	@ObservationIgnored private var whenReady: [(playback: Bool, count: Int, local: @MainActor () -> Bool, action: @MainActor () -> Void)] = []
+	@ObservationIgnored private var whenReady: [(playback: Bool, request: PlayRequest?, count: Int, local: @MainActor () -> Bool, action: @MainActor () -> Void)] = []
 	@ObservationIgnored private var triedForeground = false
     /// The first look at the library since signing in has finished (or
     /// failed, offline), so a queued action sees the library, not an empty list.
@@ -937,7 +937,10 @@ final class PhoneModel {
 			let waiting = whenReady
 			whenReady = []
 			for item in waiting where !item.playback || (playing == nil && item.count == playCount) {
-				if !item.local() { whenReady.append(item) }
+				if !item.local() {
+					// Said now: nothing should start by itself once the connection is back.
+					if let request = item.request, isOffline { cannotPlay(request) } else { whenReady.append(item) }
+				}
 				else if !item.playback { whenReady.removeAll { !$0.playback } }
 			}
 			return
@@ -953,7 +956,9 @@ final class PhoneModel {
 
     /// Does it now if the library is loaded, or once it is: Siri, Spotlight,
     /// Handoff and links on a cold launch arrive before the first look.
-	func onceReady(playback: Bool = false, local: @escaping @MainActor () -> Bool = { false }, _ action: @escaping @MainActor () -> Void) {
+    /// - Parameter request: what it would play, to say so if that needs a
+    /// connection there isn't. Without a title if that's not certain.
+	func onceReady(playback: Bool = false, request: PlayRequest? = nil, local: @escaping @MainActor () -> Bool = { false }, _ action: @escaping @MainActor () -> Void) {
 		if phase == .ready {
 			if libraryLoaded {
 				if !library.isEmpty || !local() { action() }
@@ -964,9 +969,19 @@ final class PhoneModel {
 				if !playback { whenReady.removeAll { !$0.playback } }
 				return
 			}
+			if let request, triedForeground, isOffline { return cannotPlay(request) }
 		}
-		if !playback || playing == nil { whenReady.append((playback, playCount, local, action)) }
+		if !playback || playing == nil { whenReady.append((playback, request, playCount, local, action)) }
 	}
+
+    private func cannotPlay(_ request: PlayRequest) {
+        #if os(iOS)
+        needsConnection = request
+        #else
+        // A Mac's player window says so itself.
+        play(request)
+        #endif
+    }
 
 	func playSaved(_ id: String, at seconds: Double? = nil) -> Bool {
 		#if os(iOS)

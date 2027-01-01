@@ -294,6 +294,8 @@ private struct NeedsConnectionAlert: ViewModifier {
             if model.offline.title(request.itemId)?.isReady == true {
                 // Only the film's own sound is saved with it.
                 Text("The commentary on \(request.title) needs a connection.")
+            } else if request.title.isEmpty {
+                Text("Playing that needs a connection.")
             } else {
                 Text("\(request.title) isn't saved on this \(ThisDevice.name), so it needs a connection.")
             }

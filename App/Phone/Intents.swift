@@ -98,7 +98,9 @@ struct PlayTitleIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let id = target.id
-		model.onceReady(playback: true, local: { [weak model] in model?.playSaved(id) == true }) {
+		// Some of a show can be saved, so its name would say too much.
+		let request = PlayRequest(itemId: id, title: target.isShow ? "" : target.name)
+		model.onceReady(playback: true, request: request, local: { [weak model] in model?.playSaved(id) == true }) {
             if let item = model.library.first(where: { $0.id == id }) { model.playOrOpen(item) }
         }
         return .result()

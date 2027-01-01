@@ -76,6 +76,34 @@ import Testing
         #expect(ran)
     }
 
+    /// Siri, a link or Handoff, as the app opens with no connection or after:
+    /// it says so then, and doesn't start by itself once the connection is back.
+    @Test(arguments: ["siri", "link", "handoff"], [false, true])
+    func playingFromElsewhereOfflineSaysSoOnce(from: String, launched: Bool) async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.offline = true
+        if launched { await rig.model.start() }
+        switch from {
+        case "siri": rig.model.playSpoken("arrival")
+        case "link": rig.model.open(.play(itemId: "j1"))
+        default: _ = rig.model.continueActivity(type: ChurnActivity.watchingType, userInfo: ChurnActivity(
+            .watching(PlayRequest(itemId: "j1", title: "Arrival"), seconds: 60), server: StubChurn.baseURL).userInfo)
+        }
+        if !launched { await rig.model.start() }
+        #if os(iOS)
+        #expect(rig.model.needsConnection != nil)
+        rig.model.needsConnection = nil
+        #expect(rig.model.playing == nil)
+        #else
+        #expect(rig.model.playing != nil, "Its window says why")
+        rig.model.playing = nil
+        #endif
+        rig.churn.offline = false
+        await rig.model.checkConnection()
+        #expect(rig.model.reachable)
+        #expect(rig.model.playing == nil)
+    }
+
     @Test func aLinkBeforeSigningInWaitsForTheLibrary() async {
         let rig = PhoneRig(signedIn: household())
         rig.model.open(.title(itemId: "j1"))
