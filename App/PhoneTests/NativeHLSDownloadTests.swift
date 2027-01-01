@@ -116,12 +116,17 @@ import Testing
             }, fixture.diagnostic(library, server: server))
             let package = try #require(library.playableURL(fixture.id), fixture.diagnostic(library, server: server))
             try #require(await eventually { library.captions(fixture.id) != nil })
+            // With captions on in its settings, iOS saves the track's text too. Put
+            // in a copy without it, whatever this simulator is set to.
+            let stream = client.baseURL.appending(path: "master.m3u8")
+            let bare = try await SavedStream.save(stream, name: fixture.id, text: .none)
+            try FileManager.default.removeItem(at: package)
+            try FileManager.default.moveItem(at: bare, to: package)
             server.stop()
-            let group = try #require(try await AVURLAsset(url: package).loadMediaSelectionGroup(for: .legible))
+            let asset = AVURLAsset(url: package)
+            let group = try #require(try await asset.loadMediaSelectionGroup(for: .legible))
             try #require(group.track("en") != nil, "The saved stream lists the track")
-            let cache = try #require(AVURLAsset(url: package).assetCache)
-            try #require(cache.mediaSelectionOptions(in: group).isEmpty,
-                         "iOS saved the text too, as with captions on in this simulator's settings: nothing to test here")
+            try #require(try #require(asset.assetCache).mediaSelectionOptions(in: group).isEmpty)
 
             let captions = fixture.folder.appending(path: "captions/\(fixture.id).vtt")
             for (on, system, kept) in [(true, false, true), (false, true, true), (true, true, true), (true, true, false)] {
@@ -201,7 +206,7 @@ import Testing
         let server = try fixture.server(holdLastSegment: false, captions: true)
         defer { server.stop() }
         let stream = try await fixture.client(for: server, captions: true).baseURL.appending(path: "master.m3u8")
-        let package = try await SavedWithItsTrack.save(stream, name: fixture.id)
+        let package = try await SavedStream.save(stream, name: fixture.id, text: .full)
         defer { try? FileManager.default.removeItem(at: package) }
         server.stop()
 
@@ -254,7 +259,7 @@ import Testing
         let server = try fixture.server(holdLastSegment: false, captions: true)
         defer { server.stop() }
         let stream = try await fixture.client(for: server, captions: true).baseURL.appending(path: "master.m3u8")
-        let package = try await SavedWithItsTrack.save(stream, name: fixture.id, forced: true)
+        let package = try await SavedStream.save(stream, name: fixture.id, text: .foreignLines)
         defer { try? FileManager.default.removeItem(at: package) }
         server.stop()
 
@@ -449,22 +454,24 @@ private extension AVMediaSelectionGroup {
     }
 }
 
-/// Saves a stream with the text of its English captions, or of its track of
-/// only the foreign lines.
+/// Saves a stream with the text of its English captions, of its track of only
+/// the foreign lines, or of none.
 @MainActor
-private final class SavedWithItsTrack: NSObject, AVAssetDownloadDelegate {
+private final class SavedStream: NSObject, AVAssetDownloadDelegate {
+    enum Text { case none, full, foreignLines }
+
     private var location: URL?
     private var done: CheckedContinuation<Void, any Error>?
 
-    static func save(_ stream: URL, name: String, forced: Bool = false) async throws -> URL {
-        let saver = SavedWithItsTrack()
+    static func save(_ stream: URL, name: String, text: Text) async throws -> URL {
+        let saver = SavedStream()
         let session = AVAssetDownloadURLSession(configuration: .background(withIdentifier: "track-\(name)"),
                                                 assetDownloadDelegate: saver, delegateQueue: .main)
         defer { session.invalidateAndCancel() }
         let asset = AVURLAsset(url: stream)
         let group = try #require(try await asset.loadMediaSelectionGroup(for: .legible))
         let selection = try #require(try await asset.load(.preferredMediaSelection).mutableCopy() as? AVMutableMediaSelection)
-        selection.select(try #require(group.track("en", forced: forced)), in: group)
+        selection.select(text == .none ? nil : try #require(group.track("en", forced: text == .foreignLines)), in: group)
         let configuration = AVAssetDownloadConfiguration(asset: asset, title: name)
         configuration.primaryContentConfiguration.mediaSelections = [selection]
         let task = session.makeAssetDownloadTask(downloadConfiguration: configuration)

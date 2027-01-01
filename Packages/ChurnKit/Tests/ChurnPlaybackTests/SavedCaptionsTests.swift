@@ -55,6 +55,17 @@ import Testing
         #expect(selected(movie, on: true, language: "fr") == "en")
     }
 
+    @Test func aNewLanguageReplacesTheTrackShowing() {
+        let movie = Self.movie(Self.tracks, text: true)
+        #expect(selected(movie, on: true, language: "es", now: "en") == "es")
+        #expect(selected(movie, on: true, language: "fr", now: "en") == "en")
+        // Another track in the same language is the viewer's own choice.
+        let two = Saved(saved: [Self.option("en"), .init("en-SDH", language: "en", title: "English SDH", forced: false)],
+                        textBeside: true, soundLanguage: nil)
+        #expect(selected(two, on: true) == "en-SDH")
+        #expect(selected(two, on: true, now: "en") == "en")
+    }
+
     @Test func theForeignLinesFollowTheSound() {
         let saved = ["es-forced", "en-forced"]
         #expect(selected(Self.movie(saved, text: true, sound: "eng"), on: false) == "en-forced")

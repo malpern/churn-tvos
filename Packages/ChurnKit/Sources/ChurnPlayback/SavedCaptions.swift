@@ -39,21 +39,25 @@ public struct SavedCaptions<Track: Equatable> {
     public var draws: Bool { full.isEmpty && textBeside }
 
     /// The track to select. The one selected now, perhaps by the viewer, stays
-    /// if it fits.
+    /// if it fits: saved, and in the language that would be chosen.
     public func track(_ settings: CaptionSettings, selected: Track?, preferredLanguages: [String]) -> Track? {
-        if settings.on, draws { return nil }
-        let pool = settings.on && !full.isEmpty ? full : forced
-        if let selected, pool.contains(where: { $0.track == selected }) { return selected }
-        guard settings.on, !full.isEmpty else {
-            let sound = soundLanguage.flatMap(CaptionPick.code)
-            return (pool.first { sound != nil && $0.language.flatMap(CaptionPick.code) == sound } ?? pool.first)?.track
+        if settings.on, !full.isEmpty {
+            let best = CaptionPick.best(full, wanted: settings.language, preferredLanguages: preferredLanguages,
+                                        language: \.language, title: \.title)
+            let now = full.first { $0.track == selected }
+            return now.map { code($0) == nil || code($0) == best.flatMap(code) } == true ? selected : best?.track
         }
-        return CaptionPick.best(pool, wanted: settings.language, preferredLanguages: preferredLanguages,
-                                language: \.language, title: \.title)?.track
+        if settings.on, draws { return nil }
+        if let now = forced.first(where: { $0.track == selected }) { return now.track }
+        let sound = soundLanguage.flatMap(CaptionPick.code)
+        return (forced.first { sound != nil && code($0) == sound } ?? forced.first)?.track
     }
 
+    private func code(_ option: Option) -> String? { option.language.flatMap(CaptionPick.code) }
+
     /// What a pick means: captions on for a full track, off for Off or for a
-    /// track of only the foreign lines. The language is kept when the picked
+    /// track of only the foreign lines. While captions are drawn the menu says
+    /// Off already, so Off there is no pick, and nothing is announced. The language is kept when the picked
     /// one wasn't saved, as another shows in its place.
     public func settings(after picked: Option?, from current: CaptionSettings) -> CaptionSettings {
         var next = current

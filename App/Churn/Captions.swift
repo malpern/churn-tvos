@@ -186,6 +186,9 @@ final class CaptionsDriver {
     }
 
     /// The player announces every change, this one's own too, and each twice.
+    /// Off while captions are drawn is no change: the menu says so already, and
+    /// iOS lets an app neither correct nor hide it. `PausedCaptionsButton` is
+    /// the way to turn those off.
     private func pickedInSaved() {
         guard let group, let inside else { return }
         let selected = item.currentMediaSelection.selectedMediaOption(in: group)
