@@ -504,9 +504,12 @@ final class ItemSession {
             // One player for the whole run: a new one would end Picture in
             // Picture between episodes.
             let player = controller.player ?? AVPlayer.forApp()
-            // See leaveOutUnsaved. On again for a streamed episode after a saved one.
-            player.appliesMediaSelectionCriteriaAutomatically = !CaptionsDriver.isPackage(playerItem)
+            // See leaveOutUnsaved. Off before a saved stream arrives, and on
+            // again only once a streamed episode has taken its place.
+            let package = CaptionsDriver.isPackage(playerItem)
+            if package { player.appliesMediaSelectionCriteriaAutomatically = false }
             player.replaceCurrentItem(with: playerItem)
+            if !package { player.appliesMediaSelectionCriteriaAutomatically = true }
             var registered = false
             defer {
                 // Sign-out can invalidate the opening during preparation, seek

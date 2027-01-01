@@ -99,8 +99,8 @@ import Testing
 
     /// The caption track listed in a saved stream is never saved with it, so a
     /// player that selects it asks Churn, and plays nothing without an answer.
-    /// On in Churn's own setting, on in the system's, and picked in the
-    /// player's menu while it plays.
+    /// On in Churn's own setting, on in the system's, picked in the player's
+    /// menu while it plays, and with no captions saved beside it.
     @Test(.timeLimit(.minutes(2)))
     func aSavedStreamPlaysWithItsSavedCaptionsAndNoConnection() async throws {
         let fixture = HolidayHLSFixture()
@@ -120,7 +120,9 @@ import Testing
             let group = try #require(try await AVURLAsset(url: package).loadMediaSelectionGroup(for: .legible))
             try #require(group.options.contains { $0.displayName.contains("English") }, "The saved stream lists the track")
 
-            for (on, system) in [(true, false), (false, true), (true, true)] {
+            let captions = fixture.folder.appending(path: "captions/\(fixture.id).vtt")
+            for (on, system, kept) in [(true, false, true), (false, true, true), (true, true, true), (true, true, false)] {
+                if !kept { try FileManager.default.removeItem(at: captions) }
                 var settings = CaptionSettings(on: on, language: "eng")
                 let controller = AVPlayerViewController()
                 let player = AVPlayer()
@@ -133,22 +135,33 @@ import Testing
                 let session = ItemSession(request: PlayRequest(itemId: fixture.id, title: "Holiday fixture"), client: nil,
                                           offline: library, churnPosition: nil, coordinate: { _, _ in })
                 defer { session.close() }
-                session.captionPreference = .init(get: { settings }, set: { settings = $0 })
+                session.captionPreference = .init(get: { settings }, set: {
+                    settings = $0
+                    NotificationCenter.default.post(name: CaptionPreference.changed, object: nil)
+                })
                 session.failed = { Issue.record("Didn't play with captions on \(on), in the system \(system): \($0)") }
                 await session.start(in: controller)
                 try #require(await eventually(.seconds(10)) { player.currentTime().seconds > 1 },
                              "It didn't play: captions on \(on), in the system \(system)")
-                let drawn = try #require(controller.contentOverlayView?.subviews.compactMap { $0 as? CaptionView }.first)
-                #expect(await eventually(.seconds(5)) { (drawn.text == "Saved caption") == on })
-
+                // The player's menu: picking the track turns captions on, or off again.
                 let item = try #require(player.currentItem)
                 let listed = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
-                let picked = player.currentTime().seconds
-                item.select(listed.options.first { $0.displayName.contains("English") }, in: listed)
-                try #require(await eventually(.seconds(10)) { player.currentTime().seconds > picked + 2 },
-                             "It stopped when the track was picked in the menu")
-                #expect(item.currentMediaSelection.selectedMediaOption(in: listed) == nil)
-                #expect(settings.on, "Picking captions turns them on")
+                let track = try #require(listed.options.first { $0.displayName.contains("English") })
+                var shows = on
+                for pick in 0...2 {
+                    if pick > 0 {
+                        if kept { shows.toggle() }
+                        item.select(track, in: listed)
+                    }
+                    let from = player.currentTime().seconds
+                    try #require(await eventually(.seconds(10)) { player.currentTime().seconds > from + 1.5 },
+                                 "It stopped after \(pick) picks: captions on \(on), in the system \(system), saved \(kept)")
+                    let drawn = controller.contentOverlayView?.subviews.compactMap { $0 as? CaptionView }.first
+                    #expect((drawn != nil) == kept)
+                    #expect((drawn?.text == "Saved caption") == (shows && kept))
+                    #expect(settings.on == shows)
+                    #expect(item.currentMediaSelection.selectedMediaOption(in: listed) == nil)
+                }
             }
         } catch {
             await fixture.cleanUp(library)
