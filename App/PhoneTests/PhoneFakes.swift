@@ -132,6 +132,7 @@ final class FakeOwnerCheck {
     /// Signed in as Sam and showing the library.
     static func ready() async -> PhoneRig {
         let rig = PhoneRig(signedIn: household())
+        rig.model.appIsActive = { true }
         await rig.model.start()
         return rig
     }

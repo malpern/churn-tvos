@@ -47,14 +47,16 @@ final class StandInChurn: Sendable {
     /// Every request that got through, as "GET library".
     var asked: [String] { state.withLock { $0.asked } }
 
-    /// Changes the connection, and drops what was under way.
+    /// Changes the connection, and drops what was under way. When it goes
+    /// silent, that is left waiting instead, until the next change.
     func connection(_ mode: Connection) {
-        let open = state.withLock { s in
+        let open = state.withLock { s -> [NWConnection] in
             s.mode = mode
+            guard mode != .silent else { return [] }
             defer { s.open = [:] }
             return Array(s.open.values)
         }
-        if mode != .silent { open.forEach { $0.cancel() } }
+        open.forEach { $0.cancel() }
     }
 
     func stop() {
@@ -130,6 +132,8 @@ final class StandInChurn: Sendable {
     }
 
     private func send(_ connection: NWConnection, _ data: Data, cutShort: Bool = false) {
+        // It can have gone silent while the answer was made.
+        guard state.withLock({ $0.mode }) == .good else { return }
         let end = data.range(of: Data("\r\n\r\n".utf8))?.upperBound
         connection.send(content: cutShort ? data.prefix(upTo: end ?? data.endIndex) : data, completion: .contentProcessed { [weak self] _ in
             connection.cancel()

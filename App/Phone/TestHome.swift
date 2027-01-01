@@ -22,10 +22,16 @@ struct TestHome {
     }
 
     /// What the pages themselves remember, such as the sidebar.
-    static var settings: UserDefaults { TestHome().flatMap { UserDefaults(suiteName: $0.suite) } ?? .standard }
+    static var settings: UserDefaults { TestHome()?.defaults ?? .standard }
+
+    /// Never the app's own instead.
+    private var defaults: UserDefaults {
+        guard let defaults = UserDefaults(suiteName: suite) else { preconditionFailure("No settings for \(suite)") }
+        return defaults
+    }
 
     func services() -> PhoneServices {
-        guard let defaults = UserDefaults(suiteName: suite) else { preconditionFailure("No settings for \(suite)") }
+        let defaults = defaults
         if over {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)

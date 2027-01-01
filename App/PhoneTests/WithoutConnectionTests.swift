@@ -284,6 +284,29 @@ import Testing
         release.continuation.finish()
         await refreshing.value
         #expect(rig.model.isOffline)
+        // A network again, but perhaps one that goes nowhere: only a new answer tells.
+        let asking = AsyncStream<Void>.makeStream()
+        let asked = rig.churn.suspend("GET auth/session", until: asking.stream)
+        let returning = rig.model.networkChanged(available: true)
+        for await _ in asked { break }
+        #expect(rig.model.isOffline)
+        asking.continuation.finish()
+        await returning?.value
+        #expect(rig.model.reachable)
+    }
+
+    /// Put away, the app does nothing about it until it's opened again.
+    @Test func aNetworkBackWhilePutAwayWaitsForTheApp() async {
+        let rig = await PhoneRig.ready()
+        rig.model.appIsActive = { false }
+        let asked = rig.churn.requests.count
+        rig.model.networkChanged(available: false)
+        #expect(rig.model.networkChanged(available: true) == nil)
+        #expect(rig.churn.requests.count == asked)
+        #expect(rig.model.isOffline)
+        rig.model.appIsActive = { true }
+        await rig.model.becameActive()
+        #expect(rig.model.reachable)
     }
 
     @Test func aRefreshTheDownloadsStartedIsFinished() async {

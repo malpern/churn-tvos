@@ -126,6 +126,8 @@ final class PhoneModel {
     @ObservationIgnored private var refreshHeard = ContinuousClock.now
     /// What the system says about this device's own network.
     private var hasNetwork = true
+    /// When it last said there was none.
+    @ObservationIgnored private var networkLost: ContinuousClock.Instant?
     #if os(iOS)
     /// Something not saved here that someone tried to play offline.
     var needsConnection: PlayRequest?
@@ -1733,13 +1735,15 @@ final class PhoneModel {
             guard isCurrent(), lastAnswer != .offline else { return }
         } else if isCurrent() {
             refreshHeard = asked
-            (lastAnswer, heard, libraryRefused) = (.good, .now, nil)
-            // It came since the network was lost, whatever the system says.
-            if let missed, asked >= missed { hasNetwork = true }
-            libraryDropped = false
+            (libraryRefused, libraryDropped) = (nil, false)
+            if countsNow(asked) {
+                (lastAnswer, heard) = (.good, .now)
+                // It came since the network was lost, whatever the system says.
+                hasNetwork = true
+            }
         } else {
             // Overtaken, but an answer all the same.
-            heardFromChurn()
+            heardFromChurn(asked: asked)
         }
         if let items, asked >= libraryAsked {
             (library, libraryAsked) = (items, asked)
@@ -2110,7 +2114,7 @@ final class PhoneModel {
 			if foreground {
 				offlineLaunch = false
 				mustVerify = false
-				heardFromChurn()
+				heardFromChurn(asked: asked)
 				if servicesActive, !demo, reopening || (result.registrationRequired == true && appIsActive()) {
 					push.register()
 				}
@@ -2188,16 +2192,21 @@ final class PhoneModel {
         }
     }
 
-    /// The system gained or lost its network. Gaining one asks Churn at once.
+    /// The system gained or lost its network. Gaining one asks Churn at once,
+    /// if the app is in front; otherwise coming back to it does.
     @discardableResult
     func networkChanged(available: Bool) -> Task<Void, Never>? {
         guard available != hasNetwork else { return nil }
         hasNetwork = available
         if !available {
-            if !needsNoNetwork { (lastAnswer, missed) = (.offline, .now) }
+            if !needsNoNetwork {
+                (lastAnswer, missed, networkLost) = (.offline, .now, .now)
+                // Left from before: its answer won't count.
+                asking = nil
+            }
             return nil
         }
-        guard phase == .ready else { return nil }
+        guard phase == .ready, appIsActive() else { return nil }
         return Task { await becameActive() }
     }
 
@@ -2233,12 +2242,12 @@ final class PhoneModel {
         let asked = ContinuousClock.now
         do {
             try await Connection.askAgainIfDropped { try await hear(client, for: generation) }
-            if generation == signOuts { heardFromChurn() }
+            if generation == signOuts { heardFromChurn(asked: asked) }
         } catch {
             guard generation == signOuts else { return }
             // Any other failure is an answer, if not a happy one.
             if error is URLError || Connection(after: error) == .offline { unanswered(error, asked: asked) }
-            else { heardFromChurn() }
+            else { heardFromChurn(asked: asked) }
         }
     }
 
@@ -2289,23 +2298,28 @@ final class PhoneModel {
         let generation = signOuts
         var (answers, cause, lastAsked) = (true, error, asked)
         if Connection.isInDoubt(after: error) {
-            let askedAgain = ContinuousClock.now
+            lastAsked = .now
             do { try await hear(client, for: generation, foreground: foreground) }
-            catch where error is URLError || Connection(after: error) == .offline { (answers, cause, lastAsked) = (false, error, askedAgain) }
+            catch where error is URLError || Connection(after: error) == .offline { (answers, cause) = (false, error) }
             catch { /* An error from Churn is an answer too. */ }
         }
         guard !Task.isCancelled, !(error is CancellationError), generation == signOuts,
               asked >= refreshHeard else { return }
         refreshHeard = asked
         guard answers else { return unanswered(cause, asked: lastAsked) }
+        guard countsNow(lastAsked) else { return }
         // Dropped once, as between networks, it's worth asking again soon.
         let dropped = [.networkConnectionLost, .notConnectedToInternet].contains((error as? URLError)?.code)
         (lastAnswer, heard, libraryRefused) = (.churnDown, .now, dropped && !libraryDropped ? nil : .now)
         libraryDropped = dropped
     }
 
+    /// What was asked before the network went says nothing about the one after.
+    private func countsNow(_ asked: ContinuousClock.Instant) -> Bool { networkLost.map { asked >= $0 } ?? true }
+
     /// Churn answered, so anything can play, even before its library is here.
-    private func heardFromChurn() {
+    private func heardFromChurn(asked: ContinuousClock.Instant) {
+        guard countsNow(asked) else { return }
         heard = .now
         if lastAnswer == .offline { lastAnswer = .returning }
     }
@@ -2316,7 +2330,7 @@ final class PhoneModel {
         // Giving up on a question says nothing about the connection.
         guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
         lastAnswer = Connection(after: error)
-        if lastAnswer == .offline { missed = max(asked, missed ?? asked) }
+        if lastAnswer == .offline { missed = asked }
     }
 
     /// Saved here and ready to play.
@@ -2356,7 +2370,7 @@ final class PhoneModel {
     /// Nothing got through while a title was opening.
     func lostConnection(playing request: PlayRequest, at lost: ContinuousClock.Instant = .now) {
         // Churn can have answered while the player closed.
-        if lost >= heard { (lastAnswer, missed) = (.offline, max(lost, missed ?? lost)) }
+        if lost >= heard { (lastAnswer, missed) = (.offline, lost) }
         #if os(iOS)
         needsConnection = request
         #endif
@@ -2563,6 +2577,7 @@ final class PhoneModel {
         await checkWaitingDevices()
 		guard !Task.isCancelled, generation == signOuts, let client else { return }
 		let latest: Downloads
+		let asked = ContinuousClock.now
 		do { latest = try await client.downloads(within: 15) }
 		catch {
 			guard !Task.isCancelled, generation == signOuts else { return }
@@ -2572,7 +2587,7 @@ final class PhoneModel {
 			return
 		}
 		guard !Task.isCancelled, generation == signOuts, !offlineLaunch, !mustVerify else { return }
-        heardFromChurn()
+        heardFromChurn(asked: asked)
         let now = Date.now
         let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
 											at: now, lastCheck: max(lastLibraryCheck,lastAttempt))
