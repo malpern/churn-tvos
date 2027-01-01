@@ -70,7 +70,7 @@ apps share:
 | Playback, captions, chapters, offline downloads | `PlaybackTests`, `CaptionsTests`, `FileChapterTests`, `OfflineTests` |
 
 GitHub Actions runs these on every push and pull request (`.github/workflows/tests.yml`), on the
-mini's own runner. Everything else runs on our own Macs before every merge (below). Simulator tests don't run
+mini's own runner (a pull request from a fork gets one of GitHub's). Everything else runs on our own Macs before every merge (below). Simulator tests don't run
 on GitHub's Macs: until 2026-12-31 they did, slowly enough to fail tests that pass here.
 
 ### App unit tests (`App/PhoneTests`, `App/MacTests`, `App/TVTests`)
@@ -221,8 +221,8 @@ Uploads build from `main`, so nothing red may reach it.
 The Mac and cross-device checks used to run on GitHub's Macs as well. They were removed on
 2026-12-25: in one day GitHub found no Mac for 8 of them, each cancelled after 15 minutes
 unstarted, which marked good changes as failed. They can't run on the mini's own GitHub runner
-either, because they open the Mac app and that runner has no login session. GitHub still runs
-the shared code and the iPhone app's unit tests on every push.
+either, because they open the Mac app and that runner has no login session. Only the
+shared code is tested on every push.
 
 Nothing here touches a real Apple TV. The TV app is tested in the simulator only.
 
