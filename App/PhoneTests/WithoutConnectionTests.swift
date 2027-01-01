@@ -269,6 +269,41 @@ import Testing
         #expect(rig.model.library.count == 3)
     }
 
+    /// Churn's answer to an old question, after a title found nothing gets through.
+    @Test func anOlderAnswerDoesNotUndoANewerLoss() async {
+        let rig = await PhoneRig.ready()
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET auth/session", until: release.stream)
+        let asking = Task { await rig.model.checkConnection() }
+        for await _ in arrived { break }
+        rig.model.lostConnection(playing: PlayRequest(itemId: "j1", title: "Arrival"))
+        release.continuation.finish()
+        await asking.value
+        #expect(rig.model.isOffline)
+        await rig.model.checkConnection(patient: true)
+        #expect(rig.model.reachable)
+    }
+
+    /// Nor does an old answer that comes late hide a newer question's failure.
+    @Test func aNewerSilenceCountsAfterAnOlderAnswer() async {
+        let rig = await PhoneRig.ready()
+        let (first, second) = (AsyncStream<Void>.makeStream(), AsyncStream<Void>.makeStream())
+        let olderAsked = rig.churn.suspend("GET auth/session", until: first.stream)
+        let older = Task { await rig.model.checkConnection() }
+        for await _ in olderAsked { break }
+        rig.churn.failure = .timedOut
+        rig.churn.offline = true
+        let newerAsked = rig.churn.suspend("GET library", until: second.stream)
+        let newer = Task { await rig.model.refresh() }
+        for await _ in newerAsked { break }
+        first.continuation.finish()
+        await older.value
+        #expect(rig.model.reachable)
+        second.continuation.finish()
+        await newer.value
+        #expect(rig.model.isOffline)
+    }
+
     /// The same whichever is heard first.
     @Test func aNewerFailureCountsAfterAnOlderLibrary() async {
         let rig = await PhoneRig.ready()
@@ -830,6 +865,15 @@ import Testing
         playback.close()
         await playback.start(PlayRequest(itemId: "j1", title: "Arrival"), client: rig.model.client)
         #expect(!rig.churn.requested("GET playback/items/j1"))
+    }
+
+    /// Closed when the connection went, then again with its window, which
+    /// waits for Churn to know where it stopped.
+    @Test func closingAgainWaitsForTheSameReport() {
+        let playback = MacPlayback()
+        let first = playback.close()
+        #expect(first != nil)
+        #expect(playback.close() == first)
     }
 
     /// What the window tells it to do holds the player itself.

@@ -390,6 +390,7 @@ final class MacPlayback {
     @ObservationIgnored private var rateObservation: NSKeyValueObservation?
     @ObservationIgnored private var lastPaused: Bool?
     @ObservationIgnored private var closed = false
+    @ObservationIgnored private var closing: Task<Void, Never>?
     @ObservationIgnored private var nowPlaying: NowPlaying? {
         didSet { oldValue?.end() }
     }
@@ -481,10 +482,11 @@ final class MacPlayback {
         }
     }
 
-    /// Stop, and tell Churn where: the task ends once Churn has been told.
+    /// Stop, and tell Churn where: the task ends once Churn has been told,
+    /// for whoever closes it again too.
     @discardableResult
     func close() -> Task<Void, Never>? {
-        guard !closed else { return nil }
+        guard !closed else { return closing }
         closed = true
         let (reporter, position, now) = (reporter, position, now)
         watched(ask(position))
@@ -494,7 +496,9 @@ final class MacPlayback {
         nowPlaying = nil
         // They hold the window's state, and so this player: neither would ever go.
         (ended, failed, lostConnection, asksChurn, watched) = ({}, { _ in }, nil, nil, { _ in })
-        return Task { await reporter?.stop(position: position, now: now) }
+        let task = Task<Void, Never> { await reporter?.stop(position: position, now: now) }
+        closing = task
+        return task
     }
 
     private func stopObserving() {

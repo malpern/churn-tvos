@@ -308,9 +308,12 @@ private struct ConnectionFollower: ViewModifier {
             }
             .task(id: active && model.phase == .ready && !model.reachable) {
                 guard !UnitTests.running, active, model.phase == .ready else { return }
+                var patient = false
                 while !model.reachable, !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(4)) } catch { return }
-                    await model.checkConnection()
+                    // In turn: soon back on a good link, and on a slow one at all.
+                    await model.checkConnection(patient: patient)
+                    patient.toggle()
                 }
             }
     }
