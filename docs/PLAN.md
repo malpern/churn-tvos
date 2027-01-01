@@ -294,7 +294,8 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   Churn's WebVTT track (`/api/playback/items/:id/subtitles/:index`) and draws it on the
   picture itself. Downloads save that track next to the video. A saved stream still lists its
   tracks but not their text, so selecting one offline stops the movie: Churn never does, and
-  picking one in the player's menu turns the saved captions on, or off again. The track is picked by the
+  picking one in the player's menu turns the saved captions on. While the movie is paused a
+  Captions On/Off button shows how they are (`PausedCaptionsButton`). The track is picked by the
   last chosen language, then the device's languages, then English, preferring SDH/CC and
   never a forced-only track (`CaptionPick`). On Apple TV a Subtitles menu in the player's
   controls does the same for files played as they are.

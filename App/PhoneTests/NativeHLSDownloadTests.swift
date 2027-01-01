@@ -100,7 +100,7 @@ import Testing
     /// The caption track listed in a saved stream is never saved with it, so a
     /// player that selects it asks Churn, and plays nothing without an answer.
     /// On in Churn's own setting, on in the system's, picked in the player's
-    /// menu while it plays, and with no captions saved beside it.
+    /// menu while it plays, turned off while paused, and with none saved.
     @Test(.timeLimit(.minutes(2)))
     func aSavedStreamPlaysWithItsSavedCaptionsAndNoConnection() async throws {
         let fixture = HolidayHLSFixture()
@@ -135,33 +135,49 @@ import Testing
                 let session = ItemSession(request: PlayRequest(itemId: fixture.id, title: "Holiday fixture"), client: nil,
                                           offline: library, churnPosition: nil, coordinate: { _, _ in })
                 defer { session.close() }
+                let center = NotificationCenter()
                 session.captionPreference = .init(get: { settings }, set: {
                     settings = $0
-                    NotificationCenter.default.post(name: CaptionPreference.changed, object: nil)
-                })
+                    center.post(name: CaptionPreference.changed, object: nil)
+                }, center: center)
                 session.failed = { Issue.record("Didn't play with captions on \(on), in the system \(system): \($0)") }
                 await session.start(in: controller)
                 try #require(await eventually(.seconds(10)) { player.currentTime().seconds > 1 },
                              "It didn't play: captions on \(on), in the system \(system)")
-                // The player's menu: picking the track turns captions on, or off again.
                 let item = try #require(player.currentItem)
                 let listed = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
                 let track = try #require(listed.options.first { $0.displayName.contains("English") })
-                var shows = on
-                for pick in 0...2 {
-                    if pick > 0 {
-                        if kept { shows.toggle() }
-                        item.select(track, in: listed)
-                    }
+                let drawn = controller.contentOverlayView?.subviews.compactMap { $0 as? CaptionView }.first
+                #expect((drawn != nil) == kept)
+                func goesOn(_ shows: Bool, _ when: Comment) async throws {
                     let from = player.currentTime().seconds
-                    try #require(await eventually(.seconds(10)) { player.currentTime().seconds > from + 1.5 },
-                                 "It stopped after \(pick) picks: captions on \(on), in the system \(system), saved \(kept)")
-                    let drawn = controller.contentOverlayView?.subviews.compactMap { $0 as? CaptionView }.first
-                    #expect((drawn != nil) == kept)
-                    #expect((drawn?.text == "Saved caption") == (shows && kept))
-                    #expect(settings.on == shows)
-                    #expect(item.currentMediaSelection.selectedMediaOption(in: listed) == nil)
+                    try #require(await eventually(.seconds(10)) { player.currentTime().seconds > from + 1 }, when)
+                    #expect((drawn?.text == "Saved caption") == (shows && kept), when)
+                    #expect(settings.on == shows, when)
+                    #expect(item.currentMediaSelection.selectedMediaOption(in: listed) == nil, when)
                 }
+                try await goesOn(on, "as it opened")
+                // In the player's menu: on, and still on when picked again.
+                for _ in 0..<2 {
+                    item.select(track, in: listed)
+                    try await goesOn(true, "after picking the track")
+                }
+
+                // The button over the paused movie: off, on and off again, at once.
+                #expect((session.captionsButton != nil) == kept)
+                guard let button = session.captionsButton?.button else { continue }
+                #expect(button.isHidden)
+                player.pause()
+                #expect(await eventually { !button.isHidden })
+                for shows in [false, true, false] {
+                    button.sendActions(for: .primaryActionTriggered)
+                    #expect(await eventually { (drawn?.text == "Saved caption") == shows })
+                    #expect(settings.on == shows)
+                    #expect(button.accessibilityValue == (shows ? "On" : "Off"))
+                }
+                player.play()
+                try await goesOn(false, "after turning them off")
+                #expect(button.isHidden)
             }
         } catch {
             await fixture.cleanUp(library)

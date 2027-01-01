@@ -320,6 +320,7 @@ final class ItemSession {
     private var ask: (Double) -> RatingQuestion? = { _ in nil }
     private(set) var skipButton: SkipButton?
     private(set) var noticeButton: NoticeButton?
+    private(set) var captionsButton: PausedCaptionsButton?
     /// Playing in the small window, which carries on outside the app.
     var inPictureInPicture = false {
         didSet {
@@ -542,6 +543,9 @@ final class ItemSession {
             observe(player, playerItem)
             skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
             if let client, let tmdbId { noticeButton = NoticeButton(in: controller, tmdbId: tmdbId, client: client) }
+            if package, source.savedCaptions != nil {
+                captionsButton = PausedCaptionsButton(in: controller.view, above: noticeButton?.button, preference: captionPreference)
+            }
             let captions = CaptionsDriver(player: player, item: playerItem, controller: controller,
                                           tracks: source.tracks, saved: source.savedCaptions,
                                           preference: captionPreference,
@@ -612,6 +616,7 @@ final class ItemSession {
         captions?.stop()
         skipButton?.remove()
         noticeButton?.remove()
+        captionsButton?.remove()
         tokens.forEach(NotificationCenter.default.removeObserver)
         rateObservation?.invalidate()
         // Read now: the player goes on to the next episode.
@@ -708,6 +713,7 @@ final class ItemSession {
         lastPaused = paused
         if !paused { pausedByLeaving = false }
         noticeButton?.setPaused(paused)
+        captionsButton?.setPaused(paused)
         reportNow()
     }
 

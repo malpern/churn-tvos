@@ -29,12 +29,12 @@ final class CaptionsDriver {
 
     private var group: AVMediaSelectionGroup?
     private var shown: PlaybackSubtitle?
-    private var lastPick: ContinuousClock.Instant?
     private var track: CaptionTrack?
     private var cache: [Int: CaptionTrack] = [:]
     private var view: CaptionView?
     private var timeObserver: Any?
     private var tokens: [any NSObjectProtocol] = []
+    private var changes: (any NSObjectProtocol)?
     private var videoBoundsObservation: NSKeyValueObservation?
 
     init(player: AVPlayer, item: AVPlayerItem, controller: AVPlayerViewController,
@@ -94,9 +94,9 @@ final class CaptionsDriver {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.show(at: time.seconds) }
         }
-        tokens.append(NotificationCenter.default.addObserver(forName: CaptionPreference.changed, object: nil, queue: .main) { [weak self] _ in
+        changes = preference.center.addObserver(forName: CaptionPreference.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { _ = Task { await self?.applyDrawn() } }
-        })
+        }
         await applyDrawn()
     }
 
@@ -105,6 +105,8 @@ final class CaptionsDriver {
         timeObserver = nil
         tokens.forEach(NotificationCenter.default.removeObserver)
         tokens = []
+        changes.map(preference.center.removeObserver)
+        changes = nil
         videoBoundsObservation = nil
         view?.removeFromSuperview()
     }
@@ -136,17 +138,14 @@ final class CaptionsDriver {
 
     /// The viewer picked a track of a saved stream's in the player's own menu:
     /// show the captions that were saved, without asking Churn for that one.
-    /// The menu always says Off, so picking it again is what turns them off.
+    /// The menu goes on saying Off; `PausedCaptionsButton` turns them off.
     private func drawInstead() {
         guard let group, item.currentMediaSelection.selectedMediaOption(in: group) != nil else { return }
         item.select(nil, in: group)
-        // The player announces one pick twice, milliseconds apart.
-        let now = ContinuousClock.now
-        defer { lastPick = now }
-        if let lastPick, now - lastPick < .milliseconds(300) { return }
-        guard saved != nil else { return }
         var next = preference.get()
-        next.on.toggle()
+        // The player announces one pick twice.
+        guard saved != nil, !next.on else { return }
+        next.on = true
         preference.set(next)
     }
 
@@ -162,8 +161,10 @@ final class CaptionsDriver {
             return
         }
         guard let pick = CaptionPreference.best(tracks, language: settings.language), let load else {
-            // A download: its saved track is the only one.
+            // A download: its saved track is the only one. Shown at once: a
+            // paused movie has no next moment to show it at.
             track = saved
+            show(at: player.currentTime().seconds)
             return
         }
         shown = pick

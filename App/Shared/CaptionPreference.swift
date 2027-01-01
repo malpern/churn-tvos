@@ -26,6 +26,8 @@ enum CaptionPreference {
     struct Access {
         var get: @MainActor () -> CaptionSettings = { CaptionPreference.current }
         var set: @MainActor (CaptionSettings) -> Void = { CaptionPreference.current = $0 }
+        /// Where `changed` is posted.
+        var center = NotificationCenter.default
     }
 
     static let changed = Notification.Name("churn.captions.changed")
