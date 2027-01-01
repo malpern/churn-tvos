@@ -375,6 +375,8 @@ final class MacPlayback {
     @ObservationIgnored var lostConnection: (() -> Void)?
     /// How a title that's slow to open asks whether Churn is there.
     @ObservationIgnored var asksChurn: Connection.Ask?
+    /// Between those questions. Tests don't wait.
+    @ObservationIgnored var connectionPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     @ObservationIgnored private var client: ChurnClient?
     @ObservationIgnored private var reporter: PlaybackReporter?
@@ -419,7 +421,7 @@ final class MacPlayback {
         track = nil
         let watch = lostConnection == nil ? nil : Connection.watch(client, ask: asksChurn, loaded: { [weak self] in
             self?.player.currentItem?.loaded ?? 0
-        }, left: { [weak self] in
+        }, pause: connectionPause, left: { [weak self] in
             guard let self, !closed else { return }
             ended()
         }) { [weak self] in
@@ -490,6 +492,8 @@ final class MacPlayback {
         player.pause()
         stopObserving()
         nowPlaying = nil
+        // They hold the window's state, and so this player: neither would ever go.
+        (ended, failed, lostConnection, asksChurn, watched) = ({}, { _ in }, nil, nil, { _ in })
         return Task { await reporter?.stop(position: position, now: now) }
     }
 

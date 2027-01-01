@@ -1741,9 +1741,6 @@ final class PhoneModel {
                 // It came since the network was lost, whatever the system says.
                 hasNetwork = true
             }
-        } else {
-            // Overtaken, but an answer all the same.
-            heardFromChurn(asked: asked)
         }
         if let items, asked >= libraryAsked {
             (library, libraryAsked) = (items, asked)

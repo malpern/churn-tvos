@@ -252,6 +252,23 @@ import Testing
         #expect(rig.model.library.count == 3)
     }
 
+    /// A slow library, then a newer look that gets nothing through.
+    @Test func anOlderLibraryDoesNotUndoANewerSilence() async {
+        let rig = await PhoneRig.ready()
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET library", until: release.stream)
+        let older = Task { await rig.model.refresh() }
+        for await _ in arrived { break }
+        rig.churn.failure = .timedOut
+        rig.churn.offline = true
+        await rig.model.refresh()
+        #expect(rig.model.isOffline)
+        release.continuation.finish()
+        await older.value
+        #expect(rig.model.isOffline)
+        #expect(rig.model.library.count == 3)
+    }
+
     /// The same whichever is heard first.
     @Test func aNewerFailureCountsAfterAnOlderLibrary() async {
         let rig = await PhoneRig.ready()
@@ -815,11 +832,28 @@ import Testing
         #expect(!rig.churn.requested("GET playback/items/j1"))
     }
 
+    /// What the window tells it to do holds the player itself.
+    @Test func aClosedPlayerIsLetGo() async {
+        weak var gone: MacPlayback?
+        do {
+            let playback = MacPlayback()
+            gone = playback
+            playback.ended = { playback.close() }
+            playback.failed = { _ in playback.close() }
+            playback.lostConnection = { playback.close() }
+            playback.asksChurn = { playback.close() }
+            playback.watched = { _ in _ = playback.title }
+            await playback.close()?.value
+        }
+        #expect(gone == nil)
+    }
+
     /// Signed out while an episode played: the next can't open, refused or just slow.
     @Test(arguments: [false, true]) func theNextEpisodeAfterSigningOutClosesThePlayer(refused: Bool) async throws {
         let rig = await PhoneRig.ready()
         let client = try #require(rig.model.client)
         let playback = MacPlayback()
+        playback.connectionPause = { _ in }
         playback.asksChurn = rig.model.asksChurn()
         rig.model.signOut()
         let release = AsyncStream<Void>.makeStream()
