@@ -119,6 +119,9 @@ import Testing
             server.stop()
             let group = try #require(try await AVURLAsset(url: package).loadMediaSelectionGroup(for: .legible))
             try #require(group.track("en") != nil, "The saved stream lists the track")
+            let cache = try #require(AVURLAsset(url: package).assetCache)
+            try #require(cache.mediaSelectionOptions(in: group).isEmpty,
+                         "iOS saved the text too, as with captions on in this simulator's settings: nothing to test here")
 
             let captions = fixture.folder.appending(path: "captions/\(fixture.id).vtt")
             for (on, system, kept) in [(true, false, true), (false, true, true), (true, true, true), (true, true, false)] {
@@ -242,6 +245,52 @@ import Testing
         #expect(await eventually(.seconds(10)) { player.currentTime().seconds > after + 1 })
     }
 
+    /// The foreign lines show while captions are off, and make way for them.
+    @Test(.timeLimit(.minutes(2)))
+    func aSavedTrackOfOnlyTheForeignLinesShowsWhileCaptionsAreOff() async throws {
+        let fixture = HolidayHLSFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let server = try fixture.server(holdLastSegment: false, captions: true)
+        defer { server.stop() }
+        let stream = try await fixture.client(for: server, captions: true).baseURL.appending(path: "master.m3u8")
+        let package = try await SavedWithItsTrack.save(stream, name: fixture.id, forced: true)
+        defer { try? FileManager.default.removeItem(at: package) }
+        server.stop()
+
+        let item = AVPlayerItem(asset: AVURLAsset(url: package))
+        let group = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
+        let foreign = try #require(group.track("en", forced: true))
+        func selected() -> AVMediaSelectionOption? { item.currentMediaSelection.selectedMediaOption(in: group) }
+        #expect(await CaptionsDriver.leaveOutUnsaved(item))
+        #expect(selected() == foreign)
+        let player = AVPlayer.forApp()
+        player.appliesMediaSelectionCriteriaAutomatically = false
+        player.replaceCurrentItem(with: item)
+        defer { player.replaceCurrentItem(with: nil) }
+        let center = NotificationCenter()
+        var settings = CaptionSettings(on: false, language: "eng")
+        let preference = CaptionPreference.Access(get: { settings }, set: {
+            settings = $0
+            center.post(name: CaptionPreference.changed, object: nil)
+        }, center: center)
+        let controller = AVPlayerViewController()
+        controller.player = player
+        let captions = CaptionsDriver(player: player, item: item, controller: controller, tracks: [],
+                                      saved: "WEBVTT\n\n00:00:00.000 --> 00:00:20.000\nSaved caption\n", preference: preference)
+        defer { captions.stop() }
+        await captions.start()
+        player.play()
+        let drawn = controller.contentOverlayView?.subviews.compactMap { $0 as? CaptionView }.first
+        for on in [false, true, false] {
+            if on { item.select(group.track("en"), in: group) } else if settings.on { preference.set(CaptionSettings(on: false, language: "eng")) }
+            let from = player.currentTime().seconds
+            try #require(await eventually(.seconds(10)) { player.currentTime().seconds > from + 1.5 }, "It stopped")
+            #expect(selected() == (on ? nil : foreign))
+            #expect((drawn?.text == "Saved caption") == on)
+            #expect(settings.on == on)
+        }
+    }
+
     private func assertOfflinePlayback(_ library: OfflineLibrary, id: String) async throws {
         let controller = AVPlayerViewController()
         let session = ItemSession(request: PlayRequest(itemId: id, title: "Holiday fixture"),
@@ -340,10 +389,10 @@ private struct HolidayHLSFixture {
         var assets: [String: OfflineFixtureServer.Asset] = [
             Self.masterPath: .init(bytes: Data(master.utf8), type: hls),
         ]
-        if captions {
-            let list = "#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:20,\ncaptions.vtt\n#EXT-X-ENDLIST\n"
-            assets["/captions.m3u8"] = .init(bytes: Data(list.utf8), type: hls)
-            assets["/captions.vtt"] = .init(bytes: Data("WEBVTT\n\n00:00:00.000 --> 00:00:20.000\nListed caption\n".utf8), type: "text/vtt")
+        for name in captions ? ["captions", "spanish", "forced"] : [] {
+            let list = "#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:20,\n\(name).vtt\n#EXT-X-ENDLIST\n"
+            assets["/\(name).m3u8"] = .init(bytes: Data(list.utf8), type: hls)
+            assets["/\(name).vtt"] = .init(bytes: Data("WEBVTT\n\n00:00:00.000 --> 00:00:20.000\nListed caption\n".utf8), type: "text/vtt")
         }
         let segments = (0..<5).map { "HolidayCancellation0\($0).m4s" }
         for name in ["HolidayCancellation.m3u8", "HolidayCancellationInit.mp4"] + segments {
@@ -394,13 +443,14 @@ private extension AVMediaSelectionGroup {
     }
 }
 
-/// Saves a stream with its English caption track's text.
+/// Saves a stream with the text of its English captions, or of its track of
+/// only the foreign lines.
 @MainActor
 private final class SavedWithItsTrack: NSObject, AVAssetDownloadDelegate {
     private var location: URL?
     private var done: CheckedContinuation<Void, any Error>?
 
-    static func save(_ stream: URL, name: String) async throws -> URL {
+    static func save(_ stream: URL, name: String, forced: Bool = false) async throws -> URL {
         let saver = SavedWithItsTrack()
         let session = AVAssetDownloadURLSession(configuration: .background(withIdentifier: "track-\(name)"),
                                                 assetDownloadDelegate: saver, delegateQueue: .main)
@@ -408,7 +458,7 @@ private final class SavedWithItsTrack: NSObject, AVAssetDownloadDelegate {
         let asset = AVURLAsset(url: stream)
         let group = try #require(try await asset.loadMediaSelectionGroup(for: .legible))
         let selection = try #require(try await asset.load(.preferredMediaSelection).mutableCopy() as? AVMutableMediaSelection)
-        selection.select(group.track("en"), in: group)
+        selection.select(try #require(group.track("en", forced: forced)), in: group)
         let configuration = AVAssetDownloadConfiguration(asset: asset, title: name)
         configuration.primaryContentConfiguration.mediaSelections = [selection]
         let task = session.makeAssetDownloadTask(downloadConfiguration: configuration)

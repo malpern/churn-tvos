@@ -16,7 +16,8 @@ import UIKit
 /// but usually without their text. The player asks Churn for one that's
 /// chosen, and with no connection the movie doesn't play at all. So those are
 /// never selected, and the captions saved beside it are drawn instead. A
-/// track whose text was saved too is used as in any stream.
+/// track whose text was saved too is used as in any stream, and one of only
+/// the foreign lines ("forced") shows whenever captions are off.
 @MainActor
 final class CaptionsDriver {
     private let player: AVPlayer
@@ -63,15 +64,26 @@ final class CaptionsDriver {
     ///   saved captions are drawn.
     static func leaveOutUnsaved(_ item: AVPlayerItem) async -> Bool {
         guard isPackage(item), let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return true }
-        item.select(nil, in: group)
+        item.select(forced(item, in: group), in: group)
         return choices(item, in: group).isEmpty
     }
 
-    /// The tracks that can be shown: in a saved stream, those saved with it.
+    /// The tracks with text to show: in a saved stream, those saved with it.
+    private static func usable(_ item: AVPlayerItem, in group: AVMediaSelectionGroup) -> [AVMediaSelectionOption] {
+        guard isPackage(item) else { return group.options }
+        return (item.asset as? AVURLAsset)?.assetCache?.mediaSelectionOptions(in: group) ?? []
+    }
+
+    /// Those that are captions, not only the foreign lines.
     private static func choices(_ item: AVPlayerItem, in group: AVMediaSelectionGroup) -> [AVMediaSelectionOption] {
-        let usable = isPackage(item)
-            ? (item.asset as? AVURLAsset)?.assetCache?.mediaSelectionOptions(in: group) ?? [] : group.options
-        return usable.filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
+        usable(item, in: group).filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
+    }
+
+    /// A saved stream's track of only the foreign lines, for when captions are
+    /// off. The player chooses it itself in a stream that isn't saved.
+    private static func forced(_ item: AVPlayerItem, in group: AVMediaSelectionGroup) -> AVMediaSelectionOption? {
+        guard isPackage(item) else { return nil }
+        return usable(item, in: group).first { $0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
     }
 
     func start() async {
@@ -79,7 +91,7 @@ final class CaptionsDriver {
         guard !stopped else { return }
         if let group, Self.isPackage(item), Self.choices(item, in: group).isEmpty {
             self.group = group
-            item.select(nil, in: group)
+            selectUnderDrawn()
             tokens.append(NotificationCenter.default.addObserver(
                 forName: AVPlayerItem.mediaSelectionDidChangeNotification, object: item, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.drawInstead() }
@@ -136,7 +148,7 @@ final class CaptionsDriver {
                                language: { $0.extendedLanguageTag ?? $0.locale?.identifier },
                                title: { $0.displayName })
             : nil
-        item.select(chosen, in: group)
+        item.select(chosen ?? Self.forced(item, in: group), in: group)
     }
 
     /// The viewer picked in the player's own menu: next time starts that way.
@@ -150,15 +162,16 @@ final class CaptionsDriver {
         // the one that's wanted.
         if !Self.isPackage(item), let tag = option?.extendedLanguageTag ?? option?.locale?.identifier { next.language = tag }
         if next != preference.get() { preference.set(next) }
-        // Listed, but not saved: show one that was, or nothing when off.
-        if let selected, !isSaved(selected, in: group) { applyInStream() }
+        // Listed, but not saved: show one that was.
+        if let selected, !Self.usable(item, in: group).contains(selected) { applyInStream() }
     }
 
-    /// Whether the player has this track's text without asking Churn; always
-    /// true of a stream that isn't saved, whose text it's free to ask for.
-    private func isSaved(_ option: AVMediaSelectionOption, in group: AVMediaSelectionGroup) -> Bool {
-        guard Self.isPackage(item) else { return true }
-        return (item.asset as? AVURLAsset)?.assetCache?.mediaSelectionOptions(in: group).contains(option) == true
+    /// Beneath captions that are drawn, no track; when they're off, a saved
+    /// one of only the foreign lines.
+    private func selectUnderDrawn() {
+        guard let group, Self.isPackage(item) else { return }
+        let wanted = preference.get().on && saved != nil ? nil : Self.forced(item, in: group)
+        if item.currentMediaSelection.selectedMediaOption(in: group) != wanted { item.select(wanted, in: group) }
     }
 
     /// The viewer picked a track of a saved stream's in the player's own menu:
@@ -166,7 +179,7 @@ final class CaptionsDriver {
     /// The menu goes on saying Off; `PausedCaptionsButton` turns them off.
     private func drawInstead() {
         guard let group, let picked = item.currentMediaSelection.selectedMediaOption(in: group) else { return }
-        item.select(nil, in: group)
+        selectUnderDrawn()
         guard !picked.hasMediaCharacteristic(.containsOnlyForcedSubtitles) else { return }
         var next = preference.get()
         // The player announces one pick twice.
@@ -179,6 +192,7 @@ final class CaptionsDriver {
 
     private func applyDrawn() async {
         let settings = preference.get()
+        selectUnderDrawn()
         updateMenu()
         guard settings.on else {
             shown = nil
