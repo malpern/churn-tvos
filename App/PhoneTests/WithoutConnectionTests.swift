@@ -2,6 +2,7 @@ import AVKit
 import ChurnAPI
 import ChurnPlayback
 import Foundation
+import Synchronization
 import Testing
 @testable import Churn
 
@@ -302,6 +303,69 @@ import Testing
         second.continuation.finish()
         await newer.value
         #expect(rig.model.isOffline)
+    }
+
+    /// Asked patiently, it answered: the next question gets as long.
+    @Test func aSlowLinkThatAnsweredIsGivenTheTimeAgain() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.offline = true
+        await rig.model.checkConnection()
+        #expect(rig.model.isOffline)
+        rig.churn.offline = false
+        let release = AsyncStream<Void>.makeStream()
+        let asked = rig.churn.suspend("GET auth/session", until: release.stream)
+        let checking = Task { await rig.model.checkConnection(patient: true) }
+        for await _ in asked { break }
+        #expect(rig.churn.limits["GET auth/session"] == 15)
+        // Then the look that follows an answer.
+        let followed = AsyncStream<Void>.makeStream()
+        let follows = rig.churn.suspend("GET auth/session", until: followed.stream)
+        release.continuation.finish()
+        for await _ in follows { break }
+        #expect(rig.churn.limits["GET auth/session"] == 15)
+        followed.continuation.finish()
+        await checking.value
+        #expect(rig.model.reachable)
+    }
+
+    /// A page that took its time, but came: the question asked meanwhile is dropped.
+    @Test func aSlowPageThatCameIsNotALostConnection() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .timedOut
+        rig.churn.offline = true
+        let release = AsyncStream<Void>.makeStream()
+        let asked = rig.churn.suspend("GET auth/session", until: release.stream)
+        await rig.model.watchingConnection(pause: { _ in }) {
+            for await _ in asked { break }
+            return true
+        }
+        release.continuation.finish()
+        rig.churn.offline = false
+        await rig.model.refresh()
+        #expect(rig.model.reachable)
+        #expect(rig.model.missed == nil)
+    }
+
+    /// The player gives up seconds after it last asked, and Churn can answer between.
+    @Test func aLostTitleIsDatedByItsLastQuestion() async {
+        let churn = StubChurn()
+        churn.failure = .timedOut
+        churn.offline = true
+        let client = ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn)
+        var (asks, later) = (0, ContinuousClock.now)
+        let ask: Connection.Ask = {
+            asks += 1
+            if asks == 2 { later = .now }
+            throw URLError(.timedOut)
+        }
+        var lost: ContinuousClock.Instant?
+        await Connection.watch(client, ask: ask, pause: { _ in }) { lost = $0 }.value
+        #expect(lost.map { $0 <= later } == true)
+        let before = ContinuousClock.now
+        var asked = before
+        let cause = await Connection.cause(client, ask: { asked = .now; throw URLError(.timedOut) }, of: URLError(.timedOut))
+        guard case let .lost(at) = cause else { Issue.record("\(cause)"); return }
+        #expect(before <= at && at <= asked)
     }
 
     /// The same whichever is heard first.
@@ -717,7 +781,7 @@ import Testing
         churn.failure = .timedOut
         churn.offline = true
         var lost = 0
-        await Connection.watch(ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn), pause: { _ in }) { lost += 1 }.value
+        await Connection.watch(ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn), pause: { _ in }) { _ in lost += 1 }.value
         #expect(lost == 1)
         #expect(churn.limits["GET auth/session"] == 4)
     }
@@ -730,11 +794,11 @@ import Testing
             rig.churn.answer("GET auth/session", status: refused ? 401 : 200, ["authenticated": false])
             let ask = rig.model.asksChurn()
             if failed {
-                let lost = await Connection.isLost(client, ask: ask, after: refused
+                let cause = await Connection.cause(client, ask: ask, of: refused
                     ? ChurnError.http(status: 401, code: "unauthorized", message: nil) : URLError(.timedOut))
-                #expect(lost == nil)
+                #expect(cause == .left)
             } else {
-                await Connection.watch(client, ask: ask, pause: { _ in }) { Issue.record("Nobody to tell") }.value
+                await Connection.watch(client, ask: ask, pause: { _ in }) { _ in Issue.record("Nobody to tell") }.value
             }
             #expect(rig.model.client == nil)
             #expect(rig.model.phase != .ready)
@@ -745,7 +809,7 @@ import Testing
         let churn = StubChurn()
         var lost = 0
         let watch = Connection.watch(ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn),
-                                     pause: { _ in try Task.checkCancellation(); await Task.yield() }) { lost += 1 }
+                                     pause: { _ in try Task.checkCancellation(); await Task.yield() }) { _ in lost += 1 }
         #expect(await eventually { churn.requests.count > 3 })
         watch.cancel()
         await watch.value
@@ -759,7 +823,7 @@ import Testing
         var (lost, loaded) = (0, 0.0)
         let watch = Connection.watch(ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn),
                                      loaded: { loaded += 1; return loaded },
-                                     pause: { _ in try Task.checkCancellation(); await Task.yield() }) { lost += 1 }
+                                     pause: { _ in try Task.checkCancellation(); await Task.yield() }) { _ in lost += 1 }
         #expect(await eventually { churn.requests.count > 4 || lost > 0 })
         watch.cancel()
         await watch.value
@@ -772,7 +836,7 @@ import Testing
         churn.lose("GET auth/session")
         var lost = 0
         let watch = Connection.watch(ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn),
-                                     pause: { _ in try Task.checkCancellation(); await Task.yield() }) { lost += 1 }
+                                     pause: { _ in try Task.checkCancellation(); await Task.yield() }) { _ in lost += 1 }
         #expect(await eventually { churn.requests.count > 4 || lost > 0 })
         watch.cancel()
         await watch.value
@@ -848,7 +912,7 @@ import Testing
                                   offline: rig.model.offline, churnPosition: nil, coordinate: { _, _ in })
         session.connectionPause = { _ in }
         var lost = 0
-        session.lostConnection = {
+        session.lostConnection = { _ in
             lost += 1
             release.continuation.finish()
         }
@@ -867,26 +931,45 @@ import Testing
         #expect(!rig.churn.requested("GET playback/items/j1"))
     }
 
-    /// Closed when the connection went, then again with its window, which
-    /// waits for Churn to know where it stopped.
-    @Test func closingAgainWaitsForTheSameReport() {
+    /// Stopped by the connection, or by its end, then again with its window,
+    /// which waits for Churn to know where it stopped.
+    @Test(arguments: [false, true]) func closingAgainWaitsForTheSameReport(atTheEnd: Bool) async throws {
+        let item = try JSONDecoder().decode(PlaybackItem.self, from: JSONSerialization.data(withJSONObject: #require(Fixture.playback()["item"])))
+        let sending = AsyncStream<Void>.makeStream(), release = AsyncStream<Void>.makeStream()
+        let told = Mutex(false)
         let playback = MacPlayback()
-        let first = playback.close()
-        #expect(first != nil)
-        #expect(playback.close() == first)
+        let reporter = PlaybackReporter(item: item) { kind, _ in
+            guard kind == .stop else { return }
+            sending.continuation.finish()
+            for await _ in release.stream {}
+            told.withLock { $0 = true }
+        }
+        await reporter.start(position: 0, now: 0)
+        playback.reporter = reporter
+        var ended = 0
+        playback.ended = { ended += 1 }
+        if atTheEnd { playback.reachedEnd() } else { playback.close() }
+        for await _ in sending.stream {}
+        let again = playback.close()
+        #expect(!told.withLock { $0 })
+        release.continuation.finish()
+        await again?.value
+        #expect(told.withLock { $0 })
+        #expect(ended == (atTheEnd ? 1 : 0))
     }
 
     /// What the window tells it to do holds the player itself.
-    @Test func aClosedPlayerIsLetGo() async {
+    @Test(arguments: [false, true]) func aClosedPlayerIsLetGo(atTheEnd: Bool) async {
         weak var gone: MacPlayback?
         do {
             let playback = MacPlayback()
             gone = playback
             playback.ended = { playback.close() }
             playback.failed = { _ in playback.close() }
-            playback.lostConnection = { playback.close() }
+            playback.lostConnection = { _ in playback.close() }
             playback.asksChurn = { playback.close() }
             playback.watched = { _ in _ = playback.title }
+            if atTheEnd { playback.reachedEnd() }
             await playback.close()?.value
         }
         #expect(gone == nil)
@@ -909,7 +992,7 @@ import Testing
             playback.close()
             release.continuation.finish()
         }
-        playback.lostConnection = { Issue.record("Nobody to tell") }
+        playback.lostConnection = { _ in Issue.record("Nobody to tell") }
         playback.failed = { Issue.record("Said \($0)") }
         await playback.start(PlayRequest(itemId: "j1", title: "Next"), client: client)
         #expect(ended == 1)
@@ -927,12 +1010,12 @@ import Testing
         var said: [String] = []
         #if os(iOS)
         let session = ItemSession(request: request, client: client, offline: rig.model.offline, churnPosition: nil, coordinate: { _, _ in })
-        session.lostConnection = { Issue.record("Churn answers") }
+        session.lostConnection = { _ in Issue.record("Churn answers") }
         session.failed = { said.append($0) }
         await session.start(in: AVPlayerViewController())
         #else
         let playback = MacPlayback()
-        playback.lostConnection = { Issue.record("Churn answers") }
+        playback.lostConnection = { _ in Issue.record("Churn answers") }
         playback.failed = { said.append($0) }
         await playback.start(request, client: client)
         #endif

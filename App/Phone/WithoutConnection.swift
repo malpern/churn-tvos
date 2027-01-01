@@ -53,7 +53,8 @@ enum Connection {
     typealias Ask = @MainActor () async throws -> Void
 
     /// While a title opens, which can rightly take a while, asks now and then
-    /// whether Churn is still there. `lost` is called once if it isn't: twice
+    /// whether Churn is still there. `lost` is called once if it isn't, with
+    /// when the last question was asked: twice
     /// running, on a link the title itself isn't getting through either, so
     /// about 12 seconds in at the soonest.
     /// - Parameter loaded: how much of the title has arrived.
@@ -63,12 +64,14 @@ enum Connection {
                       loaded: @escaping @MainActor () -> Double = { 0 },
                       pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
                       left: @escaping @MainActor () -> Void = {},
-                      lost: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+                      lost: @escaping @MainActor (ContinuousClock.Instant) -> Void) -> Task<Void, Never> {
         Task {
             var misses = 0
             var before = loaded()
+            var asked = ContinuousClock.now
             while misses < 2 {
                 do { try await pause(.seconds(misses == 0 ? 3 : 1)) } catch { return }
+                asked = .now
                 do {
                     try await askAgainIfDropped { if let ask { try await ask() } else { _ = try await client.session(within: 4) } }
                     misses = 0
@@ -82,26 +85,36 @@ enum Connection {
                 let now = loaded()
                 if now != before { (before, misses) = (now, 0) }
             }
-            lost()
+            lost(asked)
         }
     }
 
+    /// Why a title failed.
+    enum Cause: Equatable {
+        /// The title itself: Churn answers.
+        case title
+        /// Nothing gets through, as of when that was asked.
+        case lost(ContinuousClock.Instant)
+        /// Whoever wanted it has been signed out: there's nobody to tell.
+        case left
+    }
+
     /// Whether a title failed because nothing gets through. One request can
-    /// time out or drop while Churn answers everything else. Nil if whoever
-    /// wanted it has been signed out: there's nobody to tell.
+    /// time out or drop while Churn answers everything else.
     @MainActor
-    static func isLost(_ client: ChurnClient?, ask: Ask? = nil, after error: any Error) async -> Bool? {
+    static func cause(_ client: ChurnClient?, ask: Ask? = nil, of error: any Error) async -> Cause {
         // Refused: what that says about the session counts as well.
         let refused = (error as? ChurnError)?.isUnauthorized == true
-        guard let client, refused || Connection(after: error) == .offline else { return false }
+        guard let client, refused || Connection(after: error) == .offline else { return .title }
+        let asked = ContinuousClock.now
         do {
             try await askAgainIfDropped { if let ask { try await ask() } else { _ = try await client.session(within: 4) } }
         } catch is CancellationError {
-            return nil
+            return .left
         } catch {
-            return Connection(after: error) == .offline
+            return Connection(after: error) == .offline ? .lost(asked) : .title
         }
-        return false
+        return .title
     }
 
     /// For a moment after the app comes back, or between networks, a kept
@@ -312,7 +325,7 @@ private struct ConnectionFollower: ViewModifier {
                 while !model.reachable, !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(4)) } catch { return }
                     // In turn: soon back on a good link, and on a slow one at all.
-                    await model.checkConnection(patient: patient)
+                    await model.checkConnection(patient: patient || !model.isOffline)
                     patient.toggle()
                 }
             }

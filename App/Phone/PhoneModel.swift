@@ -840,6 +840,7 @@ final class PhoneModel {
 		lastAnswer = .good
 		mustVerify = !loadLibrary || defaults.bool(forKey:"identityMissing")
         if checking {
+            let asked = ContinuousClock.now
             do {
                 // Someone opening the app on Wi-Fi that goes nowhere gets what's
                 // saved here soon, not a minute of "Looking for Churn".
@@ -861,7 +862,7 @@ final class PhoneModel {
 				guard loadLibrary, !mustVerify else { return }
 				// Revalidate before account writes.
 				offlineLaunch = true
-				lastAnswer = Connection(after: error)
+				(lastAnswer, missed) = (Connection(after: error), asked)
             }
         }
 		guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
@@ -2108,8 +2109,9 @@ final class PhoneModel {
 		let asked = ContinuousClock.now
 		do {
 			// Someone is waiting when the app comes back. Pulling to refresh, and the
-			// look at downloads, give a Churn that's only slow the time to answer.
-			let limit: TimeInterval? = reopening ? (reachable ? 10 : 5) : (reachable ? nil : 15)
+			// look at downloads, give a Churn that's only slow the time to answer. So
+			// does coming back to one that has just been slow to.
+			let limit: TimeInterval? = reopening ? (reachable ? 10 : isOffline ? 5 : 15) : (reachable ? nil : 15)
 			let result = try await Connection.askAgainIfDropped(reopening) { try await client.session(within: limit) }
 			guard !Task.isCancelled, current == signOuts else { return false }
 			guard try accept(result,client) else { return false }
@@ -2287,12 +2289,16 @@ final class PhoneModel {
     /// fails or is slow, rather than leaving someone with a spinner.
     func watchingConnection(pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
                             _ work: () async -> Bool) async {
+        var slowly = false
         let slow = Task {
             do { try await pause(.seconds(6)) } catch { return }
+            slowly = true
             await checkConnection()
         }
         let worked = await work()
         slow.cancel()
+        // Slow, but it got through: whether anything does is no longer a question.
+        if worked, slowly, !Task.isCancelled { asking?.task.cancel(); asking = nil }
         if !worked, !Task.isCancelled { await checkConnection() }
     }
 
@@ -2334,7 +2340,7 @@ final class PhoneModel {
         // Giving up on a question says nothing about the connection.
         guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
         lastAnswer = Connection(after: error)
-        if lastAnswer == .offline { missed = max(asked, missed ?? asked) }
+        missed = max(asked, missed ?? asked)
     }
 
     /// Saved here and ready to play.
@@ -2822,6 +2828,10 @@ final class PhoneModel {
             tvPlay = TVPlayStatus(tv: "", stage: .failed(String(localized: "Open Churn on your Apple TV, then try again.")))
             return
         }
+        #if os(iOS)
+        // Not here as well, if that was still being looked into.
+        askingToPlay?.cancel()
+        #endif
         tvPlay = TVPlayStatus(tv: tv.name, stage: .sending)
         switch tv {
         case let .nearby(tv): ask(tv, toPlay: itemId)

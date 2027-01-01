@@ -132,11 +132,11 @@ struct MacPlayerWindow: View {
                 playback.ended = { dismiss() }
                 playback.asksChurn = model.asksChurn()
                 playback.failed = { problem = $0 }
-                playback.lostConnection = {
+                playback.lostConnection = { lost in
                     // Nothing may start behind the message if the network returns.
                     playback.close()
                     // This window can outlast whoever opened it.
-                    if session == model.signOuts { model.lostConnection(playing: playback.current ?? request) }
+                    if session == model.signOuts { model.lostConnection(playing: playback.current ?? request, at: lost) }
                     needsConnection = true
                 }
                 playback.watched = { model.ratings.watched($0) }
@@ -372,14 +372,14 @@ final class MacPlayback {
     var ended: () -> Void = {}
     var failed: (String) -> Void = { _ in }
     /// Called instead of `failed` when nothing got through to Churn.
-    @ObservationIgnored var lostConnection: (() -> Void)?
+    @ObservationIgnored var lostConnection: ((ContinuousClock.Instant) -> Void)?
     /// How a title that's slow to open asks whether Churn is there.
     @ObservationIgnored var asksChurn: Connection.Ask?
     /// Between those questions. Tests don't wait.
     @ObservationIgnored var connectionPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     @ObservationIgnored private var client: ChurnClient?
-    @ObservationIgnored private var reporter: PlaybackReporter?
+    @ObservationIgnored var reporter: PlaybackReporter?
     @ObservationIgnored private var next: NextEpisode?
     /// Called as each title stops, with what to ask about it, if anything.
     @ObservationIgnored var watched: (RatingQuestion?) -> Void = { _ in }
@@ -425,9 +425,9 @@ final class MacPlayback {
         }, pause: connectionPause, left: { [weak self] in
             guard let self, !closed else { return }
             ended()
-        }) { [weak self] in
+        }) { [weak self] asked in
             guard let self, !closed else { return }
-            lostConnection?()
+            lostConnection?(asked)
         }
         defer { watch?.cancel() }
         do {
@@ -461,12 +461,14 @@ final class MacPlayback {
         } catch {
             guard !closed else { return }
             watch?.cancel()
-            let lost = await Connection.isLost(client, ask: asksChurn, after: error)
+            let cause = await Connection.cause(client, ask: asksChurn, of: error)
             guard !closed else { return }
+            switch cause {
+            case let .lost(asked) where lostConnection != nil: lostConnection?(asked)
+            case .title, .lost: failed(error.localizedDescription)
             // Signed out while the last episode played: the next one never opens.
-            guard let lost else { return ended() }
-            if lost, let lostConnection { lostConnection() }
-            else { failed(error.localizedDescription) }
+            case .left: ended()
+            }
         }
     }
 
@@ -613,21 +615,18 @@ final class MacPlayback {
         Task { await reporter?.changed(position: position, paused: paused, now: now) }
     }
 
-    private func reachedEnd() {
+    func reachedEnd() {
+        guard let next else {
+            // Closing lets go of what the window asked for, this included.
+            let ended = ended
+            close()
+            return ended()
+        }
         let (reporter, position, now) = (reporter, position, now)
         watched(ask(position))
         Task { await reporter?.stop(position: position, now: now) }
         stopObserving()
-        if let next {
-            Task { await start(PlayRequest(itemId: next.id, title: next.name), client: client) }
-        } else {
-            // Nothing follows: let go of Now Playing and the media keys here,
-            // since close() does nothing once closed is set.
-            player.pause()
-            nowPlaying = nil
-            closed = true
-            ended()
-        }
+        Task { await start(PlayRequest(itemId: next.id, title: next.name), client: client) }
     }
 
     private static func waitUntilReady(_ item: AVPlayerItem) async throws {

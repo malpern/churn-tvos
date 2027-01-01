@@ -143,10 +143,9 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
             guard let session, self?.session === session else { return }
             self?.show(problem: message, title: request.title, session: session)
         }
-        session.lostConnection = { [weak self, weak session] in
+        session.lostConnection = { [weak self, weak session] lost in
             guard let self, let session, self.session === session else { return }
             // Said over the page it was played from, not over a black player.
-            let lost = ContinuousClock.now
             dismiss { [lostConnection] in lostConnection(request, lost) }
         }
         session.asksChurn = asksChurn
@@ -279,7 +278,7 @@ final class ItemSession {
     var ended: (NextEpisode?) -> Void = { _ in }
     var failed: (String) -> Void = { _ in }
     /// Called instead of `failed` when nothing got through to Churn.
-    var lostConnection: (() -> Void)?
+    var lostConnection: ((ContinuousClock.Instant) -> Void)?
     var asksChurn: Connection.Ask?
     var seek: @MainActor (AVPlayer, Double) async -> Void = { player, start in
         let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
@@ -570,19 +569,22 @@ final class ItemSession {
             reporter = nil
             close()
             guard let lostConnection, savedTitle == nil else { return failed(error.localizedDescription) }
-            guard let lost = await Connection.isLost(client, ask: asksChurn, after: error) else { return }
-            if lost { lostConnection() } else { failed(error.localizedDescription) }
+            switch await Connection.cause(client, ask: asksChurn, of: error) {
+            case .title: failed(error.localizedDescription)
+            case let .lost(asked): lostConnection(asked)
+            case .left: break
+            }
         }
     }
 
     /// Opening a film can rightly take a while; not hearing from Churn at all can't.
     private func watchConnection() -> Task<Void, Never>? {
         guard let client, lostConnection != nil else { return nil }
-        return Connection.watch(client, ask: asksChurn, loaded: { [weak self] in self?.player?.currentItem?.loaded ?? 0 }, pause: connectionPause) { [weak self] in
+        return Connection.watch(client, ask: asksChurn, loaded: { [weak self] in self?.player?.currentItem?.loaded ?? 0 }, pause: connectionPause) { [weak self] asked in
             guard let self, !closed, generation == offline.downloadGeneration else { return }
             reporter = nil
             close()
-            lostConnection?()
+            lostConnection?(asked)
         }
     }
 
