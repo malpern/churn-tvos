@@ -1,13 +1,13 @@
 # Getting shows by season and episode: design
 
-Status: design, 2026-12-08. Not built.
+Status: built. A show waiting in On Its Way says "Choose seasons" and opens its page.
 
 ## The problem
 
 Getting a movie takes one tap: the app adds it to Radarr, picks the best copy for the Apple TV
 (`AppleTVPick`) and starts the download. A show doesn't work that way. **Request** adds the
 series to Sonarr with every season unmonitored and no search (`addSeriesRequest`,
-`monitor: "none"`), so nothing downloads. The apps say "seasons are chosen on the web", but
+`monitor: "none"`), so nothing downloads. The apps said "seasons are chosen on the web", but
 nothing in the app tells you that, so the button looks finished.
 
 It should work like the iTunes Store: a show's page lists its seasons and episodes, with a

@@ -25,6 +25,15 @@ enum Page: Hashable {
     case show(ShowRoute)
     /// A movie from search or Discover, before it's downloaded.
     case movie(SearchResult)
+
+    /// The page of a show on its way, where its seasons are got: the library's
+    /// once some of it is here, else the one search opens. None for a movie, or
+    /// for a download Churn hasn't matched to a show yet.
+    static func show(_ arrival: Arrival, in library: [ChurnAPI.LibraryItem]) -> Page? {
+        guard arrival.kind == .series else { return nil }
+        if let item = library.item(for: arrival) { return .title(item) }
+        return arrival.tvdbId == nil ? nil : .show(ShowRoute(result: arrival.result))
+    }
 }
 
 /// What every NavigationStack in the app opens a `Page` with.
@@ -65,6 +74,12 @@ struct PageView: View {
 extension View {
     /// Opens the app's pages from links inside this stack.
     func opensPages() -> some View { navigationDestination(for: Page.self) { PageView(page: $0).discoverMetrics() } }
+
+    /// Pull to refresh that always finishes. SwiftUI can cancel the pull's own task when the
+    /// list redraws, which stopped the refresh partway and left the page as it was.
+    func refreshesWhenPulled(_ refresh: @escaping @MainActor () async -> Void) -> some View {
+        refreshable { await Task { await refresh() }.value }
+    }
 }
 
 // MARK: Sizes
@@ -314,7 +329,7 @@ struct DiscoverPage: View {
         }
         .navigationTitle("Discover")
         .task { await load() }
-        .refreshable { await load() }
+        .refreshesWhenPulled { await load() }
         .watchesDownloads()
     }
 

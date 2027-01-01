@@ -22,6 +22,7 @@ struct DownloadsView: View {
     @Environment(\.screenLayout) private var layout
     @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var section: DownloadSection
+    @Binding var path: [Page]
     let findSomething: () -> Void
     @State private var confirmingReset = false
     @State private var resetFailed = false
@@ -32,7 +33,7 @@ struct DownloadsView: View {
     private var showing: DownloadSection { hasQueue ? section : .onDevice }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 switch showing {
                 case .onItsWay: OnItsWayView(findSomething: findSomething)
@@ -63,6 +64,7 @@ struct DownloadsView: View {
                     } else { SavedDownloadsView() }
                 }
             }
+            .opensPages()
             .safeAreaInset(edge: .top, spacing: 0) {
                 if hasQueue {
                     DownloadsSectionPicker(section: $section, menuStyle: typeSize.isAccessibilitySize)

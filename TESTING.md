@@ -70,6 +70,8 @@ apps share:
 
 GitHub Actions runs these and the iPhone app's unit tests on every push and pull request
 (`.github/workflows/tests.yml`). Everything else runs on the mini before every merge (below).
+The iPhone tests run on GitHub's Macs (`xcode-27`) since 2026-12-31, when apps stopped opening in the
+mini's simulators. If a job there never starts or times out, that is not a test result: run it again.
 
 ### App unit tests (`App/PhoneTests`, `App/MacTests`, `App/TVTests`)
 
@@ -162,6 +164,7 @@ minute or more before every tap. A test that types a key asks for the same
 | A misspelt search shows the library's closest title, or offers what was meant | `testAMisspeltSearchStillFindsIt` | both |
 | Searching for a person shows them, then what they were in | `testSearchingForSomeoneShowsWhatTheyWereIn` | both |
 | Search, get a movie, and see it in On Its Way | `testGettingAMovieShowsItOnItsWay` | both |
+| Open a show waiting in On Its Way and find its seasons | `testAShowOnItsWayOpensItsSeasons` (also on Apple TV) | both |
 | Play a movie, see its picture, close it, and Resume is offered | `testPlayingAMovieThenGoingOnFromThere` | both |
 | Download a movie, stop it partway, and nothing is left | `testStoppingADownloadRemovesIt` | both |
 | Started without a test's settings, the app still uses the demo | `testStartedWithoutItsSettingsItStillUsesTheDemo` | both |

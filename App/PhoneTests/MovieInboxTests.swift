@@ -92,7 +92,8 @@ private struct Signal: Sendable {
 	func start() async { await model.start() }
 	func activate() async { await model.becameActive() }
 	func refresh() async { await model.refresh() }
-	func background(_ seconds:Int) async { await model.phoneRefresh(until:.now + .seconds(seconds)) }
+	/// Real time, so a slow Mac needs plenty of it. It returns as soon as the refresh is done.
+	func background(_ seconds:Int = 300) async { await model.phoneRefresh(until:.now + .seconds(seconds)) }
 	func poll(_ seconds:Int?=nil) async { await model.checkQueuedDownloads(until:seconds.map { .now + .seconds($0) }) }
 	func alerts() async { _ = await model.checkBackgroundArrivals() }
 	func restore() async { await model.restoreBackgroundSession() }
@@ -1478,7 +1479,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = await restored()
 		#expect(fx.push.registered == 0)
 		#expect(fx.cookies.all.isEmpty)
-		await fx.background(8)
+		await fx.background()
 		#expect(!fx.nearby.running && fx.push.registered == 0)
 		await fx.activate()
 		#expect(fx.push.registered > 0)
@@ -1928,7 +1929,7 @@ private struct TimingOutArtwork: HTTPTransport {
 	@Test func idleDiscovery() async {
 		let fx = await restored()
 		fx.reply(feed, ["items":[Fixture.downloading()]])
-		await fx.background(10)
+		await fx.background()
 		#expect(fx.activeCount == 1)
 	}
 
@@ -1959,7 +1960,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.idle()
 		fx.reply(catalog, ["state":"ok", "items":StubChurn.library + [Fixture.duneInLibrary]])
 		fx.model.lastLibraryCheck = .distantPast
-		await fx.background(10)
+		await fx.background()
 		#expect(fx.sent("GET library/requested"))
 		#expect(fx.movies.contains { $0.name == "Dune" })
 	}
@@ -2280,7 +2281,7 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test(arguments:[true,false]) func monitorWins(_ wifi:Bool) async {
 		let fx = await ready()
-		await fx.model.phoneRefresh(until:.now + .seconds(8)) {
+		await fx.model.phoneRefresh(until:.now + .seconds(300)) {
 			fx.model.downloadWiFi = wifi
 			return !wifi
 		}
@@ -2427,7 +2428,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.idle()
 		fx.inboxOutage()
 		fx.revoke()
-		await fx.background(8)
+		await fx.background()
 		#expect(fx.libraryReads == before)
 		#expect(fx.store.saved == nil)
 	}
@@ -2466,7 +2467,7 @@ private struct TimingOutArtwork: HTTPTransport {
 		let fx = paired()
 		fx.model.lastLibraryCheck = .now
 		await fx.restore()
-		await fx.background(10)
+		await fx.background()
 		#expect(fx.sent(inbox))
 		#expect(!fx.sent(catalog))
 		#expect(fx.sent(feed))

@@ -328,7 +328,7 @@ import Testing
     @Test func demoArrivalsFillOnItsWayAndSaveNothing() async throws {
         let rig = TVRig(signedIn: household(), demoArrivals: true)
         await rig.model.start()
-        #expect(rig.model.arrivals.items.count == 6)
+        #expect(rig.model.arrivals.items.count == 7)
         #expect(rig.model.arrivals.items.contains { $0.readyAt != nil })
         #expect(rig.model.fetchSteps["movie:900003"] == .finding)
         #expect(!rig.churn.requested("GET library/requested"))

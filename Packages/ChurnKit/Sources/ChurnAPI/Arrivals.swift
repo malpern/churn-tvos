@@ -146,7 +146,7 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
         case starting
         /// A movie Churn has but isn't downloading, and no download was started here.
         case notStarted
-        /// A show: added to Churn; its seasons are chosen on the web.
+        /// A show: added to Churn, with nothing downloading until seasons are chosen on its page.
         case requested
         case noCopy(String?)
         case failed(String)

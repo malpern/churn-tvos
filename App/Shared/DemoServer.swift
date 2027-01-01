@@ -238,7 +238,7 @@ final class DemoServer: HTTPTransport {
         case let (_, p) where p.hasPrefix("playback/items/"):
             json = ["state": "ok", "item": playback(String(p.split(separator: "/")[2]))]
         case (_, "library/requested"):
-            json = ["items": [] as [Any]]
+            json = ["items": requestedShows()]
         case (_, "activity"):
             json = ["items": downloads()]
         case (_, "search"):
@@ -869,6 +869,18 @@ final class DemoServer: HTTPTransport {
     }
 
     // MARK: Getting shows
+
+    /// Shows added by opening their page from search, as Churn lists them until some of it is here.
+    private func requestedShows() -> [[String: Any]] {
+        let added = state.withLock { $0.added }
+        return Self.catalogue.filter { $0.kind == "series" }.compactMap { show in
+            guard let id = added[show.key] else { return nil }
+            var item: [String: Any] = ["kind": "series", "arrId": id, "title": show.title, "year": show.year,
+                                       "tvdbId": show.id, "available": false]
+            if artwork { item["imageUrl"] = show.poster }
+            return item
+        }
+    }
 
     /// A show added from search: three aired seasons of four episodes, and a
     /// fourth still to come. Got episodes download over two minutes, then play.

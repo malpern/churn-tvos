@@ -68,7 +68,7 @@ struct RequestCard: View {
         } message: {
             Text(result.kind == .movie
                  ? "Churn downloads a copy to your library. Follow it in On its way on Home; it moves to your library when it's ready."
-                 : "Churn adds the show. Choose which seasons to download in Churn on the web.")
+                 : "Churn adds the show. Choose which seasons to download on its page.")
         }
     }
 

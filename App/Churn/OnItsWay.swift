@@ -23,7 +23,7 @@ extension Arrival.Status {
         case .attention: Text("The download needs attention in Churn")
         case .starting: Text("Download starting")
         case .notStarted: Text("Not downloading yet. Press to download.")
-        case .requested: Text("Requested. Choose seasons in Churn on the web.")
+        case .requested: Text("Choose seasons")
         case .noCopy: Text("No copy found yet. Press to try again.")
         case .failed: Text("Didn't work. Press to try again.")
         case .ready: Text("Ready to watch")
@@ -118,8 +118,8 @@ struct FindSomethingNewLabel: View {
     }
 }
 
-/// Something asked for: its page once it has arrived; otherwise how far it
-/// has got, and another try when the last one didn't work.
+/// Something asked for: its page once it has arrived, or a show's at once, to
+/// choose seasons; otherwise how far a movie has got, and another try when the last one didn't work.
 struct ArrivalCard: View {
     @Environment(AppModel.self) private var model
     let arrival: Arrival
@@ -130,6 +130,11 @@ struct ArrivalCard: View {
             NavigationLink(value: item) { label(status) }
                 .buttonStyle(.borderless)
                 .focusedValue(\.shelfBackdrop, model.imageURL(item.id, .backdrop, width: 1920))
+        } else if arrival.kind == .series, arrival.tvdbId != nil {
+            // The page search opens, where its seasons and episodes are got.
+            NavigationLink(value: ShowRoute(result: arrival.result)) { label(status) }
+                .buttonStyle(.borderless)
+                .accessibilityHint(Text("Opens the show to choose seasons or episodes"))
         } else {
             Button {
                 if status.canRetry { Task { await model.get(arrival.result) } }

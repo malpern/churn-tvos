@@ -64,6 +64,36 @@ import Testing
         #expect(nav.paths[.home] == [.title(movie)])
     }
 
+    /// A show nobody has chosen seasons of was a dead end: its tile did nothing.
+    @Test func aShowOnItsWayOpensThePageItsSeasonsAreGotOn() throws {
+        let json = #"{"kind":"series","arrId":7,"title":"Severance","tvdbId":371980,"available":false}"#
+        let asked = try JSONDecoder().decode(RequestedItem.self, from: Data(json.utf8))
+        let severance = Arrival(asked, at: .now)
+        let page = try #require(Page.show(severance, in: [movie, show]))
+        #expect(page == .show(ShowRoute(result: severance.result)))
+        #expect(severance.result.tvdbId == 371_980)
+
+        let nav = MacNavigator()
+        nav.show(.onItsWay)
+        nav.open(page)
+        #expect(nav.current == .home)
+        #expect(nav.paths[.home] == [page])
+    }
+
+    /// Its page would only say it couldn't be added.
+    @Test func aDownloadNotMatchedToAShowYetOpensNothing() throws {
+        let json = #"{"key":"b","kind":"series","title":"Some.Show.S01","arrId":9,"status":"downloading","progress":4}"#
+        let download = try JSONDecoder().decode(Download.self, from: Data(json.utf8))
+        #expect(Page.show(Arrival(download, at: .now), in: [movie, show]) == nil)
+    }
+
+    @Test func aShowPartlyInTheLibraryOpensTheLibrarysPage() throws {
+        let owned = Self.item(["id": "j7", "name": "Severance", "type": "Series", "tvdbId": 371_980])
+        let json = #"{"kind":"series","arrId":7,"title":"Severance","tvdbId":371980,"available":false}"#
+        let arrival = Arrival(try JSONDecoder().decode(RequestedItem.self, from: Data(json.utf8)), at: .now)
+        #expect(Page.show(arrival, in: [movie, owned]) == .title(owned))
+    }
+
     @Test func eachSectionKeepsItsPages() {
         let nav = MacNavigator()
         nav.open(movie)

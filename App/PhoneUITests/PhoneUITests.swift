@@ -916,6 +916,42 @@ final class PhoneUITests: XCTestCase {
         attach(app, "on-its-way")
     }
 
+    /// Opening a show from search adds it, with nothing downloading. Its tile
+    /// has to lead back to where its seasons are got.
+    func testAShowOnItsWayOpensItsSeasons() {
+        let app = signedIn()
+        let getSeason = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Get Season 1'")).firstMatch
+        openTab("Search", in: app)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("severance")
+        let result = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Severance'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+        XCTAssertTrue(getSeason.waitForExistence(timeout: 10))
+
+        openTab("Downloads", in: app)
+        app.segmentedControls.firstMatch.buttons["On Its Way"].tap()
+        let tile = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Severance' AND label CONTAINS 'Choose seasons'")).firstMatch
+        // Churn is asked for newly added shows every few minutes, or when the list is pulled down.
+        if !tile.exists {
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+            _ = tile.waitForExistence(timeout: 8)
+        }
+        XCTAssertTrue(tile.exists, "The show isn't in On Its Way:\n\(app.debugDescription)")
+        attach(app, "choose-seasons")
+        tile.tap()
+        XCTAssertTrue(getSeason.waitForExistence(timeout: 10), "The tile didn't open the show.")
+        attach(app, "choose-seasons-page")
+
+        // The widget's link shows the list, not the show left open there.
+        XCUIDevice.shared.system.open(URL(string: "churn://on-its-way")!)
+        XCTAssertTrue(tile.waitForExistence(timeout: 10), "The link landed on the show:\n\(app.debugDescription)")
+        XCTAssertTrue(tile.isHittable)
+    }
+
     // MARK: Helpers
 
     /// Launches the demo and signs in. The intro animates the sign-in button
