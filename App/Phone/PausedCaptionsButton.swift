@@ -2,8 +2,9 @@ import ChurnPlayback
 import UIKit
 
 /// Captions on or off over a paused movie, for a stream saved on the device.
-/// The player's own menu lists that stream's track but can't keep it selected
-/// (see `CaptionsDriver`), so it always says Off. This says how they are.
+/// The player's own menu lists that stream's tracks but can't keep one without
+/// its text selected (see `CaptionsDriver`), so it never says that captions are
+/// on. This says how they are.
 @MainActor
 final class PausedCaptionsButton {
     let button = UIButton(configuration: .glass())

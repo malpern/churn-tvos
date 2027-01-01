@@ -490,12 +490,11 @@ final class ItemSession {
                 offline.finishedOpening(request.itemId, key: viewing)
             }
             let source: Source
-            var drawsSaved = false
             // A download may hold only the film's own sound.
             let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
             if !wantsCommentary, let saved = saved() {
                 source = saved
-                drawsSaved = await CaptionsDriver.leaveOutUnsaved(source.item)
+                await CaptionsDriver.leaveOutUnsaved(source.item)
             } else {
                 watching = watchConnection()
                 source = try await streamed()
@@ -545,15 +544,18 @@ final class ItemSession {
             observe(player, playerItem)
             skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
             if let client, let tmdbId { noticeButton = NoticeButton(in: controller, tmdbId: tmdbId, client: client) }
-            if package, drawsSaved, source.savedCaptions != nil {
-                captionsButton = PausedCaptionsButton(in: controller.view, above: noticeButton?.button ?? skipButton?.button, preference: captionPreference)
-            }
             let captions = CaptionsDriver(player: player, item: playerItem, controller: controller,
                                           tracks: source.tracks, saved: source.savedCaptions,
                                           preference: captionPreference,
                                           load: source.loadCaptions)
             self.captions = captions
-            Task { await captions.start() }
+            Task {
+                await captions.start()
+                guard !closed, captions.drawsSaved else { return }
+                let button = PausedCaptionsButton(in: controller.view, above: noticeButton?.button ?? skipButton?.button, preference: captionPreference)
+                captionsButton = button
+                button.setPaused(player.timeControlStatus == .paused)
+            }
             var replay = ReplayStart(previous: position)
             play(player)
             // Ready to play doesn't guarantee that the first frame decodes.

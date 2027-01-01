@@ -160,9 +160,9 @@ import Testing
                     #expect(item.currentMediaSelection.selectedMediaOption(in: listed) == nil, when)
                 }
                 try await goesOn(on, "as it opened")
-                // A track of only the foreign lines isn't captions: no change.
+                // A track of only the foreign lines is captions off, as in any stream.
                 item.select(try #require(listed.track("en", forced: true)), in: listed)
-                try await goesOn(on, "after picking the forced track")
+                try await goesOn(false, "after picking the forced track")
                 // In the player's menu: on, and still on when picked again.
                 for _ in 0..<2 {
                     item.select(track, in: listed)
@@ -170,7 +170,7 @@ import Testing
                 }
 
                 // The button over the paused movie: off, on and off again, at once.
-                #expect((session.captionsButton != nil) == kept)
+                #expect(await eventually { (session.captionsButton != nil) == kept })
                 guard let button = session.captionsButton?.button else { continue }
                 #expect(button.isHidden)
                 player.pause()
@@ -207,7 +207,7 @@ import Testing
 
         let item = AVPlayerItem(asset: AVURLAsset(url: package))
         let group = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
-        #expect(await CaptionsDriver.leaveOutUnsaved(item) == false)
+        await CaptionsDriver.leaveOutUnsaved(item)
         let player = AVPlayer.forApp()
         player.appliesMediaSelectionCriteriaAutomatically = false
         player.replaceCurrentItem(with: item)
@@ -221,6 +221,7 @@ import Testing
         await captions.start()
         let track = item.currentMediaSelection.selectedMediaOption(in: group)
         #expect(track != nil && track == group.track("en"))
+        #expect(!captions.drawsSaved)
         #expect(controller.contentOverlayView?.subviews.contains { $0 is CaptionView } != true)
         player.play()
         try #require(await eventually(.seconds(10)) { player.currentTime().seconds > 2 }, "It didn't play")
@@ -261,8 +262,7 @@ import Testing
         let group = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
         let foreign = try #require(group.track("en", forced: true))
         func selected() -> AVMediaSelectionOption? { item.currentMediaSelection.selectedMediaOption(in: group) }
-        #expect(await CaptionsDriver.leaveOutUnsaved(item))
-        #expect(selected() == foreign)
+        await CaptionsDriver.leaveOutUnsaved(item)
         let player = AVPlayer.forApp()
         player.appliesMediaSelectionCriteriaAutomatically = false
         player.replaceCurrentItem(with: item)
@@ -279,6 +279,8 @@ import Testing
                                       saved: "WEBVTT\n\n00:00:00.000 --> 00:00:20.000\nSaved caption\n", preference: preference)
         defer { captions.stop() }
         await captions.start()
+        #expect(captions.drawsSaved)
+        #expect(selected() == foreign)
         player.play()
         let drawn = controller.contentOverlayView?.subviews.compactMap { $0 as? CaptionView }.first
         for on in [false, true, false] {
@@ -289,6 +291,10 @@ import Testing
             #expect((drawn?.text == "Saved caption") == on)
             #expect(settings.on == on)
         }
+        // Off in the player's menu is no captions; the foreign lines stay.
+        item.select(nil, in: group)
+        #expect(await eventually { selected() == foreign })
+        #expect(!settings.on)
     }
 
     private func assertOfflinePlayback(_ library: OfflineLibrary, id: String) async throws {
