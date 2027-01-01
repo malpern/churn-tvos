@@ -279,12 +279,13 @@ private struct DownloadWatcher: ViewModifier {
 
 /// A page's note, its spinner while loading, or nothing.
 private struct LoadState: View {
+    @Environment(PhoneModel.self) private var model
     @Environment(\.discoverMetrics) private var metrics
     let loading: Bool
     let problem: String?
 
     var body: some View {
-        if let problem {
+        if let problem = problem ?? (loading && model.isOffline ? "" : nil) {
             ProblemLabel(problem)
                 .font(.callout).foregroundStyle(.secondary)
                 .padding(.horizontal, metrics.margin)
@@ -453,7 +454,7 @@ struct LearnPage: View {
             .padding(.vertical, 16)
         }
         .navigationTitle("Learn Something")
-        .task { await load() }
+        .task(id: Loading("learn", model)) { await load() }
         .watchesDownloads()
     }
 
@@ -473,15 +474,17 @@ struct LearnPage: View {
     }
 
     private func load() async {
-        guard let client = model.client else { return }
-        do {
-            let answer = try await client.learn()
-            learn = answer
-            problem = serviceNote(answer.state, detail: nil)
-        } catch is CancellationError {
-            return
-        } catch {
-            problem = error.localizedDescription
+        guard let client = model.client, !model.isOffline else { return }
+        await model.watchingConnection {
+            do {
+                let answer = try await client.learn()
+                learn = answer
+                problem = serviceNote(answer.state, detail: nil)
+                return true
+            } catch {
+                if !Task.isCancelled { problem = error.localizedDescription }
+                return false
+            }
         }
     }
 }
@@ -511,7 +514,7 @@ struct LearnSubjectPage: View {
             .padding(.vertical, 16)
         }
         .navigationTitle(Text(verbatim: topic.label))
-        .task(id: subject.id) { await load() }
+        .task(id: Loading(subject.id, model)) { await load() }
         .watchesDownloads()
     }
 
@@ -534,15 +537,17 @@ struct LearnSubjectPage: View {
     }
 
     private func load() async {
-        guard let client = model.client else { return }
-        do {
-            let answer = try await client.learnSubject(subject.id)
-            self.answer = answer
-            problem = serviceNote(answer.state, detail: nil)
-        } catch is CancellationError {
-            return
-        } catch {
-            problem = error.localizedDescription
+        guard let client = model.client, !model.isOffline else { return }
+        await model.watchingConnection {
+            do {
+                let answer = try await client.learnSubject(subject.id)
+                self.answer = answer
+                problem = serviceNote(answer.state, detail: nil)
+                return true
+            } catch {
+                if !Task.isCancelled { problem = error.localizedDescription }
+                return false
+            }
         }
     }
 }
@@ -647,7 +652,7 @@ struct PersonPage: View {
             .padding(.vertical, 16)
         }
         .navigationTitle(Text(verbatim: page?.person.name ?? name))
-        .task(id: id) { await load() }
+        .task(id: Loading(id, model)) { await load() }
         .watchesDownloads()
     }
 
@@ -676,13 +681,16 @@ struct PersonPage: View {
     }
 
     private func load() async {
-        guard let client = model.client else { return }
-        do {
-            page = try await client.person(id)
-        } catch is CancellationError {
-            return
-        } catch {
-            problem = error.localizedDescription
+        guard let client = model.client, !model.isOffline else { return }
+        await model.watchingConnection {
+            do {
+                page = try await client.person(id)
+                problem = nil
+                return true
+            } catch {
+                if !Task.isCancelled { problem = error.localizedDescription }
+                return false
+            }
         }
     }
 }

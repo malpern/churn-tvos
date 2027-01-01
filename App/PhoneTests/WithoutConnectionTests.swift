@@ -295,6 +295,39 @@ import Testing
         #expect(rig.model.reachable)
     }
 
+    /// Siri's "Play Arrival", while a background refresh was under way too.
+    @Test func aBackgroundRefreshDoesNotSwallowWhatTheAppWasOpenedFor() async {
+        let rig = PhoneRig(signedIn: household())
+        var opened = 0
+        rig.model.onceReady { opened += 1 }
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET library/requested", until: release.stream)
+        let opening = Task { await rig.model.start() }
+        for await _ in arrived { break }
+        _ = await rig.model.checkBackgroundArrivals()
+        release.continuation.finish()
+        await opening.value
+        #expect(opened == 1)
+    }
+
+    /// Put away while it was asking: the answer counts, the rest waits.
+    @Test func anAnswerAfterTheAppWasPutAwayStartsNothing() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.offline = true
+        await rig.model.checkConnection()
+        rig.churn.offline = false
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET auth/session", until: release.stream)
+        let checking = Task { await rig.model.checkConnection() }
+        for await _ in arrived { break }
+        let asked = rig.churn.requests.count
+        checking.cancel()
+        release.continuation.finish()
+        await checking.value
+        #expect(rig.churn.requests.count == asked)
+        #expect(!rig.model.isOffline)
+    }
+
     /// Put away, the app does nothing about it until it's opened again.
     @Test func aNetworkBackWhilePutAwayWaitsForTheApp() async {
         let rig = await PhoneRig.ready()

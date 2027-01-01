@@ -1749,6 +1749,14 @@ final class PhoneModel {
             (library, libraryAsked) = (items, asked)
             await spotlight?.update(items)
         }
+        // A background refresh can overtake the one someone opened the app to,
+        // and there's a library by then for what they asked to see or play.
+        var finished = false
+        defer {
+            if foreground, generation == signOuts, response?.state == .ok, !Task.isCancelled, finished || !isCurrent() {
+                finishFirstLook(loaded: true)
+            }
+        }
         guard isCurrent() else { return }
 		let resumed = await resumeItems
 		guard isCurrent() else { return }
@@ -1792,9 +1800,7 @@ final class PhoneModel {
 		await deliverNotices(client, generation: generation)
 		guard isCurrent() else { return }
         await updateActivity()
-		if foreground, generation == signOuts, response?.state == .ok, !Task.isCancelled {
-			finishFirstLook(loaded: true)
-		}
+		finished = true
 	}
 
 	func saw(_ arrival: Arrival) {
@@ -2216,13 +2222,14 @@ final class PhoneModel {
         guard phase == .ready, let client, hasNetwork || needsNoNetwork else { return }
         guard lastAnswer != .churnDown else {
             // The library gets its rest, but Churn may have signed this device out, or gone.
-            if libraryResting { await askChurn(client) } else { await becameActive() }
+            if libraryResting { await askChurn(client) } else if !Task.isCancelled { await becameActive() }
             return
         }
         // Asked by itself first: an earlier look at the library may be stuck,
         // and whatever isn't saved can play as soon as Churn answers.
         await askChurn(client)
-        if !reachable, !isOffline { await becameActive() }
+        // The question outlasts an app that's put away; what follows doesn't.
+        if !reachable, !isOffline, !Task.isCancelled { await becameActive() }
     }
 
     /// Everyone asking at once shares one question, unless it was left over
