@@ -294,7 +294,9 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   Churn's WebVTT track (`/api/playback/items/:id/subtitles/:index`) and draws it on the
   picture itself. Downloads save that track next to the video. A saved stream still lists its
   tracks but usually not their text, so selecting one offline stops the movie: Churn selects
-  only a track whose text was saved (`assetCache`), else draws its own saved captions. Picking
+  only a track whose text was saved (`assetCache`), else draws its own saved captions. iOS
+  looks for a track by itself too, the foreign lines even with captions off, so the player
+  is told to prefer a language no track has (`CaptionsDriver.place`). Picking
   a track in the player's menu turns captions on; Off, or a track of only the foreign lines,
   turns them off, and then the foreign lines show if they were saved. While Churn draws the
   captions the menu already says Off, so choosing it does nothing, and iOS has no way to

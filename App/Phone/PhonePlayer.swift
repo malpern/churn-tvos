@@ -505,13 +505,7 @@ final class ItemSession {
             // One player for the whole run: a new one would end Picture in
             // Picture between episodes.
             let player = controller.player ?? AVPlayer.forApp()
-            // See leaveOutUnsaved. Off before a saved stream arrives, and on
-            // again only once anything else has taken its place. It covers
-            // sound too, but a saved stream has one sound track.
-            let package = CaptionsDriver.isPackage(playerItem)
-            if package { player.appliesMediaSelectionCriteriaAutomatically = false }
-            player.replaceCurrentItem(with: playerItem)
-            if !package { player.appliesMediaSelectionCriteriaAutomatically = true }
+            CaptionsDriver.place(playerItem, in: player)
             var registered = false
             defer {
                 // Sign-out can invalidate the opening during preparation, seek

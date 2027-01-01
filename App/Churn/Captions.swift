@@ -60,12 +60,28 @@ final class CaptionsDriver {
         (item.asset as? AVURLAsset)?.url.pathExtension == "movpkg"
     }
 
-    /// Call before a player gets the item, and turn off its automatic choice:
-    /// with captions on in the system's settings it picks a track by itself,
-    /// even over this, and asks for it before `start`.
+    /// Call before `place`, which gives the item to a player.
     static func leaveOutUnsaved(_ item: AVPlayerItem) async {
         guard isPackage(item), let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
         item.select(nil, in: group)
+    }
+
+    /// Gives a player its item so that iOS chooses no caption track of a saved
+    /// stream. It chooses by itself before `start`, even over `select(nil)`:
+    /// one of the system's captions language, or one of only the foreign lines.
+    /// Turning off the automatic choice isn't enough, as the player's screen
+    /// then looks for the foreign lines itself. So the choice stays on, for a
+    /// language no track has: "zxx", no language at all. Anything else gets
+    /// the system's own choice back, but only once the saved stream is gone.
+    static func place(_ item: AVPlayerItem, in player: AVPlayer) {
+        let package = isPackage(item)
+        if package {
+            player.setMediaSelectionCriteria(
+                AVPlayerMediaSelectionCriteria(preferredLanguages: ["zxx"], preferredMediaCharacteristics: nil),
+                forMediaCharacteristic: .legible)
+        }
+        player.replaceCurrentItem(with: item)
+        if !package { player.setMediaSelectionCriteria(nil, forMediaCharacteristic: .legible) }
     }
 
     private static func isForced(_ option: AVMediaSelectionOption) -> Bool {

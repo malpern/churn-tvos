@@ -99,8 +99,9 @@ import Testing
 
     /// The caption track listed in a saved stream is usually not saved with it, so a
     /// player that selects it asks Churn, and plays nothing without an answer.
-    /// On in Churn's own setting, on in the system's, picked in the player's
-    /// menu while it plays, turned off while paused, and with none saved.
+    /// The track of only the foreign lines counts too: iOS looks for that one by
+    /// itself. On and off in Churn's setting, picked in the player's menu while
+    /// it plays, turned off while paused, and with none saved.
     @Test(.timeLimit(.minutes(2)))
     func aSavedStreamPlaysWithItsSavedCaptionsAndNoConnection() async throws {
         let fixture = HolidayHLSFixture()
@@ -129,16 +130,11 @@ import Testing
             try #require(try #require(asset.assetCache).mediaSelectionOptions(in: group).isEmpty)
 
             let captions = fixture.folder.appending(path: "captions/\(fixture.id).vtt")
-            for (on, system, kept) in [(true, false, true), (false, true, true), (true, true, true), (true, true, false)] {
+            for (on, kept) in [(true, true), (false, true), (true, false)] {
                 if !kept { try FileManager.default.removeItem(at: captions) }
                 var settings = CaptionSettings(on: on, language: "eng")
                 let controller = AVPlayerViewController()
                 let player = AVPlayer.forApp()
-                if system {
-                    player.setMediaSelectionCriteria(
-                        AVPlayerMediaSelectionCriteria(preferredLanguages: ["en"], preferredMediaCharacteristics: nil),
-                        forMediaCharacteristic: .legible)
-                }
                 controller.player = player
                 let session = ItemSession(request: PlayRequest(itemId: fixture.id, title: "Holiday fixture"), client: nil,
                                           offline: library, churnPosition: nil, coordinate: { _, _ in })
@@ -148,10 +144,10 @@ import Testing
                     settings = $0
                     center.post(name: CaptionPreference.changed, object: nil)
                 }, center: center)
-                session.failed = { Issue.record("Didn't play with captions on \(on), in the system \(system): \($0)") }
+                session.failed = { Issue.record("Didn't play with captions on \(on): \($0)") }
                 await session.start(in: controller)
                 try #require(await eventually(.seconds(10)) { player.currentTime().seconds > 1 },
-                             "It didn't play: captions on \(on), in the system \(system)")
+                             "It didn't play: captions on \(on)")
                 let item = try #require(player.currentItem)
                 let listed = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
                 let track = try #require(listed.track("en"))
@@ -214,8 +210,7 @@ import Testing
         let group = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
         await CaptionsDriver.leaveOutUnsaved(item)
         let player = AVPlayer.forApp()
-        player.appliesMediaSelectionCriteriaAutomatically = false
-        player.replaceCurrentItem(with: item)
+        CaptionsDriver.place(item, in: player)
         defer { player.replaceCurrentItem(with: nil) }
         var settings = CaptionSettings(on: true, language: "eng")
         let controller = AVPlayerViewController()
@@ -269,8 +264,7 @@ import Testing
         func selected() -> AVMediaSelectionOption? { item.currentMediaSelection.selectedMediaOption(in: group) }
         await CaptionsDriver.leaveOutUnsaved(item)
         let player = AVPlayer.forApp()
-        player.appliesMediaSelectionCriteriaAutomatically = false
-        player.replaceCurrentItem(with: item)
+        CaptionsDriver.place(item, in: player)
         defer { player.replaceCurrentItem(with: nil) }
         let center = NotificationCenter()
         var settings = CaptionSettings(on: false, language: "eng")
@@ -300,6 +294,9 @@ import Testing
         item.select(nil, in: group)
         #expect(await eventually { selected() == foreign })
         #expect(!settings.on)
+        // What plays next has the system's own choice again.
+        CaptionsDriver.place(AVPlayerItem(url: stream), in: player)
+        #expect(player.mediaSelectionCriteria(forMediaCharacteristic: .legible) == nil)
     }
 
     private func assertOfflinePlayback(_ library: OfflineLibrary, id: String) async throws {
