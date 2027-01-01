@@ -48,12 +48,14 @@ final class CaptionsDriver {
         self.load = load
     }
 
-    private static func isPackage(_ item: AVPlayerItem) -> Bool {
+    /// Whether this is a stream saved on the device.
+    static func isPackage(_ item: AVPlayerItem) -> Bool {
         (item.asset as? AVURLAsset)?.url.pathExtension == "movpkg"
     }
 
-    /// Call before a player gets the item: with captions on in Settings, it
-    /// picks a track by itself, and may ask for it before `start`.
+    /// Call before a player gets the item, and turn off its automatic choice:
+    /// with captions on in the system's settings it picks a track by itself,
+    /// even over this, and asks for it before `start`.
     static func leaveOutUnsaved(_ item: AVPlayerItem) async {
         guard isPackage(item), let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
         item.select(nil, in: group)

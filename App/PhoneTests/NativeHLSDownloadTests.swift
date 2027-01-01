@@ -134,7 +134,7 @@ import Testing
                                           offline: library, churnPosition: nil, coordinate: { _, _ in })
                 defer { session.close() }
                 session.captionPreference = .init(get: { settings }, set: { settings = $0 })
-                session.failed = { Issue.record("Didn't play: \($0)") }
+                session.failed = { Issue.record("Didn't play with captions on \(on), in the system \(system): \($0)") }
                 await session.start(in: controller)
                 try #require(await eventually(.seconds(10)) { player.currentTime().seconds > 1 },
                              "It didn't play: captions on \(on), in the system \(system)")
@@ -202,9 +202,9 @@ private struct HolidayHLSFixture {
             "streamUrl": Self.masterPath, "playbackMethod": "hls", "quality": "medium",
             "runtimeTicks": Ticks.ticks(20),
             "subtitles": captions ? [["index": 2, "title": "English", "language": "eng",
-                                      "url": "/api/playback/items/\(id)/subtitles/2"]] : [],
+                                      "url": "/api/v1/playback/items/\(id)/subtitles/2"]] : [],
         ] as [String: Any]])
-        api.answer("GET playback/items/\(id)/subtitles/2", "WEBVTT\n\n00:00:00.000 --> 00:00:20.000\nSaved caption\n")
+        api.answer("GET playback/items/\(id)/subtitles/2", body: Data("WEBVTT\n\n00:00:00.000 --> 00:00:20.000\nSaved caption\n".utf8))
         return ChurnClient(baseURL: baseURL, token: "fixture-token", transport: api)
     }
 
