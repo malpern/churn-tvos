@@ -15,7 +15,13 @@ final class OfflineUITests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
 
     override func tearDown() async throws {
-        app?.terminate()
+        if let app {
+            app.terminate()
+            // Opened once more, it removes what it kept for this test.
+            app.launchEnvironment["CHURN_TEST_OVER"] = "1"
+            app.launch()
+            app.terminate()
+        }
         churn?.stop()
     }
 
@@ -45,8 +51,7 @@ final class OfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["You're offline"].exists)
         picture("opening offline")
         app.buttons["Paddington 2"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 15) || app.otherElements["Video"].exists, app.debugDescription)
-        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 4), "The saved movie plays")
+        XCTAssertTrue(TestMovie.isOnScreen(), "The saved movie's picture never came: \(app.debugDescription)")
         picture("saved movie playing")
 
         reopen()
@@ -151,7 +156,8 @@ final class OfflineUITests: XCTestCase {
         app.launch()
         let button = app.buttons["Sign In with Passkey"]
         XCTAssertTrue(button.waitForExistence(timeout: 40), app.debugDescription)
-        try XCTSkipUnless(app.staticTexts["127.0.0.1"].exists, "Not at the test's own server")
+        // Stops here if not: only this test's own server may be signed in to.
+        XCTAssertTrue(app.staticTexts["127.0.0.1"].exists, "Not at the test's own server: \(app.debugDescription)")
         // A first tap may only skip the opening animation. The stand-in then
         // approves at once, which closes the system's own question by itself.
         let deadline = Date.now + 30

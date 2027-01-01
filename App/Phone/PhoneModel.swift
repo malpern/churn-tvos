@@ -111,7 +111,9 @@ final class PhoneModel {
     var connection: Connection { hasNetwork || needsNoNetwork ? lastAnswer : .offline }
     private var lastAnswer = Connection.good
     /// When Churn last answered anything asked here.
-    @ObservationIgnored private var heard = Date.distantPast
+    @ObservationIgnored private var heard = ContinuousClock.now
+    /// When its library last came, which a question asked before then can't undo.
+    @ObservationIgnored private var libraryCame = ContinuousClock.now
     /// What the system says about this device's own network.
     private var hasNetwork = true
     #if os(iOS)
@@ -153,11 +155,13 @@ final class PhoneModel {
     @ObservationIgnored var downloadPause: @MainActor @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// When the library was last loaded. Internal so tests can age it.
     @ObservationIgnored var lastLibraryCheck = Date.distantPast
-	@ObservationIgnored private var lastAttempt = Date.distantPast
+	@ObservationIgnored var lastAttempt = Date.distantPast
     /// When Churn last answered without its library. Reading the library is
     /// work for it, so the app's own checks leave it a minute.
-    @ObservationIgnored private var libraryRefused = Date.distantPast
-    private var libraryResting: Bool { lastAnswer == .churnDown && Date.now.timeIntervalSince(libraryRefused) < 60 }
+    @ObservationIgnored private var libraryRefused: ContinuousClock.Instant?
+    private var libraryResting: Bool {
+        lastAnswer == .churnDown && libraryRefused.map { $0.duration(to: .now) < .seconds(60) } == true
+    }
     /// Open this long with no reload: look again, for what others added.
     static let libraryMaxAge: TimeInterval = 300
     /// Back in front after this long: look again.
@@ -1529,7 +1533,7 @@ final class PhoneModel {
 		destination = nil
 		lastLibraryCheck = .distantPast
 		lastAttempt = .distantPast
-		libraryRefused = .distantPast
+		libraryRefused = nil
 	}
 
 	@discardableResult
@@ -1699,7 +1703,7 @@ final class PhoneModel {
         // Watching (here and on the TV) includes it.
         await sendOfflinePositions(client)
 		guard generation == signOuts else { return }
-        let asked = Date.now
+        let asked = ContinuousClock.now
         async let libraryResponse = Connection.askAgainIfDropped { try await client.library(within: 30) }
         async let resumeItems = try? client.continueWatching().items
         let response: LibraryResponse?
@@ -1711,7 +1715,7 @@ final class PhoneModel {
             await libraryUnanswered(failure, client, asked: asked)
             guard generation == signOuts else { return }
         } else {
-            (lastAnswer, heard, libraryRefused) = (.good, .now, .distantPast)
+            (lastAnswer, heard, libraryCame, libraryRefused) = (.good, .now, .now, nil)
         }
         if let items {
             library = items
@@ -2071,7 +2075,7 @@ final class PhoneModel {
 		guard let client else { return false }
 
 		let current = signOuts
-		let asked = Date.now
+		let asked = ContinuousClock.now
 		do {
 			// Coming back to the app, or already without a connection, someone is waiting.
 			let limit: TimeInterval? = !reachable ? 5 : reopening ? 10 : nil
@@ -2169,7 +2173,7 @@ final class PhoneModel {
             if !libraryResting { await becameActive() }
             return
         }
-        let (generation, asked) = (signOuts, Date.now)
+        let (generation, asked) = (signOuts, ContinuousClock.now)
         do {
             _ = try await Connection.askAgainIfDropped { try await client.session(within: 4) }
             if generation == signOuts { heardFromChurn() }
@@ -2192,13 +2196,13 @@ final class PhoneModel {
 
     /// A library that fails or takes too long isn't a lost connection if Churn
     /// answers otherwise.
-    private func libraryUnanswered(_ error: any Error, _ client: ChurnClient, asked: Date) async {
+    private func libraryUnanswered(_ error: any Error, _ client: ChurnClient, asked: ContinuousClock.Instant) async {
         let generation = signOuts
         var answers = !(error is URLError)
         if (error as? URLError)?.code == .timedOut {
             answers = (try? await client.session(within: 4)) != nil
         }
-        guard !Task.isCancelled, !(error is CancellationError), generation == signOuts else { return }
+        guard !Task.isCancelled, !(error is CancellationError), generation == signOuts, asked >= libraryCame else { return }
         guard answers else { return unanswered(error, asked: asked) }
         (lastAnswer, heard, libraryRefused) = (.churnDown, .now, .now)
     }
@@ -2209,7 +2213,7 @@ final class PhoneModel {
         if lastAnswer == .offline { lastAnswer = .returning }
     }
 
-    private func unanswered(_ error: any Error, asked: Date) {
+    private func unanswered(_ error: any Error, asked: ContinuousClock.Instant) {
         // An older question failing doesn't outweigh a newer answer.
         guard asked >= heard else { return }
         // Giving up on a question says nothing about the connection.
@@ -2453,7 +2457,8 @@ final class PhoneModel {
         downloadsKnown = true
         syncWithChurn()
         guard !Task.isCancelled else { return }
-		if due || (!reachable && !libraryResting) || (now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60) {
+		let aged = now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60
+		if due || (!libraryResting && (!reachable || aged)) {
             await refresh()
         } else {
             await updateActivity()

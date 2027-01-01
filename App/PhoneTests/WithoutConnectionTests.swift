@@ -128,6 +128,26 @@ import Testing
         await rig.model.checkConnection()
         await rig.model.refreshDownloads()
         #expect(count("GET library", rig) == asked)
+        // Nor because the library is old and was asked for long before it refused.
+        (rig.model.lastLibraryCheck, rig.model.lastAttempt) = (.distantPast, .distantPast)
+        await rig.model.refreshDownloads()
+        #expect(count("GET library", rig) == asked)
+    }
+
+    /// Two reads overlap, and the older one fails last.
+    @Test func anOldFailureDoesNotUndoANewerLibrary() async {
+        let rig = await PhoneRig.ready()
+        let release = AsyncStream<Void>.makeStream()
+        rig.churn.answer("GET library", status: 503, [:])
+        let asked = rig.churn.suspend("GET library", until: release.stream)
+        let old = Task { await rig.model.refresh() }
+        for await _ in asked { break }
+        rig.churn.answer("GET library", ["state": "ok", "items": StubChurn.library])
+        await rig.model.refresh()
+        #expect(rig.model.reachable)
+        release.continuation.finish()
+        await old.value
+        #expect(rig.model.reachable)
     }
 
     @Test func aSlowLibraryIsNotOffline() async {

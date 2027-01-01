@@ -174,7 +174,8 @@ minute or more before every tap. A test that types a key asks for the same
 | Started without a test's settings, the app still uses the demo | `testStartedWithoutItsSettingsItStillUsesTheDemo` | both |
 
 `OfflineUITests` uses no demo: it runs `StandIn/StandInChurn.swift`, the demo Churn at a real
-address on this machine, and takes its connection away. `TEST_RUNNER_CHURN_ARTWORK=1` gives its
+address on this machine, and takes its connection away. Each test's sign-in, settings
+and saved titles are its own (`App/Phone/TestHome.swift`) and removed after it. `TEST_RUNNER_CHURN_ARTWORK=1` gives its
 pictures real posters.
 
 The play and download tests serve their own movie from this Mac (`App/UITestSupport/TestMovie.swift`):

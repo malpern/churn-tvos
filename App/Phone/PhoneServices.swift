@@ -119,19 +119,17 @@ struct PhoneServices {
     var tvs: any TVPlaying = NoTVs()
 
     static func live() -> PhoneServices {
+        #if DEBUG && os(iOS)
+        if let test = TestHome() { return test.services() }
+        #endif
         #if DEBUG
         // A Debug build in the simulator, or launched with CHURN_DEMO=1, talks to a made-up Churn in
         // memory, so the simulator can show every screen without touching a
         // real server or requesting anything.
         let demo = Demo.isOn()
-        // A UI test with a server of its own gets everything else of its own
-        // too: no sign-in from before, nothing left for the next test, and no
-        // way to a household's real Churn.
-        let test = demo ? nil : ProcessInfo.processInfo.environment["CHURN_TEST_HOME"]
         let transport: any HTTPTransport = demo ? DemoServer(artwork: ProcessInfo.processInfo.environment["CHURN_DEMO_IMAGES"] != "0") : URLSessionTransport()
         #else
         let demo = false
-        let test: String? = nil
         let transport: any HTTPTransport = URLSessionTransport()
         #endif
         let builtIn = Bundle.main.object(forInfoDictionaryKey: "ChurnServer") as? String
@@ -149,7 +147,7 @@ struct PhoneServices {
         // A UI test with its own movie gets a shelf of its own too, so a
         // download it leaves behind can't reach the next test.
         let ownMovie = demo && ProcessInfo.processInfo.environment["CHURN_DEMO_MOVIE"] != nil
-        let offline = OfflineLibrary(name: test.map { "Offline-\($0)" } ?? (ownMovie ? "Offline-\(UUID().uuidString)" : demo ? "Offline-demo" : "Offline"))
+        let offline = OfflineLibrary(name: ownMovie ? "Offline-\(UUID().uuidString)" : demo ? "Offline-demo" : "Offline")
         #else
         #if DEBUG
         let pushes: any RemotePushing = NoRemotePush()
@@ -182,13 +180,6 @@ struct PhoneServices {
         #endif
         // The demo keeps its sign-in and preferences in places of its own,
         // so a demo launch leaves the real sign-in as it was.
-        #if DEBUG
-        if let test {
-            return PhoneServices(transport: transport, store: PhoneKeychain(service: "\(PhoneKeychain.appService).\(test)"),
-                                 defaults: UserDefaults(suiteName: "churn-test-\(test)")!, cookies: HTTPCookieStorage.shared,
-                                 notices: ReadyNotifications.shared, activity: NoLiveActivity(), offline: offline)
-        }
-        #endif
         return PhoneServices(transport: transport, store: demo ? InMemoryPairingStore() : PhoneKeychain(service: PhoneKeychain.appService),
                              defaults: demo ? DemoStorage.defaults() : .standard,
                              cloud: demo ? nil : CloudSettings.store,
