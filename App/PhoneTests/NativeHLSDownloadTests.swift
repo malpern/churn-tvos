@@ -280,6 +280,14 @@ import Testing
         await captions.start()
         #expect(captions.drawsSaved)
         #expect(selected() == foreign)
+        // What's selected while a change is announced, after the app heard of it.
+        nonisolated(unsafe) let (playing, tracks) = (item, group)
+        nonisolated(unsafe) var announced: [AVMediaSelectionOption?] = []
+        let token = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.mediaSelectionDidChangeNotification, object: item, queue: nil) { _ in
+            announced.append(playing.currentMediaSelection.selectedMediaOption(in: tracks))
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
         player.play()
         let drawn = controller.contentOverlayView?.subviews.compactMap { $0 as? CaptionView }.first
         for on in [false, true, false] {
@@ -290,9 +298,12 @@ import Testing
             #expect((drawn?.text == "Saved caption") == on)
             #expect(settings.on == on)
         }
-        // Off in the player's menu is no captions; the foreign lines stay.
+        // Off in the player's menu is no captions; the foreign lines stay. The app
+        // selects them once iOS is done announcing Off, as it can miss one made within.
+        announced = []
         item.select(nil, in: group)
         #expect(await eventually { selected() == foreign })
+        #expect(announced.first == .some(nil))
         #expect(!settings.on)
         // What plays next has the system's own choice again.
         CaptionsDriver.place(AVPlayerItem(url: stream), in: player)

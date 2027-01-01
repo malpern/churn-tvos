@@ -116,7 +116,10 @@ final class CaptionsDriver {
             followSaved()
             tokens.append(NotificationCenter.default.addObserver(
                 forName: AVPlayerItem.mediaSelectionDidChangeNotification, object: item, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.pickedInSaved() }
+                // Right after the announcement, and no later. Within it iOS can miss
+                // the correction, and once it's fetching a track it can't reach, the
+                // item ignores every later choice. Still missed about 1 time in 2,000.
+                DispatchQueue.main.async { self?.pickedInSaved() }
             })
             changes = preference.center.addObserver(forName: CaptionPreference.changed, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -206,7 +209,7 @@ final class CaptionsDriver {
     /// iOS lets an app neither correct nor hide it. `PausedCaptionsButton` is
     /// the way to turn those off.
     private func pickedInSaved() {
-        guard let group, let inside else { return }
+        guard !stopped, let group, let inside else { return }
         let selected = item.currentMediaSelection.selectedMediaOption(in: group)
         guard selected != applied else { return }
         let next = inside.settings(after: selected.map(Self.described), from: preference.get())
