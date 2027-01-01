@@ -118,7 +118,7 @@ import Testing
             try #require(await eventually { library.captions(fixture.id) != nil })
             server.stop()
             let group = try #require(try await AVURLAsset(url: package).loadMediaSelectionGroup(for: .legible))
-            try #require(group.options.contains { $0.displayName.contains("English") }, "The saved stream lists the track")
+            try #require(group.track("en") != nil, "The saved stream lists the track")
 
             let captions = fixture.folder.appending(path: "captions/\(fixture.id).vtt")
             for (on, system, kept) in [(true, false, true), (false, true, true), (true, true, true), (true, true, false)] {
@@ -146,7 +146,7 @@ import Testing
                              "It didn't play: captions on \(on), in the system \(system)")
                 let item = try #require(player.currentItem)
                 let listed = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
-                let track = try #require(listed.options.first { $0.displayName.contains("English") })
+                let track = try #require(listed.track("en"))
                 let drawn = controller.contentOverlayView?.subviews.compactMap { $0 as? CaptionView }.first
                 #expect((drawn != nil) == kept)
                 func goesOn(_ shows: Bool, _ when: Comment) async throws {
@@ -157,6 +157,9 @@ import Testing
                     #expect(item.currentMediaSelection.selectedMediaOption(in: listed) == nil, when)
                 }
                 try await goesOn(on, "as it opened")
+                // A track of only the foreign lines isn't captions: no change.
+                item.select(try #require(listed.track("en", forced: true)), in: listed)
+                try await goesOn(on, "after picking the forced track")
                 // In the player's menu: on, and still on when picked again.
                 for _ in 0..<2 {
                     item.select(track, in: listed)
@@ -214,7 +217,7 @@ import Testing
         defer { captions.stop() }
         await captions.start()
         let track = item.currentMediaSelection.selectedMediaOption(in: group)
-        #expect(track?.extendedLanguageTag?.hasPrefix("en") == true)
+        #expect(track != nil && track == group.track("en"))
         #expect(controller.contentOverlayView?.subviews.contains { $0 is CaptionView } != true)
         player.play()
         try #require(await eventually(.seconds(10)) { player.currentTime().seconds > 2 }, "It didn't play")
@@ -225,13 +228,18 @@ import Testing
         #expect(item.currentMediaSelection.selectedMediaOption(in: group) == track)
 
         // Spanish is listed too, but wasn't saved: English stays, and the movie goes on.
-        let spanish = try #require(group.options.first { $0.displayName.contains("Spanish") },
-                                   "Listed: \(group.options.map { "\($0.displayName) \($0.extendedLanguageTag ?? "")" })")
+        let spanish = try #require(group.track("es"))
         let from = player.currentTime().seconds
         item.select(spanish, in: group)
         try #require(await eventually(.seconds(10)) { player.currentTime().seconds > from + 2 }, "It stopped")
         #expect(item.currentMediaSelection.selectedMediaOption(in: group) == track)
         #expect(settings == CaptionSettings(on: true, language: "eng"))
+
+        // A track of only the foreign lines is captions off, as in any stream.
+        item.select(try #require(group.track("en", forced: true)), in: group)
+        #expect(await eventually { !settings.on && item.currentMediaSelection.selectedMediaOption(in: group) == nil })
+        let after = player.currentTime().seconds
+        #expect(await eventually(.seconds(10)) { player.currentTime().seconds > after + 1 })
     }
 
     private func assertOfflinePlayback(_ library: OfflineLibrary, id: String) async throws {
@@ -318,8 +326,9 @@ private struct HolidayHLSFixture {
         let bundle = Bundle(for: HolidayCancellationFixture.self)
         let hls = "application/vnd.apple.mpegurl"
         // As Jellyfin lists one for the Apple apps.
-        let track = captions ? [("English", "captions", "eng"), ("Spanish", "spanish", "spa")].map {
-            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"\($0)\",DEFAULT=NO,FORCED=NO,"
+        let track = captions ? [("English", "captions", "eng", "NO"), ("Spanish", "spanish", "spa", "NO"),
+                                ("English forced", "forced", "eng", "YES")].map {
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"\($0)\",DEFAULT=NO,FORCED=\($3),"
                 + "AUTOSELECT=YES,URI=\"\($1).m3u8\",LANGUAGE=\"\($2)\"\n"
         }.joined() : ""
         let master = """
@@ -376,7 +385,16 @@ private struct HolidayHLSFixture {
 
 private final class HolidayCancellationFixture: NSObject {}
 
-/// Saves a stream with its first caption track's text.
+private extension AVMediaSelectionGroup {
+    func track(_ language: String, forced: Bool = false) -> AVMediaSelectionOption? {
+        options.first {
+            $0.locale?.language.languageCode?.identifier(.alpha2) == language
+                && $0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) == forced
+        }
+    }
+}
+
+/// Saves a stream with its English caption track's text.
 @MainActor
 private final class SavedWithItsTrack: NSObject, AVAssetDownloadDelegate {
     private var location: URL?
@@ -390,12 +408,21 @@ private final class SavedWithItsTrack: NSObject, AVAssetDownloadDelegate {
         let asset = AVURLAsset(url: stream)
         let group = try #require(try await asset.loadMediaSelectionGroup(for: .legible))
         let selection = try #require(try await asset.load(.preferredMediaSelection).mutableCopy() as? AVMutableMediaSelection)
-        selection.select(group.options.first, in: group)
+        selection.select(group.track("en"), in: group)
         let configuration = AVAssetDownloadConfiguration(asset: asset, title: name)
         configuration.primaryContentConfiguration.mediaSelections = [selection]
-        try await withCheckedThrowingContinuation { done in
-            saver.done = done
-            session.makeAssetDownloadTask(downloadConfiguration: configuration).resume()
+        let task = session.makeAssetDownloadTask(downloadConfiguration: configuration)
+        do {
+            // A test that runs out of time cancels the download, which ends the wait.
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { done in
+                    saver.done = done
+                    task.resume()
+                }
+            } onCancel: { task.cancel() }
+        } catch {
+            if let partial = saver.location { try? FileManager.default.removeItem(at: partial) }
+            throw error
         }
         return try #require(saver.location)
     }

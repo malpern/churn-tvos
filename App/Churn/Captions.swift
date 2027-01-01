@@ -143,28 +143,31 @@ final class CaptionsDriver {
     private func rememberInStreamChoice() {
         guard let group else { return }
         let selected = item.currentMediaSelection.selectedMediaOption(in: group)
-        var next = preference.get()
-        if Self.isPackage(item) {
-            // Listed, but not saved: show one that was. The language stays as
-            // it is, since a saved movie may not have the one that's wanted.
-            let unsaved = selected.map { !Self.choices(item, in: group).contains($0) } ?? false
-            next.on = selected != nil
-            if next != preference.get() { preference.set(next) }
-            if unsaved { applyInStream() }
-            return
-        }
         let option = selected.flatMap { $0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) ? nil : $0 }
+        var next = preference.get()
         next.on = option != nil
-        if let tag = option?.extendedLanguageTag ?? option?.locale?.identifier { next.language = tag }
+        // The language stays as it is for a saved movie, which may not have
+        // the one that's wanted.
+        if !Self.isPackage(item), let tag = option?.extendedLanguageTag ?? option?.locale?.identifier { next.language = tag }
         if next != preference.get() { preference.set(next) }
+        // Listed, but not saved: show one that was, or nothing when off.
+        if let selected, !isSaved(selected, in: group) { applyInStream() }
+    }
+
+    /// Whether the player has this track's text without asking Churn; always
+    /// true of a stream that isn't saved, whose text it's free to ask for.
+    private func isSaved(_ option: AVMediaSelectionOption, in group: AVMediaSelectionGroup) -> Bool {
+        guard Self.isPackage(item) else { return true }
+        return (item.asset as? AVURLAsset)?.assetCache?.mediaSelectionOptions(in: group).contains(option) == true
     }
 
     /// The viewer picked a track of a saved stream's in the player's own menu:
     /// show the captions that were saved, without asking Churn for that one.
     /// The menu goes on saying Off; `PausedCaptionsButton` turns them off.
     private func drawInstead() {
-        guard let group, item.currentMediaSelection.selectedMediaOption(in: group) != nil else { return }
+        guard let group, let picked = item.currentMediaSelection.selectedMediaOption(in: group) else { return }
         item.select(nil, in: group)
+        guard !picked.hasMediaCharacteristic(.containsOnlyForcedSubtitles) else { return }
         var next = preference.get()
         // The player announces one pick twice.
         guard saved != nil, !next.on else { return }
