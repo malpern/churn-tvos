@@ -124,13 +124,15 @@ struct MacPlayerWindow: View {
                 Text("\(request.title) needs a connection to play.")
             }
             .task {
+                let session = model.signOuts
                 guard await !model.isOfflineNow() else { return needsConnection = true }
                 playback.ended = { dismiss() }
                 playback.failed = { problem = $0 }
                 playback.lostConnection = {
                     // Nothing may start behind the message if the network returns.
                     playback.close()
-                    model.lostConnection(playing: request)
+                    // This window can outlast whoever opened it.
+                    if session == model.signOuts { model.lostConnection(playing: request) }
                     needsConnection = true
                 }
                 playback.watched = { model.ratings.watched($0) }
@@ -424,12 +426,13 @@ final class MacPlayback {
             SharePlay.shared.coordinate(player, playing: request)
             try await resume(playerItem, requested: request.startSeconds, saved: item.positionTicks,
                              runtimeTicks: item.runtimeTicks)
-            watch?.cancel()
             guard !closed else { return }
             isLoading = false
             nowPlaying?.begin(player, scan: scan)
             observe(player, playerItem)
             await applyCaptions(playerItem, tracks: item.subtitles)
+            // Until here: the resume point and captions come from Churn too.
+            watch?.cancel()
             guard !closed else { return }
             player.play()
             await reporter?.start(position: position, now: now)

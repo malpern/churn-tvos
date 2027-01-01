@@ -40,6 +40,12 @@ enum Connection {
         }
     }
 
+    /// Whether a failure says something about the connection or who is signed
+    /// in, rather than only about what was asked for.
+    static func isInDoubt(after error: any Error) -> Bool {
+        error is URLError || isSomethingElse(error) || (error as? ChurnError)?.isUnauthorized == true
+    }
+
     /// While a title opens, which can rightly take a while, asks now and then
     /// whether Churn is still there. `lost` is called once if it isn't: twice
     /// running, on a link the title itself isn't getting through either, so

@@ -234,6 +234,18 @@ import Testing
         #expect(rig.model.phase != .ready)
     }
 
+    /// Whatever was asked for when it happened: said by the sign-in, not as "Can't Reach Churn".
+    @Test(arguments: ["GET library", "GET activity"])
+    func aRefusalAnywhereEndsTheSession(route: String) async {
+        let rig = await PhoneRig.ready()
+        for route in [route, "GET auth/session"] {
+            rig.churn.answer(route, status: 401, ["error": ["code": "unauthorized", "message": "No."]])
+        }
+        if route == "GET library" { await rig.model.refresh() } else { await rig.model.refreshDownloads() }
+        #expect(rig.model.client == nil)
+        #expect(rig.model.phase != .ready)
+    }
+
     /// The Wi-Fi changes to one with a sign-in page while the app is open.
     @Test(arguments: [200, 403], [false, true])
     func aSignInPageInPlaceOfTheLibrary(status: Int, churnIsThere: Bool) async {

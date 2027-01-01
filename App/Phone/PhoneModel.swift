@@ -1724,7 +1724,7 @@ final class PhoneModel {
 		guard generation == signOuts else { return }
         let items = response?.items
         if let failure {
-            await libraryUnanswered(failure, client, asked: asked)
+            await libraryUnanswered(failure, client, asked: asked, foreground: foreground)
             guard generation == signOuts else { return }
         } else {
             (lastAnswer, heard, libraryCame, libraryRefused) = (.good, .now, .now, nil)
@@ -2218,14 +2218,14 @@ final class PhoneModel {
 
     /// Returns once Churn answers. Hearing that this device was signed out, or
     /// is someone else's now, it has the full check act on that.
-    private func hear(_ client: ChurnClient) async throws {
+    private func hear(_ client: ChurnClient, foreground: Bool = true) async throws {
         let generation = signOuts
         let isStillTheirs: Bool
         do {
             let answer = try await client.session(within: 4)
             isStillTheirs = answer.authenticated && answer.user?.id == personId
         } catch let error as ChurnError where error.isUnauthorized { isStillTheirs = false }
-        if !isStillTheirs, !demo, generation == signOuts { await validateRestoredSession() }
+        if !isStillTheirs, !demo, generation == signOuts { await validateRestoredSession(foreground: foreground) }
     }
 
     /// Whether nothing gets through now, rather than when last asked: coming
@@ -2256,11 +2256,11 @@ final class PhoneModel {
 
     /// A library that fails or takes too long isn't a lost connection if Churn
     /// answers otherwise.
-    private func libraryUnanswered(_ error: any Error, _ client: ChurnClient, asked: ContinuousClock.Instant) async {
+    private func libraryUnanswered(_ error: any Error, _ client: ChurnClient, asked: ContinuousClock.Instant, foreground: Bool) async {
         let generation = signOuts
         var answers = true
-        if error is URLError || Connection.isSomethingElse(error) {
-            answers = (try? await hear(client)) != nil
+        if Connection.isInDoubt(after: error) {
+            answers = (try? await hear(client, foreground: foreground)) != nil
         }
         guard !Task.isCancelled, !(error is CancellationError), generation == signOuts, asked >= libraryCame else { return }
         guard answers else { return unanswered(error, asked: asked) }
@@ -2520,7 +2520,7 @@ final class PhoneModel {
 		let latest: Downloads
 		do { latest = try await client.downloads(within: 15) }
 		catch {
-			if error is URLError, !Task.isCancelled { await checkConnection() }
+			if Connection.isInDoubt(after: error), !Task.isCancelled { await checkConnection() }
 			return
 		}
 		guard !Task.isCancelled, generation == signOuts, !offlineLaunch, !mustVerify else { return }
