@@ -40,6 +40,9 @@ struct PhoneApp: App {
                 }
             }
             .environment(model)
+            #if DEBUG
+            .defaultAppStorage(TestHome.settings)
+            #endif
             .tint(Brand.accent)
             // Dark, like the TV app: the artwork is the colour.
             .preferredColorScheme(.dark)

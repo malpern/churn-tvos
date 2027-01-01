@@ -19,6 +19,9 @@ struct TestHome {
         (self.name, over) = (name, environment["CHURN_TEST_OVER"] != nil)
     }
 
+    /// What the pages themselves remember, such as the sidebar.
+    static var settings: UserDefaults { TestHome().flatMap { UserDefaults(suiteName: $0.suite) } ?? .standard }
+
     func services() -> PhoneServices {
         guard let defaults = UserDefaults(suiteName: suite) else { preconditionFailure("No settings for \(suite)") }
         if over {

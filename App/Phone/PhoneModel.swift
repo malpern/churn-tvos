@@ -2197,16 +2197,19 @@ final class PhoneModel {
     /// from before the app was put away.
     private func askChurn(_ client: ChurnClient) async {
         if let asking, asking.session == signOuts, asking.since.duration(to: .now) < .seconds(5) { return await asking.task.value }
-        let (session, task) = (signOuts, Task { await askOnce(client) })
+        // Whose question it is, settled before the task gets its turn.
+        let session = signOuts
+        let task = Task { await askOnce(client, for: session) }
         asking = (session, .now, task)
         await task.value
         if asking?.task == task { asking = nil }
     }
 
-    private func askOnce(_ client: ChurnClient) async {
-        let (generation, asked) = (signOuts, ContinuousClock.now)
+    private func askOnce(_ client: ChurnClient, for generation: Int) async {
+        guard generation == signOuts, self.client == client else { return }
+        let asked = ContinuousClock.now
         do {
-            try await Connection.askAgainIfDropped { try await hear(client) }
+            try await Connection.askAgainIfDropped { try await hear(client, for: generation) }
             if generation == signOuts { heardFromChurn() }
         } catch {
             guard generation == signOuts else { return }
@@ -2216,16 +2219,19 @@ final class PhoneModel {
         }
     }
 
-    /// Returns once Churn answers. Hearing that this device was signed out, or
-    /// is someone else's now, it has the full check act on that.
-    private func hear(_ client: ChurnClient, foreground: Bool = true) async throws {
-        let generation = signOuts
-        let isStillTheirs: Bool
+    /// Returns once Churn answers, and acts on that one answer if it ends the
+    /// session: asking again could fail and leave it open.
+    /// - Parameter session: whose question this is, from when it was first wanted.
+    private func hear(_ client: ChurnClient, for session: Int, foreground: Bool = true) async throws {
         do {
             let answer = try await client.session(within: 4)
-            isStillTheirs = answer.authenticated && answer.user?.id == personId
-        } catch let error as ChurnError where error.isUnauthorized { isStillTheirs = false }
-        if !isStillTheirs, !demo, generation == signOuts { await validateRestoredSession(foreground: foreground) }
+            guard session == signOuts, !demo, !answer.authenticated || answer.user?.id != personId else { return }
+            _ = try accept(answer, client)
+        } catch let error as ChurnError where error.isUnauthorized {
+            guard session == signOuts, !demo else { return }
+            signOut()
+            if foreground { await removalTask?.value }
+        }
     }
 
     /// Whether nothing gets through now, rather than when last asked: coming
@@ -2260,7 +2266,7 @@ final class PhoneModel {
         let generation = signOuts
         var answers = true
         if Connection.isInDoubt(after: error) {
-            answers = (try? await hear(client, foreground: foreground)) != nil
+            answers = (try? await hear(client, for: generation, foreground: foreground)) != nil
         }
         guard !Task.isCancelled, !(error is CancellationError), generation == signOuts, asked >= libraryCame else { return }
         guard answers else { return unanswered(error, asked: asked) }
@@ -2520,7 +2526,10 @@ final class PhoneModel {
 		let latest: Downloads
 		do { latest = try await client.downloads(within: 15) }
 		catch {
-			if Connection.isInDoubt(after: error), !Task.isCancelled { await checkConnection() }
+			guard !Task.isCancelled, generation == signOuts else { return }
+			// Signed out doesn't wait for a resting library.
+			if (error as? ChurnError)?.isUnauthorized == true { await askChurn(client) }
+			else if Connection.isInDoubt(after: error) { await checkConnection() }
 			return
 		}
 		guard !Task.isCancelled, generation == signOuts, !offlineLaunch, !mustVerify else { return }

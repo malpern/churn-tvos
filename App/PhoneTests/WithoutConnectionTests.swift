@@ -246,6 +246,43 @@ import Testing
         #expect(rig.model.phase != .ready)
     }
 
+    /// The first answer counts, whatever becomes of the connection after it.
+    @Test(arguments: [false, true]) func beingSignedOutIsNotAskedTwice(refused: Bool) async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET auth/session", status: refused ? 401 : 200, ["authenticated": false])
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET auth/session", until: release.stream)
+        let asking = Task { await rig.model.checkConnection() }
+        for await _ in arrived { break }
+        rig.churn.offline = true
+        release.continuation.finish()
+        await asking.value
+        #expect(rig.model.client == nil)
+        #expect(rig.model.phase != .ready)
+    }
+
+    @Test func aQuestionFromBeforeSigningOutIsNeverAsked() async {
+        let rig = await PhoneRig.ready()
+        let before = count("GET auth/session", rig)
+        // Runs until it waits for the question, which hasn't had its turn yet.
+        let asking = Task.immediate { await rig.model.checkConnection() }
+        rig.model.signOut()
+        await asking.value
+        #expect(count("GET auth/session", rig) == before)
+    }
+
+    @Test func beingSignedOutIsNoticedWhileTheLibraryRests() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET library", status: 503, ["error": ["code": "busy", "message": "Busy."]])
+        await rig.model.refresh()
+        #expect(rig.model.connection == .churnDown)
+        for route in ["GET activity", "GET auth/session"] {
+            rig.churn.answer(route, status: 401, ["error": ["code": "unauthorized", "message": "No."]])
+        }
+        await rig.model.refreshDownloads()
+        #expect(rig.model.client == nil)
+    }
+
     /// The Wi-Fi changes to one with a sign-in page while the app is open.
     @Test(arguments: [200, 403], [false, true])
     func aSignInPageInPlaceOfTheLibrary(status: Int, churnIsThere: Bool) async {

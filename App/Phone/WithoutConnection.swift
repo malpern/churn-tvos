@@ -262,6 +262,7 @@ private struct ConnectionFollower: ViewModifier {
             .task {
                 guard !UnitTests.running else { return }
                 var losing: Task<Void, Never>?
+                defer { losing?.cancel() }
                 for await path in NWPathMonitor() {
                     losing?.cancel()
                     // A VPN that connects on demand still "requires a connection".
