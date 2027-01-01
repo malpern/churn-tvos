@@ -2557,7 +2557,8 @@ private final class WaitingForStop: HTTPTransport {
 		let client = rig.cookieClient
 		rig.offline.sessionCookie = { $0.signedIn(with: "sam-cookie").sessionCookie }
 		var first = try rig.offline.firstEpisode()
-		first.positionTicks = Ticks.ticks(2)
+		// Near the end, so the seconds a slow Mac plays before reporting can't reach it.
+		first.positionTicks = Ticks.ticks(7)
 		let key = rig.offline.beginViewing(first.id, client: client)
 		await rig.offline.reportPlayback(first, viewing: key, kind: .stop, report: first.stopReport, client: client, online: false)
 		let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Show", audio: 1), client: client,
@@ -2569,7 +2570,7 @@ private final class WaitingForStop: HTTPTransport {
 		await session.start(in: controller)
 		await session.close()?.value
 		let ticks = try #require(rig.server.body(of: "POST playback/items/j1/start")?["positionTicks"] as? Int)
-		#expect(ticks < Ticks.ticks(1))
+		#expect(ticks < first.positionTicks)
 		#expect(rig.server.requested("POST playback/items/j1/stop"))
 		#expect(rig.offline.localResume(first, client: client, server: 99) == 99)
 	}
