@@ -38,11 +38,12 @@ public struct SavedCaptions<Track: Equatable> {
     /// Whether captions are drawn when they're on, for want of a track.
     public var draws: Bool { full.isEmpty && textBeside }
 
-    /// The track to select. One the viewer picked stays if it fits.
-    public func track(_ settings: CaptionSettings, picked: Track?, preferredLanguages: [String]) -> Track? {
+    /// The track to select. The one selected now, perhaps by the viewer, stays
+    /// if it fits.
+    public func track(_ settings: CaptionSettings, selected: Track?, preferredLanguages: [String]) -> Track? {
         if settings.on, draws { return nil }
         let pool = settings.on && !full.isEmpty ? full : forced
-        if let picked, pool.contains(where: { $0.track == picked }) { return picked }
+        if let selected, pool.contains(where: { $0.track == selected }) { return selected }
         guard settings.on, !full.isEmpty else {
             let sound = soundLanguage.flatMap(CaptionPick.code)
             return (pool.first { sound != nil && $0.language.flatMap(CaptionPick.code) == sound } ?? pool.first)?.track

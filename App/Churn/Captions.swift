@@ -85,11 +85,14 @@ final class CaptionsDriver {
 
     func start() async {
         let group = try? await item.asset.loadMediaSelectionGroup(for: .legible)
-        let sound = Self.isPackage(item) ? try? await item.asset.loadMediaSelectionGroup(for: .audible) : nil
+        let cache = Self.isPackage(item) ? (item.asset as? AVURLAsset)?.assetCache : nil
+        let usable = group.flatMap { cache?.mediaSelectionOptions(in: $0) } ?? []
+        // The sound's language only chooses between tracks of the foreign lines.
+        let sound = usable.filter(Self.isForced).count > 1
+            ? try? await item.asset.loadMediaSelectionGroup(for: .audible) : nil
         guard !stopped else { return }
         if let group, Self.isPackage(item) {
             self.group = group
-            let usable = (item.asset as? AVURLAsset)?.assetCache?.mediaSelectionOptions(in: group) ?? []
             let heard = sound.flatMap { item.currentMediaSelection.selectedMediaOption(in: $0) ?? $0.defaultOption }
             let inside = SavedCaptions(saved: usable.map(Self.described), textBeside: saved != nil,
                                        soundLanguage: heard.flatMap(Self.language))
@@ -178,7 +181,7 @@ final class CaptionsDriver {
     private func followSaved() {
         guard let group, let inside else { return }
         let selected = item.currentMediaSelection.selectedMediaOption(in: group)
-        applied = inside.track(preference.get(), picked: selected, preferredLanguages: Locale.preferredLanguages)
+        applied = inside.track(preference.get(), selected: selected, preferredLanguages: Locale.preferredLanguages)
         if selected != applied { item.select(applied, in: group) }
     }
 

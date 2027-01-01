@@ -18,8 +18,8 @@ import Testing
         Saved(saved: saved.map(option), textBeside: text, soundLanguage: sound)
     }
 
-    private func selected(_ movie: Saved, on: Bool, language: String? = "en", picked: String? = nil) -> String? {
-        movie.track(CaptionSettings(on: on, language: language), picked: picked, preferredLanguages: ["en"])
+    private func selected(_ movie: Saved, on: Bool, language: String? = "en", now: String? = nil) -> String? {
+        movie.track(CaptionSettings(on: on, language: language), selected: now, preferredLanguages: ["en"])
     }
 
     @Test(arguments: savedSets, [true, false])
@@ -34,15 +34,17 @@ import Testing
                 #expect(after.on == (picked.map { !$0.hasSuffix("forced") } ?? false), "a pick is on or off by itself")
                 #expect(after.language == (picked.map(full.contains) == true ? picked : "fr"))
 
-                let track = selected(movie, on: after.on, language: after.language, picked: picked)
-                // Never one that would stop the movie.
-                #expect(track.map(saved.contains) != false)
-                // Captions when they're on, else the foreign lines, whenever there are any.
-                let expected = after.on && !full.isEmpty ? full : after.on && text ? [] : forced
+                let track = selected(movie, on: after.on, language: after.language, now: picked)
+                if let picked, saved.contains(picked) { #expect(track == picked) }
+            }
+            // Also when the setting changes by itself, as by the button or on another device.
+            for on in [true, false] {
+                let track = selected(movie, on: on, now: picked)
+                // Captions when they're on, else the foreign lines, whenever there are
+                // any; never one that wasn't saved, which would stop the movie.
+                let expected = on && !full.isEmpty ? full : on && text ? [] : forced
                 #expect(track.map(expected.contains) ?? expected.isEmpty)
-                if let picked, expected.contains(picked) { #expect(track == picked) }
-                // Selecting it changes nothing more.
-                #expect(selected(movie, on: after.on, language: after.language, picked: track) == track)
+                #expect(selected(movie, on: on, now: track) == track, "selecting it changes nothing more")
             }
         }
     }

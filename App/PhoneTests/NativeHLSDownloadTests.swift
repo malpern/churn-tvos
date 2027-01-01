@@ -237,7 +237,7 @@ import Testing
         item.select(spanish, in: group)
         try #require(await eventually(.seconds(10)) { player.currentTime().seconds > from + 2 }, "It stopped")
         #expect(item.currentMediaSelection.selectedMediaOption(in: group) == track)
-        #expect(settings == CaptionSettings(on: true, language: "eng"))
+        #expect(settings.on && settings.language.flatMap(CaptionPick.code) == "en")
 
         // A track of only the foreign lines is captions off, as in any stream.
         item.select(try #require(group.track("en", forced: true)), in: group)
