@@ -6,6 +6,7 @@
 #   Scripts/test.sh            # all of it
 #   Scripts/test.sh unit       # ChurnKit only (seconds; also what CI runs)
 #   Scripts/test.sh apps       # the apps' unit tests, iPhone, Mac and Apple TV (a few minutes)
+#   Scripts/test.sh phone-unit # the iPhone app's unit tests (a few minutes)
 #   Scripts/test.sh iphone     # iPhone only, unit and UI tests
 #   Scripts/test.sh ipad       # iPad only, unit and UI tests
 #   Scripts/test.sh phone      # iPhone and iPad: unit and UI tests
@@ -41,6 +42,38 @@ appunit() {
   slot xcodebuild test -project "$ROOT/App/Churn.xcodeproj" -scheme "$scheme" \
     -destination "platform=$platform Simulator,name=$sim" -only-testing:"$target" \
     -derivedDataPath "$DERIVED" -quiet
+}
+
+# The iPhone app's unit tests in three groups, each in parallel and random order. Hundreds of
+# tests starting video players and sign-ins together can starve the main actor they share.
+# The last group is everything not named here, so a new suite always runs.
+phoneunit() {
+  local playback=() startup=() remaining=(-only-testing:ChurnPhoneTests) suite
+  for suite in PhonePlayerTests CompletionHistoryTests; do
+    playback+=("-only-testing:ChurnPhoneTests/$suite"); remaining+=("-skip-testing:ChurnPhoneTests/$suite")
+  done
+  for suite in PhoneAtHomeTests PhonePairingTests PhoneOnItsWayTests DemoServerTests DiscoveryTests \
+    PhoneQueueRecoveryTests PlayOnTVWireTests; do
+    startup+=("-only-testing:ChurnPhoneTests/$suite"); remaining+=("-skip-testing:ChurnPhoneTests/$suite")
+  done
+  phonegroup playback "${playback[@]}"
+  phonegroup startup "${startup[@]}"
+  phonegroup remaining "${remaining[@]}"
+}
+
+phonegroup() {
+  local name=$1 result status=0; shift
+  mkdir -p "$DERIVED"
+  result="$(mktemp -d "$DERIVED/phone-$name.XXXXXX")/Tests.xcresult"
+  echo "== ChurnPhoneTests, $name, on: $IPHONE_SIM"
+  slot xcodebuild test -project "$ROOT/App/Churn.xcodeproj" -scheme ChurnPhone \
+    -destination "platform=iOS Simulator,name=$IPHONE_SIM" "$@" \
+    -derivedDataPath "$DERIVED" -resultBundlePath "$result" -quiet || status=$?
+  # xcodebuild can succeed having run nothing, so count what passed.
+  xcrun xcresulttool get test-results summary --path "$result" |
+    jq -ce '{passedTests, failedTests, failures: [.testFailures[]? | {testName, failureText}]},
+      if .passedTests > 0 and .failedTests == 0 then empty else error("not all passed") end' || status=1
+  return "$status"
 }
 
 mac() {
@@ -79,6 +112,7 @@ firetv() {
 case "$WHAT" in
   unit) unit ;;
   apps) project; appunit ChurnPhone ChurnPhoneTests iOS "$IPHONE_SIM"; mac; appunit Churn ChurnTVTests tvOS "$TV_SIM" ;;
+  phone-unit) project; phoneunit ;;
   iphone) project; ui ChurnPhone "$IPHONE_SIM" ;;
   ipad) project; ui ChurnPhone "$IPAD_SIM" ;;
   phone) project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM" ;;
@@ -87,6 +121,6 @@ case "$WHAT" in
   firetv) firetv ;;
   all) unit; project; ui ChurnPhone "$IPHONE_SIM" "$IPAD_SIM"; ui Churn "$TV_SIM"; mac
     if [ -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}" ]; then firetv; else echo "== NOT RUN: Fire TV, as the Android SDK isn't installed"; fi ;;
-  *) echo "usage: Scripts/test.sh [all|unit|apps|phone|iphone|ipad|tv|mac|firetv]" >&2; exit 2 ;;
+  *) echo "usage: Scripts/test.sh [all|unit|apps|phone-unit|phone|iphone|ipad|tv|mac|firetv]" >&2; exit 2 ;;
 esac
 echo "== passed: $WHAT"

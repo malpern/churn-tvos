@@ -9,6 +9,7 @@ Scripts/lint.sh          # a few rules for real faults, new problems only, in a 
 Scripts/test.sh          # everything automated in this repo
 Scripts/test.sh unit     # ChurnKit unit tests only, in seconds
 Scripts/test.sh apps     # the apps' own unit tests, iPhone, Mac and Apple TV
+Scripts/test.sh phone-unit  # the iPhone app's unit tests, in a few minutes
 Scripts/test.sh phone    # iPhone and iPad: unit and UI tests
 Scripts/test.sh tv       # Apple TV: unit and UI tests
 Scripts/test.sh mac      # Mac app tests, including the playback release checks
@@ -68,10 +69,9 @@ apps share:
 | Siri titles | `SpokenTitleTests` |
 | Playback, captions, chapters, offline downloads | `PlaybackTests`, `CaptionsTests`, `FileChapterTests`, `OfflineTests` |
 
-GitHub Actions runs these and the iPhone app's unit tests on every push and pull request
-(`.github/workflows/tests.yml`). Everything else runs on the mini before every merge (below).
-The iPhone tests run on GitHub's Macs (`xcode-27`) since 2026-12-31, when apps stopped opening in the
-mini's simulators. If a job there never starts or times out, that is not a test result: run it again.
+GitHub Actions runs these on every push and pull request (`.github/workflows/tests.yml`), on the
+mini's own runner (a pull request from a fork gets one of GitHub's). Everything else runs on our own Macs before every merge (below). Simulator tests don't run
+on GitHub's Macs: until 2026-12-31 they did, slowly enough to fail tests that pass here.
 
 ### App unit tests (`App/PhoneTests`, `App/MacTests`, `App/TVTests`)
 
@@ -197,7 +197,8 @@ their own test device tokens. It runs before every merge.
 
 ### Before every merge
 
-Everything runs on the mini, on the exact commit being merged, and a red result is not merged:
+Everything runs on the mini, or the MacBook Air for simulators while the mini's don't open apps
+(since 2026-12-31, until it restarts), on the exact commit being merged. A red result is not merged:
 
 | Check | Command |
 | --- | --- |
@@ -220,8 +221,8 @@ Uploads build from `main`, so nothing red may reach it.
 The Mac and cross-device checks used to run on GitHub's Macs as well. They were removed on
 2026-12-25: in one day GitHub found no Mac for 8 of them, each cancelled after 15 minutes
 unstarted, which marked good changes as failed. They can't run on the mini's own GitHub runner
-either, because they open the Mac app and that runner has no login session. GitHub still runs
-the shared code and the iPhone app's unit tests on every push.
+either, because they open the Mac app and that runner has no login session. Only the
+shared code is tested on every push.
 
 Nothing here touches a real Apple TV. The TV app is tested in the simulator only.
 
