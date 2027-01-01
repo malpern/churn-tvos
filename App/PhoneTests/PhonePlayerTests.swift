@@ -250,9 +250,12 @@ import UIKit
         let session = try #require(rig.player.session)
         let never = AsyncStream<Void>.makeStream()
         session.failed = { Issue.record("Said \($0)") }
-        session.connectionPause = { _ in await Task.yield() }
+        // Nothing is asked until the resume point is being found.
+        let seeking = AsyncStream<Void>.makeStream()
+        session.connectionPause = { _ in for await _ in seeking.stream {} }
         session.seek = { [server = rig.server] _, _ in
             server.offline = true
+            seeking.continuation.finish()
             for await _ in never.stream {}
         }
         #expect(await eventually(.seconds(10)) { lost == ["j1"] })

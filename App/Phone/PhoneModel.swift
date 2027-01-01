@@ -2266,15 +2266,15 @@ final class PhoneModel {
     /// answers otherwise.
     private func libraryUnanswered(_ error: any Error, _ client: ChurnClient, asked: ContinuousClock.Instant, foreground: Bool) async {
         let generation = signOuts
-        var (answers, cause, asked) = (true, error, asked)
+        var (answers, cause, lastAsked) = (true, error, asked)
         if Connection.isInDoubt(after: error) {
             let askedAgain = ContinuousClock.now
             do { try await hear(client, for: generation, foreground: foreground) }
-            catch where error is URLError || Connection(after: error) == .offline { (answers, cause, asked) = (false, error, askedAgain) }
+            catch where error is URLError || Connection(after: error) == .offline { (answers, cause, lastAsked) = (false, error, askedAgain) }
             catch { /* An error from Churn is an answer too. */ }
         }
         guard !Task.isCancelled, !(error is CancellationError), generation == signOuts, asked >= libraryCame else { return }
-        guard answers else { return unanswered(cause, asked: asked) }
+        guard answers else { return unanswered(cause, asked: lastAsked) }
         // Dropped once, as between networks, it's worth asking again soon.
         let dropped = [.networkConnectionLost, .notConnectedToInternet].contains((error as? URLError)?.code)
         (lastAnswer, heard, libraryRefused) = (.churnDown, .now, dropped && !libraryDropped ? nil : .now)

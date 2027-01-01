@@ -181,6 +181,25 @@ import Testing
         #expect(rig.model.reachable)
     }
 
+    /// The same when nothing answered the older question, nor the check after it.
+    @Test func anOldSilenceDoesNotUndoANewerLibrary() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .timedOut
+        rig.churn.lose("GET library")
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET library", until: release.stream)
+        let older = Task { await rig.model.refresh() }
+        for await _ in arrived { break }
+        await rig.model.refresh()
+        #expect(rig.model.connection == .good)
+        let before = count("GET auth/session", rig)
+        rig.churn.lose("GET auth/session", times: 10)
+        release.continuation.finish()
+        await older.value
+        #expect(count("GET auth/session", rig) > before)
+        #expect(rig.model.connection == .good)
+    }
+
     /// Its library alone is slow, refused or dropped.
     @Test(arguments: [URLError.Code.timedOut, .cannotConnectToHost, .networkConnectionLost])
     func aLibraryThatNeverComesIsNotOffline(code: URLError.Code) async {
@@ -602,6 +621,14 @@ import Testing
     #endif
 
     #if os(macOS)
+    @Test func aClosedPlayerStartsNothing() async throws {
+        let rig = await PhoneRig.ready()
+        let playback = MacPlayback()
+        playback.close()
+        await playback.start(PlayRequest(itemId: "j1", title: "Arrival"), client: rig.model.client)
+        #expect(!rig.churn.requested("GET playback/items/j1"))
+    }
+
     /// Signed out while an episode played: the next can't open, refused or just slow.
     @Test(arguments: [false, true]) func theNextEpisodeAfterSigningOutClosesThePlayer(refused: Bool) async throws {
         let rig = await PhoneRig.ready()

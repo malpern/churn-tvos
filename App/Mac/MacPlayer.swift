@@ -125,7 +125,10 @@ struct MacPlayerWindow: View {
             }
             .task {
                 let session = model.signOuts
-                guard await !model.isOfflineNow() else { return needsConnection = true }
+                let isOffline = await model.isOfflineNow()
+                // Closed, or signed out, while it asked.
+                guard !Task.isCancelled, session == model.signOuts else { return }
+                guard !isOffline else { return needsConnection = true }
                 playback.ended = { dismiss() }
                 playback.asksChurn = model.asksChurn()
                 playback.failed = { problem = $0 }
@@ -139,8 +142,13 @@ struct MacPlayerWindow: View {
                 playback.watched = { model.ratings.watched($0) }
                 await playback.start(request, client: model.client)
             }
-            // Signed out while it opened: it never will.
-            .onChange(of: model.signOuts) { if playback.isLoading { dismiss() } }
+            // What was playing was theirs, as on the iPhone. Closed here, so nothing starts before the window goes.
+            .onChange(of: model.signOuts) {
+                // Nor is whoever comes next asked what they thought of it.
+                playback.watched = { _ in }
+                playback.close()
+                dismiss()
+            }
             .onDisappear {
                 controls.stop()
                 asking?.cancel()
@@ -397,6 +405,7 @@ final class MacPlayback {
     private var paused: Bool { player.timeControlStatus == .paused }
 
     func start(_ request: PlayRequest, client: ChurnClient?) async {
+        guard !closed else { return }
         self.client = client
         guard let client else {
             return failed(String(localized: "Churn can't be reached."))
