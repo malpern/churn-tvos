@@ -114,12 +114,13 @@ extension TitleSearch {
     }
 }
 
-/// What a page loads. One opened offline loads again when the connection comes back.
+/// What a page loads, and for whom. One opened offline loads again when the
+/// connection comes back.
 struct Loading<Title: Hashable>: Hashable {
-    let title: Title, online: Bool
+    let title: Title, online: Bool, session: Int
 
     @MainActor
-    init(_ title: Title, _ model: PhoneModel) { (self.title, online) = (title, !model.isOffline) }
+    init(_ title: Title, _ model: PhoneModel) { (self.title, online, session) = (title, !model.isOffline, model.signOuts) }
 }
 
 /// An empty page whose contents only Churn knows, until it answers.

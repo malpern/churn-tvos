@@ -114,7 +114,7 @@ final class PhoneModel {
     @ObservationIgnored private var heard = ContinuousClock.now
     /// When nothing last got through, which soon says little about now.
     @ObservationIgnored var missed: ContinuousClock.Instant?
-    @ObservationIgnored private var asking: (session: Int, task: Task<Void, Never>)?
+    @ObservationIgnored private var asking: (session: Int, since: ContinuousClock.Instant, task: Task<Void, Never>)?
     #if os(iOS)
     /// Finding out whether a title can play, before it does.
     @ObservationIgnored private(set) var askingToPlay: Task<Void, Never>?
@@ -2193,11 +2193,12 @@ final class PhoneModel {
         if !reachable, !isOffline { await becameActive() }
     }
 
-    /// Everyone asking at once shares one question.
+    /// Everyone asking at once shares one question, unless it was left over
+    /// from before the app was put away.
     private func askChurn(_ client: ChurnClient) async {
-        if let asking, asking.session == signOuts { return await asking.task.value }
+        if let asking, asking.session == signOuts, asking.since.duration(to: .now) < .seconds(5) { return await asking.task.value }
         let (session, task) = (signOuts, Task { await askOnce(client) })
-        asking = (session, task)
+        asking = (session, .now, task)
         await task.value
         if asking?.task == task { asking = nil }
     }
@@ -2269,7 +2270,7 @@ final class PhoneModel {
         // Giving up on a question says nothing about the connection.
         guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
         lastAnswer = Connection(after: error)
-        if lastAnswer == .offline { missed = .now }
+        if lastAnswer == .offline { missed = asked }
     }
 
     /// Saved here and ready to play.
@@ -2631,8 +2632,11 @@ final class PhoneModel {
 
     /// A show's page: its seasons and episodes, and getting them. Anything
     /// started shows in On Its Way at once.
-    func showGetting(_ source: ShowGetting.Source) -> ShowGetting? {
+    /// - Parameter current: what the page already has, kept while it's the same
+    ///   show for the same person, so a season being got keeps its place.
+    func showGetting(_ source: ShowGetting.Source, keeping current: ShowGetting? = nil) -> ShowGetting? {
         guard let client else { return nil }
+        if let current, current.source == source, current.client == client { return current }
         let fetcher = demo
             ? ShowFetcher(client: client, screen4K: display4K, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
             : ShowFetcher(client: client, screen4K: display4K)

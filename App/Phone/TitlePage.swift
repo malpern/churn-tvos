@@ -432,9 +432,7 @@ struct TitlePage: View {
             getting = nil
             return
         }
-        if getting?.source != .jellyfin(item.id) {
-            getting = model.showGetting(.jellyfin(item.id))
-        }
+        getting = model.showGetting(.jellyfin(item.id), keeping: getting)
         await getting?.load()
     }
 }

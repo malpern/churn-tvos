@@ -251,9 +251,7 @@ struct MacTitlePage: View {
 
     private func load() async {
         guard item.type == .series else { return }
-        if getting?.source != .jellyfin(item.id) {
-            getting = model.showGetting(.jellyfin(item.id))
-        }
+        getting = model.showGetting(.jellyfin(item.id), keeping: getting)
         await getting?.load()
     }
 }

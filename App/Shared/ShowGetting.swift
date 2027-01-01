@@ -46,7 +46,7 @@ final class ShowGetting {
     }
 
     let source: Source
-    private let client: ChurnClient
+    let client: ChurnClient
     private let fetcher: ShowFetcher
     private let now: () -> Date
     /// Something started downloading: the app refreshes On Its Way.

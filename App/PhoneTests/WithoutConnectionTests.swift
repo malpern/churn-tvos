@@ -209,6 +209,27 @@ import Testing
         #expect(Connection(after: URLError(code)) == means)
     }
 
+    @Test func aShowsPageIsKeptForTheSamePersonOnly() async throws {
+        let rig = await PhoneRig.ready()
+        let first = try #require(rig.model.showGetting(.jellyfin("j3")))
+        #expect(rig.model.showGetting(.jellyfin("j3"), keeping: first) === first)
+        #expect(rig.model.showGetting(.jellyfin("j1"), keeping: first) !== first)
+        let someoneElses = ShowGetting(source: .jellyfin("j3"), client: ChurnClient(
+            baseURL: StubChurn.baseURL, token: "token-someone-else", transport: rig.churn))
+        #expect(rig.model.showGetting(.jellyfin("j3"), keeping: someoneElses) !== someoneElses)
+    }
+
+    /// Three windows on a Mac, or Play while the app is already asking.
+    @Test func askingAtOnceAsksOnce() async {
+        let rig = await PhoneRig.ready()
+        let before = count("GET auth/session", rig)
+        async let one: Void = rig.model.checkConnection()
+        async let two: Void = rig.model.checkConnection()
+        async let three: Void = rig.model.checkConnection()
+        _ = await (one, two, three)
+        #expect(count("GET auth/session", rig) == before + 1)
+    }
+
     // MARK: Waiting for an answer
 
     @Test func aSlowAnswerLooksIntoTheConnection() async {
@@ -337,17 +358,6 @@ import Testing
     }
 
     #if os(iOS)
-    /// Three windows on a Mac, or Play while the app is already asking.
-    @Test func askingAtOnceAsksOnce() async {
-        let rig = await PhoneRig.ready()
-        let before = count("GET auth/session", rig)
-        async let one: Void = rig.model.checkConnection()
-        async let two: Void = rig.model.checkConnection()
-        async let three: Void = rig.model.checkConnection()
-        _ = await (one, two, three)
-        #expect(count("GET auth/session", rig) == before + 1)
-    }
-
     /// Siri, a link or an invitation, as the app comes back long after it was last offline.
     @Test(arguments: [false, true]) func playAsksAgainWhenTheLastAnswerIsOld(back: Bool) async throws {
         let rig = await PhoneRig.ready()

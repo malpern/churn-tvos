@@ -248,7 +248,7 @@ struct MacShowPage: View {
         .findsTrailer(of: TrailerOf(result), client: model.client, revision: model.extras.revision, into: $trailer)
         .task(id: Loading(route, model)) {
             // What's here stays when the connection goes, and a season being got keeps its place.
-            if getting?.source != .search(result) { getting = model.showGetting(.search(result)) }
+            getting = model.showGetting(.search(result), keeping: getting)
             if model.isOffline, getting?.detail != nil { return }
             await getting?.load()
         }
