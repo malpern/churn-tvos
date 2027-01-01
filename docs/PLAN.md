@@ -293,7 +293,8 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   and remembers the choice. A file played as it is, or a download, has none: the app fetches
   Churn's WebVTT track (`/api/playback/items/:id/subtitles/:index`) and draws it on the
   picture itself. Downloads save that track next to the video. A saved stream still lists its
-  tracks but not their text, so selecting one offline stops the movie: Churn never does, and
+  tracks but usually not their text, so selecting one offline stops the movie: Churn selects
+  only a track whose text was saved (`assetCache`), else draws its own saved captions, and
   picking one in the player's menu turns the saved captions on. While the movie is paused a
   Captions On/Off button shows how they are (`PausedCaptionsButton`). Drawn captions are part of
   the full-screen player, so don't expect them in Picture in Picture or over AirPlay. The track is picked by the

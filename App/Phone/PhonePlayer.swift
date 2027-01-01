@@ -490,11 +490,12 @@ final class ItemSession {
                 offline.finishedOpening(request.itemId, key: viewing)
             }
             let source: Source
+            var drawsSaved = false
             // A download may hold only the film's own sound.
             let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
             if !wantsCommentary, let saved = saved() {
                 source = saved
-                await CaptionsDriver.leaveOutUnsaved(source.item)
+                drawsSaved = await CaptionsDriver.leaveOutUnsaved(source.item)
             } else {
                 watching = watchConnection()
                 source = try await streamed()
@@ -543,7 +544,7 @@ final class ItemSession {
             observe(player, playerItem)
             skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
             if let client, let tmdbId { noticeButton = NoticeButton(in: controller, tmdbId: tmdbId, client: client) }
-            if package, source.savedCaptions != nil {
+            if package, drawsSaved, source.savedCaptions != nil {
                 captionsButton = PausedCaptionsButton(in: controller.view, above: noticeButton?.button ?? skipButton?.button, preference: captionPreference)
             }
             let captions = CaptionsDriver(player: player, item: playerItem, controller: controller,

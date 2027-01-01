@@ -25,6 +25,7 @@ final class PausedCaptionsButton {
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             button.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 20),
+            button.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -20),
             neighbor.map { button.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -12) }
                 // Level with Skip, clear of the player's own bar along the bottom.
                 ?? button.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -110),

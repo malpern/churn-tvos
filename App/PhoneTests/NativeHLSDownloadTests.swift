@@ -173,7 +173,7 @@ import Testing
                     button.sendActions(for: .primaryActionTriggered)
                     #expect(await eventually { (drawn?.text == "Saved caption") == shows })
                     #expect(settings.on == shows)
-                    #expect(button.accessibilityValue == (shows ? "On" : "Off"))
+                    #expect(button.accessibilityValue == (shows ? String(localized: "On") : String(localized: "Off")))
                 }
                 player.play()
                 try await goesOn(false, "after turning them off")
@@ -184,6 +184,45 @@ import Testing
             throw error
         }
         await fixture.cleanUp(library)
+    }
+
+    /// iOS can save a track's text too, as when captions are on in its settings.
+    /// Then the player's own menu works, offline as well.
+    @Test(.timeLimit(.minutes(2)))
+    func aTrackSavedInsideTheStreamIsUsedAsInAnyStream() async throws {
+        let fixture = HolidayHLSFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let server = try fixture.server(holdLastSegment: false, captions: true)
+        defer { server.stop() }
+        let stream = try await fixture.client(for: server, captions: true).baseURL.appending(path: "master.m3u8")
+        let package = try await SavedWithItsTrack.save(stream, name: fixture.id)
+        defer { try? FileManager.default.removeItem(at: package) }
+        server.stop()
+
+        let item = AVPlayerItem(asset: AVURLAsset(url: package))
+        let group = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
+        #expect(await CaptionsDriver.leaveOutUnsaved(item) == false)
+        let player = AVPlayer.forApp()
+        player.appliesMediaSelectionCriteriaAutomatically = false
+        player.replaceCurrentItem(with: item)
+        defer { player.replaceCurrentItem(with: nil) }
+        var settings = CaptionSettings(on: true, language: "eng")
+        let controller = AVPlayerViewController()
+        controller.player = player
+        let captions = CaptionsDriver(player: player, item: item, controller: controller, tracks: [], saved: "WEBVTT\n",
+                                      preference: .init(get: { settings }, set: { settings = $0 }, center: NotificationCenter()))
+        defer { captions.stop() }
+        await captions.start()
+        let track = item.currentMediaSelection.selectedMediaOption(in: group)
+        #expect(track?.extendedLanguageTag?.hasPrefix("en") == true)
+        #expect(controller.contentOverlayView?.subviews.contains { $0 is CaptionView } != true)
+        player.play()
+        try #require(await eventually(.seconds(10)) { player.currentTime().seconds > 2 }, "It didn't play")
+        item.select(nil, in: group)
+        #expect(await eventually { !settings.on })
+        item.select(track, in: group)
+        #expect(await eventually { settings.on })
+        #expect(item.currentMediaSelection.selectedMediaOption(in: group) == track)
     }
 
     private func assertOfflinePlayback(_ library: OfflineLibrary, id: String) async throws {
@@ -325,4 +364,40 @@ private struct HolidayHLSFixture {
 }
 
 private final class HolidayCancellationFixture: NSObject {}
+
+/// Saves a stream with its first caption track's text.
+@MainActor
+private final class SavedWithItsTrack: NSObject, AVAssetDownloadDelegate {
+    private var location: URL?
+    private var done: CheckedContinuation<Void, any Error>?
+
+    static func save(_ stream: URL, name: String) async throws -> URL {
+        let saver = SavedWithItsTrack()
+        let session = AVAssetDownloadURLSession(configuration: .background(withIdentifier: "track-\(name)"),
+                                                assetDownloadDelegate: saver, delegateQueue: .main)
+        defer { session.invalidateAndCancel() }
+        let asset = AVURLAsset(url: stream)
+        let group = try #require(try await asset.loadMediaSelectionGroup(for: .legible))
+        let selection = try #require(try await asset.load(.preferredMediaSelection).mutableCopy() as? AVMutableMediaSelection)
+        selection.select(group.options.first, in: group)
+        let configuration = AVAssetDownloadConfiguration(asset: asset, title: name)
+        configuration.primaryContentConfiguration.mediaSelections = [selection]
+        try await withCheckedThrowingContinuation { done in
+            saver.done = done
+            session.makeAssetDownloadTask(downloadConfiguration: configuration).resume()
+        }
+        return try #require(saver.location)
+    }
+
+    nonisolated func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, willDownloadTo location: URL) {
+        MainActor.assumeIsolated { self.location = location }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        MainActor.assumeIsolated {
+            done?.resume(with: error.map { .failure($0) } ?? .success(()))
+            done = nil
+        }
+    }
+}
 #endif
