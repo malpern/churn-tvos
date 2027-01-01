@@ -2300,7 +2300,8 @@ final class PhoneModel {
         let worked = await work()
         slow.cancel()
         // Slow, but it got through: whether anything does is no longer a question.
-        if worked, slowly, !Task.isCancelled { asking?.task.cancel(); asking = nil }
+        // If one asked before now fails, it says less than this did.
+        if worked, slowly, reachable, !Task.isCancelled { heard = .now }
         if !worked, !Task.isCancelled { await checkConnection() }
     }
 
@@ -2337,12 +2338,12 @@ final class PhoneModel {
     }
 
     private func unanswered(_ error: any Error, asked: ContinuousClock.Instant) {
-        // An older question failing doesn't outweigh a newer answer.
-        guard asked >= heard else { return }
+        // An older question failing doesn't outweigh a newer answer, or loss.
+        guard asked >= heard, countsNow(asked) else { return }
         // Giving up on a question says nothing about the connection.
         guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
         lastAnswer = Connection(after: error)
-        missed = max(asked, missed ?? asked)
+        missed = asked
     }
 
     /// Saved here and ready to play.

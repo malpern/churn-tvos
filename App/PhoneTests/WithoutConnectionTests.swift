@@ -347,6 +347,59 @@ import Testing
         #expect(rig.model.missed == nil)
     }
 
+    /// Asked before the network went, refused after: still offline once it's back, until Churn answers.
+    @Test func anOlderRefusalDoesNotReplaceANewerLoss() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .cannotConnectToHost
+        rig.churn.offline = true
+        let release = AsyncStream<Void>.makeStream()
+        let asked = rig.churn.suspend("GET auth/session", until: release.stream)
+        let checking = Task { await rig.model.checkConnection() }
+        for await _ in asked { break }
+        rig.model.networkChanged(available: false)
+        release.continuation.finish()
+        await checking.value
+        rig.model.appIsActive = { false }
+        rig.model.networkChanged(available: true)
+        #expect(rig.model.isOffline)
+    }
+
+    /// Dismissed while its title is still coming, a player asks nothing more.
+    @Test func aClosedPlayerStopsAskingAfterTheConnection() async throws {
+        let rig = await PhoneRig.ready()
+        defer { try? FileManager.default.removeItem(at: rig.folder) }
+        let client = try #require(rig.model.client)
+        let release = AsyncStream<Void>.makeStream()
+        _ = rig.churn.suspend("GET playback/items/j1", until: release.stream)
+        let asked = Mutex(0), stopped = Mutex(false)
+        let never = AsyncStream<Void>.makeStream()
+        let pause: @Sendable (Duration) async throws -> Void = { _ in
+            let times = asked.withLock { $0 += 1; return $0 }
+            guard times > 2 else { return }
+            // Waiting to ask again, until it's told not to.
+            for await _ in never.stream {}
+            stopped.withLock { $0 = true }
+            try Task.checkCancellation()
+        }
+        let request = PlayRequest(itemId: "j1", title: "Arrival")
+        #if os(iOS)
+        let player = ItemSession(request: request, client: client, offline: rig.model.offline, churnPosition: nil, coordinate: { _, _ in })
+        player.connectionPause = pause
+        player.lostConnection = { _ in Issue.record("Churn answers") }
+        let opening = Task { await player.start(in: AVPlayerViewController()) }
+        #else
+        let player = MacPlayback()
+        player.connectionPause = pause
+        player.lostConnection = { _ in Issue.record("Churn answers") }
+        let opening = Task { await player.start(request, client: client) }
+        #endif
+        #expect(await eventually { asked.withLock { $0 } > 2 })
+        player.close()
+        #expect(await eventually(.seconds(5)) { stopped.withLock { $0 } })
+        release.continuation.finish()
+        await opening.value
+    }
+
     /// The player gives up seconds after it last asked, and Churn can answer between.
     @Test func aLostTitleIsDatedByItsLastQuestion() async {
         let churn = StubChurn()

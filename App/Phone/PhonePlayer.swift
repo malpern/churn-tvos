@@ -357,6 +357,8 @@ final class ItemSession {
     private var lastPaused: Bool?
     private(set) var closingReport: Task<Void, Never>?
     private var closed = false
+    /// Asks after the connection while this opens, and no longer.
+    private var watching: Task<Void, Never>?
 
     init(request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary, churnPosition: Int?, tmdbId: Int? = nil,
          coordinate: @escaping @MainActor (AVPlayer, PlayRequest) -> Void = {
@@ -470,9 +472,8 @@ final class ItemSession {
         // An episode ending in the small window, or over AirPlay with the
         // iPhone locked, leaves nothing playing while the next one loads.
         let time = BackgroundTime()
-        var watch: Task<Void, Never>?
         defer {
-            watch?.cancel()
+            watching?.cancel()
             time.end()
         }
         do {
@@ -490,7 +491,7 @@ final class ItemSession {
             // A download may hold only the film's own sound.
             let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
             if !wantsCommentary, let saved = saved() { source = saved } else {
-                watch = watchConnection()
+                watching = watchConnection()
                 source = try await streamed()
             }
             guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
@@ -527,7 +528,7 @@ final class ItemSession {
                 await seek(player, start)
             }
             // Until here: the resume point has to come from Churn too.
-            watch?.cancel()
+            watching?.cancel()
             guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             observe(player, playerItem)
             skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
@@ -593,6 +594,7 @@ final class ItemSession {
     func close() -> Task<Void, Never>? {
         guard !closed else { return nil }
         closed = true
+        watching?.cancel()
         let (reporter, position, now) = (reporter, position, now)
         question = ask(position)
         player?.pause()

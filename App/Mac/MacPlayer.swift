@@ -391,6 +391,8 @@ final class MacPlayback {
     @ObservationIgnored private var lastPaused: Bool?
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var closing: Task<Void, Never>?
+    /// Asks after the connection while a title opens, and no longer.
+    @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var nowPlaying: NowPlaying? {
         didSet { oldValue?.end() }
     }
@@ -429,6 +431,7 @@ final class MacPlayback {
             guard let self, !closed else { return }
             lostConnection?(asked)
         }
+        watching = watch
         defer { watch?.cancel() }
         do {
             let stream = try await ChurnStream.open(request.itemId, audio: request.audio, client: client)
@@ -490,6 +493,7 @@ final class MacPlayback {
     func close() -> Task<Void, Never>? {
         guard !closed else { return closing }
         closed = true
+        watching?.cancel()
         let (reporter, position, now) = (reporter, position, now)
         watched(ask(position))
         scan.stop()
