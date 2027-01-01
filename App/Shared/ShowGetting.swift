@@ -154,6 +154,7 @@ final class ShowGetting {
     }
 
     func load() async {
+        if detail == nil { problem = nil }
         do {
             let detail: ShowDetail
             switch source {

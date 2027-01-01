@@ -335,7 +335,7 @@ struct ShowPage: View {
                 }
                 HStack(spacing: 10) {
                     TrailerButton(trailer: trailer, title: TrailerOf(result), art: model.image(result.imageUrl),
-                                  client: model.client) { model.stopPlayer() }
+                                  client: model.client) { model.stopPlaying() }
                     WatchLaterButton(title: result, named: true)
                 }
                 .buttonStyle(.glass)
@@ -359,9 +359,10 @@ struct ShowPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .findsTrailer(of: TrailerOf(result), client: model.client, revision: model.extras.revision, into: $trailer)
         .task(id: Loading(route, model)) {
-            guard let made = model.showGetting(.search(result)) else { return }
-            getting = made
-            await made.load()
+            // What's here stays when the connection goes, and a season being got keeps its place.
+            if getting?.source != .search(result) { getting = model.showGetting(.search(result)) }
+            if model.isOffline, getting?.detail != nil { return }
+            await getting?.load()
         }
     }
 }

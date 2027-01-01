@@ -19,12 +19,24 @@ enum Connection {
     case churnDown
 
     init(after error: any Error) {
-        // Not Churn at all, but a hotel's or plane's sign-in page in its place.
-        if case DecodingError.dataCorrupted = error { self = .offline; return }
+        if Self.isSomethingElse(error) { self = .offline; return }
         switch (error as? URLError)?.code {
         case .notConnectedToInternet?, .networkConnectionLost?, .cannotFindHost?, .dnsLookupFailed?, .timedOut?,
              .dataNotAllowed?, .internationalRoamingOff?: self = .offline
         default: self = .churnDown
+        }
+    }
+
+    /// Something other than Churn answered at its address, as the sign-in page
+    /// of a hotel's or plane's Wi-Fi does: with a page of its own, by sending
+    /// the app elsewhere, or by refusing without Churn's own error code. A 401
+    /// always means signed out.
+    static func isSomethingElse(_ error: any Error) -> Bool {
+        switch error {
+        case DecodingError.dataCorrupted: true
+        case let ChurnError.http(status, code, _): code == nil && status != 401 && (300..<500).contains(status) && status != 429
+        case let error as URLError: [.appTransportSecurityRequiresSecureConnection, .httpTooManyRedirects].contains(error.code)
+        default: false
         }
     }
 

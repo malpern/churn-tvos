@@ -66,7 +66,8 @@ import Testing
     }
 
     /// A hotel's or plane's Wi-Fi answers every address with its own page.
-    @Test(arguments: [false, true]) func aSignInPageInChurnsPlaceKeepsWhatIsSaved(alreadyOpen: Bool) async throws {
+    @Test(arguments: [false, true], ["page", "redirect", "refusal"])
+    func aSignInPageInChurnsPlaceKeepsWhatIsSaved(alreadyOpen: Bool, answer: String) async throws {
         let rig = PhoneRig(signedIn: household(), saved: [try saved("j2")])
         defer { try? FileManager.default.removeItem(at: rig.folder) }
         if alreadyOpen {
@@ -75,7 +76,14 @@ import Testing
             rig.model.play(PlayRequest(itemId: "j2", title: "Paddington 2"))
             rig.churn.offline = false
         }
-        rig.churn.answer("GET auth/session", body: Data("<html>Welcome aboard</html>".utf8))
+        switch answer {
+        case "page": rig.churn.answer("GET auth/session", body: Data("<html>Welcome aboard</html>".utf8))
+        // Sent on to the page's own address, which this app may not open.
+        case "redirect":
+            rig.churn.failure = .appTransportSecurityRequiresSecureConnection
+            rig.churn.lose("GET auth/session", times: 10)
+        default: rig.churn.answer("GET auth/session", status: 403, body: Data("<html>Sign in</html>".utf8))
+        }
         if alreadyOpen { await rig.model.becameActive() } else { await rig.model.start() }
         #expect(rig.model.phase == .ready)
         #expect(rig.model.isOffline)
@@ -182,6 +190,13 @@ import Testing
         await rig.model.refresh()
         #expect(rig.model.connection == .churnDown)
         #expect(rig.model.playsNow("j1"))
+        // Dropped, as between networks, it's asked for once more soon.
+        if code == .networkConnectionLost {
+            let asked = count("GET library", rig)
+            await rig.model.checkConnection()
+            #expect(count("GET library", rig) > asked)
+            #expect(rig.model.connection == .churnDown)
+        }
         let asked = count("GET library", rig)
         await rig.model.checkConnection()
         #expect(count("GET library", rig) == asked, "Left its minute")
@@ -322,6 +337,17 @@ import Testing
     }
 
     #if os(iOS)
+    /// Three windows on a Mac, or Play while the app is already asking.
+    @Test func askingAtOnceAsksOnce() async {
+        let rig = await PhoneRig.ready()
+        let before = count("GET auth/session", rig)
+        async let one: Void = rig.model.checkConnection()
+        async let two: Void = rig.model.checkConnection()
+        async let three: Void = rig.model.checkConnection()
+        _ = await (one, two, three)
+        #expect(count("GET auth/session", rig) == before + 1)
+    }
+
     /// Siri, a link or an invitation, as the app comes back long after it was last offline.
     @Test(arguments: [false, true]) func playAsksAgainWhenTheLastAnswerIsOld(back: Bool) async throws {
         let rig = await PhoneRig.ready()
@@ -334,6 +360,20 @@ import Testing
         await rig.model.askingToPlay?.value
         #expect((rig.model.playing?.itemId == "j1") == back)
         #expect((rig.model.needsConnection == nil) == back)
+    }
+
+    @Test func aTrailerIsNotFollowedByATitleStillAsking() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.offline = true
+        await rig.model.checkConnection()
+        rig.churn.offline = false
+        rig.model.missed = .now - .seconds(3600)
+        rig.model.play(PlayRequest(itemId: "j1", title: "Arrival"))
+        let asking = rig.model.askingToPlay
+        rig.model.stopPlaying()
+        await asking?.value
+        #expect(rig.model.playing == nil)
+        #expect(rig.model.needsConnection == nil)
     }
 
     @Test func signingOutForgetsWhatCouldNotPlay() async {

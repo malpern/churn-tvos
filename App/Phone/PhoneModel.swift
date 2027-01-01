@@ -114,6 +114,7 @@ final class PhoneModel {
     @ObservationIgnored private var heard = ContinuousClock.now
     /// When nothing last got through, which soon says little about now.
     @ObservationIgnored var missed: ContinuousClock.Instant?
+    @ObservationIgnored private var asking: (session: Int, task: Task<Void, Never>)?
     #if os(iOS)
     /// Finding out whether a title can play, before it does.
     @ObservationIgnored private(set) var askingToPlay: Task<Void, Never>?
@@ -165,6 +166,8 @@ final class PhoneModel {
     /// When Churn last answered without its library. Reading the library is
     /// work for it, so the app's own checks leave it a minute.
     @ObservationIgnored private var libraryRefused: ContinuousClock.Instant?
+    /// It was dropped the last time it was asked for.
+    @ObservationIgnored private var libraryDropped = false
     private var libraryResting: Bool {
         lastAnswer == .churnDown && libraryRefused.map { $0.duration(to: .now) < .seconds(60) } == true
     }
@@ -797,19 +800,13 @@ final class PhoneModel {
 		// A failed check cannot revoke an established session. Explicit
 		// rejection and changed or missing identities are handled separately.
 		if client != nil && user != nil { return true }
+		// A hotel's or plane's sign-in page can answer in Churn's place. That
+		// says nothing about the account, and what's saved must still play.
+		if Connection.isSomethingElse(error) { return true }
 		if case let ChurnError.http(status, _, _) = error {
 			return status == 429 || (500...599).contains(status)
 		}
-		// A hotel's or plane's sign-in page can answer in Churn's place, with a
-		// page of its own or a certificate that isn't Churn's. That says
-		// nothing about the account, and what's saved must still play.
-		if case DecodingError.dataCorrupted = error { return true }
-		guard let code = (error as? URLError)?.code else { return false }
-		return [.notConnectedToInternet,.networkConnectionLost,.cannotFindHost,.cannotConnectToHost,
-				.dnsLookupFailed,.timedOut,.dataNotAllowed,.internationalRoamingOff,
-				.secureConnectionFailed,.serverCertificateUntrusted,.serverCertificateHasBadDate,
-				.serverCertificateHasUnknownRoot,.serverCertificateNotYetValid,.badServerResponse,
-				.cannotParseResponse,.httpTooManyRedirects].contains(code)
+		return error is URLError
 	}
 
 	private func accept(_ session: SessionResponse, _ client: ChurnClient) throws -> Bool {
@@ -1731,6 +1728,7 @@ final class PhoneModel {
             guard generation == signOuts else { return }
         } else {
             (lastAnswer, heard, libraryCame, libraryRefused) = (.good, .now, .now, nil)
+            libraryDropped = false
         }
         if let items {
             library = items
@@ -2195,7 +2193,16 @@ final class PhoneModel {
         if !reachable, !isOffline { await becameActive() }
     }
 
+    /// Everyone asking at once shares one question.
     private func askChurn(_ client: ChurnClient) async {
+        if let asking, asking.session == signOuts { return await asking.task.value }
+        let (session, task) = (signOuts, Task { await askOnce(client) })
+        asking = (session, task)
+        await task.value
+        if asking?.task == task { asking = nil }
+    }
+
+    private func askOnce(_ client: ChurnClient) async {
         let (generation, asked) = (signOuts, ContinuousClock.now)
         do {
             _ = try await Connection.askAgainIfDropped { try await client.session(within: 4) }
@@ -2244,7 +2251,10 @@ final class PhoneModel {
         }
         guard !Task.isCancelled, !(error is CancellationError), generation == signOuts, asked >= libraryCame else { return }
         guard answers else { return unanswered(error, asked: asked) }
-        (lastAnswer, heard, libraryRefused) = (.churnDown, .now, .now)
+        // Dropped once, as between networks, it's worth asking again soon.
+        let dropped = [.networkConnectionLost, .notConnectedToInternet].contains((error as? URLError)?.code)
+        (lastAnswer, heard, libraryRefused) = (.churnDown, .now, dropped && !libraryDropped ? nil : .now)
+        libraryDropped = dropped
     }
 
     /// Churn answered, so anything can play, even before its library is here.
@@ -2784,6 +2794,15 @@ final class PhoneModel {
         case .unavailable: .failed(String(localized: "Sign in to Churn on \(tv), and check both apps are up to date."))
         case .asking, nil: .failed(String(localized: "Couldn't reach \(tv). Check Churn is still open there."))
         }
+    }
+
+    /// A trailer is about to play: nothing else may, not even a title still
+    /// finding out whether it can.
+    func stopPlaying() {
+        #if os(iOS)
+        askingToPlay?.cancel()
+        #endif
+        stopPlayer()
     }
 
     func play(_ request: PlayRequest) {
