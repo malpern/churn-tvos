@@ -22,10 +22,16 @@ enum CaptionPreference {
         }
     }
 
+    /// Reads and remembers the choice: this device's, except in tests.
+    struct Access {
+        var get: @MainActor () -> CaptionSettings = { CaptionPreference.current }
+        var set: @MainActor (CaptionSettings) -> Void = { CaptionPreference.current = $0 }
+    }
+
     static let changed = Notification.Name("churn.captions.changed")
 
-    static func best(_ tracks: [PlaybackSubtitle]) -> PlaybackSubtitle? {
-        CaptionPick.best(tracks, wanted: current.language, preferredLanguages: Locale.preferredLanguages)
+    static func best(_ tracks: [PlaybackSubtitle], language: String? = current.language) -> PlaybackSubtitle? {
+        CaptionPick.best(tracks, wanted: language, preferredLanguages: Locale.preferredLanguages)
     }
 }
 

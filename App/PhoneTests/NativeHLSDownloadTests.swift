@@ -97,6 +97,66 @@ import Testing
         await fixture.cleanUp(library)
     }
 
+    /// The caption track listed in a saved stream is never saved with it, so a
+    /// player that selects it asks Churn, and plays nothing without an answer.
+    /// On in Churn's own setting, on in the system's, and picked in the
+    /// player's menu while it plays.
+    @Test(.timeLimit(.minutes(2)))
+    func aSavedStreamPlaysWithItsSavedCaptionsAndNoConnection() async throws {
+        let fixture = HolidayHLSFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let server = try fixture.server(holdLastSegment: false, captions: true)
+        defer { server.stop() }
+        let client = try await fixture.client(for: server, captions: true)
+        let library = fixture.library()
+        do {
+            await library.download(fixture.id, seriesId: nil, client: client)
+            try #require(await eventually(.seconds(50)) {
+                library.playableURL(fixture.id) != nil || library.problem(fixture.id) != nil
+            }, fixture.diagnostic(library, server: server))
+            let package = try #require(library.playableURL(fixture.id), fixture.diagnostic(library, server: server))
+            try #require(await eventually { library.captions(fixture.id) != nil })
+            server.stop()
+            let group = try #require(try await AVURLAsset(url: package).loadMediaSelectionGroup(for: .legible))
+            try #require(group.options.contains { $0.displayName.contains("English") }, "The saved stream lists the track")
+
+            for (on, system) in [(true, false), (false, true), (true, true)] {
+                var settings = CaptionSettings(on: on, language: "eng")
+                let controller = AVPlayerViewController()
+                let player = AVPlayer()
+                if system {
+                    player.setMediaSelectionCriteria(
+                        AVPlayerMediaSelectionCriteria(preferredLanguages: ["en"], preferredMediaCharacteristics: nil),
+                        forMediaCharacteristic: .legible)
+                }
+                controller.player = player
+                let session = ItemSession(request: PlayRequest(itemId: fixture.id, title: "Holiday fixture"), client: nil,
+                                          offline: library, churnPosition: nil, coordinate: { _, _ in })
+                defer { session.close() }
+                session.captionPreference = .init(get: { settings }, set: { settings = $0 })
+                session.failed = { Issue.record("Didn't play: \($0)") }
+                await session.start(in: controller)
+                try #require(await eventually(.seconds(10)) { player.currentTime().seconds > 1 },
+                             "It didn't play: captions on \(on), in the system \(system)")
+                let drawn = try #require(controller.contentOverlayView?.subviews.compactMap { $0 as? CaptionView }.first)
+                #expect(await eventually(.seconds(5)) { (drawn.text == "Saved caption") == on })
+
+                let item = try #require(player.currentItem)
+                let listed = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
+                let picked = player.currentTime().seconds
+                item.select(listed.options.first { $0.displayName.contains("English") }, in: listed)
+                try #require(await eventually(.seconds(10)) { player.currentTime().seconds > picked + 2 },
+                             "It stopped when the track was picked in the menu")
+                #expect(item.currentMediaSelection.selectedMediaOption(in: listed) == nil)
+                #expect(settings.on, "Picking captions turns them on")
+            }
+        } catch {
+            await fixture.cleanUp(library)
+            throw error
+        }
+        await fixture.cleanUp(library)
+    }
+
     private func assertOfflinePlayback(_ library: OfflineLibrary, id: String) async throws {
         let controller = AVPlayerViewController()
         let session = ItemSession(request: PlayRequest(itemId: id, title: "Holiday fixture"),
@@ -134,14 +194,17 @@ private struct HolidayHLSFixture {
         OfflineLibrary(directory: folder, sessions: "HolidayHLS-\(token)", artwork: api)
     }
 
-    func client(for server: OfflineFixtureServer) async throws -> ChurnClient {
+    func client(for server: OfflineFixtureServer, captions: Bool = false) async throws -> ChurnClient {
         try #require(await eventually(.seconds(5)) { server.baseURL != nil || server.failure != nil })
         let baseURL = try #require(server.baseURL, "Loopback listener failed: \(server.failure ?? "no port")")
         api.answer("GET playback/items/\(id)", ["state": "ok", "item": [
             "id": id, "name": "Holiday \(token)", "type": "Movie",
             "streamUrl": Self.masterPath, "playbackMethod": "hls", "quality": "medium",
-            "runtimeTicks": Ticks.ticks(20), "subtitles": [],
+            "runtimeTicks": Ticks.ticks(20),
+            "subtitles": captions ? [["index": 2, "title": "English", "language": "eng",
+                                      "url": "/api/playback/items/\(id)/subtitles/2"]] : [],
         ] as [String: Any]])
+        api.answer("GET playback/items/\(id)/subtitles/2", "WEBVTT\n\n00:00:00.000 --> 00:00:20.000\nSaved caption\n")
         return ChurnClient(baseURL: baseURL, token: "fixture-token", transport: api)
     }
 
@@ -174,18 +237,26 @@ private struct HolidayHLSFixture {
             + "Error: \(library.problem(id) ?? "none"). Requests: \(server.getRequests.joined(separator: ", ")).")
     }
 
-    func server(holdLastSegment: Bool) throws -> OfflineFixtureServer {
+    func server(holdLastSegment: Bool, captions: Bool = false) throws -> OfflineFixtureServer {
         let bundle = Bundle(for: HolidayCancellationFixture.self)
         let hls = "application/vnd.apple.mpegurl"
+        // As Jellyfin lists one for the Apple apps.
+        let track = captions ? "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,FORCED=NO,"
+            + "AUTOSELECT=YES,URI=\"captions.m3u8\",LANGUAGE=\"eng\"\n" : ""
         let master = """
         #EXTM3U
-        #EXT-X-STREAM-INF:BANDWIDTH=120000,RESOLUTION=160x90,CODECS="avc1.42c01e,mp4a.40.2"
+        \(track)#EXT-X-STREAM-INF:BANDWIDTH=120000,RESOLUTION=160x90,CODECS="avc1.42c01e,mp4a.40.2"\(captions ? ",SUBTITLES=\"subs\"" : "")
         HolidayCancellation.m3u8
 
         """
         var assets: [String: OfflineFixtureServer.Asset] = [
             Self.masterPath: .init(bytes: Data(master.utf8), type: hls),
         ]
+        if captions {
+            let list = "#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:20,\ncaptions.vtt\n#EXT-X-ENDLIST\n"
+            assets["/captions.m3u8"] = .init(bytes: Data(list.utf8), type: hls)
+            assets["/captions.vtt"] = .init(bytes: Data("WEBVTT\n\n00:00:00.000 --> 00:00:20.000\nListed caption\n".utf8), type: "text/vtt")
+        }
         let segments = (0..<5).map { "HolidayCancellation0\($0).m4s" }
         for name in ["HolidayCancellation.m3u8", "HolidayCancellationInit.mp4"] + segments {
             let path = "/" + name

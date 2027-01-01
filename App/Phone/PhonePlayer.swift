@@ -357,6 +357,7 @@ final class ItemSession {
     private var lastPaused: Bool?
     private(set) var closingReport: Task<Void, Never>?
     private var closed = false
+    var captionPreference = CaptionPreference.Access()
     /// Asks after the connection while this opens, and no longer.
     private var watching: Task<Void, Never>?
 
@@ -490,7 +491,10 @@ final class ItemSession {
             let source: Source
             // A download may hold only the film's own sound.
             let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
-            if !wantsCommentary, let saved = saved() { source = saved } else {
+            if !wantsCommentary, let saved = saved() {
+                source = saved
+                await CaptionsDriver.leaveOutUnsaved(source.item)
+            } else {
                 watching = watchConnection()
                 source = try await streamed()
             }
@@ -535,6 +539,7 @@ final class ItemSession {
             if let client, let tmdbId { noticeButton = NoticeButton(in: controller, tmdbId: tmdbId, client: client) }
             let captions = CaptionsDriver(player: player, item: playerItem, controller: controller,
                                           tracks: source.tracks, saved: source.savedCaptions,
+                                          preference: captionPreference,
                                           load: source.loadCaptions)
             self.captions = captions
             Task { await captions.start() }
