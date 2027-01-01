@@ -339,9 +339,10 @@ import Testing
             for await _ in asked { break }
             return true
         }
-        release.continuation.finish()
         rig.churn.offline = false
-        await rig.model.refresh()
+        release.continuation.finish()
+        // Would share the question if it were still being asked.
+        await rig.model.checkConnection()
         #expect(rig.model.reachable)
         #expect(rig.model.missed == nil)
     }
@@ -366,6 +367,22 @@ import Testing
         let cause = await Connection.cause(client, ask: { asked = .now; throw URLError(.timedOut) }, of: URLError(.timedOut))
         guard case let .lost(at) = cause else { Issue.record("\(cause)"); return }
         #expect(before <= at && at <= asked)
+    }
+
+    /// Refused now, by nothing at Churn's address: an older library says nothing about that.
+    @Test func anOlderLibraryDoesNotUndoANewerRefusal() async {
+        let rig = await PhoneRig.ready()
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET library", until: release.stream)
+        let older = Task { await rig.model.refresh() }
+        for await _ in arrived { break }
+        rig.churn.failure = .cannotConnectToHost
+        rig.churn.offline = true
+        await rig.model.checkConnection()
+        #expect(rig.model.connection == .churnDown)
+        release.continuation.finish()
+        await older.value
+        #expect(rig.model.connection == .churnDown)
     }
 
     /// The same whichever is heard first.
@@ -877,15 +894,16 @@ import Testing
         #expect((rig.model.needsConnection == nil) == back)
     }
 
-    @Test func aTrailerIsNotFollowedByATitleStillAsking() async {
+    @Test(arguments: [false, true]) func aTrailerOrTheTVIsNotFollowedByATitleStillAsking(onTV: Bool) async {
         let rig = await PhoneRig.ready()
+        rig.tvs.hear(["Living Room"])
         rig.churn.offline = true
         await rig.model.checkConnection()
         rig.churn.offline = false
         rig.model.missed = .now - .seconds(3600)
         rig.model.play(PlayRequest(itemId: "j1", title: "Arrival"))
         let asking = rig.model.askingToPlay
-        rig.model.stopPlaying()
+        if onTV { rig.model.playOnTV("j1", rig.model.tvChoices.first) } else { rig.model.stopPlaying() }
         await asking?.value
         #expect(rig.model.playing == nil)
         #expect(rig.model.needsConnection == nil)

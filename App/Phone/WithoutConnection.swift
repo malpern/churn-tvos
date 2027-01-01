@@ -212,7 +212,7 @@ extension PhoneModel {
         guard let getting, !isOffline else { return }
         await watchingConnection {
             await getting.load()
-            return getting.detail != nil
+            return getting.detail != nil && getting.problem == nil
         }
     }
 

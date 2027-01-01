@@ -862,7 +862,7 @@ final class PhoneModel {
 				guard loadLibrary, !mustVerify else { return }
 				// Revalidate before account writes.
 				offlineLaunch = true
-				(lastAnswer, missed) = (Connection(after: error), asked)
+				(lastAnswer, missed) = (Connection(after: error), max(asked, missed ?? asked))
             }
         }
 		guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
@@ -2111,7 +2111,7 @@ final class PhoneModel {
 			// Someone is waiting when the app comes back. Pulling to refresh, and the
 			// look at downloads, give a Churn that's only slow the time to answer. So
 			// does coming back to one that has just been slow to.
-			let limit: TimeInterval? = reopening ? (reachable ? 10 : isOffline ? 5 : 15) : (reachable ? nil : 15)
+			let limit: TimeInterval? = reopening ? (reachable ? 10 : connection == .returning ? 15 : 5) : (reachable ? nil : 15)
 			let result = try await Connection.askAgainIfDropped(reopening) { try await client.session(within: limit) }
 			guard !Task.isCancelled, current == signOuts else { return false }
 			guard try accept(result,client) else { return false }
@@ -2293,6 +2293,8 @@ final class PhoneModel {
         let slow = Task {
             do { try await pause(.seconds(6)) } catch { return }
             slowly = true
+            // Not patiently: ten seconds of a spinner is enough. Anything slower
+            // than that couldn't play a title either.
             await checkConnection()
         }
         let worked = await work()
