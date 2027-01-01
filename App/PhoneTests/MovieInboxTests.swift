@@ -1546,9 +1546,10 @@ private struct TimingOutArtwork: HTTPTransport {
 		fx.model.open(.title(itemId:"j3"))
 		await fx.start()
 		#expect(fx.playing == nil)
+		#expect(fx.model.needsConnection?.itemId == "j1")
 		fx.reconnect()
 		await fx.activate()
-		#expect(fx.playing?.itemId == "j1")
+		#expect(fx.playing == nil, "It said so, and doesn't start by itself")
 		#expect(fx.destination != nil)
 	}
 
@@ -1796,7 +1797,9 @@ private struct TimingOutArtwork: HTTPTransport {
 		let background = mode == 1
 		let fx = paired()
 		fx.disconnect()
-		fx.model.playSpoken("the bear")
+		// Something to play that outlasts the offline launch, as one asked for
+		// while Churn is just answering again does.
+		fx.model.onceReady(playback:true) { fx.model.playSpoken("the bear") }
 		fx.reply("GET library/resume", ["state":"ok","items":[Fixture.resume("e1",series:"j3")]])
 		await fx.start()
 		fx.reconnect()
