@@ -2185,7 +2185,8 @@ final class PhoneModel {
     func checkConnection() async {
         guard phase == .ready, let client, hasNetwork || needsNoNetwork else { return }
         guard lastAnswer != .churnDown else {
-            if !libraryResting { await becameActive() }
+            // The library gets its rest, but Churn may have signed this device out, or gone.
+            if libraryResting { await askChurn(client) } else { await becameActive() }
             return
         }
         // Asked by itself first: an earlier look at the library may be stuck,
@@ -2265,10 +2266,11 @@ final class PhoneModel {
     /// answers otherwise.
     private func libraryUnanswered(_ error: any Error, _ client: ChurnClient, asked: ContinuousClock.Instant, foreground: Bool) async {
         let generation = signOuts
-        var (answers, cause) = (true, error)
+        var (answers, cause, asked) = (true, error, asked)
         if Connection.isInDoubt(after: error) {
+            let askedAgain = ContinuousClock.now
             do { try await hear(client, for: generation, foreground: foreground) }
-            catch where error is URLError || Connection(after: error) == .offline { (answers, cause) = (false, error) }
+            catch where error is URLError || Connection(after: error) == .offline { (answers, cause, asked) = (false, error, askedAgain) }
             catch { /* An error from Churn is an answer too. */ }
         }
         guard !Task.isCancelled, !(error is CancellationError), generation == signOuts, asked >= libraryCame else { return }

@@ -408,7 +408,12 @@ final class MacPlayback {
         title = request.title
         caption = nil
         track = nil
-        let watch = lostConnection == nil ? nil : Connection.watch(client, ask: asksChurn, loaded: { [weak self] in self?.player.currentItem?.loaded ?? 0 }) { [weak self] in
+        let watch = lostConnection == nil ? nil : Connection.watch(client, ask: asksChurn, loaded: { [weak self] in
+            self?.player.currentItem?.loaded ?? 0
+        }, left: { [weak self] in
+            guard let self, !closed else { return }
+            ended()
+        }) { [weak self] in
             guard let self, !closed else { return }
             lostConnection?()
         }
@@ -444,7 +449,10 @@ final class MacPlayback {
         } catch {
             guard !closed else { return }
             watch?.cancel()
-            guard let lost = await Connection.isLost(client, ask: asksChurn, after: error), !closed else { return }
+            let lost = await Connection.isLost(client, ask: asksChurn, after: error)
+            guard !closed else { return }
+            // Signed out while the last episode played: the next one never opens.
+            guard let lost else { return ended() }
             if lost, let lostConnection { lostConnection() }
             else { failed(error.localizedDescription) }
         }

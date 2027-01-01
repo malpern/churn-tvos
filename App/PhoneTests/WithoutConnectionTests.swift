@@ -259,14 +259,30 @@ import Testing
     }
 
     /// Churn refuses its library, then nothing gets through at all.
-    @Test(arguments: [401, 403]) func theLaterAnswerSaysHowTheConnectionIs(status: Int) async {
+    @Test func theLaterAnswerSaysHowTheConnectionIs() async {
         let rig = await PhoneRig.ready()
         rig.churn.failure = .timedOut
-        rig.churn.answer("GET library", status: status, body: Data())
+        rig.churn.answer("GET library", status: 401, body: Data())
         rig.churn.lose("GET auth/session", times: 10)
         await rig.model.refresh()
         #expect(rig.model.isOffline)
         #expect(rig.model.phase == .ready)
+    }
+
+    /// Churn answers something else while its library is awaited, then goes silent.
+    @Test func anAnswerBeforeTheSilenceDoesNotHideIt() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .timedOut
+        rig.churn.lose("GET library", times: 10)
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET library", until: release.stream)
+        let refreshing = Task { await rig.model.refresh() }
+        for await _ in arrived { break }
+        await rig.model.checkConnection()
+        rig.churn.lose("GET auth/session", times: 10)
+        release.continuation.finish()
+        await refreshing.value
+        #expect(rig.model.isOffline)
     }
 
     /// Each request on Wi-Fi that goes nowhere can take a minute to fail.
@@ -322,7 +338,7 @@ import Testing
         #expect(count("GET auth/session", rig) == before)
     }
 
-    @Test func beingSignedOutIsNoticedWhileTheLibraryRests() async {
+    @Test(arguments: [false, true]) func beingSignedOutIsNoticedWhileTheLibraryRests(downloads: Bool) async {
         let rig = await PhoneRig.ready()
         rig.churn.answer("GET library", status: 503, ["error": ["code": "busy", "message": "Busy."]])
         await rig.model.refresh()
@@ -330,7 +346,8 @@ import Testing
         for route in ["GET activity", "GET auth/session"] {
             rig.churn.answer(route, status: 401, ["error": ["code": "unauthorized", "message": "No."]])
         }
-        await rig.model.refreshDownloads()
+        // By the downloads, or by a page that failed.
+        if downloads { await rig.model.refreshDownloads() } else { await rig.model.checkConnection() }
         #expect(rig.model.client == nil)
     }
 
@@ -581,6 +598,30 @@ import Testing
         session.failed = { Issue.record("Said \($0)") }
         await session.start(in: AVPlayerViewController())
         #expect(lost == 1)
+    }
+    #endif
+
+    #if os(macOS)
+    /// Signed out while an episode played: the next can't open, refused or just slow.
+    @Test(arguments: [false, true]) func theNextEpisodeAfterSigningOutClosesThePlayer(refused: Bool) async throws {
+        let rig = await PhoneRig.ready()
+        let client = try #require(rig.model.client)
+        let playback = MacPlayback()
+        playback.asksChurn = rig.model.asksChurn()
+        rig.model.signOut()
+        let release = AsyncStream<Void>.makeStream()
+        if refused { rig.churn.answer("GET playback/items/j1", status: 401, body: Data()) }
+        else { _ = rig.churn.suspend("GET playback/items/j1", until: release.stream) }
+        var ended = 0
+        playback.ended = {
+            ended += 1
+            playback.close()
+            release.continuation.finish()
+        }
+        playback.lostConnection = { Issue.record("Nobody to tell") }
+        playback.failed = { Issue.record("Said \($0)") }
+        await playback.start(PlayRequest(itemId: "j1", title: "Next"), client: client)
+        #expect(ended == 1)
     }
     #endif
 

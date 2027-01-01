@@ -239,6 +239,11 @@ import UIKit
         defer { rig.stop() }
         var lost: [String] = []
         rig.player.lostConnection = { lost.append($0.itemId) }
+        var asked = 0
+        rig.player.asksChurn = {
+            asked += 1
+            throw URLError(.timedOut)
+        }
         rig.player.present(PlayRequest(itemId: "j1", title: "Film", startSeconds: 4),
                            client: ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server),
                            offline: rig.offline) { _ in nil }
@@ -251,6 +256,7 @@ import UIKit
             for await _ in never.stream {}
         }
         #expect(await eventually(.seconds(10)) { lost == ["j1"] })
+        #expect(asked == 2, "Asked the way the app was told to")
         never.continuation.finish()
         #expect(rig.player.session == nil)
     }

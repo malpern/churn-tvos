@@ -57,10 +57,12 @@ enum Connection {
     /// running, on a link the title itself isn't getting through either, so
     /// about 12 seconds in at the soonest.
     /// - Parameter loaded: how much of the title has arrived.
+    /// - Parameter left: whoever wanted the title has been signed out.
     @MainActor
     static func watch(_ client: ChurnClient, ask: Ask? = nil,
                       loaded: @escaping @MainActor () -> Double = { 0 },
                       pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                      left: @escaping @MainActor () -> Void = {},
                       lost: @escaping @MainActor () -> Void) -> Task<Void, Never> {
         Task {
             var misses = 0
@@ -71,6 +73,7 @@ enum Connection {
                     try await askAgainIfDropped { if let ask { try await ask() } else { _ = try await client.session(within: 4) } }
                     misses = 0
                 } catch is CancellationError {
+                    if !Task.isCancelled { left() }
                     return
                 } catch {
                     misses = Connection(after: error) == .offline ? misses + 1 : 0
