@@ -2595,7 +2595,11 @@ final class PhoneModel {
 		catch {
 			guard !Task.isCancelled, generation == signOuts else { return }
 			// Signed out doesn't wait for a resting library.
-			if (error as? ChurnError)?.isUnauthorized == true { await askChurn(client) }
+			if (error as? ChurnError)?.isUnauthorized == true {
+				// A question from before this can still be answered as if signed in.
+				asking = nil
+				await askChurn(client)
+			}
 			else if Connection.isInDoubt(after: error) { await checkConnection() }
 			return
 		}

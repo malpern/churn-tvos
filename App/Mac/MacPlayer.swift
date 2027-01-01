@@ -499,6 +499,8 @@ final class MacPlayback {
         scan.stop()
         player.pause()
         stopObserving()
+        // Or its controls could still play it, behind a message, with nobody following.
+        player.replaceCurrentItem(with: nil)
         nowPlaying = nil
         // They hold the window's state, and so this player: neither would ever go.
         (ended, failed, lostConnection, asksChurn, watched) = ({}, { _ in }, nil, nil, { _ in })

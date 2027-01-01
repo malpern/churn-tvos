@@ -364,6 +364,23 @@ import Testing
         #expect(rig.model.isOffline)
     }
 
+    /// Signed out elsewhere while an older question was being answered: that answer doesn't settle it.
+    @Test func aRefusalIsCheckedWithAQuestionOfItsOwn() async {
+        let rig = await PhoneRig.ready()
+        let release = AsyncStream<Void>.makeStream()
+        let asked = rig.churn.suspend("GET auth/session", until: release.stream)
+        let older = Task { await rig.model.checkConnection() }
+        for await _ in asked { break }
+        rig.churn.answer("GET auth/session", status: 401, ["error": ["code": "unauthorized", "message": "Sign in."]])
+        rig.churn.answer("GET activity", status: 401, ["error": ["code": "unauthorized", "message": "Sign in."]])
+        let looking = Task { await rig.model.refreshDownloads() }
+        #expect(await eventually(.seconds(5)) { rig.model.client == nil })
+        release.continuation.finish()
+        await older.value
+        await looking.value
+        #expect(rig.model.phase != .ready)
+    }
+
     /// Dismissed while its title is still coming, a player asks nothing more.
     @Test func aClosedPlayerStopsAskingAfterTheConnection() async throws {
         let rig = await PhoneRig.ready()
@@ -1027,6 +1044,14 @@ import Testing
         await again?.value
         #expect(told.withLock { $0 })
         #expect(ended == (atTheEnd ? 1 : 0))
+    }
+
+    /// Behind "You're Offline", the window's own controls have nothing to play.
+    @Test func aClosedPlayerHasNothingToPlay() {
+        let playback = MacPlayback()
+        playback.player.replaceCurrentItem(with: AVPlayerItem(asset: AVMutableComposition()))
+        playback.close()
+        #expect(playback.player.currentItem == nil)
     }
 
     /// What the window tells it to do holds the player itself.
