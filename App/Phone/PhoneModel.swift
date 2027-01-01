@@ -119,8 +119,6 @@ final class PhoneModel {
     /// Finding out whether a title can play, before it does.
     @ObservationIgnored private(set) var askingToPlay: Task<Void, Never>?
     #endif
-    /// When its library last came, which a question asked before then can't undo.
-    @ObservationIgnored private var libraryCame = ContinuousClock.now
     /// When the library shown was asked for: an older one can come later.
     @ObservationIgnored private var libraryAsked = ContinuousClock.now
     /// When the latest refresh to hear about its library, good or bad, began.
@@ -1735,10 +1733,13 @@ final class PhoneModel {
             guard isCurrent(), lastAnswer != .offline else { return }
         } else if isCurrent() {
             refreshHeard = asked
-            (lastAnswer, heard, libraryCame, libraryRefused) = (.good, .now, .now, nil)
+            (lastAnswer, heard, libraryRefused) = (.good, .now, nil)
             // It came since the network was lost, whatever the system says.
             if let missed, asked >= missed { hasNetwork = true }
             libraryDropped = false
+        } else {
+            // Overtaken, but an answer all the same.
+            heardFromChurn()
         }
         if let items, asked >= libraryAsked {
             (library, libraryAsked) = (items, asked)
@@ -2294,7 +2295,7 @@ final class PhoneModel {
             catch { /* An error from Churn is an answer too. */ }
         }
         guard !Task.isCancelled, !(error is CancellationError), generation == signOuts,
-              asked >= libraryCame, asked >= refreshHeard else { return }
+              asked >= refreshHeard else { return }
         refreshHeard = asked
         guard answers else { return unanswered(cause, asked: lastAsked) }
         // Dropped once, as between networks, it's worth asking again soon.
@@ -2315,7 +2316,7 @@ final class PhoneModel {
         // Giving up on a question says nothing about the connection.
         guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
         lastAnswer = Connection(after: error)
-        if lastAnswer == .offline { missed = asked }
+        if lastAnswer == .offline { missed = max(asked, missed ?? asked) }
     }
 
     /// Saved here and ready to play.
@@ -2355,7 +2356,7 @@ final class PhoneModel {
     /// Nothing got through while a title was opening.
     func lostConnection(playing request: PlayRequest, at lost: ContinuousClock.Instant = .now) {
         // Churn can have answered while the player closed.
-        if lost >= heard { (lastAnswer, missed) = (.offline, lost) }
+        if lost >= heard { (lastAnswer, missed) = (.offline, max(lost, missed ?? lost)) }
         #if os(iOS)
         needsConnection = request
         #endif
@@ -2581,7 +2582,8 @@ final class PhoneModel {
         guard !Task.isCancelled else { return }
 		let aged = now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60
 		if due || (!libraryResting && (!reachable || aged)) {
-            await refresh()
+            // Finished even if nobody watches the downloads any more: an older one may have stepped aside for it.
+            await Task { await refresh() }.value
         } else {
             await updateActivity()
         }

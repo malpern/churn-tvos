@@ -252,6 +252,56 @@ import Testing
         #expect(rig.model.library.count == 3)
     }
 
+    /// The same whichever is heard first.
+    @Test func aNewerFailureCountsAfterAnOlderLibrary() async {
+        let rig = await PhoneRig.ready()
+        let (first, second) = (AsyncStream<Void>.makeStream(), AsyncStream<Void>.makeStream())
+        let olderAsked = rig.churn.suspend("GET library", until: first.stream)
+        let older = Task { await rig.model.refresh() }
+        for await _ in olderAsked { break }
+        rig.churn.answer("GET library", status: 503, ["error": ["code": "busy", "message": "Busy."]])
+        let newerAsked = rig.churn.suspend("GET library", until: second.stream)
+        let newer = Task { await rig.model.refresh() }
+        for await _ in newerAsked { break }
+        first.continuation.finish()
+        await older.value
+        #expect(rig.model.connection == .good)
+        second.continuation.finish()
+        await newer.value
+        #expect(rig.model.connection == .churnDown)
+    }
+
+    /// An old question failing late doesn't make the network's loss older.
+    @Test func aLibraryAskedBeforeTheNetworkWentDoesNotBringItBack() async {
+        let rig = await PhoneRig.ready()
+        let before = ContinuousClock.now
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET library", until: release.stream)
+        let refreshing = Task { await rig.model.refresh() }
+        for await _ in arrived { break }
+        rig.model.networkChanged(available: false)
+        rig.model.lostConnection(playing: PlayRequest(itemId: "j1", title: "Arrival"), at: before)
+        release.continuation.finish()
+        await refreshing.value
+        #expect(rig.model.isOffline)
+    }
+
+    @Test func aRefreshTheDownloadsStartedIsFinished() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.offline = true
+        await rig.model.checkConnection()
+        rig.churn.offline = false
+        rig.churn.answer("GET library/resume", ["state": "ok", "items": [Fixture.resume("j2")]])
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET library/resume", until: release.stream)
+        let downloads = Task { await rig.model.refreshDownloads() }
+        for await _ in arrived { break }
+        downloads.cancel()
+        release.continuation.finish()
+        await downloads.value
+        #expect(rig.model.continueWatching.map(\.id) == ["j2"])
+    }
+
     /// Asked before a title was watched, answered after.
     @Test func anOlderContinueWatchingDoesNotReplaceANewerOne() async {
         let rig = await PhoneRig.ready()

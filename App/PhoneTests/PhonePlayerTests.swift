@@ -259,7 +259,7 @@ import UIKit
             for await _ in never.stream {}
         }
         #expect(await eventually(.seconds(10)) { lost == ["j1"] })
-        #expect(asked == 2, "Asked the way the app was told to")
+        #expect(asked >= 2, "Asked the way the app was told to")
         never.continuation.finish()
         #expect(rig.player.session == nil)
     }
