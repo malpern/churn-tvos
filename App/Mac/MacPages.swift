@@ -16,6 +16,7 @@ struct MacHomePage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
+                if !model.library.isEmpty { ConnectionLine().padding(.horizontal, 24) }
                 if !model.continueWatching.isEmpty {
                     MacShelf("Continue Watching") {
                         ForEach(model.continueWatching) { MacContinueCard(item: $0) }
@@ -46,10 +47,16 @@ struct MacHomePage: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 24)
         }
         .overlay {
-            if !model.reachable && model.library.isEmpty {
+            if model.isOffline && model.library.isEmpty {
+                ContentUnavailableView("You're Offline", systemImage: "wifi.slash",
+                                       description: Text("Your library needs a connection."))
+            } else if model.connection == .returning && model.library.isEmpty {
+                ProgressView()
+            } else if !model.reachable && model.library.isEmpty {
                 ContentUnavailableView("Can't Reach Churn", systemImage: "wifi.slash",
                                        description: Text("Check that this Mac is on the same network as Churn, or connected to it with Tailscale."))
             } else if model.library.isEmpty && model.continueWatching.isEmpty {
@@ -275,7 +282,11 @@ struct MacLibraryPage: View {
             .padding(24)
         }
         .overlay {
-            if items.isEmpty {
+            if items.isEmpty, model.isOffline {
+                NeedsConnection("Your library needs a connection.")
+            } else if items.isEmpty, !model.reachable, model.library.isEmpty {
+                WaitingForChurn()
+            } else if items.isEmpty {
                 NothingHereYet(kind == .movie ? "No Movies Yet" : "No Shows Yet",
                                symbol: kind == .movie ? "film" : "tv",
                                text: "They appear here once they're in Churn's library.")
@@ -306,7 +317,9 @@ struct MacOnItsWayPage: View {
             .padding(24)
         }
         .overlay {
-            if model.arrivals.items.isEmpty {
+            if model.arrivals.items.isEmpty, model.isOffline {
+                NeedsConnection("Seeing what's on its way needs a connection.")
+            } else if model.arrivals.items.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing on Its Way", systemImage: "shippingbox")
                 } description: {
@@ -370,7 +383,9 @@ struct MacFindPage: View {
     var body: some View {
         let matches = search.matches(trimmed, in: model.library, canDownload: model.canDownload)
         Group {
-            if trimmed.isEmpty {
+            if model.isOffline, matches.isEmpty {
+                NeedsConnection("Search needs a connection.")
+            } else if trimmed.isEmpty {
                 ContentUnavailableView {
                     if model.canDownload { Label("Find Something New", systemImage: "sparkle.magnifyingglass") }
                     else { Label("Search Your Library", systemImage: "magnifyingglass") }
@@ -394,7 +409,10 @@ struct MacFindPage: View {
                         }
                         grid("Get Something New", matches.elsewhere) { ResultCard(result: $0) }
                         if let guide = matches.guide { GuideOfferCard(offer: guide).padding(.horizontal, 24) }
-                        if let problem = search.problem {
+                        if model.isOffline {
+                            Label("You're offline, so this is only what's in your library.", systemImage: "wifi.slash")
+                                .foregroundStyle(.secondary).padding(.horizontal, 24)
+                        } else if let problem = search.problem {
                             Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                                 .padding(.horizontal, 24)
                         }
@@ -419,7 +437,9 @@ struct MacFindPage: View {
             navigator.query = text
             return true
         }
-        .task(id: trimmed) { await search.search(trimmed, client: model.client) }
+        .task(id: TitleSearch.Question(text: trimmed, online: !model.isOffline)) {
+            await search.search(trimmed, using: model)
+        }
     }
 
     @ViewBuilder

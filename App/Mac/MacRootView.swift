@@ -213,6 +213,7 @@ private struct AddressForm: View {
 struct MacMainView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.scenePhase) private var scenePhase
     @State var navigator = MacNavigator()
     @FocusState private var searchFocused: Bool
     @FocusState private var sidebarFocused: Bool
@@ -281,6 +282,8 @@ struct MacMainView: View {
             if active { Task { await model.becameActive() } }
         }
         .playsRequests()
+        // Not only while in front: a player's window is in front of this one.
+        .followsConnection(active: scenePhase != .background)
         .asksForRatings(above: 24)
         .saysWhenWatchLaterFails(model.watchLater)
         .onChange(of: notifications.opened, initial: true) { _, key in

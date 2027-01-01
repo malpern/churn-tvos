@@ -278,7 +278,14 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   connection. Progress watched offline is kept until Churn has it, then sent with the
   original play session, so the TV resumes there too; while the phone still owes Churn a
   position, its own position wins (`OfflineStart`). Signing out deletes every download.
-  When Churn can't be reached, Home offers the Downloads tab.
+- **Without a connection.** `PhoneModel.connection` is the one answer: the system's network,
+  then how Churn last answered (`offline` if nothing got through, `churnDown` if it refused or
+  failed, `returning` once it answers again and the library is on its way). A Churn that is
+  switched off is as silent as Wi-Fi that leads nowhere, so that also reads as offline. Offline, Home says so in one line and puts what's saved first; other titles are
+  dimmed, not hidden; Play on one says it needs a connection; Search, Discover and On Its Way
+  each say the same. Opening waits 4 seconds for Churn, a title about 12, and the app asks
+  again every 4 seconds and whenever the network returns (`WithoutConnection.swift`). The Mac
+  saves nothing, so it only says it's offline.
 - **Captions.** A Captions On/Off button on each title page and a Captions switch in the
   account menu, remembered on the device (`CaptionStore`, ChurnKit, tested); the system's
   "Closed Captions + SDH" setting decides until the viewer chooses. Churn's HLS streams

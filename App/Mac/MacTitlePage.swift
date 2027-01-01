@@ -14,7 +14,7 @@ struct MacTitlePage: View {
     @State private var extraAudio = ExtraAudio()
     @State private var trailer: Trailer?
     private var detail: ShowDetail? { getting?.detail }
-    private var problem: String? { getting?.problem }
+    private var problem: String? { model.problem(with: getting) }
     /// The window's content area, which sizes the picture across the top.
     @State private var viewport = CGSize(width: 1000, height: 700)
 
@@ -27,7 +27,7 @@ struct MacTitlePage: View {
                 if problem != nil || detail != nil {
                     VStack(alignment: .leading, spacing: 18) {
                         if let problem {
-                            Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                            ProblemLabel(problem).foregroundStyle(.secondary)
                         }
                         if detail != nil { episodes }
                     }
@@ -59,7 +59,7 @@ struct MacTitlePage: View {
             activity.webpageURL = model.client?.baseURL
             activity.isEligibleForHandoff = true
         }
-        .task(id: item.id) { await load() }
+        .task(id: Loading(item.id, model)) { await load() }
         .findsExtraAudio(for: item, client: model.client, into: $extraAudio)
         .findsTrailer(of: TrailerOf(item), client: model.client, revision: model.extras.revision, into: $trailer)
     }
@@ -251,10 +251,8 @@ struct MacTitlePage: View {
 
     private func load() async {
         guard item.type == .series else { return }
-        if getting?.source != .jellyfin(item.id) {
-            getting = model.showGetting(.jellyfin(item.id))
-        }
-        await getting?.load()
+        getting = model.showGetting(.jellyfin(item.id), keeping: getting)
+        await model.load(getting)
     }
 }
 

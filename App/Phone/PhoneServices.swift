@@ -119,6 +119,9 @@ struct PhoneServices {
     var tvs: any TVPlaying = NoTVs()
 
     static func live() -> PhoneServices {
+        #if DEBUG && os(iOS)
+        if let test = TestHome() { return test.services() }
+        #endif
         #if DEBUG
         // A Debug build in the simulator, or launched with CHURN_DEMO=1, talks to a made-up Churn in
         // memory, so the simulator can show every screen without touching a

@@ -22,6 +22,8 @@ final class StubChurn: HTTPTransport {
 		var restricted = Set<String>()
 		var gates: [String:(AsyncStream<Void>.Continuation,AsyncStream<Void>?,Bool)] = [:]
         var offline = false
+        var failure = URLError.Code.notConnectedToInternet
+        var limits: [String: TimeInterval] = [:]
         var unreachable: Set<String> = []
         /// Answers to lose on the way back, by route.
         var losing: [String: Int] = [:]
@@ -55,6 +57,11 @@ final class StubChurn: HTTPTransport {
         state.withLock { $0.answers[route] = Answer(status: status, body: body, headers: headers) }
     }
 
+    /// Answers with these bytes, as something that isn't Churn would.
+    func answer(_ route: String, status: Int = 200, body: Data) {
+        state.withLock { $0.answers[route] = Answer(status: status, body: body) }
+    }
+
     /// Stops answering `route`: it is a 404 from now on.
     func forget(_ route: String) { state.withLock { $0.answers[route] = nil } }
 
@@ -63,6 +70,15 @@ final class StubChurn: HTTPTransport {
         get { state.withLock { $0.offline } }
         set { state.withLock { $0.offline = newValue } }
     }
+
+    /// How a request fails when `offline` or losing answers.
+    var failure: URLError.Code {
+        get { state.withLock { $0.failure } }
+        set { state.withLock { $0.failure = newValue } }
+    }
+
+    /// How long the last request of each route was ready to wait.
+    var limits: [String: TimeInterval] { state.withLock { $0.limits } }
 
     /// Hosts that don't answer, as if not on this network.
     var unreachableHosts: Set<String> {
@@ -104,6 +120,7 @@ final class StubChurn: HTTPTransport {
 		let (answer, offline, gate) = state.withLock { s in
 			let gate = s.gates.removeValue(forKey:route)
             s.seen.append(route)
+            s.limits[route] = request.timeoutInterval
 			if !request.httpShouldHandleCookies { s.cookieFree.insert(route) } else { s.cookieFree.remove(route) }
 			if !request.allowsCellularAccess && !request.allowsExpensiveNetworkAccess && !request.allowsConstrainedNetworkAccess {
 				s.restricted.insert(route)
@@ -125,7 +142,7 @@ final class StubChurn: HTTPTransport {
 			for await _ in wait { break }
 			if !completed { try Task.checkCancellation() }
 		}
-        if offline { throw URLError(.notConnectedToInternet) }
+        if offline { throw URLError(failure) }
         let found = answer ?? Answer(status: 404, body: Data(#"{"error":{"code":"not_found","message":"Not here."}}"#.utf8))
         return (found.body, HTTPURLResponse(url: url, statusCode: found.status, httpVersion: nil, headerFields: found.headers)!)
     }

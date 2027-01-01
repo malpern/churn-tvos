@@ -10,7 +10,7 @@ struct TitlePage: View {
     /// A show's seasons and episodes, and getting the ones not here yet.
     @State private var getting: ShowGetting?
     private var detail: ShowDetail? { getting?.detail }
-    private var problem: String? { getting?.problem }
+    private var problem: String? { model.problem(with: getting) }
 
     /// The fold across the page, while iPhone Duo is partly folded.
     @State private var fold: Fold?
@@ -60,7 +60,7 @@ struct TitlePage: View {
             activity.webpageURL = model.client?.baseURL
             activity.isEligibleForHandoff = true
         }
-        .task(id: item.id) { await load() }
+        .task(id: Loading(item.id, model)) { await load() }
         .findsExtraAudio(for: item, client: model.client, into: $extraAudio)
         .findsTrailer(of: TrailerOf(item), client: model.client, revision: model.extras.revision, into: $trailer)
     }
@@ -293,7 +293,7 @@ struct TitlePage: View {
 
     @ViewBuilder private var problemLabel: some View {
         if let problem {
-            Label(problem, systemImage: "exclamationmark.triangle")
+            ProblemLabel(problem)
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -410,7 +410,7 @@ struct TitlePage: View {
     private var trailerButton: some View {
         // A movie still in its small window makes way for the trailer.
         TrailerButton(trailer: trailer, title: TrailerOf(item), art: backdropURL,
-                      client: model.client) { model.stopPlayer() }
+                      client: model.client) { model.stopPlaying() }
     }
 
     // MARK: Seasons and episodes
@@ -432,9 +432,7 @@ struct TitlePage: View {
             getting = nil
             return
         }
-        if getting?.source != .jellyfin(item.id) {
-            getting = model.showGetting(.jellyfin(item.id))
-        }
-        await getting?.load()
+        getting = model.showGetting(.jellyfin(item.id), keeping: getting)
+        await model.load(getting)
     }
 }

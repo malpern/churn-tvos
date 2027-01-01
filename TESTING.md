@@ -88,6 +88,7 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | | Getting movies and shows, On Its Way, ready notices, background checks | `PhoneGettingTests`, `PhoneOnItsWayTests`, `PhoneBackgroundTests` |
 | | Preview action contrast in both appearances and wrapped titles at the minimum grid width | `MoviePreviewTests` |
 | | Downloads for offline, when to update the Live Activity | `OfflineLibraryTests`, `LiveActivityTests` |
+| | Without a connection: opening, noticing, what still plays, coming back | `WithoutConnectionTests` |
 | | The demo Churn | `DemoServerTests` |
 | | When Today in Fiction opens a title directly; which Downloads section opens | `TodayInFictionTests` |
 | | Links, Siri, Spotlight and Handoff: where they go, another Churn's refused | `DestinationTests` |
@@ -167,7 +168,15 @@ minute or more before every tap. A test that types a key asks for the same
 | Open a show waiting in On Its Way and find its seasons | `testAShowOnItsWayOpensItsSeasons` (also on Apple TV) | both |
 | Play a movie, see its picture, close it, and Resume is offered | `testPlayingAMovieThenGoingOnFromThere` | both |
 | Download a movie, stop it partway, and nothing is left | `testStoppingADownloadRemovesIt` | both |
+| Opened with no connection: says so, plays what's saved, and comes back by itself | `OfflineUITests.testOpeningWithNoConnection` | both |
+| The connection goes while the app is open: Home, Play, Downloads, Discover and Search | `OfflineUITests.testLosingTheConnection` | both |
+| Wi-Fi that answers nothing: the app still opens, and Play says why it can't | `OfflineUITests.testWiFiThatGoesNowhere` | both |
 | Started without a test's settings, the app still uses the demo | `testStartedWithoutItsSettingsItStillUsesTheDemo` | both |
+
+`OfflineUITests` uses no demo: it runs `StandIn/StandInChurn.swift`, the demo Churn at a real
+address on this machine, and takes its connection away. Each test's sign-in, settings
+and saved titles are its own (`App/Phone/TestHome.swift`) and removed after it. `TEST_RUNNER_CHURN_ARTWORK=1` gives its
+pictures real posters.
 
 The play and download tests serve their own movie from this Mac (`App/UITestSupport/TestMovie.swift`):
 ten minutes of plain green, so a test can see the picture on screen. For the download, the server

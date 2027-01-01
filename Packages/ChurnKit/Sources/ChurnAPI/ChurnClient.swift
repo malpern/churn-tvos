@@ -210,15 +210,22 @@ public struct ChurnClient: Sendable, Equatable {
     }
 
     public func meta() async throws -> Meta { try await send(request(url("meta"))) }
-    public func session() async throws -> SessionResponse {
-        let (data, response) = try await transport.send(request(url("auth/session")))
+    /// - Parameter limit: how long to wait for any answer, where someone is waiting too.
+    public func session(within limit: TimeInterval? = nil) async throws -> SessionResponse {
+        var asking = try request(url("auth/session"))
+        if let limit { asking.timeoutInterval = limit }
+        let (data, response) = try await transport.send(asking)
         try Self.check(response, data)
         var result = try JSONDecoder().decode(SessionResponse.self, from: data)
         result.registrationRequired = result.authenticated &&
             response.value(forHTTPHeaderField: "Churn-Registration-Required") == "true"
         return result
     }
-    public func library() async throws -> LibraryResponse { try await send(request(url("library"))) }
+    public func library(within limit: TimeInterval? = nil) async throws -> LibraryResponse {
+        var asking = try request(url("library"))
+        if let limit { asking.timeoutInterval = limit }
+        return try await send(asking)
+    }
     public func continueWatching() async throws -> ContinueWatchingResponse {
         try await send(request(url("library/resume")))
     }
@@ -357,8 +364,10 @@ public struct ChurnClient: Sendable, Equatable {
 
     /// Devices waiting to be signed in (a TV showing its code), which this
     /// signed-in app may approve. An older Churn answers 404.
-    public func waitingDevices() async throws -> [WaitingDevice] {
-        let response: WaitingDevicesResponse = try await send(request(url("tv/pairings/waiting")))
+    public func waitingDevices(within limit: TimeInterval? = nil) async throws -> [WaitingDevice] {
+        var asking = try request(url("tv/pairings/waiting"))
+        if let limit { asking.timeoutInterval = limit }
+        let response: WaitingDevicesResponse = try await send(asking)
         return response.pairings
     }
 

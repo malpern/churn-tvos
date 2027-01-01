@@ -40,6 +40,9 @@ struct PhoneApp: App {
                 }
             }
             .environment(model)
+            #if DEBUG
+            .defaultAppStorage(TestHome.settings)
+            #endif
             .tint(Brand.accent)
             // Dark, like the TV app: the artwork is the colour.
             .preferredColorScheme(.dark)
@@ -65,6 +68,8 @@ struct PhoneApp: App {
 					try? await Task.sleep(for: model.nextQueuePoll)
 				}
 			}
+            .followsConnection(active: scenePhase == .active)
+            .environment(model)
             .task {
                 for await path in NWPathMonitor() {
 					model.downloadWiFi = !model.demoMode && Self.permitsDownloads(path)
@@ -132,7 +137,7 @@ struct PhoneTabs: View {
     var body: some View {
         TabView(selection: Binding(get: { tab }, set: choose)) {
             Tab("Home", systemImage: "house", value: .home) {
-                HomeView(path: $homePath, showDownloads: { showDownloads(.onDevice) })
+                HomeView(path: $homePath)
             }
             .customizationID("home")
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
@@ -199,6 +204,8 @@ struct PhoneTabs: View {
             }
         }
         .tabViewCustomization($customization)
+        .environment(\.seeSaved) { showDownloads(.onDevice) }
+        .saysWhatNeedsAConnection { showDownloads(.onDevice) }
         .tabViewSidebarHeader {
             Text("Churn")
                 .font(.largeTitle.weight(.bold))
@@ -228,6 +235,8 @@ struct PhoneTabs: View {
                 }
             }
             player.watched = { model.ratings.watched($0) }
+            player.lostConnection = model.losingConnection()
+            player.asksChurn = model.asksChurn()
             player.present(request, client: model.client, offline: model.offline, churnPosition: { id in
                 model.continueWatching.first { $0.id == id }?.positionTicks
             }, tmdbId: { id in model.movies.first { $0.id == id }?.tmdbId })

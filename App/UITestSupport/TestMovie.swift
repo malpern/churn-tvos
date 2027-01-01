@@ -20,9 +20,14 @@ final class TestMovie {
 
     /// Waits until the middle of the screen is the movie's green, or isn't.
     func isOnScreen(_ expected: Bool = true, timeout: TimeInterval = 20) -> Bool {
+        Self.isOnScreen(expected, timeout: timeout)
+    }
+
+    /// The same, for a test whose own server has the movie.
+    static func isOnScreen(_ expected: Bool = true, timeout: TimeInterval = 20) -> Bool {
         let end = Date.now + timeout
         repeat {
-            if Self.isGreen(XCUIScreen.main.screenshot()) == expected { return true }
+            if isGreen(XCUIScreen.main.screenshot()) == expected { return true }
             RunLoop.current.run(until: .now + 0.25)
         } while Date.now < end
         return false

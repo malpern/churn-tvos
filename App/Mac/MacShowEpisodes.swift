@@ -233,8 +233,8 @@ struct MacShowPage: View {
                     }
                 }
                 if let getting {
-                    if let problem = getting.problem {
-                        Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    if let problem = model.problem(with: getting) {
+                        ProblemLabel(problem).foregroundStyle(.secondary)
                     } else if getting.detail == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
                     } else {
@@ -246,10 +246,10 @@ struct MacShowPage: View {
         }
         .navigationTitle(result.title)
         .findsTrailer(of: TrailerOf(result), client: model.client, revision: model.extras.revision, into: $trailer)
-        .task(id: route) {
-            guard let made = model.showGetting(.search(result)) else { return }
-            getting = made
-            await made.load()
+        .task(id: Loading(route, model)) {
+            // What's here stays when the connection goes, and a season being got keeps its place.
+            getting = model.showGetting(.search(result), keeping: getting)
+            await model.load(getting)
         }
     }
 }

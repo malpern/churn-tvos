@@ -18,7 +18,9 @@ struct FindView: View {
         let matches = search.matches(trimmed, in: model.library, canDownload: model.canDownload)
         NavigationStack {
             Group {
-                if trimmed.isEmpty {
+                if model.isOffline, matches.isEmpty {
+                    NeedsConnection("Search needs a connection.")
+                } else if trimmed.isEmpty {
                     ContentUnavailableView {
                         if model.canDownload { Label("Find Something New", systemImage: "sparkle.magnifyingglass") }
                         else { Label("Search Your Library", systemImage: "magnifyingglass") }
@@ -47,7 +49,9 @@ struct FindView: View {
             searchFocused = true
             focusSearch = false
         }
-        .task(id: trimmed) { await search.search(trimmed, client: model.client) }
+        .task(id: TitleSearch.Question(text: trimmed, online: !model.isOffline)) {
+            await search.search(trimmed, using: model)
+        }
     }
 
     /// What was found: the library first, then titles Churn can get. Someone
@@ -72,7 +76,11 @@ struct FindView: View {
                 }
                 grid("Get Something New", matches.elsewhere) { ResultCard(result: $0) }
                 if let guide = matches.guide { GuideOfferCard(offer: guide).padding(.horizontal, layout.margin) }
-                if let problem = search.problem {
+                if model.isOffline {
+                    Label("You're offline, so this is only what's in your library.", systemImage: "wifi.slash")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .padding(.horizontal, layout.margin)
+                } else if let problem = search.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(.secondary)
                         .padding(.horizontal, layout.margin)
@@ -124,6 +132,7 @@ struct LibraryCard: View {
         .hoverEffect(.highlight)
         .libraryContextMenu(item)
         .accessibilityElement(children: .combine)
+        .dimmed(!model.playsNow(item))
     }
 }
 

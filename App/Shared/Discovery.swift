@@ -77,14 +77,18 @@ struct DiscoverShelves {
     private(set) var recommended: RecommendationsResponse?
     private(set) var discover: DiscoverResponse?
     private(set) var problem: String?
+    /// Churn answered the last time these were asked for.
+    private(set) var answered = true
 
     func reloaded(using client: ChurnClient) async throws -> Self {
         async let recommendations = client.recommendations()
         async let rows = client.discover()
         var updated = self
+        updated.answered = false
         do {
             let response = try await recommendations
             updated.recommended = response
+            updated.answered = true
             updated.problem = serviceNote(response.state, detail: response.detail)
         } catch {
             updated.problem = error.localizedDescription
@@ -92,6 +96,7 @@ struct DiscoverShelves {
         do {
             let response = try await rows
             updated.discover = response
+            updated.answered = true
             if updated.problem == nil {
                 updated.problem = serviceNote(response.state, detail: response.detail)
             }

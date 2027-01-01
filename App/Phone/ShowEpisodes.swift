@@ -297,6 +297,7 @@ struct EpisodeRow: View {
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
+        .dimmed(playable.map { !model.playsNow($0) } ?? false)
         .disabled(playable == nil)
         .accessibilityElement(children: .combine)
     }
@@ -334,15 +335,15 @@ struct ShowPage: View {
                 }
                 HStack(spacing: 10) {
                     TrailerButton(trailer: trailer, title: TrailerOf(result), art: model.image(result.imageUrl),
-                                  client: model.client) { model.stopPlayer() }
+                                  client: model.client) { model.stopPlaying() }
                     WatchLaterButton(title: result, named: true)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
                 .hoverEffect(.highlight)
                 if let getting {
-                    if let problem = getting.problem {
-                        Label(problem, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+                    if let problem = model.problem(with: getting) {
+                        ProblemLabel(problem).font(.footnote).foregroundStyle(.secondary)
                     } else if getting.detail == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
                     } else {
@@ -357,10 +358,10 @@ struct ShowPage: View {
         .navigationTitle(Text(verbatim: result.title))
         .navigationBarTitleDisplayMode(.inline)
         .findsTrailer(of: TrailerOf(result), client: model.client, revision: model.extras.revision, into: $trailer)
-        .task(id: route) {
-            guard let made = model.showGetting(.search(result)) else { return }
-            getting = made
-            await made.load()
+        .task(id: Loading(route, model)) {
+            // What's here stays when the connection goes, and a season being got keeps its place.
+            getting = model.showGetting(.search(result), keeping: getting)
+            await model.load(getting)
         }
     }
 }

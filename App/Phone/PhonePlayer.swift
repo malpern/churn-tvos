@@ -42,6 +42,11 @@ final class NetworkWatch: Sendable {
 final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     /// Called once the viewer has closed the player.
     var closed: () -> Void = {}
+    /// Called, once the player is out of the way, when a title couldn't start
+    /// because nothing gets through to Churn, with when that was.
+    var lostConnection: (PlayRequest, ContinuousClock.Instant) -> Void = { _, _ in }
+    /// How a title that's slow to open asks whether Churn is there.
+    var asksChurn: Connection.Ask?
     /// Called as each title stops, with what to ask about it, if anything.
     var watched: (RatingQuestion?) -> Void = { _ in }
     private(set) var controller: AVPlayerViewController?
@@ -138,6 +143,12 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
             guard let session, self?.session === session else { return }
             self?.show(problem: message, title: request.title, session: session)
         }
+        session.lostConnection = { [weak self, weak session] lost in
+            guard let self, let session, self.session === session else { return }
+            // Said over the page it was played from, not over a black player.
+            dismiss { [lostConnection] in lostConnection(request, lost) }
+        }
+        session.asksChurn = asksChurn
         session.inPictureInPicture = inPictureInPicture
         self.session = session
         Task { await session.start(in: controller) }
@@ -154,14 +165,17 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         shower?.present(alert, animated: true)
     }
 
-    private func dismiss() {
+    private func dismiss(then: (@MainActor () -> Void)? = nil) {
         guard let controller else { return }
         if inPictureInPicture {
             leavePictureInPicture()
             closed()
+            then?()
         } else {
-            controller.presentingViewController?.dismiss(animated: true)
+            let presenter = controller.presentingViewController
+            presenter?.dismiss(animated: true) { then?() }
             finish()
+            if presenter == nil { then?() }
         }
     }
 
@@ -263,6 +277,15 @@ final class ItemSession {
     /// The title ended: with the next episode to go on to, or nil to close.
     var ended: (NextEpisode?) -> Void = { _ in }
     var failed: (String) -> Void = { _ in }
+    /// Called instead of `failed` when nothing got through to Churn.
+    var lostConnection: ((ContinuousClock.Instant) -> Void)?
+    var asksChurn: Connection.Ask?
+    var seek: @MainActor (AVPlayer, Double) async -> Void = { player, start in
+        let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
+        await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
+                          toleranceBefore: tolerance, toleranceAfter: tolerance)
+    }
+    var connectionPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     private var player: AVPlayer?
     struct ReplayStart {
@@ -334,6 +357,8 @@ final class ItemSession {
     private var lastPaused: Bool?
     private(set) var closingReport: Task<Void, Never>?
     private var closed = false
+    /// Asks after the connection while this opens, and no longer.
+    private var watching: Task<Void, Never>?
 
     init(request: PlayRequest, client: ChurnClient?, offline: OfflineLibrary, churnPosition: Int?, tmdbId: Int? = nil,
          coordinate: @escaping @MainActor (AVPlayer, PlayRequest) -> Void = {
@@ -447,7 +472,10 @@ final class ItemSession {
         // An episode ending in the small window, or over AirPlay with the
         // iPhone locked, leaves nothing playing while the next one loads.
         let time = BackgroundTime()
-        defer { time.end() }
+        defer {
+            watching?.cancel()
+            time.end()
+        }
         do {
             guard !closed, generation == offline.downloadGeneration else { return }
             offline.openingDownload(request.itemId, key: viewing, client: client)
@@ -462,7 +490,10 @@ final class ItemSession {
             let source: Source
             // A download may hold only the film's own sound.
             let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
-            if !wantsCommentary, let saved = saved() { source = saved } else { source = try await streamed() }
+            if !wantsCommentary, let saved = saved() { source = saved } else {
+                watching = watchConnection()
+                source = try await streamed()
+            }
             guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             let playerItem = source.item
             playerItem.externalMetadata = source.metadata
@@ -494,10 +525,10 @@ final class ItemSession {
             let start = StartPosition.seconds(requested: request.startSeconds, saved: source.positionTicks,
                                               runtimeTicks: source.runtimeTicks)
             if start > 0 {
-                let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
-                await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
-                                  toleranceBefore: tolerance, toleranceAfter: tolerance)
+                await seek(player, start)
             }
+            // Until here: the resume point has to come from Churn too.
+            watching?.cancel()
             guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             observe(player, playerItem)
             skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
@@ -538,7 +569,23 @@ final class ItemSession {
             guard !closed, generation == offline.downloadGeneration else { return }
             reporter = nil
             close()
-            failed(error.localizedDescription)
+            guard let lostConnection, savedTitle == nil else { return failed(error.localizedDescription) }
+            switch await Connection.cause(client, ask: asksChurn, of: error) {
+            case .title: failed(error.localizedDescription)
+            case let .lost(asked): lostConnection(asked)
+            case .left: break
+            }
+        }
+    }
+
+    /// Opening a film can rightly take a while; not hearing from Churn at all can't.
+    private func watchConnection() -> Task<Void, Never>? {
+        guard let client, lostConnection != nil else { return nil }
+        return Connection.watch(client, ask: asksChurn, loaded: { [weak self] in self?.player?.currentItem?.loaded ?? 0 }, pause: connectionPause) { [weak self] asked in
+            guard let self, !closed, generation == offline.downloadGeneration else { return }
+            reporter = nil
+            close()
+            lostConnection?(asked)
         }
     }
 
@@ -547,6 +594,7 @@ final class ItemSession {
     func close() -> Task<Void, Never>? {
         guard !closed else { return nil }
         closed = true
+        watching?.cancel()
         let (reporter, position, now) = (reporter, position, now)
         question = ask(position)
         player?.pause()
