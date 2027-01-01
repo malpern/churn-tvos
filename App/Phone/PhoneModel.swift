@@ -2265,14 +2265,14 @@ final class PhoneModel {
     /// answers otherwise.
     private func libraryUnanswered(_ error: any Error, _ client: ChurnClient, asked: ContinuousClock.Instant, foreground: Bool) async {
         let generation = signOuts
-        var answers = true
+        var (answers, cause) = (true, error)
         if Connection.isInDoubt(after: error) {
             do { try await hear(client, for: generation, foreground: foreground) }
-            // An error from Churn is an answer too.
-            catch { answers = !(error is URLError || Connection(after: error) == .offline) }
+            catch where error is URLError || Connection(after: error) == .offline { (answers, cause) = (false, error) }
+            catch { /* An error from Churn is an answer too. */ }
         }
         guard !Task.isCancelled, !(error is CancellationError), generation == signOuts, asked >= libraryCame else { return }
-        guard answers else { return unanswered(error, asked: asked) }
+        guard answers else { return unanswered(cause, asked: asked) }
         // Dropped once, as between networks, it's worth asking again soon.
         let dropped = [.networkConnectionLost, .notConnectedToInternet].contains((error as? URLError)?.code)
         (lastAnswer, heard, libraryRefused) = (.churnDown, .now, dropped && !libraryDropped ? nil : .now)
@@ -2305,6 +2305,16 @@ final class PhoneModel {
     /// A show plays if any of its episodes does.
     func playsNow(_ item: ChurnAPI.LibraryItem) -> Bool {
         playsNow(item.id) || (item.type == .series && savedTitles.contains { $0.seriesId == item.id })
+    }
+
+    /// For a player to ask whether Churn is there, for whoever is signed in now.
+    func asksChurn() -> Connection.Ask {
+        let (session, client) = (signOuts, client)
+        return { [weak self] in
+            guard let self, let client, session == signOuts else { throw CancellationError() }
+            try await hear(client, for: session)
+            guard session == signOuts else { throw CancellationError() }
+        }
     }
 
     /// What to do if nothing gets through while the title just asked for

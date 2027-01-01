@@ -3,7 +3,7 @@ import ChurnAPI
 import Foundation
 
 /// Everything the app keeps, in places of one UI test's own, for a test with a
-/// server of its own (`CHURN_TEST_HOME`, a name the test makes up). Nothing
+/// server of its own (`CHURN_TEST_HOME`, a UUID the test makes up). Nothing
 /// from before, no way to a household's real Churn, and the app can be closed
 /// and opened again. Started with `CHURN_TEST_OVER` as well, it removes it all.
 @MainActor
@@ -15,8 +15,10 @@ struct TestHome {
 
     init?() {
         let environment = ProcessInfo.processInfo.environment
-        guard let name = environment["CHURN_TEST_HOME"] else { return nil }
-        (self.name, over) = (name, environment["CHURN_TEST_OVER"] != nil)
+        guard let given = environment["CHURN_TEST_HOME"] else { return nil }
+        // It names a folder that gets removed. Going on without one would reach a real Churn.
+        guard let id = UUID(uuidString: given) else { preconditionFailure("CHURN_TEST_HOME isn't a UUID: \(given)") }
+        (name, over) = (id.uuidString, environment["CHURN_TEST_OVER"] != nil)
     }
 
     /// What the pages themselves remember, such as the sidebar.

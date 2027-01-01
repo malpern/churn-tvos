@@ -258,15 +258,26 @@ import Testing
         #expect(rig.model.connection == .churnDown)
     }
 
+    /// Churn refuses its library, then nothing gets through at all.
+    @Test(arguments: [401, 403]) func theLaterAnswerSaysHowTheConnectionIs(status: Int) async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .timedOut
+        rig.churn.answer("GET library", status: status, body: Data())
+        rig.churn.lose("GET auth/session", times: 10)
+        await rig.model.refresh()
+        #expect(rig.model.isOffline)
+        #expect(rig.model.phase == .ready)
+    }
+
     /// Each request on Wi-Fi that goes nowhere can take a minute to fail.
     @Test func whenNothingAnswersTheRestIsNotAskedFor() async {
         let rig = await PhoneRig.ready()
         rig.churn.failure = .timedOut
         rig.churn.offline = true
-        let before = count("GET requested", rig)
+        let before = count("GET library/requested", rig)
         await rig.model.refresh()
         #expect(rig.model.isOffline)
-        #expect(count("GET requested", rig) == before)
+        #expect(count("GET library/requested", rig) == before)
         await rig.model.checkWaitingDevices()
         #expect(rig.churn.limits["GET tv/pairings/waiting"] == 5)
     }
@@ -435,6 +446,25 @@ import Testing
         await Connection.watch(ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn), pause: { _ in }) { lost += 1 }.value
         #expect(lost == 1)
         #expect(churn.limits["GET auth/session"] == 4)
+    }
+
+    /// Signed out elsewhere, while a title takes its time or after it failed.
+    @Test(arguments: [false, true]) func aTitleOpeningNoticesBeingSignedOut(refused: Bool) async throws {
+        for failed in [false, true] {
+            let rig = await PhoneRig.ready()
+            let client = try #require(rig.model.client)
+            rig.churn.answer("GET auth/session", status: refused ? 401 : 200, ["authenticated": false])
+            let ask = rig.model.asksChurn()
+            if failed {
+                let lost = await Connection.isLost(client, ask: ask, after: refused
+                    ? ChurnError.http(status: 401, code: "unauthorized", message: nil) : URLError(.timedOut))
+                #expect(lost == nil)
+            } else {
+                await Connection.watch(client, ask: ask, pause: { _ in }) { Issue.record("Nobody to tell") }.value
+            }
+            #expect(rig.model.client == nil)
+            #expect(rig.model.phase != .ready)
+        }
     }
 
     @Test func aTitleSlowToOpenIsLeftAloneWhileChurnAnswers() async {

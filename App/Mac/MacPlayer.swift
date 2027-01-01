@@ -127,6 +127,7 @@ struct MacPlayerWindow: View {
                 let session = model.signOuts
                 guard await !model.isOfflineNow() else { return needsConnection = true }
                 playback.ended = { dismiss() }
+                playback.asksChurn = model.asksChurn()
                 playback.failed = { problem = $0 }
                 playback.lostConnection = {
                     // Nothing may start behind the message if the network returns.
@@ -138,6 +139,8 @@ struct MacPlayerWindow: View {
                 playback.watched = { model.ratings.watched($0) }
                 await playback.start(request, client: model.client)
             }
+            // Signed out while it opened: it never will.
+            .onChange(of: model.signOuts) { if playback.isLoading { dismiss() } }
             .onDisappear {
                 controls.stop()
                 asking?.cancel()
@@ -362,6 +365,8 @@ final class MacPlayback {
     var failed: (String) -> Void = { _ in }
     /// Called instead of `failed` when nothing got through to Churn.
     @ObservationIgnored var lostConnection: (() -> Void)?
+    /// How a title that's slow to open asks whether Churn is there.
+    @ObservationIgnored var asksChurn: Connection.Ask?
 
     @ObservationIgnored private var client: ChurnClient?
     @ObservationIgnored private var reporter: PlaybackReporter?
@@ -403,7 +408,7 @@ final class MacPlayback {
         title = request.title
         caption = nil
         track = nil
-        let watch = lostConnection == nil ? nil : Connection.watch(client, loaded: { [weak self] in self?.player.currentItem?.loaded ?? 0 }) { [weak self] in
+        let watch = lostConnection == nil ? nil : Connection.watch(client, ask: asksChurn, loaded: { [weak self] in self?.player.currentItem?.loaded ?? 0 }) { [weak self] in
             guard let self, !closed else { return }
             lostConnection?()
         }
@@ -439,8 +444,7 @@ final class MacPlayback {
         } catch {
             guard !closed else { return }
             watch?.cancel()
-            let lost = await Connection.isLost(client, after: error)
-            guard !closed else { return }
+            guard let lost = await Connection.isLost(client, ask: asksChurn, after: error), !closed else { return }
             if lost, let lostConnection { lostConnection() }
             else { failed(error.localizedDescription) }
         }

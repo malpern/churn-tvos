@@ -48,13 +48,17 @@ enum Connection {
         error is URLError || isSomethingElse(error) || (error as? ChurnError)?.isUnauthorized == true
     }
 
+    /// Asks whether Churn is there, acting on an answer that ends the session.
+    /// Throws `CancellationError` once whoever wanted to know has left.
+    typealias Ask = @MainActor () async throws -> Void
+
     /// While a title opens, which can rightly take a while, asks now and then
     /// whether Churn is still there. `lost` is called once if it isn't: twice
     /// running, on a link the title itself isn't getting through either, so
     /// about 12 seconds in at the soonest.
     /// - Parameter loaded: how much of the title has arrived.
     @MainActor
-    static func watch(_ client: ChurnClient,
+    static func watch(_ client: ChurnClient, ask: Ask? = nil,
                       loaded: @escaping @MainActor () -> Double = { 0 },
                       pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
                       lost: @escaping @MainActor () -> Void) -> Task<Void, Never> {
@@ -64,8 +68,10 @@ enum Connection {
             while misses < 2 {
                 do { try await pause(.seconds(misses == 0 ? 3 : 1)) } catch { return }
                 do {
-                    _ = try await askAgainIfDropped { try await client.session(within: 4) }
+                    try await askAgainIfDropped { if let ask { try await ask() } else { _ = try await client.session(within: 4) } }
                     misses = 0
+                } catch is CancellationError {
+                    return
                 } catch {
                     misses = Connection(after: error) == .offline ? misses + 1 : 0
                 }
@@ -78,11 +84,18 @@ enum Connection {
     }
 
     /// Whether a title failed because nothing gets through. One request can
-    /// time out or drop while Churn answers everything else.
+    /// time out or drop while Churn answers everything else. Nil if whoever
+    /// wanted it has been signed out: there's nobody to tell.
     @MainActor
-    static func isLost(_ client: ChurnClient?, after error: any Error) async -> Bool {
-        guard let client, Connection(after: error) == .offline else { return false }
-        do { _ = try await askAgainIfDropped { try await client.session(within: 4) } } catch {
+    static func isLost(_ client: ChurnClient?, ask: Ask? = nil, after error: any Error) async -> Bool? {
+        // Refused: what that says about the session counts as well.
+        let refused = (error as? ChurnError)?.isUnauthorized == true
+        guard let client, refused || Connection(after: error) == .offline else { return false }
+        do {
+            try await askAgainIfDropped { if let ask { try await ask() } else { _ = try await client.session(within: 4) } }
+        } catch is CancellationError {
+            return nil
+        } catch {
             return Connection(after: error) == .offline
         }
         return false

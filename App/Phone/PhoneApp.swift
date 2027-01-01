@@ -236,6 +236,7 @@ struct PhoneTabs: View {
             }
             player.watched = { model.ratings.watched($0) }
             player.lostConnection = model.losingConnection()
+            player.asksChurn = model.asksChurn()
             player.present(request, client: model.client, offline: model.offline, churnPosition: { id in
                 model.continueWatching.first { $0.id == id }?.positionTicks
             }, tmdbId: { id in model.movies.first { $0.id == id }?.tmdbId })
