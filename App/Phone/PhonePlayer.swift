@@ -43,8 +43,8 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     /// Called once the viewer has closed the player.
     var closed: () -> Void = {}
     /// Called, once the player is out of the way, when a title couldn't start
-    /// because nothing gets through to Churn.
-    var lostConnection: (PlayRequest) -> Void = { _ in }
+    /// because nothing gets through to Churn, with when that was.
+    var lostConnection: (PlayRequest, ContinuousClock.Instant) -> Void = { _, _ in }
     /// How a title that's slow to open asks whether Churn is there.
     var asksChurn: Connection.Ask?
     /// Called as each title stops, with what to ask about it, if anything.
@@ -146,7 +146,8 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         session.lostConnection = { [weak self, weak session] in
             guard let self, let session, self.session === session else { return }
             // Said over the page it was played from, not over a black player.
-            dismiss { [lostConnection] in lostConnection(request) }
+            let lost = ContinuousClock.now
+            dismiss { [lostConnection] in lostConnection(request, lost) }
         }
         session.asksChurn = asksChurn
         session.inPictureInPicture = inPictureInPicture

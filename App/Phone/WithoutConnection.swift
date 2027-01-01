@@ -303,11 +303,7 @@ private struct ConnectionFollower: ViewModifier {
                     losing?.cancel()
                     // A VPN that connects on demand still "requires a connection".
                     if path.status != .unsatisfied { model.networkChanged(available: true); continue }
-                    // Between Wi-Fi and cellular there can be nothing for a moment.
-                    losing = Task {
-                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                        model.networkChanged(available: false)
-                    }
+                    losing = model.losingNetwork()
                 }
             }
             .task(id: active && model.phase == .ready && !model.reachable) {

@@ -238,7 +238,7 @@ import UIKit
         let rig = try Rig()
         defer { rig.stop() }
         var lost: [String] = []
-        rig.player.lostConnection = { lost.append($0.itemId) }
+        rig.player.lostConnection = { request, _ in lost.append(request.itemId) }
         var asked = 0
         rig.player.asksChurn = {
             asked += 1

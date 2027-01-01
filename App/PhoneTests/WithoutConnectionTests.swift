@@ -200,6 +200,54 @@ import Testing
         #expect(rig.model.connection == .good)
     }
 
+    /// The network returns just as the second it was given runs out.
+    @Test(arguments: [false, true]) func aNetworkBackInTimeWasNeverLost(back: Bool) async {
+        let rig = await PhoneRig.ready()
+        let second = AsyncStream<Void>.makeStream()
+        // Ends on its own terms, as a sleep does once its time is up.
+        let losing = rig.model.losingNetwork { _ in
+            await Task.detached { for await _ in second.stream {} }.value
+        }
+        if back { losing.cancel() }
+        second.continuation.finish()
+        await losing.value
+        #expect(rig.model.isOffline == !back)
+    }
+
+    @Test func aLibraryThatComesMeansThereIsANetwork() async {
+        let rig = await PhoneRig.ready()
+        rig.model.networkChanged(available: false)
+        #expect(rig.model.isOffline)
+        await rig.model.refresh()
+        #expect(rig.model.connection == .good)
+    }
+
+    @Test func anOlderLibraryDoesNotReplaceANewerOne() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET library", ["state": "ok", "items": [Any]()])
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET library", until: release.stream)
+        let older = Task { await rig.model.refresh() }
+        for await _ in arrived { break }
+        rig.churn.answer("GET library", ["state": "ok", "items": StubChurn.library])
+        await rig.model.refresh()
+        release.continuation.finish()
+        await older.value
+        #expect(rig.model.library.count == 3)
+    }
+
+    /// Churn answers while the player is still closing.
+    @Test func aTitleLostBeforeTheLastAnswerDoesNotDimTheApp() async {
+        let rig = await PhoneRig.ready()
+        let lost = ContinuousClock.now
+        await rig.model.refresh()
+        rig.model.lostConnection(playing: PlayRequest(itemId: "j1", title: "Arrival"), at: lost)
+        #expect(rig.model.connection == .good)
+        #if os(iOS)
+        #expect(rig.model.needsConnection != nil, "It still says why it didn't play")
+        #endif
+    }
+
     /// Its library alone is slow, refused or dropped.
     @Test(arguments: [URLError.Code.timedOut, .cannotConnectToHost, .networkConnectionLost])
     func aLibraryThatNeverComesIsNotOffline(code: URLError.Code) async {
@@ -394,7 +442,7 @@ import Testing
         case "another title": rig.model.play(PlayRequest(itemId: "j2", title: "Paddington 2"))
         default: break
         }
-        lost(arrival)
+        lost(arrival, .now)
         #expect(rig.model.isOffline == (meanwhile == "nothing"))
     }
 

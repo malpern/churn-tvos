@@ -121,6 +121,8 @@ final class PhoneModel {
     #endif
     /// When its library last came, which a question asked before then can't undo.
     @ObservationIgnored private var libraryCame = ContinuousClock.now
+    /// When the library shown was asked for: an older one can come later.
+    @ObservationIgnored private var libraryAsked = ContinuousClock.now
     /// What the system says about this device's own network.
     private var hasNetwork = true
     #if os(iOS)
@@ -1729,10 +1731,12 @@ final class PhoneModel {
             guard generation == signOuts, lastAnswer != .offline else { return }
         } else {
             (lastAnswer, heard, libraryCame, libraryRefused) = (.good, .now, .now, nil)
+            // It came since the network was lost, whatever the system says.
+            if let missed, asked >= missed { hasNetwork = true }
             libraryDropped = false
         }
-        if let items {
-            library = items
+        if let items, asked >= libraryAsked {
+            (library, libraryAsked) = (items, asked)
             await spotlight?.update(items)
 			guard generation == signOuts else { return }
         }
@@ -2167,6 +2171,17 @@ final class PhoneModel {
         demo || ["localhost", "127.0.0.1", "::1"].contains(client?.baseURL.host() ?? "")
     }
 
+    /// Between Wi-Fi and cellular there can be nothing for a moment, so a loss
+    /// is believed a second later. Cancel it if the network returns first.
+    func losingNetwork(pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) -> Task<Void, Never> {
+        Task {
+            do { try await pause(.seconds(1)) } catch { return }
+            // The network can return just as the second ends.
+            guard !Task.isCancelled else { return }
+            networkChanged(available: false)
+        }
+    }
+
     /// The system gained or lost its network. Gaining one asks Churn at once.
     @discardableResult
     func networkChanged(available: Bool) -> Task<Void, Never>? {
@@ -2322,17 +2337,18 @@ final class PhoneModel {
     /// What to do if nothing gets through while the title just asked for
     /// opens. The player closes first, and by then someone else may have
     /// signed in, or another title started: that one isn't to be stopped.
-    func losingConnection() -> (PlayRequest) -> Void {
+    func losingConnection() -> (PlayRequest, ContinuousClock.Instant) -> Void {
         let (session, play) = (signOuts, playCount)
-        return { [weak self] request in
+        return { [weak self] request, lost in
             guard let self, session == signOuts, play == playCount else { return }
-            lostConnection(playing: request)
+            lostConnection(playing: request, at: lost)
         }
     }
 
     /// Nothing got through while a title was opening.
-    func lostConnection(playing request: PlayRequest) {
-        (lastAnswer, missed) = (.offline, .now)
+    func lostConnection(playing request: PlayRequest, at lost: ContinuousClock.Instant = .now) {
+        // Churn can have answered while the player closed.
+        if lost >= heard { (lastAnswer, missed) = (.offline, lost) }
         #if os(iOS)
         needsConnection = request
         #endif
