@@ -34,6 +34,7 @@ final class CaptionsDriver {
     private var view: CaptionView?
     private var timeObserver: Any?
     private var tokens: [any NSObjectProtocol] = []
+    private var stopped = false
     private var changes: (any NSObjectProtocol)?
     private var videoBoundsObservation: NSKeyValueObservation?
 
@@ -64,6 +65,7 @@ final class CaptionsDriver {
 
     func start() async {
         let group = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+        guard !stopped else { return }
         if let group, Self.isPackage(item) {
             self.group = group
             item.select(nil, in: group)
@@ -101,6 +103,7 @@ final class CaptionsDriver {
     }
 
     func stop() {
+        stopped = true
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         tokens.forEach(NotificationCenter.default.removeObserver)
@@ -187,7 +190,8 @@ final class CaptionsDriver {
     }
 
     /// Apple TV: Off and each track, in the player's own controls. iPhone has
-    /// no such place; its control is on the title page.
+    /// no such place; its controls are on the title page and, for a saved
+    /// stream, over the paused movie.
     private func updateMenu() {
         #if os(tvOS)
         guard let controller, !tracks.isEmpty || saved != nil else { return }

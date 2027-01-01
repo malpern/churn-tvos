@@ -12,7 +12,7 @@ final class PausedCaptionsButton {
     private var paused = false
     private var appearing: Task<Void, Never>?
 
-    /// - Parameter neighbor: what already has the corner; this goes above it.
+    /// - Parameter neighbor: what may already be down there; this goes above it.
     init(in view: UIView, above neighbor: UIView?, preference: CaptionPreference.Access) {
         self.preference = preference
         button.configuration?.imagePadding = 8

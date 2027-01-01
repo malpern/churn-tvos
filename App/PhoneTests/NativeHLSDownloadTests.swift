@@ -125,7 +125,7 @@ import Testing
                 if !kept { try FileManager.default.removeItem(at: captions) }
                 var settings = CaptionSettings(on: on, language: "eng")
                 let controller = AVPlayerViewController()
-                let player = AVPlayer()
+                let player = AVPlayer.forApp()
                 if system {
                     player.setMediaSelectionCriteria(
                         AVPlayerMediaSelectionCriteria(preferredLanguages: ["en"], preferredMediaCharacteristics: nil),

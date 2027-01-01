@@ -544,7 +544,7 @@ final class ItemSession {
             skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
             if let client, let tmdbId { noticeButton = NoticeButton(in: controller, tmdbId: tmdbId, client: client) }
             if package, source.savedCaptions != nil {
-                captionsButton = PausedCaptionsButton(in: controller.view, above: noticeButton?.button, preference: captionPreference)
+                captionsButton = PausedCaptionsButton(in: controller.view, above: noticeButton?.button ?? skipButton?.button, preference: captionPreference)
             }
             let captions = CaptionsDriver(player: player, item: playerItem, controller: controller,
                                           tracks: source.tracks, saved: source.savedCaptions,
