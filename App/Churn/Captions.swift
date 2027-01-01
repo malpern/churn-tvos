@@ -29,6 +29,7 @@ final class CaptionsDriver {
 
     private var group: AVMediaSelectionGroup?
     private var shown: PlaybackSubtitle?
+    private var lastPick: ContinuousClock.Instant?
     private var track: CaptionTrack?
     private var cache: [Int: CaptionTrack] = [:]
     private var view: CaptionView?
@@ -139,6 +140,10 @@ final class CaptionsDriver {
     private func drawInstead() {
         guard let group, item.currentMediaSelection.selectedMediaOption(in: group) != nil else { return }
         item.select(nil, in: group)
+        // The player announces one pick twice, milliseconds apart.
+        let now = ContinuousClock.now
+        defer { lastPick = now }
+        if let lastPick, now - lastPick < .milliseconds(300) { return }
         guard saved != nil else { return }
         var next = preference.get()
         next.on.toggle()
