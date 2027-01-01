@@ -130,7 +130,8 @@ struct MacPlayerWindow: View {
                 let isOffline = await model.isOfflineNow()
                 // Closed, or signed out, while it asked.
                 guard !Task.isCancelled, session == model.signOuts else { return }
-                guard !isOffline else { return needsConnection = true }
+                // Asked for by voice while offline, it has a name only Churn could have matched.
+                guard !isOffline, !request.itemId.isEmpty else { return needsConnection = true }
                 playback.ended = { dismiss() }
                 playback.asksChurn = model.asksChurn()
                 playback.failed = { problem = $0 }

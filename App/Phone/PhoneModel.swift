@@ -938,8 +938,11 @@ final class PhoneModel {
 			whenReady = []
 			for item in waiting where !item.playback || (playing == nil && item.count == playCount) {
 				if !item.local() {
-					// Said now: nothing should start by itself once the connection is back.
-					if let request = item.request, isOffline { cannotPlay(request) } else { whenReady.append(item) }
+					// Settled now: nothing should start by itself once Churn is back.
+					if let request = item.request, isOffline { cannotPlay(request) }
+					// Trying says what's wrong, as with any other title.
+					else if item.playback, connection == .churnDown { item.action() }
+					else { whenReady.append(item) }
 				}
 				else if !item.playback { whenReady.removeAll { !$0.playback } }
 			}
@@ -969,9 +972,18 @@ final class PhoneModel {
 				if !playback { whenReady.removeAll { !$0.playback } }
 				return
 			}
-			if let request, triedForeground, isOffline { return cannotPlay(request) }
 		}
-		if !playback || playing == nil { whenReady.append((playback, request, playCount, local, action)) }
+		guard !playback || playing == nil else { return }
+		whenReady.append((playback, request, playCount, local, action))
+		// The last answer can be an old one, so ask again before saying no.
+		if playback, phase == .ready, triedForeground, isOffline || connection == .churnDown { Task { await askAboutWaiting() } }
+	}
+
+	private func askAboutWaiting() async {
+		let session = signOuts
+		let offline = await isOfflineNow()
+		guard session == signOuts else { return }
+		if offline { finishFirstLook() } else { await becameActive() }
 	}
 
     private func cannotPlay(_ request: PlayRequest) {

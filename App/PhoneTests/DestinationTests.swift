@@ -91,17 +91,55 @@ import Testing
         }
         if !launched { await rig.model.start() }
         #if os(iOS)
-        #expect(rig.model.needsConnection != nil)
+        #expect(await eventually { rig.model.needsConnection != nil })
         rig.model.needsConnection = nil
         #expect(rig.model.playing == nil)
         #else
-        #expect(rig.model.playing != nil, "Its window says why")
+        #expect(await eventually { rig.model.playing != nil }, "Its window says why")
         rig.model.playing = nil
         #endif
         rig.churn.offline = false
         await rig.model.checkConnection()
         #expect(rig.model.reachable)
         #expect(rig.model.playing == nil)
+    }
+
+    /// Opened offline and put away: back online, asking to play asks Churn first.
+    @Test func playingFromElsewhereOnceBackOnlinePlays() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.offline = true
+        await rig.model.start()
+        #expect(rig.model.isOffline)
+        rig.churn.offline = false
+        rig.model.missed = .now - .seconds(3600)
+        rig.model.playSpoken("arrival")
+        #expect(await eventually { rig.model.playing?.itemId == "j1" })
+        #if os(iOS)
+        #expect(rig.model.needsConnection == nil)
+        #endif
+    }
+
+    /// Churn is off but the network isn't: trying says so, and nothing starts later.
+    @Test(arguments: [false, true]) func playingFromElsewhereWithChurnDownTriesOnce(launched: Bool) async {
+        for spoken in [true, false] {
+            let rig = PhoneRig(signedIn: household())
+            rig.churn.failure = .cannotConnectToHost
+            rig.churn.offline = true
+            if launched { await rig.model.start() }
+            if spoken { rig.model.playSpoken("arrival") } else { rig.model.open(.play(itemId: "j1")) }
+            if !launched { await rig.model.start() }
+            #expect(rig.model.connection == .churnDown)
+            if spoken {
+                #expect(await eventually { rig.model.destination == .search("arrival") })
+            } else {
+                #expect(await eventually { rig.model.playing?.itemId == "j1" })
+            }
+            rig.model.playing = nil
+            rig.churn.offline = false
+            await rig.model.becameActive()
+            #expect(rig.model.reachable)
+            #expect(rig.model.playing == nil)
+        }
     }
 
     @Test func aLinkBeforeSigningInWaitsForTheLibrary() async {

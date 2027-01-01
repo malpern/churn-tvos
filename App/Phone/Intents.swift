@@ -98,10 +98,13 @@ struct PlayTitleIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let id = target.id
+        let name = target.name
 		// Some of a show can be saved, so its name would say too much.
-		let request = PlayRequest(itemId: id, title: target.isShow ? "" : target.name)
+		let request = PlayRequest(itemId: id, title: target.isShow ? "" : name)
 		model.onceReady(playback: true, request: request, local: { [weak model] in model?.playSaved(id) == true }) {
             if let item = model.library.first(where: { $0.id == id }) { model.playOrOpen(item) }
+            // Not known without Churn: Search says so, and finds it later.
+            else { model.destination = .search(name) }
         }
         return .result()
     }
