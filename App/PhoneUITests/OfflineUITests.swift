@@ -130,6 +130,8 @@ final class OfflineUITests: XCTestCase {
         churn.connection(.good)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["You're offline"].waitForNonExistence(timeout: 15))
+        // Home moves up once more when its library is back.
+        XCTAssertTrue(app.staticTexts["On This \(device)"].waitForNonExistence(timeout: 15))
         app.buttons.matching(NSPredicate(format: "label == 'Arrival' AND value == '2016'")).firstMatch.tap()
         XCTAssertTrue(resume.waitForExistence(timeout: 10))
         churn.connection(.silent)

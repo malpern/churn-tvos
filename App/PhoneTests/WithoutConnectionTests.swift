@@ -219,14 +219,62 @@ import Testing
         #expect(rig.model.showGetting(.jellyfin("j3"), keeping: someoneElses) !== someoneElses)
     }
 
+    /// Signed out from another device while the app is open.
+    @Test(arguments: ["refused", "signed out", "someone else"])
+    func anAnswerThatEndsTheSessionIsActedOn(answer: String) async {
+        let rig = await PhoneRig.ready()
+        switch answer {
+        case "refused": rig.churn.answer("GET auth/session", status: 401, ["error": ["code": "unauthorized", "message": "No."]])
+        case "signed out": rig.churn.answer("GET auth/session", ["authenticated": false])
+        default: rig.churn.answer("GET auth/session", ["authenticated": true, "user": StubChurn.sam.merging(["id": "someone-else"]) { $1 }])
+        }
+        #expect(rig.model.reachable)
+        await rig.model.checkConnection()
+        #expect(rig.model.client == nil)
+        #expect(rig.model.phase != .ready)
+    }
+
+    /// The Wi-Fi changes to one with a sign-in page while the app is open.
+    @Test(arguments: [200, 403], [false, true])
+    func aSignInPageInPlaceOfTheLibrary(status: Int, churnIsThere: Bool) async {
+        let rig = await PhoneRig.ready()
+        let page = Data("<html>Welcome aboard</html>".utf8)
+        rig.churn.answer("GET library", status: status, body: page)
+        if !churnIsThere { rig.churn.answer("GET auth/session", status: status, body: page) }
+        await rig.model.refresh()
+        #expect(rig.model.connection == (churnIsThere ? .churnDown : .offline))
+        #expect(rig.model.phase == .ready)
+    }
+
+    /// The player takes a moment to close, and someone may not wait for it.
+    @Test(arguments: ["nothing", "signed out", "another title"])
+    func aLostTitleSaysSoOnlyToWhoeverPlayedIt(meanwhile: String) async {
+        let rig = await PhoneRig.ready()
+        let arrival = PlayRequest(itemId: "j1", title: "Arrival")
+        rig.model.play(arrival)
+        let lost = rig.model.losingConnection()
+        switch meanwhile {
+        case "signed out": rig.model.signOut()
+        case "another title": rig.model.play(PlayRequest(itemId: "j2", title: "Paddington 2"))
+        default: break
+        }
+        lost(arrival)
+        #expect(rig.model.isOffline == (meanwhile == "nothing"))
+    }
+
     /// Three windows on a Mac, or Play while the app is already asking.
     @Test func askingAtOnceAsksOnce() async {
         let rig = await PhoneRig.ready()
         let before = count("GET auth/session", rig)
-        async let one: Void = rig.model.checkConnection()
-        async let two: Void = rig.model.checkConnection()
-        async let three: Void = rig.model.checkConnection()
-        _ = await (one, two, three)
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET auth/session", until: release.stream)
+        let first = Task { await rig.model.checkConnection() }
+        for await _ in arrived { break }
+        // Each runs up to its own wait before the next line.
+        let others = (0..<2).map { _ in Task.immediate { await rig.model.checkConnection() } }
+        release.continuation.finish()
+        await first.value
+        for other in others { await other.value }
         #expect(count("GET auth/session", rig) == before + 1)
     }
 

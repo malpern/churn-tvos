@@ -233,6 +233,28 @@ import UIKit
         #expect(rig.player.controller == nil)
     }
 
+    /// Ready to play, then the connection goes before the resume point arrives.
+    @Test func losingTheConnectionWhileFindingTheResumePointSaysSo() async throws {
+        let rig = try Rig()
+        defer { rig.stop() }
+        var lost: [String] = []
+        rig.player.lostConnection = { lost.append($0.itemId) }
+        rig.player.present(PlayRequest(itemId: "j1", title: "Film", startSeconds: 4),
+                           client: ChurnClient(baseURL: StubChurn.baseURL, token: "token-sam", transport: rig.server),
+                           offline: rig.offline) { _ in nil }
+        let session = try #require(rig.player.session)
+        let never = AsyncStream<Void>.makeStream()
+        session.failed = { Issue.record("Said \($0)") }
+        session.connectionPause = { _ in await Task.yield() }
+        session.seek = { [server = rig.server] _, _ in
+            server.offline = true
+            for await _ in never.stream {}
+        }
+        #expect(await eventually(.seconds(10)) { lost == ["j1"] })
+        never.continuation.finish()
+        #expect(rig.player.session == nil)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func pictureInPictureCarriesOnOutsideTheAppAndComesBack() async throws {
         let rig = try Rig()

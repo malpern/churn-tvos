@@ -2206,7 +2206,7 @@ final class PhoneModel {
     private func askOnce(_ client: ChurnClient) async {
         let (generation, asked) = (signOuts, ContinuousClock.now)
         do {
-            _ = try await Connection.askAgainIfDropped { try await client.session(within: 4) }
+            try await Connection.askAgainIfDropped { try await hear(client) }
             if generation == signOuts { heardFromChurn() }
         } catch {
             guard generation == signOuts else { return }
@@ -2214,6 +2214,18 @@ final class PhoneModel {
             if error is URLError || Connection(after: error) == .offline { unanswered(error, asked: asked) }
             else { heardFromChurn() }
         }
+    }
+
+    /// Returns once Churn answers. Hearing that this device was signed out, or
+    /// is someone else's now, it has the full check act on that.
+    private func hear(_ client: ChurnClient) async throws {
+        let generation = signOuts
+        let isStillTheirs: Bool
+        do {
+            let answer = try await client.session(within: 4)
+            isStillTheirs = answer.authenticated && answer.user?.id == personId
+        } catch let error as ChurnError where error.isUnauthorized { isStillTheirs = false }
+        if !isStillTheirs, !demo, generation == signOuts { await validateRestoredSession() }
     }
 
     /// Whether nothing gets through now, rather than when last asked: coming
@@ -2247,8 +2259,8 @@ final class PhoneModel {
     private func libraryUnanswered(_ error: any Error, _ client: ChurnClient, asked: ContinuousClock.Instant) async {
         let generation = signOuts
         var answers = true
-        if error is URLError {
-            answers = (try? await client.session(within: 4)) != nil
+        if error is URLError || Connection.isSomethingElse(error) {
+            answers = (try? await hear(client)) != nil
         }
         guard !Task.isCancelled, !(error is CancellationError), generation == signOuts, asked >= libraryCame else { return }
         guard answers else { return unanswered(error, asked: asked) }
@@ -2284,6 +2296,17 @@ final class PhoneModel {
     /// A show plays if any of its episodes does.
     func playsNow(_ item: ChurnAPI.LibraryItem) -> Bool {
         playsNow(item.id) || (item.type == .series && savedTitles.contains { $0.seriesId == item.id })
+    }
+
+    /// What to do if nothing gets through while the title just asked for
+    /// opens. The player closes first, and by then someone else may have
+    /// signed in, or another title started: that one isn't to be stopped.
+    func losingConnection() -> (PlayRequest) -> Void {
+        let (session, play) = (signOuts, playCount)
+        return { [weak self] request in
+            guard let self, session == signOuts, play == playCount else { return }
+            lostConnection(playing: request)
+        }
     }
 
     /// Nothing got through while a title was opening.

@@ -276,6 +276,11 @@ final class ItemSession {
     var failed: (String) -> Void = { _ in }
     /// Called instead of `failed` when nothing got through to Churn.
     var lostConnection: (() -> Void)?
+    var seek: @MainActor (AVPlayer, Double) async -> Void = { player, start in
+        let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
+        await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
+                          toleranceBefore: tolerance, toleranceAfter: tolerance)
+    }
     var connectionPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     private var player: AVPlayer?
@@ -510,16 +515,15 @@ final class ItemSession {
             coordinate(player, request)
 
             try await Self.waitUntilReady(playerItem)
-            watch?.cancel()
             guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             // Seek before play(), so playback starts at the resume point.
             let start = StartPosition.seconds(requested: request.startSeconds, saved: source.positionTicks,
                                               runtimeTicks: source.runtimeTicks)
             if start > 0 {
-                let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
-                await player.seek(to: CMTime(seconds: start, preferredTimescale: 600),
-                                  toleranceBefore: tolerance, toleranceAfter: tolerance)
+                await seek(player, start)
             }
+            // Until here: the resume point has to come from Churn too.
+            watch?.cancel()
             guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             observe(player, playerItem)
             skipButton = SkipButton(in: controller.view) { [weak self] in self?.skip($0) }
