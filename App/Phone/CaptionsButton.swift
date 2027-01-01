@@ -2,8 +2,8 @@ import ChurnPlayback
 import SwiftUI
 
 /// Captions on or off for what plays next, under Play on a title page: a tap
-/// turns them on or off. iPhone's player has no place for it; captions it
-/// draws follow this setting.
+/// turns them on or off. iPhone's player has no place for it (but see
+/// `PausedCaptionsButton`); captions it draws follow this setting.
 struct CaptionsButton: View {
     @State private var choice = CaptionsChoice.shared
 

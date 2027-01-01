@@ -292,7 +292,19 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   carry their subtitle tracks, so the player's own menu shows them and Churn only applies
   and remembers the choice. A file played as it is, or a download, has none: the app fetches
   Churn's WebVTT track (`/api/playback/items/:id/subtitles/:index`) and draws it on the
-  picture itself. Downloads save that track next to the video. The track is picked by the
+  picture itself. Downloads save that track next to the video. A saved stream still lists its
+  tracks but usually not their text, so selecting one offline stops the movie: Churn selects
+  only a track whose text was saved (`assetCache`), else draws its own saved captions. iOS
+  looks for a track by itself too, the foreign lines even with captions off, so the player
+  is told to prefer a language no track has (`CaptionsDriver.place`). Picking
+  a track in the player's menu turns captions on; Off, or a track of only the foreign lines,
+  turns them off, and then the foreign lines show if they were saved. While Churn draws the
+  captions the menu already says Off, so choosing it does nothing, and iOS has no way to
+  correct or hide it; the paused button below turns those off. One rule decides all of
+  this (`SavedCaptions`, ChurnKit, tested for every combination). While the movie is paused a
+  Captions On/Off button shows how the drawn ones are (`PausedCaptionsButton`). Drawn captions are part of
+  the full-screen player, so don't expect them in Picture in Picture or over AirPlay. A saved movie whose
+  captions were never saved has none, online too, since the connection can go at any moment. The track is picked by the
   last chosen language, then the device's languages, then English, preferring SDH/CC and
   never a forced-only track (`CaptionPick`). On Apple TV a Subtitles menu in the player's
   controls does the same for files played as they are.

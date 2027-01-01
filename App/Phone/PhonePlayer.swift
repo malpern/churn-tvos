@@ -320,6 +320,7 @@ final class ItemSession {
     private var ask: (Double) -> RatingQuestion? = { _ in nil }
     private(set) var skipButton: SkipButton?
     private(set) var noticeButton: NoticeButton?
+    private(set) var captionsButton: PausedCaptionsButton?
     /// Playing in the small window, which carries on outside the app.
     var inPictureInPicture = false {
         didSet {
@@ -357,6 +358,7 @@ final class ItemSession {
     private var lastPaused: Bool?
     private(set) var closingReport: Task<Void, Never>?
     private var closed = false
+    var captionPreference = CaptionPreference.Access()
     /// Asks after the connection while this opens, and no longer.
     private var watching: Task<Void, Never>?
 
@@ -490,7 +492,10 @@ final class ItemSession {
             let source: Source
             // A download may hold only the film's own sound.
             let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
-            if !wantsCommentary, let saved = saved() { source = saved } else {
+            if !wantsCommentary, let saved = saved() {
+                source = saved
+                await CaptionsDriver.leaveOutUnsaved(source.item)
+            } else {
                 watching = watchConnection()
                 source = try await streamed()
             }
@@ -500,7 +505,7 @@ final class ItemSession {
             // One player for the whole run: a new one would end Picture in
             // Picture between episodes.
             let player = controller.player ?? AVPlayer.forApp()
-            player.replaceCurrentItem(with: playerItem)
+            CaptionsDriver.place(playerItem, in: player)
             var registered = false
             defer {
                 // Sign-out can invalidate the opening during preparation, seek
@@ -535,9 +540,16 @@ final class ItemSession {
             if let client, let tmdbId { noticeButton = NoticeButton(in: controller, tmdbId: tmdbId, client: client) }
             let captions = CaptionsDriver(player: player, item: playerItem, controller: controller,
                                           tracks: source.tracks, saved: source.savedCaptions,
+                                          preference: captionPreference,
                                           load: source.loadCaptions)
             self.captions = captions
-            Task { await captions.start() }
+            Task {
+                await captions.start()
+                guard !closed, captions.drawsSaved else { return }
+                let button = PausedCaptionsButton(in: controller.view, above: noticeButton?.button ?? skipButton?.button, preference: captionPreference)
+                captionsButton = button
+                button.setPaused(player.timeControlStatus == .paused)
+            }
             var replay = ReplayStart(previous: position)
             play(player)
             // Ready to play doesn't guarantee that the first frame decodes.
@@ -602,6 +614,7 @@ final class ItemSession {
         captions?.stop()
         skipButton?.remove()
         noticeButton?.remove()
+        captionsButton?.remove()
         tokens.forEach(NotificationCenter.default.removeObserver)
         rateObservation?.invalidate()
         // Read now: the player goes on to the next episode.
@@ -698,6 +711,7 @@ final class ItemSession {
         lastPaused = paused
         if !paused { pausedByLeaving = false }
         noticeButton?.setPaused(paused)
+        captionsButton?.setPaused(paused)
         reportNow()
     }
 
