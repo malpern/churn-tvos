@@ -234,7 +234,7 @@ struct MacShowPage: View {
                 }
                 if let getting {
                     if let problem = getting.problem {
-                        Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                        ProblemLabel(problem).foregroundStyle(.secondary)
                     } else if getting.detail == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
                     } else {

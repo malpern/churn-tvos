@@ -1,4 +1,5 @@
 import ChurnAPI
+import ChurnPlayback
 import Observation
 import SwiftUI
 
@@ -104,7 +105,19 @@ final class PhoneModel {
     /// An Apple TV has played something for this iPhone before.
     private(set) var usedTV = false
     /// Whether Churn answered the last time the app asked.
-    private(set) var reachable = true
+    var reachable: Bool { connection == .good }
+    /// Nothing gets through: only what's saved on this device plays.
+    var isOffline: Bool { connection == .offline }
+    var connection: Connection { hasNetwork || needsNoNetwork ? lastAnswer : .offline }
+    private var lastAnswer = Connection.good
+    /// When Churn last answered anything asked here.
+    @ObservationIgnored private var heard = Date.distantPast
+    /// What the system says about this device's own network.
+    private var hasNetwork = true
+    #if os(iOS)
+    /// Something not saved here that someone tried to play offline.
+    var needsConnection: PlayRequest?
+    #endif
     /// The optional accounts Churn can use, for admins.
     let extras = Extras()
     /// What this person thought of things.
@@ -141,6 +154,10 @@ final class PhoneModel {
     /// When the library was last loaded. Internal so tests can age it.
     @ObservationIgnored var lastLibraryCheck = Date.distantPast
 	@ObservationIgnored private var lastAttempt = Date.distantPast
+    /// When Churn last answered without its library. Reading the library is
+    /// work for it, so the app's own checks leave it a minute.
+    @ObservationIgnored private var libraryRefused = Date.distantPast
+    private var libraryResting: Bool { lastAnswer == .churnDown && Date.now.timeIntervalSince(libraryRefused) < 60 }
     /// Open this long with no reload: look again, for what others added.
     static let libraryMaxAge: TimeInterval = 300
     /// Back in front after this long: look again.
@@ -802,10 +819,13 @@ final class PhoneModel {
 		guard await finishCleanup(opening), loadLibrary || !Task.isCancelled else { return }
 		#endif
 		offlineLaunch = false
+		lastAnswer = .good
 		mustVerify = !loadLibrary || defaults.bool(forKey:"identityMissing")
         if checking {
             do {
-                let session = try await client.session()
+                // Someone opening the app on Wi-Fi that goes nowhere gets what's
+                // saved here soon, not a minute of "Looking for Churn".
+                let session = try await client.session(within: loadLibrary ? Self.openingLimit : nil)
 				guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
 				guard try accept(session,client) else { return }
 				mustVerify = !loadLibrary
@@ -823,7 +843,7 @@ final class PhoneModel {
 				guard loadLibrary, !mustVerify else { return }
 				// Revalidate before account writes.
 				offlineLaunch = true
-				reachable = false
+				lastAnswer = Connection(after: error)
             }
         }
 		guard opening == signOuts, loadLibrary || !Task.isCancelled else { return }
@@ -1509,6 +1529,7 @@ final class PhoneModel {
 		destination = nil
 		lastLibraryCheck = .distantPast
 		lastAttempt = .distantPast
+		libraryRefused = .distantPast
 	}
 
 	@discardableResult
@@ -1678,12 +1699,20 @@ final class PhoneModel {
         // Watching (here and on the TV) includes it.
         await sendOfflinePositions(client)
 		guard generation == signOuts else { return }
-        async let libraryResponse = try? client.library()
+        let asked = Date.now
+        async let libraryResponse = Connection.askAgainIfDropped { try await client.library(within: 30) }
         async let resumeItems = try? client.continueWatching().items
-        let response = await libraryResponse
+        let response: LibraryResponse?
+        let failure: (any Error)?
+        do { (response, failure) = (try await libraryResponse, nil) } catch { (response, failure) = (nil, error) }
 		guard generation == signOuts else { return }
         let items = response?.items
-        reachable = items != nil
+        if let failure {
+            await libraryUnanswered(failure, client, asked: asked)
+            guard generation == signOuts else { return }
+        } else {
+            (lastAnswer, heard, libraryRefused) = (.good, .now, .distantPast)
+        }
         if let items {
             library = items
             await spotlight?.update(items)
@@ -2042,13 +2071,17 @@ final class PhoneModel {
 		guard let client else { return false }
 
 		let current = signOuts
+		let asked = Date.now
 		do {
-			let result = try await client.session()
+			// Coming back to the app, or already without a connection, someone is waiting.
+			let limit: TimeInterval? = !reachable ? 5 : reopening ? 10 : nil
+			let result = try await Connection.askAgainIfDropped { try await client.session(within: limit) }
 			guard !Task.isCancelled, current == signOuts else { return false }
 			guard try accept(result,client) else { return false }
 			if foreground {
 				offlineLaunch = false
 				mustVerify = false
+				heardFromChurn()
 				if servicesActive, !demo, reopening || (result.registrationRequired == true && appIsActive()) {
 					push.register()
 				}
@@ -2061,7 +2094,10 @@ final class PhoneModel {
 			if foreground { await removalTask?.value }
 		} catch {
 			if !Task.isCancelled, current == signOuts {
-				if sessionUnavailable(error) { mustVerify = true }
+				if sessionUnavailable(error) {
+					mustVerify = true
+					if foreground { unanswered(error, asked: asked) }
+				}
 				else { requireVerification(client) }
 			}
 		}
@@ -2093,11 +2129,113 @@ final class PhoneModel {
         guard phase == .ready else { return }
 		if validated {
 			await checkWaitingDevices()
+		} else if !reachable {
+			return finishFirstLook()
 		}
-		guard generation == signOuts, phase == .ready, !libraryLoaded || Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
+		guard generation == signOuts, phase == .ready, !libraryLoaded || !reachable || Date.now.timeIntervalSince(lastLibraryCheck) > Self.reloadOnReturnAfter else { return }
 		let session = signOuts
         await refresh()
 		if session == signOuts && !Task.isCancelled { finishFirstLook() }
+    }
+
+    // MARK: The connection
+
+    /// How long opening the app waits for Churn before showing what's saved.
+    static let openingLimit: TimeInterval = 4
+
+    /// A demo, or a Churn on this very Mac, answers with no network at all.
+    private var needsNoNetwork: Bool {
+        demo || ["localhost", "127.0.0.1", "::1"].contains(client?.baseURL.host() ?? "")
+    }
+
+    /// The system gained or lost its network. Gaining one asks Churn at once.
+    @discardableResult
+    func networkChanged(available: Bool) -> Task<Void, Never>? {
+        guard available != hasNetwork else { return nil }
+        hasNetwork = available
+        if !available {
+            if !needsNoNetwork { lastAnswer = .offline }
+            return nil
+        }
+        guard phase == .ready, !reachable else { return nil }
+        return Task { await becameActive() }
+    }
+
+    /// Asks Churn whether it's there, when something suggests that has changed:
+    /// a request that failed or is taking long, or time passing offline.
+    func checkConnection() async {
+        guard phase == .ready, let client, hasNetwork || needsNoNetwork else { return }
+        guard reachable else {
+            if !libraryResting { await becameActive() }
+            return
+        }
+        let (generation, asked) = (signOuts, Date.now)
+        do {
+            _ = try await Connection.askAgainIfDropped { try await client.session(within: 4) }
+            if generation == signOuts { heardFromChurn() }
+        } catch let error as URLError where generation == signOuts { unanswered(error, asked: asked) }
+        catch { /* It answered, if not happily. */ }
+    }
+
+    /// Does something that needs Churn, and looks into the connection if that
+    /// fails or is slow, rather than leaving someone with a spinner.
+    func watchingConnection(pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                            _ work: () async -> Bool) async {
+        let slow = Task {
+            do { try await pause(.seconds(6)) } catch { return }
+            await checkConnection()
+        }
+        let worked = await work()
+        slow.cancel()
+        if !worked, !Task.isCancelled { await checkConnection() }
+    }
+
+    /// A library that fails or takes too long isn't a lost connection if Churn
+    /// answers otherwise.
+    private func libraryUnanswered(_ error: any Error, _ client: ChurnClient, asked: Date) async {
+        let generation = signOuts
+        var answers = !(error is URLError)
+        if (error as? URLError)?.code == .timedOut {
+            answers = (try? await client.session(within: 4)) != nil
+        }
+        guard !Task.isCancelled, !(error is CancellationError), generation == signOuts else { return }
+        guard answers else { return unanswered(error, asked: asked) }
+        (lastAnswer, heard, libraryRefused) = (.churnDown, .now, .now)
+    }
+
+    /// Churn answered, so anything can play, even before its library is here.
+    private func heardFromChurn() {
+        heard = .now
+        if lastAnswer == .offline { lastAnswer = .returning }
+    }
+
+    private func unanswered(_ error: any Error, asked: Date) {
+        // An older question failing doesn't outweigh a newer answer.
+        guard asked >= heard else { return }
+        // Giving up on a question says nothing about the connection.
+        guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+        lastAnswer = Connection(after: error)
+    }
+
+    /// Saved here and ready to play.
+    var savedTitles: [OfflineTitle] {
+        (offline.shelf.movies + offline.shelf.shows.flatMap(\.episodes)).filter(\.isReady)
+    }
+
+    /// Whether a title would play now: always, until the connection goes.
+    func playsNow(_ itemId: String) -> Bool { !isOffline || offline.title(itemId)?.isReady == true }
+
+    /// A show plays if any of its episodes does.
+    func playsNow(_ item: ChurnAPI.LibraryItem) -> Bool {
+        playsNow(item.id) || (item.type == .series && savedTitles.contains { $0.seriesId == item.id })
+    }
+
+    /// Nothing got through while a title was opening.
+    func lostConnection(playing request: PlayRequest) {
+        lastAnswer = .offline
+        #if os(iOS)
+        needsConnection = request
+        #endif
     }
 
     // MARK: Signing in a TV
@@ -2299,8 +2437,15 @@ final class PhoneModel {
 			guard await validateRestoredSession(), generation == signOuts else { return }
 		}
         await checkWaitingDevices()
-		guard !Task.isCancelled, generation == signOuts, let client, let latest = try? await client.downloads(),
-			  !Task.isCancelled, generation == signOuts, !offlineLaunch, !mustVerify else { return }
+		guard !Task.isCancelled, generation == signOuts, let client else { return }
+		let latest: Downloads
+		do { latest = try await client.downloads(within: 15) }
+		catch {
+			if error is URLError, !Task.isCancelled { await checkConnection() }
+			return
+		}
+		guard !Task.isCancelled, generation == signOuts, !offlineLaunch, !mustVerify else { return }
+        heardFromChurn()
         let now = Date.now
         let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
 											at: now, lastCheck: max(lastLibraryCheck,lastAttempt))
@@ -2308,7 +2453,7 @@ final class PhoneModel {
         downloadsKnown = true
         syncWithChurn()
         guard !Task.isCancelled else { return }
-		if due || (now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60) {
+		if due || (!reachable && !libraryResting) || (now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60) {
             await refresh()
         } else {
             await updateActivity()
@@ -2451,6 +2596,7 @@ final class PhoneModel {
     func image(_ path: String?) -> URL? { path.flatMap { client?.resolve($0) } }
 
     func image(_ itemId: String, _ kind: ChurnClient.ImageKind = .primary, width: Int) -> URL? {
+        if !reachable, kind == .primary, let saved = offline.artwork(itemId) { return saved }
         #if DEBUG
         // The demo's titles have their real artwork, straight from TMDB and TheTVDB.
         if let demo = transport as? DemoServer, demo.artwork { return demo.artworkURL(itemId: itemId, kind: kind) }
@@ -2595,6 +2741,13 @@ final class PhoneModel {
     }
 
     func play(_ request: PlayRequest) {
+        #if os(iOS)
+        // A Mac's player window says so itself.
+        if isOffline, offline.playableURL(request.itemId) == nil {
+            needsConnection = request
+            return
+        }
+        #endif
         playing = request
         playCount += 1
     }

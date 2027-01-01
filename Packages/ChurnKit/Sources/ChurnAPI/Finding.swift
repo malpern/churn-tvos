@@ -244,7 +244,11 @@ public extension ChurnClient {
     func requested() async throws -> [RequestedItem] {
         try await send(request(url("library/requested")), as: RequestedResponse.self).items
     }
-    func downloads() async throws -> Downloads { Downloads(try await send(request(url("activity")), as: ActivityResponse.self).items) }
+    func downloads(within limit: TimeInterval? = nil) async throws -> Downloads {
+        var asking = try request(url("activity"))
+        if let limit { asking.timeoutInterval = limit }
+        return Downloads(try await send(asking, as: ActivityResponse.self).items)
+    }
 
     /// Not interested: Radarr won't suggest the movie again, for anyone in the household.
     func hide(_ movie: SearchResult) async throws {

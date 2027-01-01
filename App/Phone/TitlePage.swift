@@ -293,7 +293,7 @@ struct TitlePage: View {
 
     @ViewBuilder private var problemLabel: some View {
         if let problem {
-            Label(problem, systemImage: "exclamationmark.triangle")
+            ProblemLabel(problem)
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }

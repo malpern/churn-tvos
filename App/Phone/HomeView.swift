@@ -7,12 +7,18 @@ struct HomeView: View {
     @Environment(PhoneModel.self) private var model
     /// The pages opened from Home, so a link or Siri can open one.
     @Binding var path: [Page]
-    let showDownloads: () -> Void
+
+    private var nothingToShow: Bool {
+        model.library.isEmpty && model.continueWatching.isEmpty && (model.reachable || model.savedTitles.isEmpty)
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 32) {
+                    if model.isOffline || model.connection == .churnDown || !model.savedTitles.isEmpty, !model.reachable, !nothingToShow {
+                        WithoutConnection()
+                    }
                     if !model.continueWatching.isEmpty {
                         Shelf("Continue Watching") {
                             ForEach(model.continueWatching) { ContinueCard(item: $0) }
@@ -32,21 +38,21 @@ struct HomeView: View {
                         }
                     }
                 }
+                // A scroll view is as wide as what's in it, and the messages
+                // below are as wide as the scroll view.
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 24)
             }
             .overlay {
-                if !model.reachable && model.library.isEmpty {
-                    ContentUnavailableView {
-                        Label("Can't Reach Churn", systemImage: "wifi.slash")
-                    } description: {
-                        Text("Your downloads play without a connection.")
-                    } actions: {
-                        Button("Go to Downloads", action: showDownloads)
-                            .buttonStyle(.glassProminent)
-                            .tint(Brand.accent)
-                            .foregroundStyle(Brand.onAccent)
-                    }
-                } else if model.library.isEmpty && model.continueWatching.isEmpty {
+                if nothingToShow, model.isOffline {
+                    ContentUnavailableView("You're Offline", systemImage: "wifi.slash",
+                                           description: Text("Nothing's saved on this \(ThisDevice.name) yet. Before your next trip, download movies and episodes to watch without a connection."))
+                } else if nothingToShow, model.connection == .returning {
+                    ProgressView()
+                } else if nothingToShow, !model.reachable {
+                    ContentUnavailableView("Can't Reach Churn", systemImage: "wifi.slash",
+                                           description: Text("Your library appears here as soon as Churn answers."))
+                } else if nothingToShow {
                     ContentUnavailableView("Nothing to Watch Yet", systemImage: "play.rectangle",
                                            description: Text("Movies and shows in Churn's library appear here."))
                 }
@@ -64,16 +70,20 @@ struct HomeView: View {
 
 /// A titled row that scrolls sideways, edge to edge.
 struct Shelf<Content: View>: View {
+    @Environment(PhoneModel.self) private var model
     @Environment(\.screenLayout) private var layout
     let title: LocalizedStringKey
     let library: LibraryView.Kind?
     let count: Int
+    /// Its titles play without a connection, so its name isn't greyed.
+    let isSaved: Bool
     @ViewBuilder let content: Content
 
-    init(_ title: LocalizedStringKey, library: LibraryView.Kind? = nil, count: Int = 0,
+    init(_ title: LocalizedStringKey, library: LibraryView.Kind? = nil, count: Int = 0, isSaved: Bool = false,
          @ViewBuilder content: () -> Content) {
         self.library = library
         self.count = count
+        self.isSaved = isSaved
         self.title = title
         self.content = content()
     }
@@ -85,6 +95,7 @@ struct Shelf<Content: View>: View {
                     NavigationLink(value: Page.library(library)) {
                         HStack(spacing: 8) {
                             Text(title).font(.title3.bold())
+                                .foregroundStyle(model.isOffline ? .secondary : .primary)
                             Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
                             Text(count.formatted()).font(.subheadline).foregroundStyle(.secondary)
                         }
@@ -95,7 +106,7 @@ struct Shelf<Content: View>: View {
                     .accessibilityValue(count == 1 ? Text("1 title") : Text("\(count) titles"))
                     .accessibilityHint("See All")
                 } else {
-                    ShelfTitle(title)
+                    ShelfTitle(title).foregroundStyle(model.isOffline && !isSaved ? .secondary : .primary)
                 }
             }
             .padding(.horizontal, layout.margin)
@@ -149,7 +160,8 @@ struct ContinueCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: item.spokenResumeTitle))
         .accessibilityValue(item.spokenResumeProgress)
-        .accessibilityHint(Text(item.positionTicks > 0 ? "Resumes playing" : "Plays"))
+        .accessibilityHint(Text(item.positionTicks > 0 ? "Resumes playing" : "Plays"), isEnabled: model.playsNow(item.id))
+        .dimmed(!model.playsNow(item.id))
         // Touch and hold: start over, or save it for later, without opening the page.
         .contextMenu {
             let title = item.episodeTitle ?? item.title
@@ -224,6 +236,7 @@ struct SavedCard: View {
             else { DiscoveryMenu(result: title) }
         }
         .accessibilityElement(children: .combine)
+        .dimmed(item.map { !model.playsNow($0) } ?? model.isOffline)
     }
 }
 
@@ -236,7 +249,7 @@ struct ShelfPoster: View {
     var body: some View {
         NavigationLink(value: Page.title(item)) {
             ShelfArtwork(item: item, url: model.image(item.id, width: 360))
-                .frame(width: layout.isLarge ? layout.shelfPosterWidth : min(146, max(120, layout.width * 0.34)))
+                .frame(width: layout.homePosterWidth)
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
@@ -244,5 +257,6 @@ struct ShelfPoster: View {
         .libraryContextMenu(item)
         .accessibilityElement(children: .combine)
         .accessibilityValue(Text(verbatim: item.year.map(String.init) ?? ""))
+        .dimmed(!model.playsNow(item))
     }
 }

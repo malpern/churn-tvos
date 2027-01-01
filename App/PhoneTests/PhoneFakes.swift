@@ -1,4 +1,5 @@
 import ChurnAPI
+import ChurnPlayback
 import Foundation
 @testable import Churn
 
@@ -95,7 +96,7 @@ final class FakeOwnerCheck {
 
 	init(signedIn: Household? = nil, phoneDestination: Bool = true, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
 		 deleteItem: ((URL) throws -> Void)? = nil, reconnecting: Task<Void, Never>? = nil,
-		 artwork: (any HTTPTransport)? = nil, defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
+		 artwork: (any HTTPTransport)? = nil, saved: [OfflineTitle] = [], defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
          wait: @escaping @Sendable (Duration) async throws -> Void = { _ in
              try Task.checkCancellation()
              await Task.yield()
@@ -104,6 +105,16 @@ final class FakeOwnerCheck {
         if let cloudAddress { cloud.set(cloudAddress, forKey: "serverAddress") }
         store = MemoryPairingStore(signedIn)
         if let savedAddress { defaults.set(savedAddress, forKey: "serverAddress") }
+        if !saved.isEmpty {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var shelf = OfflineShelf(directory: folder)
+            for var title in saved {
+                let film = folder.appending(path: title.id + ".mp4")
+                try? Data([1]).write(to: film)
+                title.path = OfflineLibrary.homeRelative(film)
+                try? shelf.add(title)
+            }
+        }
 		let offline = OfflineLibrary(directory: folder, sessions: nil, artwork: artwork ?? churn,
 									 startAutomaticTransfer: { [transferStarted] _, wifiOnly in
 										 precondition(wifiOnly)

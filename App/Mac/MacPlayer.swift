@@ -14,6 +14,7 @@ struct MacPlayerWindow: View {
     let request: PlayRequest
     @State private var playback = MacPlayback()
     @State private var problem: String?
+    @State private var needsConnection = false
     @State private var controls = PlayerControls()
     @State private var notes = TitleNotesRequest()
     @State private var asking: Task<Void, Never>?
@@ -39,7 +40,7 @@ struct MacPlayerWindow: View {
                 }
             }
             .overlay {
-                if playback.isLoading, problem == nil { ProgressView().controlSize(.large) }
+                if playback.isLoading, problem == nil, !needsConnection { ProgressView().controlSize(.large) }
             }
             .overlay(alignment: .top) {
                 if let time = playback.seekTimestamp, !playback.scan.isOn, playback.scan.skipped == nil {
@@ -117,9 +118,21 @@ struct MacPlayerWindow: View {
             } message: {
                 Text(verbatim: problem ?? "")
             }
+            .alert("You're Offline", isPresented: .constant(needsConnection)) {
+                Button("OK") { dismiss() }
+            } message: {
+                Text("\(request.title) needs a connection to play.")
+            }
             .task {
+                guard !model.isOffline else { return needsConnection = true }
                 playback.ended = { dismiss() }
                 playback.failed = { problem = $0 }
+                playback.lostConnection = {
+                    // Nothing may start behind the message if the network returns.
+                    playback.close()
+                    model.lostConnection(playing: request)
+                    needsConnection = true
+                }
                 playback.watched = { model.ratings.watched($0) }
                 await playback.start(request, client: model.client)
             }
@@ -345,6 +358,8 @@ final class MacPlayback {
 
     var ended: () -> Void = {}
     var failed: (String) -> Void = { _ in }
+    /// Called instead of `failed` when nothing got through to Churn.
+    @ObservationIgnored var lostConnection: (() -> Void)?
 
     @ObservationIgnored private var client: ChurnClient?
     @ObservationIgnored private var reporter: PlaybackReporter?
@@ -386,6 +401,11 @@ final class MacPlayback {
         title = request.title
         caption = nil
         track = nil
+        let watch = lostConnection == nil ? nil : Connection.watch(client, loaded: { [weak self] in self?.player.currentItem?.loaded ?? 0 }) { [weak self] in
+            guard let self, !closed else { return }
+            lostConnection?()
+        }
+        defer { watch?.cancel() }
         do {
             let stream = try await ChurnStream.open(request.itemId, audio: request.audio, client: client)
             guard !closed else { return }
@@ -404,6 +424,7 @@ final class MacPlayback {
             SharePlay.shared.coordinate(player, playing: request)
             try await resume(playerItem, requested: request.startSeconds, saved: item.positionTicks,
                              runtimeTicks: item.runtimeTicks)
+            watch?.cancel()
             guard !closed else { return }
             isLoading = false
             nowPlaying?.begin(player, scan: scan)
@@ -414,7 +435,8 @@ final class MacPlayback {
             await reporter?.start(position: position, now: now)
         } catch {
             guard !closed else { return }
-            failed(error.localizedDescription)
+            if let lostConnection, Connection(after: error) == .offline { lostConnection() }
+            else { failed(error.localizedDescription) }
         }
     }
 

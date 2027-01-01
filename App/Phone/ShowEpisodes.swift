@@ -297,6 +297,7 @@ struct EpisodeRow: View {
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
+        .dimmed(playable.map { !model.playsNow($0) } ?? false)
         .disabled(playable == nil)
         .accessibilityElement(children: .combine)
     }
@@ -342,7 +343,7 @@ struct ShowPage: View {
                 .hoverEffect(.highlight)
                 if let getting {
                     if let problem = getting.problem {
-                        Label(problem, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+                        ProblemLabel(problem).font(.footnote).foregroundStyle(.secondary)
                     } else if getting.detail == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
                     } else {

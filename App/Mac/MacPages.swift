@@ -16,6 +16,7 @@ struct MacHomePage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
+                if !model.library.isEmpty { ConnectionLine().padding(.horizontal, 24) }
                 if !model.continueWatching.isEmpty {
                     MacShelf("Continue Watching") {
                         ForEach(model.continueWatching) { MacContinueCard(item: $0) }
@@ -46,10 +47,16 @@ struct MacHomePage: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 24)
         }
         .overlay {
-            if !model.reachable && model.library.isEmpty {
+            if model.isOffline && model.library.isEmpty {
+                ContentUnavailableView("You're Offline", systemImage: "wifi.slash",
+                                       description: Text("Your library needs a connection."))
+            } else if model.connection == .returning && model.library.isEmpty {
+                ProgressView()
+            } else if !model.reachable && model.library.isEmpty {
                 ContentUnavailableView("Can't Reach Churn", systemImage: "wifi.slash",
                                        description: Text("Check that this Mac is on the same network as Churn, or connected to it with Tailscale."))
             } else if model.library.isEmpty && model.continueWatching.isEmpty {
@@ -370,7 +377,9 @@ struct MacFindPage: View {
     var body: some View {
         let matches = search.matches(trimmed, in: model.library, canDownload: model.canDownload)
         Group {
-            if trimmed.isEmpty {
+            if model.isOffline, matches.isEmpty {
+                NeedsConnection("Search needs a connection.")
+            } else if trimmed.isEmpty {
                 ContentUnavailableView {
                     if model.canDownload { Label("Find Something New", systemImage: "sparkle.magnifyingglass") }
                     else { Label("Search Your Library", systemImage: "magnifyingglass") }
@@ -394,7 +403,10 @@ struct MacFindPage: View {
                         }
                         grid("Get Something New", matches.elsewhere) { ResultCard(result: $0) }
                         if let guide = matches.guide { GuideOfferCard(offer: guide).padding(.horizontal, 24) }
-                        if let problem = search.problem {
+                        if model.isOffline {
+                            Label("You're offline, so this is only what's in your library.", systemImage: "wifi.slash")
+                                .foregroundStyle(.secondary).padding(.horizontal, 24)
+                        } else if let problem = search.problem {
                             Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                                 .padding(.horizontal, 24)
                         }
@@ -419,7 +431,9 @@ struct MacFindPage: View {
             navigator.query = text
             return true
         }
-        .task(id: trimmed) { await search.search(trimmed, client: model.client) }
+        .task(id: TitleSearch.Question(text: trimmed, online: !model.isOffline)) {
+            await search.search(trimmed, using: model)
+        }
     }
 
     @ViewBuilder

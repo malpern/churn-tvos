@@ -42,6 +42,9 @@ final class NetworkWatch: Sendable {
 final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     /// Called once the viewer has closed the player.
     var closed: () -> Void = {}
+    /// Called, once the player is out of the way, when a title couldn't start
+    /// because nothing gets through to Churn.
+    var lostConnection: (PlayRequest) -> Void = { _ in }
     /// Called as each title stops, with what to ask about it, if anything.
     var watched: (RatingQuestion?) -> Void = { _ in }
     private(set) var controller: AVPlayerViewController?
@@ -138,6 +141,11 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
             guard let session, self?.session === session else { return }
             self?.show(problem: message, title: request.title, session: session)
         }
+        session.lostConnection = { [weak self, weak session] in
+            guard let self, let session, self.session === session else { return }
+            // Said over the page it was played from, not over a black player.
+            dismiss { [lostConnection] in lostConnection(request) }
+        }
         session.inPictureInPicture = inPictureInPicture
         self.session = session
         Task { await session.start(in: controller) }
@@ -154,14 +162,17 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
         shower?.present(alert, animated: true)
     }
 
-    private func dismiss() {
+    private func dismiss(then: (@MainActor () -> Void)? = nil) {
         guard let controller else { return }
         if inPictureInPicture {
             leavePictureInPicture()
             closed()
+            then?()
         } else {
-            controller.presentingViewController?.dismiss(animated: true)
+            let presenter = controller.presentingViewController
+            presenter?.dismiss(animated: true) { then?() }
             finish()
+            if presenter == nil { then?() }
         }
     }
 
@@ -263,6 +274,9 @@ final class ItemSession {
     /// The title ended: with the next episode to go on to, or nil to close.
     var ended: (NextEpisode?) -> Void = { _ in }
     var failed: (String) -> Void = { _ in }
+    /// Called instead of `failed` when nothing got through to Churn.
+    var lostConnection: (() -> Void)?
+    var connectionPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     private var player: AVPlayer?
     struct ReplayStart {
@@ -447,7 +461,11 @@ final class ItemSession {
         // An episode ending in the small window, or over AirPlay with the
         // iPhone locked, leaves nothing playing while the next one loads.
         let time = BackgroundTime()
-        defer { time.end() }
+        var watch: Task<Void, Never>?
+        defer {
+            watch?.cancel()
+            time.end()
+        }
         do {
             guard !closed, generation == offline.downloadGeneration else { return }
             offline.openingDownload(request.itemId, key: viewing, client: client)
@@ -462,7 +480,10 @@ final class ItemSession {
             let source: Source
             // A download may hold only the film's own sound.
             let wantsCommentary = request.audio != nil && client != nil && offline.onlineForPlayback()
-            if !wantsCommentary, let saved = saved() { source = saved } else { source = try await streamed() }
+            if !wantsCommentary, let saved = saved() { source = saved } else {
+                watch = watchConnection()
+                source = try await streamed()
+            }
             guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             let playerItem = source.item
             playerItem.externalMetadata = source.metadata
@@ -489,6 +510,7 @@ final class ItemSession {
             coordinate(player, request)
 
             try await Self.waitUntilReady(playerItem)
+            watch?.cancel()
             guard !closed, offline.isOpening(request.itemId, key: viewing) else { return }
             // Seek before play(), so playback starts at the resume point.
             let start = StartPosition.seconds(requested: request.startSeconds, saved: source.positionTicks,
@@ -538,7 +560,19 @@ final class ItemSession {
             guard !closed, generation == offline.downloadGeneration else { return }
             reporter = nil
             close()
-            failed(error.localizedDescription)
+            if let lostConnection, savedTitle == nil, Connection(after: error) == .offline { lostConnection() }
+            else { failed(error.localizedDescription) }
+        }
+    }
+
+    /// Opening a film can rightly take a while; not hearing from Churn at all can't.
+    private func watchConnection() -> Task<Void, Never>? {
+        guard let client, lostConnection != nil else { return nil }
+        return Connection.watch(client, loaded: { [weak self] in self?.player?.currentItem?.loaded ?? 0 }, pause: connectionPause) { [weak self] in
+            guard let self, !closed, generation == offline.downloadGeneration else { return }
+            reporter = nil
+            close()
+            lostConnection?()
         }
     }
 

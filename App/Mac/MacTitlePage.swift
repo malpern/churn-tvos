@@ -27,7 +27,7 @@ struct MacTitlePage: View {
                 if problem != nil || detail != nil {
                     VStack(alignment: .leading, spacing: 18) {
                         if let problem {
-                            Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                            ProblemLabel(problem).foregroundStyle(.secondary)
                         }
                         if detail != nil { episodes }
                     }

@@ -36,7 +36,9 @@ struct LibraryPage: View {
             .padding(.bottom, 24)
         }
         .overlay {
-            if items.isEmpty {
+            if items.isEmpty, model.isOffline {
+                NeedsConnection("Your library needs a connection.")
+            } else if items.isEmpty {
                 ContentUnavailableView(kind == .movies ? "No Movies Yet" : "No Shows Yet",
                                        systemImage: kind == .movies ? "film" : "tv",
                                        description: Text("They appear here once they're in Churn's library."))

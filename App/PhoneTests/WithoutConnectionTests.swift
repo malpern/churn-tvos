@@ -1,0 +1,298 @@
+import AVKit
+import ChurnAPI
+import ChurnPlayback
+import Foundation
+import Testing
+@testable import Churn
+
+/// On a plane, on Wi-Fi that goes nowhere, and coming back.
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct WithoutConnectionTests {
+    private func saved(_ id: String, series: String? = nil) throws -> OfflineTitle {
+        var playback = try #require(Fixture.playback()["item"] as? [String: Any])
+        playback["id"] = id
+        if series != nil {
+            playback["type"] = "Episode"
+            playback["seriesName"] = "The Bear"
+        }
+        let item: PlaybackItem = try decode(playback)
+        var title = OfflineTitle(item: item, seriesId: series, addedAt: .distantPast)
+        title.state = .ready
+        return title
+    }
+
+    private func count(_ route: String, _ rig: PhoneRig) -> Int { rig.churn.requests.filter { $0 == route }.count }
+
+    // MARK: Opening
+
+    @Test func openingWaitsOnlyAMomentForChurn() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.failure = .timedOut
+        rig.churn.offline = true
+        await rig.model.start()
+        #expect(rig.churn.limits["GET auth/session"] == PhoneModel.openingLimit)
+        #expect(rig.model.phase == .ready)
+        #expect(rig.model.isOffline)
+    }
+
+    @Test func openedOfflineItComesBackByItself() async {
+        let rig = PhoneRig(signedIn: household())
+        rig.churn.offline = true
+        await rig.model.start()
+        // Trying and failing doesn't put off the next try.
+        await rig.model.checkConnection()
+        #expect(rig.model.isOffline)
+        rig.churn.offline = false
+        await rig.model.checkConnection()
+        #expect(rig.model.reachable)
+        #expect(rig.model.library.count == 3)
+        #expect(!rig.model.mustVerify)
+    }
+
+    // MARK: Losing it and getting it back
+
+    @Test func theSystemSayingThereIsNoNetworkIsEnough() async throws {
+        let rig = await PhoneRig.ready()
+        #expect(rig.model.networkChanged(available: false) == nil)
+        #expect(rig.model.isOffline)
+        #expect(rig.model.library.count == 3)
+        let asked = rig.churn.requests.count
+        await rig.model.checkConnection()
+        #expect(rig.churn.requests.count == asked, "With no network there's nothing to ask")
+
+        await rig.model.networkChanged(available: true)?.value
+        #expect(rig.model.reachable)
+        #expect(rig.churn.requests.count > asked)
+    }
+
+    @Test func networkBackButChurnNotYetStaysOffline() async {
+        let rig = await PhoneRig.ready()
+        rig.model.networkChanged(available: false)
+        rig.churn.offline = true
+        await rig.model.networkChanged(available: true)?.value
+        #expect(rig.model.isOffline)
+    }
+
+    @Test func theDemoNeedsNoNetwork() {
+        let rig = PhoneRig(demo: true)
+        rig.model.networkChanged(available: false)
+        #expect(rig.model.reachable)
+    }
+
+    @Test func aFailedLookAtDownloadsNoticesTheConnectionWent() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .timedOut
+        rig.churn.offline = true
+        await rig.model.refreshDownloads()
+        #expect(rig.model.isOffline)
+        rig.churn.offline = false
+        // Well inside the minute between ordinary tries.
+        await rig.model.refreshDownloads()
+        #expect(rig.model.reachable)
+    }
+
+    @Test func oneFailedLookWhileChurnAnswersIsNotOffline() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.lose("GET activity")
+        await rig.model.refreshDownloads()
+        #expect(rig.model.reachable)
+    }
+
+    @Test func aStaleConnectionAfterTheBackgroundIsTriedAgain() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .networkConnectionLost
+        rig.churn.lose("GET auth/session")
+        await rig.model.becameActive()
+        #expect(rig.model.reachable)
+        #expect(!rig.model.mustVerify)
+    }
+
+    @Test func churnAnsweringWithAnErrorIsNotOffline() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET library", status: 503, ["error": ["code": "jellyfin_unreachable", "message": "No"]])
+        await rig.model.refresh()
+        #expect(!rig.model.reachable)
+        #expect(!rig.model.isOffline)
+        // So Play still tries.
+        rig.model.play(PlayRequest(itemId: "j1", title: "Arrival"))
+        #expect(rig.model.playing?.itemId == "j1")
+    }
+
+    /// Looking for the library is work for Churn: not every few seconds.
+    @Test func aLibraryThatFailsIsLeftAMinuteWhileChurnAnswers() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET library", status: 503, [:])
+        await rig.model.refresh()
+        #expect(rig.model.connection == .churnDown)
+        let asked = count("GET library", rig)
+        await rig.model.checkConnection()
+        await rig.model.refreshDownloads()
+        #expect(count("GET library", rig) == asked)
+    }
+
+    @Test func aSlowLibraryIsNotOffline() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .timedOut
+        rig.churn.lose("GET library")
+        await rig.model.refresh()
+        #expect(rig.model.connection == .churnDown)
+        #expect(rig.model.playsNow("j1"))
+    }
+
+    @Test(arguments: [(URLError.Code.notConnectedToInternet, Connection.offline), (.timedOut, .offline),
+                      (.networkConnectionLost, .offline), (.cannotFindHost, .offline),
+                      (.cannotConnectToHost, .churnDown), (.badServerResponse, .churnDown)])
+    func whatAFailureMeans(code: URLError.Code, means: Connection) {
+        #expect(Connection(after: URLError(code)) == means)
+    }
+
+    // MARK: Waiting for an answer
+
+    @Test func aSlowAnswerLooksIntoTheConnection() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .timedOut
+        rig.churn.offline = true
+        // The work never finishes by itself, like a search on bad Wi-Fi.
+        await rig.model.watchingConnection(pause: { _ in }) {
+            #expect(await eventually { rig.model.isOffline })
+            return true
+        }
+        #expect(rig.model.isOffline)
+    }
+
+    @Test func aPromptAnswerAsksNothingMore() async {
+        let rig = await PhoneRig.ready()
+        let asked = rig.churn.requests.count
+        await rig.model.watchingConnection { true }
+        #expect(rig.churn.requests.count == asked)
+    }
+
+    @Test func aFailedSearchOfflineLeavesTheLibraryToSearch() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.offline = true
+        let search = TitleSearch()
+        await search.search("arrival", using: rig.model)
+        #expect(rig.model.isOffline)
+        #expect(search.matches("arrival", in: rig.model.library).inLibrary.map(\.id) == ["j1"])
+        await search.search("dune", using: rig.model)
+        #expect(search.problem == nil)
+        #expect(search.matches("dune", in: rig.model.library).isEmpty)
+    }
+
+    // MARK: What plays
+
+    @Test func offlineOnlySavedTitlesPlay() async throws {
+        let rig = PhoneRig(signedIn: household(), saved: [try saved("j2"), try saved("e1", series: "j3")])
+        defer { try? FileManager.default.removeItem(at: rig.folder) }
+        await rig.model.start()
+        let (arrival, paddington, bear) = (rig.model.library[0], rig.model.library[1], rig.model.library[2])
+        #expect([arrival, paddington, bear].allSatisfy { rig.model.playsNow($0) })
+
+        rig.model.networkChanged(available: false)
+        #expect(!rig.model.playsNow(arrival))
+        #expect(rig.model.playsNow(paddington))
+        #expect(rig.model.playsNow(bear), "One of its episodes is saved")
+        #expect(Set(rig.model.savedTitles.map(\.id)) == ["j2", "e1"])
+
+        #if os(iOS)
+        rig.model.play(PlayRequest(itemId: "j1", title: "Arrival"))
+        #expect(rig.model.playing == nil)
+        #expect(rig.model.needsConnection?.title == "Arrival")
+        rig.model.needsConnection = nil
+        rig.model.play(PlayRequest(itemId: "j2", title: "Paddington 2"))
+        #expect(rig.model.playing?.itemId == "j2")
+        #expect(rig.model.needsConnection == nil)
+        #endif
+    }
+
+    @Test func watchingATitleOpenSaysOnceWhenNothingGetsThrough() async {
+        let churn = StubChurn()
+        churn.failure = .timedOut
+        churn.offline = true
+        var lost = 0
+        await Connection.watch(ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn), pause: { _ in }) { lost += 1 }.value
+        #expect(lost == 1)
+        #expect(churn.limits["GET auth/session"] == 4)
+    }
+
+    @Test func aTitleSlowToOpenIsLeftAloneWhileChurnAnswers() async {
+        let churn = StubChurn()
+        var lost = 0
+        let watch = Connection.watch(ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn),
+                                     pause: { _ in try Task.checkCancellation(); await Task.yield() }) { lost += 1 }
+        #expect(await eventually { churn.requests.count > 3 })
+        watch.cancel()
+        await watch.value
+        #expect(lost == 0)
+    }
+
+    @Test func aTitleStillArrivingIsLeftAloneThoughChurnIsSlow() async {
+        let churn = StubChurn()
+        churn.failure = .timedOut
+        churn.offline = true
+        var (lost, loaded) = (0, 0.0)
+        let watch = Connection.watch(ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn),
+                                     loaded: { loaded += 1; return loaded },
+                                     pause: { _ in try Task.checkCancellation(); await Task.yield() }) { lost += 1 }
+        #expect(await eventually { churn.requests.count > 4 || lost > 0 })
+        watch.cancel()
+        await watch.value
+        #expect(lost == 0)
+    }
+
+    @Test func oneMissedCheckLeavesATitleOpening() async {
+        let churn = StubChurn()
+        churn.failure = .timedOut
+        churn.lose("GET auth/session")
+        var lost = 0
+        let watch = Connection.watch(ChurnClient(baseURL: StubChurn.baseURL, token: "t", transport: churn),
+                                     pause: { _ in try Task.checkCancellation(); await Task.yield() }) { lost += 1 }
+        #expect(await eventually { churn.requests.count > 4 || lost > 0 })
+        watch.cancel()
+        await watch.value
+        #expect(lost == 0)
+    }
+
+    /// After landing, Play waits for an answer from Churn, not for its whole library.
+    @Test func playWorksAsSoonAsChurnAnswers() async throws {
+        let rig = await PhoneRig.ready()
+        rig.churn.offline = true
+        await rig.model.checkConnection()
+        #expect(rig.model.isOffline)
+        rig.churn.offline = false
+        let release = AsyncStream<Void>.makeStream()
+        let asked = rig.churn.suspend("GET library", until: release.stream)
+        let back = Task { await rig.model.checkConnection() }
+        for await _ in asked { break }
+        #expect(rig.model.connection == .returning)
+        rig.model.play(PlayRequest(itemId: "j1", title: "Arrival"))
+        #expect(rig.model.playing?.itemId == "j1")
+        release.continuation.finish()
+        await back.value
+        #expect(rig.model.reachable)
+    }
+
+    #if os(iOS)
+    /// Refused at once, and never answered at all: both say so, and not as "Can't play".
+    @Test(arguments: [false, true]) func aTitleThatCannotStartSaysItNeedsAConnection(hangs: Bool) async throws {
+        let rig = PhoneRig(signedIn: household())
+        defer { try? FileManager.default.removeItem(at: rig.folder) }
+        await rig.model.start()
+        let release = AsyncStream<Void>.makeStream()
+        if hangs { _ = rig.churn.suspend("GET playback/items/j1", until: release.stream) }
+        rig.churn.failure = .timedOut
+        rig.churn.offline = true
+        let session = ItemSession(request: PlayRequest(itemId: "j1", title: "Arrival"), client: try #require(rig.model.client),
+                                  offline: rig.model.offline, churnPosition: nil, coordinate: { _, _ in })
+        session.connectionPause = { _ in }
+        var lost = 0
+        session.lostConnection = {
+            lost += 1
+            release.continuation.finish()
+        }
+        session.failed = { Issue.record("Said \($0)") }
+        await session.start(in: AVPlayerViewController())
+        #expect(lost == 1)
+    }
+    #endif
+}

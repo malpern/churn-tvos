@@ -285,7 +285,7 @@ private struct LoadState: View {
 
     var body: some View {
         if let problem {
-            Label(problem, systemImage: "exclamationmark.triangle")
+            ProblemLabel(problem)
                 .font(.callout).foregroundStyle(.secondary)
                 .padding(.horizontal, metrics.margin)
         } else if loading {
@@ -304,6 +304,15 @@ struct DiscoverPage: View {
     @State private var shelves = DiscoverShelves()
 
     var body: some View {
+        Group {
+            if model.isOffline { NeedsConnection("Finding something new needs a connection.") }
+            else { page }
+        }
+        .navigationTitle("Discover")
+        .task(id: model.isOffline) { await load() }
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.spacing) {
                 DiscoveryBrowseLinks().padding(.horizontal, metrics.margin)
@@ -327,17 +336,17 @@ struct DiscoverPage: View {
             }
             .padding(.vertical, 16)
         }
-        .navigationTitle("Discover")
-        .task { await load() }
         .refreshesWhenPulled { await load() }
         .watchesDownloads()
     }
 
     private func load() async {
-        guard let client = model.client,
-              let updated = try? await shelves.reloaded(using: client),
-              model.client == client else { return }
-        shelves = updated
+        guard let client = model.client, !model.isOffline else { return }
+        await model.watchingConnection {
+            guard let updated = try? await shelves.reloaded(using: client), model.client == client else { return true }
+            shelves = updated
+            return updated.answered
+        }
     }
 }
 

@@ -11,6 +11,9 @@ struct OnItsWayView: View {
 
     var body: some View {
         ScrollView {
+            if !model.arrivals.items.isEmpty {
+                ConnectionLine().padding(.horizontal, layout.margin).padding(.bottom, 8)
+            }
             LazyVGrid(columns: layout.gridColumns, spacing: layout.gridSpacing.down) {
 				ForEach(model.arrivals.items) { item in
 					ArrivalCard(arrival:item)
@@ -22,7 +25,9 @@ struct OnItsWayView: View {
             .padding(.bottom, 24)
         }
         .overlay {
-            if model.arrivals.items.isEmpty {
+            if model.arrivals.items.isEmpty, model.isOffline {
+                NeedsConnection("Seeing what's on its way needs a connection.")
+            } else if model.arrivals.items.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing on Its Way", systemImage: "shippingbox")
                 } description: {

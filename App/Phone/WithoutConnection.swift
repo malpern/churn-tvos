@@ -1,0 +1,321 @@
+import AVFoundation
+import ChurnAPI
+import ChurnPlayback
+import Network
+import SwiftUI
+
+// What the app does on a plane, or on Wi-Fi that goes nowhere: says so once,
+// quietly; puts what's saved first; dims what can't play; and comes back by
+// itself when Churn does.
+
+/// How Churn answered the last time the app asked.
+enum Connection {
+    case good
+    /// Nothing got through.
+    case offline
+    /// Churn answers again, and the library is on its way: everything plays.
+    case returning
+    /// This device is online, but Churn refused, or answered with an error.
+    case churnDown
+
+    init(after error: any Error) {
+        switch (error as? URLError)?.code {
+        case .notConnectedToInternet?, .networkConnectionLost?, .cannotFindHost?, .dnsLookupFailed?, .timedOut?,
+             .dataNotAllowed?, .internationalRoamingOff?: self = .offline
+        default: self = .churnDown
+        }
+    }
+
+    /// While a title opens, which can rightly take a while, asks now and then
+    /// whether Churn is still there. `lost` is called once if it isn't: twice
+    /// running, on a link the title itself isn't getting through either, so
+    /// about 12 seconds in at the soonest.
+    /// - Parameter loaded: how much of the title has arrived.
+    @MainActor
+    static func watch(_ client: ChurnClient,
+                      loaded: @escaping @MainActor () -> Double = { 0 },
+                      pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                      lost: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task {
+            var misses = 0
+            var before = loaded()
+            while misses < 2 {
+                do { try await pause(.seconds(misses == 0 ? 3 : 1)) } catch { return }
+                do {
+                    _ = try await askAgainIfDropped { try await client.session(within: 4) }
+                    misses = 0
+                } catch {
+                    misses = Connection(after: error) == .offline ? misses + 1 : 0
+                }
+                if Task.isCancelled { return }
+                let now = loaded()
+                if now != before { (before, misses) = (now, 0) }
+            }
+            lost()
+        }
+    }
+
+    /// For a moment after the app comes back, or between networks, a kept
+    /// connection can be dead or the new one not up yet. That's worth one more
+    /// try, not "You're offline".
+    @MainActor
+    static func askAgainIfDropped<T: Sendable>(_ ask: () async throws -> T) async throws -> T {
+        do { return try await ask() }
+        catch let error as URLError where [.networkConnectionLost, .notConnectedToInternet].contains(error.code) && !Task.isCancelled {
+            return try await ask()
+        }
+    }
+}
+
+extension AVPlayerItem {
+    /// Seconds ready to play, and bytes that arrived: either growing means it's getting through.
+    var loaded: Double {
+        loadedTimeRanges.reduce(0) { $0 + $1.timeRangeValue.duration.seconds }
+            + Double(accessLog()?.events.reduce(0) { $0 + max(0, $1.numberOfBytesTransferred) } ?? 0)
+    }
+}
+
+extension TitleSearch {
+    /// Asked again when the connection comes back.
+    struct Question: Hashable { let text: String, online: Bool }
+
+    func search(_ text: String, using model: PhoneModel) async {
+        // Offline, the library on this device is all there is to search.
+        guard !model.isOffline else { return await search("", client: nil) }
+        await model.watchingConnection {
+            await search(text, client: model.client)
+            return text.isEmpty || isAnswered(text)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Opens the list of what's saved on this device, where there is one.
+    @Entry var seeSaved: (@MainActor () -> Void)?
+}
+
+/// One quiet line at the top of a page, only while Churn can't be reached.
+struct ConnectionLine: View {
+    @Environment(PhoneModel.self) private var model
+
+    var body: some View {
+        if model.isOffline || model.connection == .churnDown {
+            Label(model.isOffline ? "You're offline" : "Can't reach Churn", systemImage: "wifi.slash")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Why part of a page is missing: in the app's own words when it's the connection.
+struct ProblemLabel: View {
+    @Environment(PhoneModel.self) private var model
+    let problem: String
+
+    init(_ problem: String) { self.problem = problem }
+
+    var body: some View {
+        if model.isOffline { Label("You're offline, so some of this page is missing.", systemImage: "wifi.slash") }
+        else { Label(problem, systemImage: "exclamationmark.triangle") }
+    }
+}
+
+/// A whole page that needs Churn, while nothing gets through.
+struct NeedsConnection: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.seeSaved) private var seeSaved
+    let why: LocalizedStringKey
+
+    init(_ why: LocalizedStringKey) { self.why = why }
+
+    var body: some View {
+        let offersSaved = seeSaved != nil && !model.savedTitles.isEmpty
+        ContentUnavailableView {
+            Label("You're Offline", systemImage: "wifi.slash")
+        } description: {
+            Text(why)
+            if offersSaved { Text("What's on this \(ThisDevice.name) still plays.") }
+        } actions: {
+            if offersSaved, let seeSaved {
+                Button("See What's on This \(ThisDevice.name)", action: seeSaved)
+                    .buttonStyle(.glassProminent)
+                    .tint(Brand.accent)
+                    .foregroundStyle(Brand.onAccent)
+            }
+        }
+    }
+}
+
+private struct Dimmed: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    let isDimmed: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(!isDimmed ? 1 : contrast == .increased ? 0.6 : 0.38)
+            .accessibilityHint(isDimmed ? Text("Needs a connection") : Text(verbatim: ""), isEnabled: isDimmed)
+    }
+}
+
+extension View {
+    /// Can't play without a connection: still there, but out of the way.
+    func dimmed(_ isDimmed: Bool) -> some View { modifier(Dimmed(isDimmed: isDimmed)) }
+
+    #if os(iOS)
+    /// Says why something didn't play offline, and offers what would.
+    func saysWhatNeedsAConnection(seeSaved: @escaping @MainActor () -> Void) -> some View {
+        modifier(NeedsConnectionAlert(seeSaved: seeSaved))
+    }
+    #endif
+
+    /// Follows the system's network, and while Churn can't be reached keeps
+    /// asking, so the app comes back by itself. For the app's outermost view.
+    func followsConnection(active: Bool) -> some View { modifier(ConnectionFollower(active: active)) }
+}
+
+#if os(iOS)
+private struct NeedsConnectionAlert: ViewModifier {
+    @Environment(PhoneModel.self) private var model
+    let seeSaved: @MainActor () -> Void
+
+    func body(content: Content) -> some View {
+        content.alert("You're Offline", isPresented: Binding(get: { model.needsConnection != nil },
+                                                             set: { if !$0 { model.needsConnection = nil } }),
+                      presenting: model.needsConnection) { _ in
+            if !model.savedTitles.isEmpty {
+                Button("See What's on This \(ThisDevice.name)", action: seeSaved)
+                    .keyboardShortcut(.defaultAction)
+            }
+            Button("OK", role: .cancel) {}
+        } message: { request in
+            if model.offline.title(request.itemId)?.isReady == true {
+                // Only the film's own sound is saved with it.
+                Text("The commentary on \(request.title) needs a connection.")
+            } else {
+                Text("\(request.title) isn't saved on this \(ThisDevice.name), so it needs a connection.")
+            }
+        }
+    }
+}
+#endif
+
+private struct ConnectionFollower: ViewModifier {
+    @Environment(PhoneModel.self) private var model
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .task {
+                guard !UnitTests.running else { return }
+                for await path in NWPathMonitor() { 
+                    // A VPN that connects on demand still "requires a connection".
+                    model.networkChanged(available: path.status != .unsatisfied)
+                }
+            }
+            .task(id: active && model.phase == .ready && !model.reachable) {
+                guard !UnitTests.running, active, model.phase == .ready else { return }
+                while !model.reachable, !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                    await model.checkConnection()
+                }
+            }
+    }
+}
+
+#if os(iOS)
+/// The top of Home while Churn can't be reached: why, then what still plays.
+struct WithoutConnection: View {
+    @Environment(\.screenLayout) private var layout
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ConnectionLine().padding(.horizontal, layout.margin)
+            SavedShelves()
+        }
+    }
+}
+
+/// What's saved and ready. A tap plays it.
+private struct SavedShelves: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
+
+    var body: some View {
+        let saved = model.savedTitles
+        let movies = saved.filter { !$0.isEpisode }, episodes = saved.filter(\.isEpisode)
+        if !saved.isEmpty {
+            VStack(alignment: .leading, spacing: 20) {
+                Shelf("On This \(ThisDevice.name)", isSaved: true) {
+                    if movies.isEmpty { ForEach(episodes) { SavedStill(title: $0) } }
+                    else { ForEach(movies) { SavedPoster(title: $0) } }
+                }
+                if !movies.isEmpty, !episodes.isEmpty {
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 14) { ForEach(episodes) { SavedStill(title: $0) } }
+                            .scrollTargetLayout()
+                            .padding(.horizontal, layout.margin)
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollTargetBehavior(.viewAligned)
+                }
+            }
+        }
+    }
+}
+
+private struct SavedPoster: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
+    let title: OfflineTitle
+
+    var body: some View {
+        SavedCardButton(title: title) {
+            VStack(alignment: .leading, spacing: 6) {
+                SavedArt(url: model.offline.artwork(title.id), symbol: "film").clipShape(.rect(cornerRadius: 10))
+                Text(verbatim: title.name).font(.footnote).lineLimit(1)
+            }
+            .frame(width: layout.homePosterWidth, alignment: .leading)
+        }
+    }
+}
+
+private struct SavedStill: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.screenLayout) private var layout
+    let title: OfflineTitle
+
+    var body: some View {
+        SavedCardButton(title: title) {
+            VStack(alignment: .leading, spacing: 6) {
+                SavedArt(url: model.offline.artwork(title.id), symbol: "tv").clipShape(.rect(cornerRadius: 10))
+                Text(verbatim: title.seriesName ?? title.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(verbatim: [Format.episode(title.seasonNumber, title.episodeNumber), title.name]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(width: layout.continueCardWidth, alignment: .leading)
+        }
+    }
+}
+
+private struct SavedCardButton<Card: View>: View {
+    @Environment(PhoneModel.self) private var model
+    let title: OfflineTitle
+    @ViewBuilder let card: Card
+
+    var body: some View {
+        Button { model.play(PlayRequest(itemId: title.id, title: title.name)) } label: { card }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(Text("Plays"))
+            .contextMenu {
+                Button("Play", systemImage: "play.fill") { model.play(PlayRequest(itemId: title.id, title: title.name)) }
+                Button("Play from Beginning", systemImage: "arrow.counterclockwise") {
+                    model.play(PlayRequest(itemId: title.id, title: title.name, startSeconds: 0))
+                }
+            }
+    }
+}
+#endif

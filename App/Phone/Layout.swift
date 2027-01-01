@@ -28,6 +28,9 @@ private struct ScreenLayoutReader: ViewModifier {
 
 /// Posters in a grid: three across on a phone, more on a large screen.
 extension ScreenLayout {
+    /// A poster on Home's shelves.
+    var homePosterWidth: Double { isLarge ? shelfPosterWidth : min(146, max(120, width * 0.34)) }
+
     var gridColumns: [GridItem] {
         [GridItem(.adaptive(minimum: gridPosterWidth.lowerBound, maximum: gridPosterWidth.upperBound),
                   spacing: gridSpacing.across, alignment: .top)]

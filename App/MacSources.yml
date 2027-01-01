@@ -23,6 +23,7 @@ targetTemplates:
       - Phone/SearchViews.swift
       - Phone/Accent.swift
       - Phone/PosterCards.swift
+      - Phone/WithoutConnection.swift
       - Phone/MoviePreview.swift
       - Phone/CriticsRow.swift
       - Phone/RatingViews.swift

@@ -281,6 +281,7 @@ struct MacMainView: View {
             if active { Task { await model.becameActive() } }
         }
         .playsRequests()
+        .followsConnection(active: appearsActive)
         .asksForRatings(above: 24)
         .saysWhenWatchLaterFails(model.watchLater)
         .onChange(of: notifications.opened, initial: true) { _, key in
