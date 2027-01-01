@@ -507,7 +507,8 @@ final class ItemSession {
             // Picture between episodes.
             let player = controller.player ?? AVPlayer.forApp()
             // See leaveOutUnsaved. Off before a saved stream arrives, and on
-            // again only once a streamed episode has taken its place.
+            // again only once anything else has taken its place. It covers
+            // sound too, but a saved stream has one sound track.
             let package = CaptionsDriver.isPackage(playerItem)
             if package { player.appliesMediaSelectionCriteriaAutomatically = false }
             player.replaceCurrentItem(with: playerItem)

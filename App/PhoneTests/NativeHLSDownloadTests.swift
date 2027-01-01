@@ -97,7 +97,7 @@ import Testing
         await fixture.cleanUp(library)
     }
 
-    /// The caption track listed in a saved stream is never saved with it, so a
+    /// The caption track listed in a saved stream is usually not saved with it, so a
     /// player that selects it asks Churn, and plays nothing without an answer.
     /// On in Churn's own setting, on in the system's, picked in the player's
     /// menu while it plays, turned off while paused, and with none saved.
@@ -223,6 +223,15 @@ import Testing
         item.select(track, in: group)
         #expect(await eventually { settings.on })
         #expect(item.currentMediaSelection.selectedMediaOption(in: group) == track)
+
+        // Spanish is listed too, but wasn't saved: English stays, and the movie goes on.
+        let spanish = try #require(group.options.first { $0.displayName.contains("Spanish") },
+                                   "Listed: \(group.options.map { "\($0.displayName) \($0.extendedLanguageTag ?? "")" })")
+        let from = player.currentTime().seconds
+        item.select(spanish, in: group)
+        try #require(await eventually(.seconds(10)) { player.currentTime().seconds > from + 2 }, "It stopped")
+        #expect(item.currentMediaSelection.selectedMediaOption(in: group) == track)
+        #expect(settings == CaptionSettings(on: true, language: "eng"))
     }
 
     private func assertOfflinePlayback(_ library: OfflineLibrary, id: String) async throws {
@@ -309,8 +318,10 @@ private struct HolidayHLSFixture {
         let bundle = Bundle(for: HolidayCancellationFixture.self)
         let hls = "application/vnd.apple.mpegurl"
         // As Jellyfin lists one for the Apple apps.
-        let track = captions ? "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",DEFAULT=NO,FORCED=NO,"
-            + "AUTOSELECT=YES,URI=\"captions.m3u8\",LANGUAGE=\"eng\"\n" : ""
+        let track = captions ? [("English", "captions", "eng"), ("Spanish", "spanish", "spa")].map {
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"\($0)\",DEFAULT=NO,FORCED=NO,"
+                + "AUTOSELECT=YES,URI=\"\($1).m3u8\",LANGUAGE=\"\($2)\"\n"
+        }.joined() : ""
         let master = """
         #EXTM3U
         \(track)#EXT-X-STREAM-INF:BANDWIDTH=120000,RESOLUTION=160x90,CODECS="avc1.42c01e,mp4a.40.2"\(captions ? ",SUBTITLES=\"subs\"" : "")

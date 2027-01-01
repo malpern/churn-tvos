@@ -44,7 +44,8 @@ final class PausedCaptionsButton {
         // Scrubbing and skipping pause for a moment too.
         appearing = Task { [weak self] in
             guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
-            self?.setHidden(false)
+            guard let self, self.paused else { return }
+            setHidden(false)
         }
     }
 
@@ -67,6 +68,8 @@ final class PausedCaptionsButton {
         let on = preference.get().on
         button.configuration?.title = on ? String(localized: "Captions On") : String(localized: "Captions Off")
         button.configuration?.image = UIImage(systemName: on ? "captions.bubble.fill" : "captions.bubble")
+        // What's written on it, for Voice Control.
+        button.accessibilityUserInputLabels = [button.configuration?.title ?? "", String(localized: "Captions")]
         button.accessibilityValue = on ? String(localized: "On") : String(localized: "Off")
     }
 

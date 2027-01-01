@@ -59,7 +59,8 @@ final class CaptionsDriver {
     /// Call before a player gets the item, and turn off its automatic choice:
     /// with captions on in the system's settings it picks a track by itself,
     /// even over this, and asks for it before `start`.
-    /// - Returns: whether no track can be used, so saved captions are drawn.
+    /// - Returns: whether a saved stream has no track that can be used, so its
+    ///   saved captions are drawn.
     static func leaveOutUnsaved(_ item: AVPlayerItem) async -> Bool {
         guard isPackage(item), let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return true }
         item.select(nil, in: group)
@@ -141,15 +142,18 @@ final class CaptionsDriver {
     /// The viewer picked in the player's own menu: next time starts that way.
     private func rememberInStreamChoice() {
         guard let group else { return }
-        let option = item.currentMediaSelection.selectedMediaOption(in: group)
-            .flatMap { $0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) ? nil : $0 }
+        let selected = item.currentMediaSelection.selectedMediaOption(in: group)
         var next = preference.get()
-        if let option, Self.isPackage(item), !Self.choices(item, in: group).contains(option) {
-            // Listed, but not saved: show one that was.
-            next.on = true
+        if Self.isPackage(item) {
+            // Listed, but not saved: show one that was. The language stays as
+            // it is, since a saved movie may not have the one that's wanted.
+            let unsaved = selected.map { !Self.choices(item, in: group).contains($0) } ?? false
+            next.on = selected != nil
             if next != preference.get() { preference.set(next) }
-            return applyInStream()
+            if unsaved { applyInStream() }
+            return
         }
+        let option = selected.flatMap { $0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) ? nil : $0 }
         next.on = option != nil
         if let tag = option?.extendedLanguageTag ?? option?.locale?.identifier { next.language = tag }
         if next != preference.get() { preference.set(next) }

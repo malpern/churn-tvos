@@ -297,7 +297,8 @@ that talks to Churn, and the TV's `Intro.swift` for the brand and wordmark.
   only a track whose text was saved (`assetCache`), else draws its own saved captions, and
   picking one in the player's menu turns the saved captions on. While the movie is paused a
   Captions On/Off button shows how they are (`PausedCaptionsButton`). Drawn captions are part of
-  the full-screen player, so don't expect them in Picture in Picture or over AirPlay. The track is picked by the
+  the full-screen player, so don't expect them in Picture in Picture or over AirPlay. A saved movie whose
+  captions were never saved has none, online too, since the connection can go at any moment. The track is picked by the
   last chosen language, then the device's languages, then English, preferring SDH/CC and
   never a forced-only track (`CaptionPick`). On Apple TV a Subtitles menu in the player's
   controls does the same for files played as they are.
