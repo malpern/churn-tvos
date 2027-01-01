@@ -20,7 +20,9 @@ enum Connection {
 
     init(after error: any Error) {
         if Self.isSomethingElse(error) { self = .offline; return }
-        switch (error as? URLError)?.code {
+        // A player wraps what went wrong underneath in an error of its own.
+        let cause = error as? URLError ?? (error as NSError).underlyingErrors.lazy.compactMap { $0 as? URLError }.first
+        switch cause?.code {
         case .notConnectedToInternet?, .networkConnectionLost?, .cannotFindHost?, .dnsLookupFailed?, .timedOut?,
              .dataNotAllowed?, .internationalRoamingOff?: self = .offline
         default: self = .churnDown
@@ -34,7 +36,7 @@ enum Connection {
     static func isSomethingElse(_ error: any Error) -> Bool {
         switch error {
         case DecodingError.dataCorrupted: true
-        case let ChurnError.http(status, code, _): code == nil && status != 401 && (300..<500).contains(status) && status != 429
+        case let ChurnError.http(status, code, _): code == nil && status != 401 && ((300..<500).contains(status) || status == 511) && status != 429
         case let error as URLError: [.appTransportSecurityRequiresSecureConnection, .httpTooManyRedirects].contains(error.code)
         default: false
         }
@@ -171,6 +173,24 @@ struct ProblemLabel: View {
     var body: some View {
         if model.isOffline { Label("You're offline, so some of this page is missing.", systemImage: "wifi.slash") }
         else { Label(problem, systemImage: "exclamationmark.triangle") }
+    }
+}
+
+extension PhoneModel {
+    /// Gets a show's seasons for its page, unless nothing gets through now:
+    /// what's here stays, and the page asks again when the connection returns.
+    func load(_ getting: ShowGetting?) async {
+        guard let getting, !isOffline else { return }
+        await watchingConnection {
+            await getting.load()
+            return getting.detail != nil
+        }
+    }
+
+    /// What a show's page says in place of its seasons, for `ProblemLabel`.
+    func problem(with getting: ShowGetting?) -> String? {
+        guard let getting else { return nil }
+        return getting.problem ?? (isOffline && getting.detail == nil ? "" : nil)
     }
 }
 

@@ -207,6 +207,9 @@ import Testing
                       (.cannotConnectToHost, .churnDown), (.badServerResponse, .churnDown)])
     func whatAFailureMeans(code: URLError.Code, means: Connection) {
         #expect(Connection(after: URLError(code)) == means)
+        // As a player reports it.
+        let wrapped = NSError(domain: AVFoundationErrorDomain, code: -11800, userInfo: [NSUnderlyingErrorKey: URLError(code)])
+        #expect(Connection(after: wrapped) == means)
     }
 
     @Test func aShowsPageIsKeptForTheSamePersonOnly() async throws {
@@ -244,6 +247,43 @@ import Testing
         if route == "GET library" { await rig.model.refresh() } else { await rig.model.refreshDownloads() }
         #expect(rig.model.client == nil)
         #expect(rig.model.phase != .ready)
+    }
+
+    @Test func anErrorFromChurnIsAnAnswer() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .timedOut
+        rig.churn.lose("GET library", times: 10)
+        rig.churn.answer("GET auth/session", status: 503, ["error": ["code": "busy", "message": "Busy."]])
+        await rig.model.refresh()
+        #expect(rig.model.connection == .churnDown)
+    }
+
+    /// Each request on Wi-Fi that goes nowhere can take a minute to fail.
+    @Test func whenNothingAnswersTheRestIsNotAskedFor() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.failure = .timedOut
+        rig.churn.offline = true
+        let before = count("GET requested", rig)
+        await rig.model.refresh()
+        #expect(rig.model.isOffline)
+        #expect(count("GET requested", rig) == before)
+        await rig.model.checkWaitingDevices()
+        #expect(rig.churn.limits["GET tv/pairings/waiting"] == 5)
+    }
+
+    @Test func aShowsPageSaysWhyItHasNoSeasons() async throws {
+        let rig = await PhoneRig.ready()
+        let getting = try #require(rig.model.showGetting(.jellyfin("j3")))
+        #expect(rig.model.problem(with: getting) == nil)
+        rig.churn.offline = true
+        await rig.model.load(getting)
+        #expect(rig.model.isOffline, "A page that fails looks into the connection")
+        // Opened while offline: says so at once, without asking.
+        let another = try #require(rig.model.showGetting(.jellyfin("j3")))
+        let asked = rig.churn.requests.count
+        await rig.model.load(another)
+        #expect(rig.churn.requests.count == asked)
+        #expect(rig.model.problem(with: another) != nil)
     }
 
     /// The first answer counts, whatever becomes of the connection after it.
@@ -284,7 +324,7 @@ import Testing
     }
 
     /// The Wi-Fi changes to one with a sign-in page while the app is open.
-    @Test(arguments: [200, 403], [false, true])
+    @Test(arguments: [200, 403, 511], [false, true])
     func aSignInPageInPlaceOfTheLibrary(status: Int, churnIsThere: Bool) async {
         let rig = await PhoneRig.ready()
         let page = Data("<html>Welcome aboard</html>".utf8)

@@ -113,7 +113,7 @@ struct MacPlayerWindow: View {
                 activity.webpageURL = model.client?.baseURL
                 activity.isEligibleForHandoff = true
             }
-            .alert(Text("Can't play \(request.title)"), isPresented: .constant(problem != nil)) {
+            .alert(Text("Can't play \((playback.current ?? request).title)"), isPresented: .constant(problem != nil)) {
                 Button("OK") { dismiss() }
             } message: {
                 Text(verbatim: problem ?? "")
@@ -121,7 +121,7 @@ struct MacPlayerWindow: View {
             .alert("You're Offline", isPresented: .constant(needsConnection)) {
                 Button("OK") { dismiss() }
             } message: {
-                Text("\(request.title) needs a connection to play.")
+                Text("\((playback.current ?? request).title) needs a connection to play.")
             }
             .task {
                 let session = model.signOuts
@@ -132,7 +132,7 @@ struct MacPlayerWindow: View {
                     // Nothing may start behind the message if the network returns.
                     playback.close()
                     // This window can outlast whoever opened it.
-                    if session == model.signOuts { model.lostConnection(playing: request) }
+                    if session == model.signOuts { model.lostConnection(playing: playback.current ?? request) }
                     needsConnection = true
                 }
                 playback.watched = { model.ratings.watched($0) }

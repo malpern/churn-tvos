@@ -10,7 +10,7 @@ struct TitlePage: View {
     /// A show's seasons and episodes, and getting the ones not here yet.
     @State private var getting: ShowGetting?
     private var detail: ShowDetail? { getting?.detail }
-    private var problem: String? { getting?.problem }
+    private var problem: String? { model.problem(with: getting) }
 
     /// The fold across the page, while iPhone Duo is partly folded.
     @State private var fold: Fold?
@@ -433,6 +433,6 @@ struct TitlePage: View {
             return
         }
         getting = model.showGetting(.jellyfin(item.id), keeping: getting)
-        await getting?.load()
+        await model.load(getting)
     }
 }

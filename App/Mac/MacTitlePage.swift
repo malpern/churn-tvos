@@ -14,7 +14,7 @@ struct MacTitlePage: View {
     @State private var extraAudio = ExtraAudio()
     @State private var trailer: Trailer?
     private var detail: ShowDetail? { getting?.detail }
-    private var problem: String? { getting?.problem }
+    private var problem: String? { model.problem(with: getting) }
     /// The window's content area, which sizes the picture across the top.
     @State private var viewport = CGSize(width: 1000, height: 700)
 
@@ -252,7 +252,7 @@ struct MacTitlePage: View {
     private func load() async {
         guard item.type == .series else { return }
         getting = model.showGetting(.jellyfin(item.id), keeping: getting)
-        await getting?.load()
+        await model.load(getting)
     }
 }
 

@@ -364,8 +364,10 @@ public struct ChurnClient: Sendable, Equatable {
 
     /// Devices waiting to be signed in (a TV showing its code), which this
     /// signed-in app may approve. An older Churn answers 404.
-    public func waitingDevices() async throws -> [WaitingDevice] {
-        let response: WaitingDevicesResponse = try await send(request(url("tv/pairings/waiting")))
+    public func waitingDevices(within limit: TimeInterval? = nil) async throws -> [WaitingDevice] {
+        var asking = try request(url("tv/pairings/waiting"))
+        if let limit { asking.timeoutInterval = limit }
+        let response: WaitingDevicesResponse = try await send(asking)
         return response.pairings
     }
 

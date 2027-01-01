@@ -1725,7 +1725,8 @@ final class PhoneModel {
         let items = response?.items
         if let failure {
             await libraryUnanswered(failure, client, asked: asked, foreground: foreground)
-            guard generation == signOuts else { return }
+            // The rest would only wait as long again, each for nothing.
+            guard generation == signOuts, lastAnswer != .offline else { return }
         } else {
             (lastAnswer, heard, libraryCame, libraryRefused) = (.good, .now, .now, nil)
             libraryDropped = false
@@ -2266,7 +2267,9 @@ final class PhoneModel {
         let generation = signOuts
         var answers = true
         if Connection.isInDoubt(after: error) {
-            answers = (try? await hear(client, for: generation, foreground: foreground)) != nil
+            do { try await hear(client, for: generation, foreground: foreground) }
+            // An error from Churn is an answer too.
+            catch { answers = !(error is URLError || Connection(after: error) == .offline) }
         }
         guard !Task.isCancelled, !(error is CancellationError), generation == signOuts, asked >= libraryCame else { return }
         guard answers else { return unanswered(error, asked: asked) }
@@ -2348,7 +2351,7 @@ final class PhoneModel {
 		var currentSession: Bool {
 			!Task.isCancelled && current() && !mustVerify && !offlineLaunch && phase == .ready && !signingInDevice
 		}
-		guard let waiting = try? await client.waitingDevices(), currentSession else { return }
+		guard let waiting = try? await client.waitingDevices(within: 5), currentSession else { return }
         for device in waiting where saved == nil && ownCodes.remove(device.code) != nil {
             answeredDevices.insert(device.code)
             try? await client.denyDevice(device)

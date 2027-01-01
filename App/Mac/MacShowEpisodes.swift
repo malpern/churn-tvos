@@ -233,7 +233,7 @@ struct MacShowPage: View {
                     }
                 }
                 if let getting {
-                    if let problem = getting.problem {
+                    if let problem = model.problem(with: getting) {
                         ProblemLabel(problem).foregroundStyle(.secondary)
                     } else if getting.detail == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
@@ -249,8 +249,7 @@ struct MacShowPage: View {
         .task(id: Loading(route, model)) {
             // What's here stays when the connection goes, and a season being got keeps its place.
             getting = model.showGetting(.search(result), keeping: getting)
-            if model.isOffline, getting?.detail != nil { return }
-            await getting?.load()
+            await model.load(getting)
         }
     }
 }
