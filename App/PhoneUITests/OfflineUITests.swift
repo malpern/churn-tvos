@@ -166,6 +166,9 @@ final class OfflineUITests: XCTestCase {
             _ = button.waitForNonExistence(timeout: 4)
         }
         XCTAssertTrue(app.staticTexts["Continue Watching"].waitForExistence(timeout: 30), "Asked: \(churn.asked)")
+        // The system's question closes a moment later; a tap before then is stopped by it.
+        let question = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        XCTAssertTrue(question.waitForNonExistence(timeout: 10), question.debugDescription)
     }
 
     private func reopen() {

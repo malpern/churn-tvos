@@ -38,6 +38,8 @@ struct LibraryPage: View {
         .overlay {
             if items.isEmpty, model.isOffline {
                 NeedsConnection("Your library needs a connection.")
+            } else if items.isEmpty, !model.reachable, model.library.isEmpty {
+                WaitingForChurn()
             } else if items.isEmpty {
                 ContentUnavailableView(kind == .movies ? "No Movies Yet" : "No Shows Yet",
                                        systemImage: kind == .movies ? "film" : "tv",

@@ -560,7 +560,7 @@ final class ItemSession {
             guard !closed, generation == offline.downloadGeneration else { return }
             reporter = nil
             close()
-            if let lostConnection, savedTitle == nil, Connection(after: error) == .offline { lostConnection() }
+            if let lostConnection, savedTitle == nil, await Connection.isLost(client, after: error) { lostConnection() }
             else { failed(error.localizedDescription) }
         }
     }

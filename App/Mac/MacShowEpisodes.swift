@@ -246,7 +246,7 @@ struct MacShowPage: View {
         }
         .navigationTitle(result.title)
         .findsTrailer(of: TrailerOf(result), client: model.client, revision: model.extras.revision, into: $trailer)
-        .task(id: route) {
+        .task(id: Loading(route, model)) {
             guard let made = model.showGetting(.search(result)) else { return }
             getting = made
             await made.load()

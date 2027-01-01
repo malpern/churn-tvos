@@ -31,7 +31,7 @@ struct TestHome {
                              cookies: network.httpCookieStorage ?? HTTPCookieStorage(), notices: NoNotices(),
                              activity: NoLiveActivity(),
                              offline: OfflineLibrary(directory: folder.appending(path: "Offline", directoryHint: .isDirectory),
-                                                     sessions: over ? nil : suite, artwork: transport, defaults: defaults))
+                                                     sessions: suite, artwork: transport, defaults: defaults))
     }
 }
 

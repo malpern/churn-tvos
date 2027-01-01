@@ -57,6 +57,9 @@ final class StubChurn: HTTPTransport {
         state.withLock { $0.answers[route] = Answer(status: status, body: body, headers: headers) }
     }
 
+    /// Answers with these bytes, as something that isn't Churn would.
+    func answer(_ route: String, body: Data) { state.withLock { $0.answers[route] = Answer(status: 200, body: body) } }
+
     /// Stops answering `route`: it is a 404 from now on.
     func forget(_ route: String) { state.withLock { $0.answers[route] = nil } }
 

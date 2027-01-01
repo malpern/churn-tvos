@@ -59,7 +59,7 @@ struct MacTitlePage: View {
             activity.webpageURL = model.client?.baseURL
             activity.isEligibleForHandoff = true
         }
-        .task(id: item.id) { await load() }
+        .task(id: Loading(item.id, model)) { await load() }
         .findsExtraAudio(for: item, client: model.client, into: $extraAudio)
         .findsTrailer(of: TrailerOf(item), client: model.client, revision: model.extras.revision, into: $trailer)
     }

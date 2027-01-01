@@ -19,6 +19,8 @@ enum Connection {
     case churnDown
 
     init(after error: any Error) {
+        // Not Churn at all, but a hotel's or plane's sign-in page in its place.
+        if case DecodingError.dataCorrupted = error { self = .offline; return }
         switch (error as? URLError)?.code {
         case .notConnectedToInternet?, .networkConnectionLost?, .cannotFindHost?, .dnsLookupFailed?, .timedOut?,
              .dataNotAllowed?, .internationalRoamingOff?: self = .offline
@@ -55,13 +57,24 @@ enum Connection {
         }
     }
 
+    /// Whether a title failed because nothing gets through. One request can
+    /// time out or drop while Churn answers everything else.
+    @MainActor
+    static func isLost(_ client: ChurnClient?, after error: any Error) async -> Bool {
+        guard let client, Connection(after: error) == .offline else { return false }
+        do { _ = try await askAgainIfDropped { try await client.session(within: 4) } } catch {
+            return Connection(after: error) == .offline
+        }
+        return false
+    }
+
     /// For a moment after the app comes back, or between networks, a kept
     /// connection can be dead or the new one not up yet. That's worth one more
-    /// try, not "You're offline".
+    /// try, not "You're offline", when someone is waiting.
     @MainActor
-    static func askAgainIfDropped<T: Sendable>(_ ask: () async throws -> T) async throws -> T {
+    static func askAgainIfDropped<T: Sendable>(_ waiting: Bool = true, _ ask: () async throws -> T) async throws -> T {
         do { return try await ask() }
-        catch let error as URLError where [.networkConnectionLost, .notConnectedToInternet].contains(error.code) && !Task.isCancelled {
+        catch let error as URLError where [.networkConnectionLost, .notConnectedToInternet].contains(error.code) && waiting && !Task.isCancelled {
             return try await ask()
         }
     }
@@ -85,6 +98,27 @@ extension TitleSearch {
         await model.watchingConnection {
             await search(text, client: model.client)
             return text.isEmpty || isAnswered(text)
+        }
+    }
+}
+
+/// What a page loads. One opened offline loads again when the connection comes back.
+struct Loading<Title: Hashable>: Hashable {
+    let title: Title, online: Bool
+
+    @MainActor
+    init(_ title: Title, _ model: PhoneModel) { (self.title, online) = (title, !model.isOffline) }
+}
+
+/// An empty page whose contents only Churn knows, until it answers.
+struct WaitingForChurn: View {
+    @Environment(PhoneModel.self) private var model
+
+    var body: some View {
+        if model.connection == .returning { ProgressView() }
+        else {
+            ContentUnavailableView("Can't Reach Churn", systemImage: "wifi.slash",
+                                   description: Text("This appears as soon as Churn answers."))
         }
     }
 }
@@ -208,9 +242,16 @@ private struct ConnectionFollower: ViewModifier {
         content
             .task {
                 guard !UnitTests.running else { return }
-                for await path in NWPathMonitor() { 
+                var losing: Task<Void, Never>?
+                for await path in NWPathMonitor() {
+                    losing?.cancel()
                     // A VPN that connects on demand still "requires a connection".
-                    model.networkChanged(available: path.status != .unsatisfied)
+                    if path.status != .unsatisfied { model.networkChanged(available: true); continue }
+                    // Between Wi-Fi and cellular there can be nothing for a moment.
+                    losing = Task {
+                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                        model.networkChanged(available: false)
+                    }
                 }
             }
             .task(id: active && model.phase == .ready && !model.reachable) {

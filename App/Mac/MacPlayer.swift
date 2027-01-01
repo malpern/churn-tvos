@@ -124,7 +124,7 @@ struct MacPlayerWindow: View {
                 Text("\(request.title) needs a connection to play.")
             }
             .task {
-                guard !model.isOffline else { return needsConnection = true }
+                guard await !model.isOfflineNow() else { return needsConnection = true }
                 playback.ended = { dismiss() }
                 playback.failed = { problem = $0 }
                 playback.lostConnection = {
@@ -435,7 +435,10 @@ final class MacPlayback {
             await reporter?.start(position: position, now: now)
         } catch {
             guard !closed else { return }
-            if let lostConnection, Connection(after: error) == .offline { lostConnection() }
+            watch?.cancel()
+            let lost = await Connection.isLost(client, after: error)
+            guard !closed else { return }
+            if lost, let lostConnection { lostConnection() }
             else { failed(error.localizedDescription) }
         }
     }

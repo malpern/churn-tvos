@@ -1503,7 +1503,8 @@ private struct TimingOutArtwork: HTTPTransport {
 
 	@Test func warmOutage() async {
 		let fx = await ready()
-		fx.api.lose(auth)
+		// Coming back to the app asks twice.
+		fx.api.lose(auth, times: 2)
 		await fx.activate()
 		fx.revoke()
 		await fx.refresh()

@@ -65,6 +65,29 @@ import Testing
         #expect(rig.churn.requests.count > asked)
     }
 
+    /// A hotel's or plane's Wi-Fi answers every address with its own page.
+    @Test(arguments: [false, true]) func aSignInPageInChurnsPlaceKeepsWhatIsSaved(alreadyOpen: Bool) async throws {
+        let rig = PhoneRig(signedIn: household(), saved: [try saved("j2")])
+        defer { try? FileManager.default.removeItem(at: rig.folder) }
+        if alreadyOpen {
+            rig.churn.offline = true
+            await rig.model.start()
+            rig.model.play(PlayRequest(itemId: "j2", title: "Paddington 2"))
+            rig.churn.offline = false
+        }
+        rig.churn.answer("GET auth/session", body: Data("<html>Welcome aboard</html>".utf8))
+        if alreadyOpen { await rig.model.becameActive() } else { await rig.model.start() }
+        #expect(rig.model.phase == .ready)
+        #expect(rig.model.isOffline)
+        #expect(!rig.defaults.bool(forKey: "identityMissing"))
+        #expect(rig.model.savedTitles.map(\.id) == ["j2"])
+        // Still checked with Churn itself before anything of the account changes.
+        if alreadyOpen {
+            #expect(rig.model.playing?.itemId == "j2")
+            #expect(rig.model.mustVerify)
+        }
+    }
+
     @Test func networkBackButChurnNotYetStaysOffline() async {
         let rig = await PhoneRig.ready()
         rig.model.networkChanged(available: false)
@@ -150,13 +173,18 @@ import Testing
         #expect(rig.model.reachable)
     }
 
-    @Test func aSlowLibraryIsNotOffline() async {
+    /// Its library alone is slow, refused or dropped.
+    @Test(arguments: [URLError.Code.timedOut, .cannotConnectToHost, .networkConnectionLost])
+    func aLibraryThatNeverComesIsNotOffline(code: URLError.Code) async {
         let rig = await PhoneRig.ready()
-        rig.churn.failure = .timedOut
-        rig.churn.lose("GET library")
+        rig.churn.failure = code
+        rig.churn.lose("GET library", times: 10)
         await rig.model.refresh()
         #expect(rig.model.connection == .churnDown)
         #expect(rig.model.playsNow("j1"))
+        let asked = count("GET library", rig)
+        await rig.model.checkConnection()
+        #expect(count("GET library", rig) == asked, "Left its minute")
     }
 
     @Test(arguments: [(URLError.Code.notConnectedToInternet, Connection.offline), (.timedOut, .offline),
@@ -216,6 +244,7 @@ import Testing
 
         #if os(iOS)
         rig.model.play(PlayRequest(itemId: "j1", title: "Arrival"))
+        await rig.model.askingToPlay?.value
         #expect(rig.model.playing == nil)
         #expect(rig.model.needsConnection?.title == "Arrival")
         rig.model.needsConnection = nil
@@ -293,6 +322,28 @@ import Testing
     }
 
     #if os(iOS)
+    /// Siri, a link or an invitation, as the app comes back long after it was last offline.
+    @Test(arguments: [false, true]) func playAsksAgainWhenTheLastAnswerIsOld(back: Bool) async throws {
+        let rig = await PhoneRig.ready()
+        rig.churn.offline = true
+        await rig.model.checkConnection()
+        #expect(rig.model.isOffline)
+        rig.churn.offline = !back
+        rig.model.missed = .now - .seconds(3600)
+        rig.model.play(PlayRequest(itemId: "j1", title: "Arrival"))
+        await rig.model.askingToPlay?.value
+        #expect((rig.model.playing?.itemId == "j1") == back)
+        #expect((rig.model.needsConnection == nil) == back)
+    }
+
+    @Test func signingOutForgetsWhatCouldNotPlay() async {
+        let rig = await PhoneRig.ready()
+        rig.model.lostConnection(playing: PlayRequest(itemId: "j1", title: "Arrival"))
+        #expect(rig.model.needsConnection != nil)
+        rig.model.signOut()
+        #expect(rig.model.needsConnection == nil)
+    }
+
     /// Refused at once, and never answered at all: both say so, and not as "Can't play".
     @Test(arguments: [false, true]) func aTitleThatCannotStartSaysItNeedsAConnection(hangs: Bool) async throws {
         let rig = PhoneRig(signedIn: household())
@@ -315,4 +366,28 @@ import Testing
         #expect(lost == 1)
     }
     #endif
+
+    /// One title's own trouble, while Churn answers, isn't "You're offline".
+    @Test func aTitleThatTimesOutAloneSaysItCannotPlay() async throws {
+        let rig = await PhoneRig.ready()
+        defer { try? FileManager.default.removeItem(at: rig.folder) }
+        rig.churn.failure = .timedOut
+        rig.churn.lose("GET playback/items/j1", times: 10)
+        let client = try #require(rig.model.client)
+        let request = PlayRequest(itemId: "j1", title: "Arrival")
+        var said: [String] = []
+        #if os(iOS)
+        let session = ItemSession(request: request, client: client, offline: rig.model.offline, churnPosition: nil, coordinate: { _, _ in })
+        session.lostConnection = { Issue.record("Churn answers") }
+        session.failed = { said.append($0) }
+        await session.start(in: AVPlayerViewController())
+        #else
+        let playback = MacPlayback()
+        playback.lostConnection = { Issue.record("Churn answers") }
+        playback.failed = { said.append($0) }
+        await playback.start(request, client: client)
+        #endif
+        #expect(said.count == 1)
+        #expect(rig.churn.requested("GET playback/items/j1"))
+    }
 }

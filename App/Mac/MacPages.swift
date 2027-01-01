@@ -282,7 +282,11 @@ struct MacLibraryPage: View {
             .padding(24)
         }
         .overlay {
-            if items.isEmpty {
+            if items.isEmpty, model.isOffline {
+                NeedsConnection("Your library needs a connection.")
+            } else if items.isEmpty, !model.reachable, model.library.isEmpty {
+                WaitingForChurn()
+            } else if items.isEmpty {
                 NothingHereYet(kind == .movie ? "No Movies Yet" : "No Shows Yet",
                                symbol: kind == .movie ? "film" : "tv",
                                text: "They appear here once they're in Churn's library.")
@@ -313,7 +317,9 @@ struct MacOnItsWayPage: View {
             .padding(24)
         }
         .overlay {
-            if model.arrivals.items.isEmpty {
+            if model.arrivals.items.isEmpty, model.isOffline {
+                NeedsConnection("Seeing what's on its way needs a connection.")
+            } else if model.arrivals.items.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing on Its Way", systemImage: "shippingbox")
                 } description: {
