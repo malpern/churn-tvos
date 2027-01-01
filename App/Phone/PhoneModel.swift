@@ -123,6 +123,9 @@ final class PhoneModel {
     @ObservationIgnored private var libraryCame = ContinuousClock.now
     /// When the library shown was asked for: an older one can come later.
     @ObservationIgnored private var libraryAsked = ContinuousClock.now
+    /// When the latest refresh to hear about its library, good or bad, began.
+    /// One that began before it changes nothing more.
+    @ObservationIgnored private var refreshHeard = ContinuousClock.now
     /// What the system says about this device's own network.
     private var hasNetwork = true
     #if os(iOS)
@@ -1718,6 +1721,7 @@ final class PhoneModel {
         await sendOfflinePositions(client)
 		guard generation == signOuts else { return }
         let asked = ContinuousClock.now
+        func isCurrent() -> Bool { generation == signOuts && asked >= refreshHeard }
         async let libraryResponse = Connection.askAgainIfDropped(foreground) { try await client.library(within: 30) }
         async let resumeItems = try? client.continueWatching().items
         let response: LibraryResponse?
@@ -1728,8 +1732,9 @@ final class PhoneModel {
         if let failure {
             await libraryUnanswered(failure, client, asked: asked, foreground: foreground)
             // The rest would only wait as long again, each for nothing.
-            guard generation == signOuts, lastAnswer != .offline else { return }
-        } else {
+            guard isCurrent(), lastAnswer != .offline else { return }
+        } else if isCurrent() {
+            refreshHeard = asked
             (lastAnswer, heard, libraryCame, libraryRefused) = (.good, .now, .now, nil)
             // It came since the network was lost, whatever the system says.
             if let missed, asked >= missed { hasNetwork = true }
@@ -1738,10 +1743,10 @@ final class PhoneModel {
         if let items, asked >= libraryAsked {
             (library, libraryAsked) = (items, asked)
             await spotlight?.update(items)
-			guard generation == signOuts else { return }
         }
+        guard isCurrent() else { return }
 		let resumed = await resumeItems
-		guard generation == signOuts else { return }
+		guard isCurrent() else { return }
 		if let items = resumed {
             continueWatching = items
             continueWatchingKnown = true
@@ -1751,15 +1756,15 @@ final class PhoneModel {
 		if foreground, user == nil || downloadsOn == nil, items != nil {
 			guard await validateRestoredSession() else { return }
         }
-		guard generation == signOuts else { return }
+		guard isCurrent() else { return }
         await findHouseTVs(client)
-		guard generation == signOuts else { return }
+		guard isCurrent() else { return }
         await ratings.load(client)
-		guard generation == signOuts else { return }
+		guard isCurrent() else { return }
         await watchLater.load(client)
-		guard generation == signOuts else { return }
+		guard isCurrent() else { return }
         let requests = try? await client.requested()
-		guard generation == signOuts else { return }
+		guard isCurrent() else { return }
         if let requests { requested = requests }
 		if response?.state == .ok, requests != nil {
 			lastLibraryCheck = .now
@@ -1780,7 +1785,7 @@ final class PhoneModel {
 		for arrival in new { pendingNotices[arrival.key] = PendingNotice(arrival: arrival) }
         saveArrivals()
 		await deliverNotices(client, generation: generation)
-		guard generation == signOuts else { return }
+		guard isCurrent() else { return }
         await updateActivity()
 		if foreground, generation == signOuts, response?.state == .ok, !Task.isCancelled {
 			finishFirstLook(loaded: true)
@@ -2288,7 +2293,9 @@ final class PhoneModel {
             catch where error is URLError || Connection(after: error) == .offline { (answers, cause, lastAsked) = (false, error, askedAgain) }
             catch { /* An error from Churn is an answer too. */ }
         }
-        guard !Task.isCancelled, !(error is CancellationError), generation == signOuts, asked >= libraryCame else { return }
+        guard !Task.isCancelled, !(error is CancellationError), generation == signOuts,
+              asked >= libraryCame, asked >= refreshHeard else { return }
+        refreshHeard = asked
         guard answers else { return unanswered(cause, asked: lastAsked) }
         // Dropped once, as between networks, it's worth asking again soon.
         let dropped = [.networkConnectionLost, .notConnectedToInternet].contains((error as? URLError)?.code)

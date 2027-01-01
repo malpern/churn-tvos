@@ -236,6 +236,38 @@ import Testing
         #expect(rig.model.library.count == 3)
     }
 
+    /// A slow library, then a newer one Churn refuses: how things are is the newer answer.
+    @Test func anOlderLibraryDoesNotUndoANewerFailure() async {
+        let rig = await PhoneRig.ready()
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET library", until: release.stream)
+        let older = Task { await rig.model.refresh() }
+        for await _ in arrived { break }
+        rig.churn.answer("GET library", status: 503, ["error": ["code": "busy", "message": "Busy."]])
+        await rig.model.refresh()
+        #expect(rig.model.connection == .churnDown)
+        release.continuation.finish()
+        await older.value
+        #expect(rig.model.connection == .churnDown)
+        #expect(rig.model.library.count == 3)
+    }
+
+    /// Asked before a title was watched, answered after.
+    @Test func anOlderContinueWatchingDoesNotReplaceANewerOne() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET library/resume", ["state": "ok", "items": [Fixture.resume("j1")]])
+        let release = AsyncStream<Void>.makeStream()
+        let arrived = rig.churn.suspend("GET library/resume", until: release.stream)
+        let older = Task { await rig.model.refresh() }
+        for await _ in arrived { break }
+        rig.churn.answer("GET library/resume", ["state": "ok", "items": [Fixture.resume("j2")]])
+        await rig.model.refresh()
+        #expect(rig.model.continueWatching.map(\.id) == ["j2"])
+        release.continuation.finish()
+        await older.value
+        #expect(rig.model.continueWatching.map(\.id) == ["j2"])
+    }
+
     /// Churn answers while the player is still closing.
     @Test func aTitleLostBeforeTheLastAnswerDoesNotDimTheApp() async {
         let rig = await PhoneRig.ready()
