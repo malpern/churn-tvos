@@ -2570,7 +2570,7 @@ private final class WaitingForStop: HTTPTransport {
 		await session.start(in: controller)
 		await session.close()?.value
 		let ticks = try #require(rig.server.body(of: "POST playback/items/j1/start")?["positionTicks"] as? Int)
-		#expect(ticks < first.positionTicks)
+		#expect(ticks < Ticks.ticks(6))  // a seek can land half a second early
 		#expect(rig.server.requested("POST playback/items/j1/stop"))
 		#expect(rig.offline.localResume(first, client: client, server: 99) == 99)
 	}
