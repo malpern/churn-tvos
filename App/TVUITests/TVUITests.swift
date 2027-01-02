@@ -743,7 +743,7 @@ final class TVUITests: XCTestCase {
         remote.press(.down)
         app.searchFields.firstMatch.typeText("dune")
         // The poster, not the search field's suggestion.
-        let dune = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Dune' AND label CONTAINS 'Hold to download'")).firstMatch
+        let dune = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Dune: Part Two' AND label CONTAINS 'Hold to download'")).firstMatch
         XCTAssertTrue(dune.waitForExistence(timeout: 10), app.debugDescription)
         step(.down, atMost: 8, toReach: dune)
         remote.press(.select)
