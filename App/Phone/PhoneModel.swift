@@ -1294,6 +1294,8 @@ final class PhoneModel {
             return true
         }
         guard isQueued(episode.id) else { return true }
+        // Its turn comes when that ends, and Churn hasn't failed to answer.
+        guard !offline.isOccupied(episode.id) else { return false }
         var decided = false
         await offline.download(episode.id, seriesId: episode.seriesId, client: client, protecting: playing?.itemId, queued: true,
                                stillRequested: {
@@ -2985,7 +2987,10 @@ final class PhoneModel {
     /// How often the app has gone to the background.
     @ObservationIgnored private var timesLeft = 0
 
-    func wentToBackground() { timesLeft += 1 }
+    func wentToBackground() {
+        timesLeft += 1
+        offline.wentToBackground()
+    }
 
     /// Movies whose getting was cut off when the app was closed or put to sleep.
     private func cutOffGetting() -> [Arrival] {
