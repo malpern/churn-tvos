@@ -21,6 +21,12 @@ import UIKit
         #expect(try height(.accessibility3) > height(.large) * 1.2)
     }
 
+    /// The colors are for dark only, and sheets and bars draw the system's own
+    /// background, so the whole app has to stay dark on a phone set to light.
+    @Test func theAppIsAlwaysDark() {
+        #expect(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") as? String == "Dark")
+    }
+
     /// WCAG AAA (7:1), for the second line of things too.
     @Test func textIsEasyToReadOnThePage() {
         #expect(contrast(Brand.text, Brand.page) >= 7)
@@ -35,7 +41,9 @@ import UIKit
             told = stacked
             return AnyView(ForEach(0..<3) { _ in Color.red.frame(width: 40, height: 40) })
         }
-        let height = try #require(ImageRenderer(content: row.environment(\.dynamicTypeSize, size)).uiImage).size.height
+        let height = try #require(ImageRenderer(content: row
+            .environment(\.screenLayout, ScreenLayout(width: 402, regularWidth: false))
+            .environment(\.dynamicTypeSize, size)).uiImage).size.height
         #expect(told == stacks)
         #expect(height == (stacks ? 140 : 40))
     }

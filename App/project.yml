@@ -257,6 +257,9 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         # The heading font. Its license ships beside it.
         UIAppFonts: [SpaceGrotesk-SemiBold.ttf]
+        # Dark whatever the phone is set to, in every sheet and bar too. The
+        # text colors in Look.swift are for dark only (LookTests).
+        UIUserInterfaceStyle: Dark
         # Churn's dark background while the app opens, not a white flash.
         UILaunchScreen:
           UIColorName: LaunchBackground

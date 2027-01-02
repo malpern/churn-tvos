@@ -7,6 +7,8 @@ import UIKit
 // rounder artwork, on Apple's own bars, buttons and controls. The values are
 // the dark theme's in the server's index.css. Mac and Apple TV share many of
 // these views and keep the system's fonts and colors.
+//
+// Dark only: project.yml sets UIUserInterfaceStyle, and PhoneApp asks for dark.
 
 extension Brand {
     #if os(iOS)
