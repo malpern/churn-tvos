@@ -88,7 +88,7 @@ struct ActionRow<Content: View>: View {
     private var stacked: Bool {
         if round { return typeSize.isAccessibilitySize }
         // A large screen puts these in a narrow column beside something else.
-        return typeSize >= (layout.isLarge || layout.width < 390 ? .xLarge : .xxLarge)
+        return typeSize >= (layout.isLarge || layout.width < 400 ? .xLarge : .xxLarge)
     }
 
     var body: some View {

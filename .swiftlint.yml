@@ -14,7 +14,7 @@ custom_rules:
   system_heading:
     name: "A heading in the system font"
     included: "App/(Phone|Shared)/"
-    regex: '\.(largeTitle|title[23]?)\b(?![^\n]*monospaced)[^\n]*(\.bold\(\)|eight\(\.bold\))'
+    regex: '(?<![\w)])\.(largeTitle|title[23]?)\b(?![^\n]*monospaced)[^\n]*(\.bold\(\)|eight\(\.bold\))'
     message: "Use .heading(.page), .banner, .part or .shelf (Look.swift), so every heading has Churn's font."
     severity: error
   ignored_save:

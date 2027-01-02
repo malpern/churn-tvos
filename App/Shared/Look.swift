@@ -18,9 +18,11 @@ extension Brand {
     static let text = Color(red: 0.957, green: 0.925, blue: 0.894)
     /// The web's --muted-foreground, for the second line of things.
     static let quiet = Color(red: 0.702, green: 0.655, blue: 0.612)
+    static let artworkCorner = 16.0
     #else
     static let text = HierarchicalShapeStyle.primary
     static let quiet = HierarchicalShapeStyle.secondary
+    static let artworkCorner = 10.0
     #endif
 }
 
@@ -92,10 +94,10 @@ extension View {
     /// dark artwork from melting into the page.
     func artworkShape() -> some View {
         #if os(iOS)
-        clipShape(.rect(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Brand.peach.opacity(0.14)) }
+        clipShape(.rect(cornerRadius: Brand.artworkCorner))
+            .overlay { RoundedRectangle(cornerRadius: Brand.artworkCorner).strokeBorder(Brand.peach.opacity(0.14)) }
         #else
-        clipShape(.rect(cornerRadius: 10))
+        clipShape(.rect(cornerRadius: Brand.artworkCorner))
         #endif
     }
 

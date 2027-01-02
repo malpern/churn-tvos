@@ -328,7 +328,7 @@ struct ShelfArtwork: View {
                 }
             }
             // The poster draws its own outline; this only rounds the name's corners.
-            .clipShape(.rect(cornerRadius: 16))
+            .clipShape(.rect(cornerRadius: Brand.artworkCorner))
             .onHover { hovering = $0 }
             .accessibilityLabel(Text(verbatim: item.name))
     }
