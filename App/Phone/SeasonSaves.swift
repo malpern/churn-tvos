@@ -1,26 +1,6 @@
 import ChurnAPI
 import ChurnPlayback
 import Foundation
-#if os(iOS)
-import UIKit
-
-/// A little more time when the app is put away. Given back when it runs out,
-/// or the system would close the app.
-@MainActor
-final class BackgroundTime {
-    private var task = UIBackgroundTaskIdentifier.invalid
-
-    init() {
-        task = UIApplication.shared.beginBackgroundTask(withName: "Save the next episode") { [weak self] in self?.end() }
-    }
-
-    func end() {
-        guard task != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(task)
-        task = .invalid
-    }
-}
-#endif
 
 /// An episode waiting its turn to be saved on this device.
 struct QueuedEpisode: Codable, Hashable, Identifiable {

@@ -473,7 +473,7 @@ final class ItemSession {
     func start(in controller: AVPlayerViewController, play: @MainActor (AVPlayer) -> Void = { $0.play() }) async {
         // An episode ending in the small window, or over AirPlay with the
         // iPhone locked, leaves nothing playing while the next one loads.
-        let time = BackgroundTime()
+        let time = BackgroundTime("Load the next title")
         defer {
             watching?.cancel()
             time.end()
@@ -752,13 +752,14 @@ final class ItemSession {
     }
 }
 
-/// Time to finish loading a title with the app in the background.
+/// Time to finish something short, such as loading a title, with the app in the
+/// background. Given back when it runs out, or the system would close the app.
 @MainActor
-private final class BackgroundTime {
+final class BackgroundTime {
     private var task = UIBackgroundTaskIdentifier.invalid
 
-    init() {
-        task = UIApplication.shared.beginBackgroundTask(withName: "Load the next title") { [weak self] in self?.end() }
+    init(_ name: String) {
+        task = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in self?.end() }
     }
 
     func end() {
