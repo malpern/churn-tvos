@@ -425,6 +425,7 @@ final class AppModel {
         playing = nil
         arrivals = ArrivalList()
         fetchSteps = [:]
+        peopleChanges += 1
         justArrived = nil
         downloads = Downloads()
         downloadsKnown = false
@@ -691,6 +692,10 @@ final class AppModel {
     /// The On its way entry for a search result, if this person asked for it here.
     func arrival(for result: SearchResult) -> Arrival? { arrivals[result.key] }
 
+    /// How often who is watching has changed: what was being got before is no
+    /// longer this list's business, even if the same person comes back.
+    @ObservationIgnored private var peopleChanges = 0
+
     /// One press. A movie is added to Churn and its download started, with
     /// the release the web's Download button would pick; a show is added, and
     /// its seasons are picked on its page.
@@ -698,7 +703,7 @@ final class AppModel {
     /// - Parameter again: search again, however new Churn's last search is.
     func get(_ result: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false, again: Bool = false) async {
         guard let client, fetchSteps[result.key] == nil else { return }
-        let key = result.key, person = arrivalsKey
+        let key = result.key, people = peopleChanges
         arrivals.add(result, at: .now)
         saveArrivals()
         fetchSteps[key] = .requesting
@@ -707,10 +712,10 @@ final class AppModel {
                 _ = try await client.requestTitle(result)
             } else {
                 let outcome = try await MovieFetcher(client: client, screen4K: screen4K()).fetch(result, quality: quality, cinema: cinema, again: again) { step in
-                    await self.setStep(step, for: key, person: person)
+                    await self.setStep(step, for: key, people: people)
                 }
                 // Someone else may be watching by now: the list is theirs.
-                guard person == arrivalsKey else { return }
+                guard people == peopleChanges else { return }
                 switch outcome {
                 case let .started(movieId):
                     arrivals.update(key) {
@@ -726,17 +731,17 @@ final class AppModel {
                 }
             }
         } catch {
-            guard person == arrivalsKey else { return }
+            guard people == peopleChanges else { return }
             arrivals.update(key) { $0.problem = .failed(error.localizedDescription) }
         }
-        guard person == arrivalsKey else { return }
+        guard people == peopleChanges else { return }
         fetchSteps[key] = nil
         saveArrivals()
         await refreshDownloads()
     }
 
-    private func setStep(_ step: FetchStep, for key: String, person: String?) {
-        if person == arrivalsKey { fetchSteps[key] = step }
+    private func setStep(_ step: FetchStep, for key: String, people: Int) {
+        if people == peopleChanges { fetchSteps[key] = step }
     }
 
     /// Whether a movie's download can be stopped from here: it is downloading,
@@ -756,13 +761,13 @@ final class AppModel {
         guard let client else { return nil }
         // Finished, or stopped elsewhere, while the question was open.
         guard let movieId = stoppable(arrival) else { return String(localized: "It had already finished or stopped downloading.") }
-        let person = arrivalsKey
+        let people = peopleChanges
         do { try await client.cancelMovieDownload(movieId: movieId) } catch {
             await refreshDownloads()
             return error.localizedDescription
         }
         // Someone else may have started watching meanwhile: the list is theirs now.
-        guard person == arrivalsKey else { return nil }
+        guard people == peopleChanges else { return nil }
         arrivals.stopped(arrival.key, at: .now)
         downloads = Downloads(downloads.items.filter { !arrival.matches($0) })
         saveArrivals()

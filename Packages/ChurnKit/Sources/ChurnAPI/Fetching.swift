@@ -157,7 +157,9 @@ public struct MovieFetcher: Sendable {
         if list.best(screen4K: screen4K, quality: quality) == nil, list.state != .searching, again || (list.age(now: now()) ?? 0) > staleAfter {
             // An old search, from when this was requested before: search again.
             // Even if a cinema copy will do, a proper one may be out by now.
-            list = try await settle(client.refreshMovieReleases(movieId: movieId), movieId: movieId)
+            let newer = try await settle(client.refreshMovieReleases(movieId: movieId), movieId: movieId)
+            // One that didn't work says nothing about what there is.
+            if newer.state != .error || !newer.groups.isEmpty || list.groups.isEmpty { list = newer }
         }
         guard let release = list.best(screen4K: screen4K, quality: quality, cinema: cinema) else {
             if list.best(screen4K: screen4K, quality: quality, cinema: true) != nil { return .cinemaOnly(movieId: movieId) }

@@ -1863,8 +1863,7 @@ final class PhoneModel {
 		else { beginDownloadRemoval() }
 		if !retry { forgetPairing() }
         if let cookie = retiring?.sessionCookie { cookies.deleteCookie(cookie) }
-        arrivals.letGoOfUnfinished()
-        saveArrivals()
+        letGoOfUnfinished()
         client = nil
         user = nil
         downloadsOn = nil
@@ -2813,7 +2812,7 @@ final class PhoneModel {
         if latest != downloads { downloads = latest }
         downloadsKnown = true
         syncWithChurn()
-        let cutOff = !cutOffGetting().isEmpty && appIsActive() && now.timeIntervalSince(lastAttempt) >= 60
+        let cutOff = !cutOffGetting().isEmpty && canDownload && appIsActive() && now.timeIntervalSince(lastAttempt) >= 60
         guard !Task.isCancelled else { return }
 		let aged = now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60
 		if due || (!libraryResting && (!reachable || aged || cutOff)) {
@@ -3284,6 +3283,16 @@ final class PhoneModel {
         guard !demo, let arrivalsKey, let data = defaults.data(forKey: arrivalsKey),
               let saved = try? JSONDecoder().decode(ArrivalList.self, from: data) else { return }
         arrivals = saved
+    }
+
+    /// Nothing carries on after signing out. Changes the saved list itself:
+    /// signing out can come before it was loaded, as when Churn no longer
+    /// knows this phone as the app opens.
+    private func letGoOfUnfinished() {
+        guard !demo, let arrivalsKey, let data = defaults.data(forKey: arrivalsKey),
+              var saved = try? JSONDecoder().decode(ArrivalList.self, from: data) else { return }
+        saved.letGoOfUnfinished()
+        if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: arrivalsKey) }
     }
 
     private func saveArrivals() {

@@ -375,6 +375,37 @@ import Testing
         #expect(saved.items.allSatisfy { $0.unfinished == nil })
     }
 
+    @Test func withDownloadsOffACutOffRequestDoesNotKeepReloadingTheLibrary() async throws {
+        let rig = try await cutOff(at: "GET library/movies/42/releases")
+        rig.churn.answer("GET auth/session", ["authenticated": true, "user": StubChurn.sam, "downloads": false])
+        await rig.model.becameActive()
+        #expect(!rig.model.canDownload)
+        func reads() -> Int { rig.churn.requests.filter { $0 == "GET library" }.count }
+        await rig.model.refreshDownloads()
+        let before = reads()
+        await rig.model.refreshDownloads()
+        await rig.model.refreshDownloads()
+        #expect(reads() == before)
+        #expect(grabs(rig) == 0)
+    }
+
+    /// Churn may no longer know this phone as the app opens, before the list is loaded.
+    @Test func beingSignedOutAtLaunchKeepsTheListButCarriesNothingOn() async throws {
+        let rig = PhoneRig(signedIn: household())
+        var ready = Arrival(try show(), at: .now)
+        ready.readyAt = .now
+        var cut = Arrival(try movie(), at: .now)
+        cut.unfinished = .init(quality: nil, cinema: false, askedAt: .now)
+        rig.defaults.set(try JSONEncoder().encode(ArrivalList([ready, cut])), forKey: "arrivals.sam")
+        rig.churn.answer("GET auth/session", status: 401, ["error": ["code": "unauthorized", "message": "Sign in."]])
+        rig.model.appIsActive = { true }
+        await rig.model.start()
+        #expect(rig.model.phase != .ready)
+        let saved = try JSONDecoder().decode(ArrivalList.self, from: try #require(rig.defaults.data(forKey: "arrivals.sam")))
+        #expect(saved.items.map(\.key) == [ready.key, cut.key])
+        #expect(saved.items.allSatisfy { $0.unfinished == nil })
+    }
+
     @Test func aMovieOnItsWayOpensItsPage() throws {
         let arrival = Arrival(try movie(), at: .now)
         #expect(Page.movie(arrival, in: []) == .movie(arrival.result))
