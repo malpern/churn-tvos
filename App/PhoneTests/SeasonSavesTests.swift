@@ -225,17 +225,39 @@ import Testing
         #expect(rig.model.queuedEpisodes.map(\.id) == ["e5"] && rig.model.offline.title("e4") == nil)
     }
 
-    @Test func stoppedThenAskedForAgainItIsSaved() async throws {
+    /// Before the queue's own request has gone out, or while it is waiting.
+    @Test(arguments: [0, 1, 2, 5, 20]) func stoppedThenAskedForAgainItIsSaved(after steps: Int) async throws {
         let rig = await rig()
         #expect(rig.model.saveSeason([try await season(rig).missing[0]]) == nil)
-        // Before the queue's own request has gone out.
-        rig.model.unqueue(["e1"])
+        for _ in 0..<steps { await Task.yield() }
+        await rig.model.removeDownload("e1")
         rig.model.download("e1", seriesId: "j3")
         #expect(await eventually { underWay(rig) == ["e1"] })
         #expect(rig.model.queuedEpisodes.isEmpty)
     }
 
-    @Test func signingOutWhileOneStartsLeavesNothingForTheNextAccount() async throws {
+    @Test(arguments: [0, 1, 2, 5, 20]) func stoppingOneBeingAskedForGivesItsPlaceToTheNext(after steps: Int) async throws {
+        let rig = await rig()
+        #expect(rig.model.saveSeason(try await season(rig).missing) == nil)
+        for _ in 0..<steps { await Task.yield() }
+        await rig.model.removeDownload("e1")
+        #expect(await eventually { underWay(rig) == ["e2", "e4"] })
+    }
+
+    @Test func lateNewsIsNotForTheNextWake() async {
+        let rig = await rig()
+        let offline = rig.model.offline
+        await offline.waitForEvents("files", atMost: .zero)
+        offline.eventsDelivered("files")
+        var done = false
+        let next = Task { await offline.waitForEvents("files"); done = true }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(!done)
+        offline.eventsDelivered("files")
+        await next.value
+    }
+
+    @Test func signingOutWhileOneStartsLeavesNothing() async throws {
         let rig = await rig()
         #expect(rig.model.saveSeason(try await season(rig).missing) == nil)
         rig.model.signOut()

@@ -1210,6 +1210,8 @@ final class PhoneModel {
     @ObservationIgnored private var startingQueued: [String: (episode: QueuedEpisode, task: Task<Void, Never>)] = [:]
     /// How often each was asked for and nothing came back.
     @ObservationIgnored private var unanswered: [String: Int] = [:]
+    /// Stopped and then wanted again while being asked for.
+    @ObservationIgnored private var askedAgain: Set<String> = []
 
     func isQueued(_ id: String) -> Bool { queuedEpisodes.contains { $0.id == id } }
 
@@ -1307,12 +1309,20 @@ final class PhoneModel {
                                    self.unqueue([episode.id])
                                })
         guard session == signOuts else { return false }
+        // Stopped while it was being asked for, and perhaps wanted again since.
+        if askedAgain.remove(episode.id) != nil || !isQueued(episode.id) { return true }
         if decided { return true }
 
         // Churn answering other things, but never for this one, mustn't hold up the rest.
         unanswered[episode.id, default: 0] += 1
-        guard unanswered[episode.id, default: 0] >= 3, (try? await client.session()) != nil,
-              session == signOuts else { return false }
+        guard unanswered[episode.id, default: 0] >= 3 else { return false }
+        let answers = (try? await client.session()) != nil
+        guard session == signOuts else { return false }
+        guard answers else {
+            // It was the connection, not this episode.
+            unanswered[episode.id] = nil
+            return false
+        }
         unqueue([episode.id])
         offline.validationFailed(episode.id)
         return true
@@ -1793,6 +1803,7 @@ final class PhoneModel {
 		queuedEpisodes = []
 		startingQueued.removeAll()
 		unanswered = [:]
+		askedAgain = []
 		downloadPhoneCode = nil
 		failedRequests = [:]
 		freshMovieRequests.removeAll()
@@ -2974,7 +2985,10 @@ final class PhoneModel {
 		#if os(iOS)
 		if let starting = startingQueued[itemId] {
 			// Being asked for already. Stopped a moment ago, it's wanted again.
-			if !isQueued(itemId) { queuedEpisodes.insert(starting.episode, at: 0) }
+			if !isQueued(itemId) {
+				queuedEpisodes.insert(starting.episode, at: 0)
+				askedAgain.insert(itemId)
+			}
 			return starting.task
 		}
 		unqueue([itemId])

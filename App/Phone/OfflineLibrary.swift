@@ -68,6 +68,8 @@ final class OfflineLibrary {
     @ObservationIgnored private var restartsDue: Set<String> = []
     /// Background sessions that have told the app everything since it was woken.
     @ObservationIgnored private var delivered: Set<String> = []
+    /// The ones that took too long to.
+    @ObservationIgnored private var givenUpOn: Set<String> = []
     @ObservationIgnored private var nativeHLS: [String: NativeHLS] = [:]
     @ObservationIgnored private var orderedHLS: [String: OrderedAttempt] = [:]
 
@@ -320,14 +322,21 @@ final class OfflineLibrary {
         return ids
     }
 
-    func eventsDelivered(_ session: String) { delivered.insert(session) }
+    func eventsDelivered(_ session: String) {
+        // Too late for the wake it belongs to, and no news for the next one.
+        if givenUpOn.remove(session) == nil { delivered.insert(session) }
+    }
 
     /// Waits for what a session woke the app to say. The system allows about
     /// 30 seconds in all, so not for ever.
     func waitForEvents(_ session: String, atMost limit: Duration = .seconds(10)) async {
         let clock = ContinuousClock()
         let end = clock.now + limit
-        while delivered.remove(session) == nil, clock.now < end, !Task.isCancelled {
+        while delivered.remove(session) == nil {
+            guard clock.now < end, !Task.isCancelled else {
+                givenUpOn.insert(session)
+                return
+            }
             try? await Task.sleep(for: .milliseconds(20))
         }
     }
@@ -673,7 +682,8 @@ final class OfflineLibrary {
     }
 
     private func remove(_ id: String, thenDownloadWith client: ChurnClient?) async {
-        restarting[id] = client
+        // With nothing here there's nothing to start again, and it would keep a place.
+        restarting[id] = shelf.title(id) == nil ? nil : client
         guard removing.insert(id).inserted else { return }
         defer { removing.remove(id) }
         preparing[id] = nil
