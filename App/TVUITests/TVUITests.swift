@@ -735,6 +735,52 @@ final class TVUITests: XCTestCase {
         picture("choose-seasons-page")
     }
 
+    /// Each button goes away once pressed: the remote must still have somewhere to be.
+    func testACinemaCopyIsAskedAboutAndItsDownloadStopped() {
+        let app = launched(["CHURN_DEMO_CINEMA": "1"])
+        moveToTab("Search", in: app)
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+        remote.press(.down)
+        app.searchFields.firstMatch.typeText("dune")
+        let dune = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Dune'")).firstMatch
+        XCTAssertTrue(dune.waitForExistence(timeout: 10), app.debugDescription)
+        press(.down, atMost: 8, toReach: dune)
+        remote.press(.select)
+        choose("Download", in: app)
+        picture("download question")
+        choose("Download", in: app)
+        XCTAssertTrue(app.buttons["Cinema copy only"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+        picture("cinema copy only")
+        choose("Cinema copy only", in: app)
+        XCTAssertTrue(app.buttons["Look Again"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        picture("cinema question")
+        choose("Download Anyway", in: app)
+        XCTAssertTrue(app.buttons["Stop Download"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+        picture("downloading")
+        choose("Stop Download", in: app)
+        XCTAssertTrue(app.staticTexts["It stops for everyone in your household."].waitForExistence(timeout: 10), app.debugDescription)
+        picture("stop question")
+        choose("Stop Download", in: app)
+        XCTAssertTrue(app.buttons["Try again"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.buttons["Stop Download"].exists)
+        picture("stopped")
+        reach("Try again", in: app)
+    }
+
+    /// Moves to a button, whichever way it lies, and presses it.
+    private func choose(_ label: String, in app: XCUIApplication) {
+        reach(label, in: app)
+        remote.press(.select)
+    }
+
+    private func reach(_ label: String, in app: XCUIApplication) {
+        let focused = app.buttons.matching(NSPredicate(format: "label == %@ AND hasFocus == true", label)).firstMatch
+        for direction in [XCUIRemote.Button.left, .up, .up, .left, .down, .down, .down] where !focused.waitForExistence(timeout: 2) {
+            remote.press(direction)
+        }
+        XCTAssertTrue(focused.waitForExistence(timeout: 2), app.debugDescription)
+    }
+
     private func picture(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name

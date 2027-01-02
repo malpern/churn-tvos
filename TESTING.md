@@ -168,7 +168,7 @@ minute or more before every tap. A test that types a key asks for the same
 | Searching for a person shows them, then what they were in | `testSearchingForSomeoneShowsWhatTheyWereIn` | both |
 | Search, get a movie, and see it in On Its Way | `testGettingAMovieShowsItOnItsWay` | both |
 | Get a movie, open it from On Its Way and stop its download | `testAMovieOnItsWayCanBeStopped` | both |
-| A copy filmed in a cinema is only downloaded once someone says so | `testACinemaCopyIsAskedAboutFirst` | both |
+| A copy filmed in a cinema is only downloaded once someone says so | `testACinemaCopyIsAskedAboutFirst` (on Apple TV, `testACinemaCopyIsAskedAboutAndItsDownloadStopped`, which also stops it) | both |
 | Open a show waiting in On Its Way and find its seasons | `testAShowOnItsWayOpensItsSeasons` (also on Apple TV) | both |
 | Play a movie, see its picture, close it, and Resume is offered | `testPlayingAMovieThenGoingOnFromThere` | both |
 | Download a movie, stop it partway, and nothing is left | `testStoppingADownloadRemovesIt` | both |
