@@ -145,5 +145,102 @@ import Testing
         rig.churn.answer("GET library/shows/jellyfin/j3", show)
         #expect(try await season(rig).missing.map(\.id) == ["e1", "e4", "e5"])
     }
+
+    /// Its old failure isn't an answer to this request.
+    @Test func oneThatFailedBeforeWaitsForAConnectionToo() async throws {
+        let rig = await rig()
+        let saves = try await season(rig).missing
+        #expect(rig.model.saveSeason([saves[0]]) == nil)
+        #expect(await eventually { underWay(rig) == ["e1"] })
+        rig.model.offline.finished("e1", error: URLError(.badServerResponse))
+        #expect(rig.model.offline.problem("e1") != nil)
+
+        rig.churn.answer("GET playback/items/e1", status: 502, body: Data())
+        let asked = rig.churn.requests.count
+        #expect(rig.model.saveSeason(try await season(rig).missing) == nil)
+        // Asked for twice: the first time didn't drop it.
+        let tries = { rig.churn.requests.dropFirst(asked).count { $0 == "GET playback/items/e1" } }
+        #expect(await eventually {
+            if tries() < 2 { rig.model.startQueuedEpisodes() }
+            return tries() == 2 && underWay(rig) == ["e2"]
+        })
+        #expect(rig.model.isQueued("e1"))
+        #expect(try await season(rig).moving.contains("e1"))
+
+        answer(rig.churn)
+        #expect(await eventually {
+            rig.model.startQueuedEpisodes()
+            return underWay(rig) == ["e1", "e2"]
+        })
+    }
+
+    @Test func oneChurnNeverAnswersForDoesntHoldUpTheRest() async throws {
+        let rig = await rig()
+        for n in [1, 2] { rig.churn.answer("GET playback/items/e\(n)", status: 504, body: Data()) }
+        #expect(rig.model.saveSeason(try await season(rig).missing) == nil)
+        #expect(await eventually {
+            rig.model.startQueuedEpisodes()
+            return underWay(rig) == ["e4", "e5"]
+        })
+        #expect(rig.model.offline.problem("e1") != nil && rig.model.offline.problem("e2") != nil)
+        #expect(rig.model.queuedEpisodes.isEmpty)
+    }
+
+    /// The system wakes the app first and says which download ended after.
+    @Test func wokenInTheBackgroundItWaitsToHearWhatEnded() async throws {
+        let rig = await rig()
+        #expect(rig.model.saveSeason(try await season(rig).missing) == nil)
+        #expect(await eventually { underWay(rig) == ["e1", "e2"] && rig.model.queuedEpisodes.count == 2 })
+        var done = false
+        let woken = Task { await rig.model.continueSavingInBackground("files"); done = true }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(!done)
+        try finish("e1", rig)
+        rig.model.offline.eventsDelivered("files")
+        await woken.value
+        #expect(underWay(rig) == ["e2", "e4"])
+    }
+
+    @Test func allowingMobileDataKeepsToTwo() async throws {
+        let rig = await rig()
+        #expect(rig.model.saveSeason(try await season(rig).missing) == nil)
+        #expect(await eventually { underWay(rig) == ["e1", "e2"] && rig.model.queuedEpisodes.count == 2 })
+        rig.model.offline.onCellular = true
+        await rig.model.offline.allowCellular(true, client: rig.model.client)
+        #expect(underWay(rig).isEmpty)
+        rig.model.startQueuedEpisodes()
+        #expect(await eventually { underWay(rig) == ["e1", "e2"] })
+        #expect(rig.model.queuedEpisodes.map(\.id) == ["e4", "e5"])
+    }
+
+    @Test func removingOneThatFailedTakesItOutOfTheQueue() async throws {
+        let rig = await rig()
+        let saves = try await season(rig).missing
+        #expect(rig.model.saveSeason([saves[2]]) == nil)
+        #expect(await eventually { underWay(rig) == ["e4"] })
+        rig.model.offline.finished("e4", error: URLError(.badServerResponse))
+        #expect(rig.model.saveSeason(saves) == nil)
+        #expect(await eventually { underWay(rig) == ["e1", "e2"] })
+        await rig.model.removeDownload("e4")
+        #expect(rig.model.queuedEpisodes.map(\.id) == ["e5"] && rig.model.offline.title("e4") == nil)
+    }
+
+    @Test func stoppedThenAskedForAgainItIsSaved() async throws {
+        let rig = await rig()
+        #expect(rig.model.saveSeason([try await season(rig).missing[0]]) == nil)
+        // Before the queue's own request has gone out.
+        rig.model.unqueue(["e1"])
+        rig.model.download("e1", seriesId: "j3")
+        #expect(await eventually { underWay(rig) == ["e1"] })
+        #expect(rig.model.queuedEpisodes.isEmpty)
+    }
+
+    @Test func signingOutWhileOneStartsLeavesNothingForTheNextAccount() async throws {
+        let rig = await rig()
+        #expect(rig.model.saveSeason(try await season(rig).missing) == nil)
+        rig.model.signOut()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(rig.model.queuedEpisodes.isEmpty && underWay(rig).isEmpty)
+    }
 }
 #endif

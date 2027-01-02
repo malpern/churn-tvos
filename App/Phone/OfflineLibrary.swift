@@ -64,6 +64,10 @@ final class OfflineLibrary {
     /// Downloads to start again, over cellular, once their old one has stopped.
     @ObservationIgnored private(set) var scheduledRestart: Task<Void, Never>?
     @ObservationIgnored private var restarting: [String: ChurnClient] = [:]
+    /// Stopped and about to start again.
+    @ObservationIgnored private var restartsDue: Set<String> = []
+    /// Background sessions that have told the app everything since it was woken.
+    @ObservationIgnored private var delivered: Set<String> = []
     @ObservationIgnored private var nativeHLS: [String: NativeHLS] = [:]
     @ObservationIgnored private var orderedHLS: [String: OrderedAttempt] = [:]
 
@@ -303,6 +307,31 @@ final class OfflineLibrary {
         shelf.titles.count { if case .downloading = $0.state, $0.signedOut != true { true } else { false } }
     }
 
+    /// Everything under way, or about to be. One kept for Wi-Fi that the
+    /// viewer didn't limit to it isn't using the connection meanwhile.
+    var busy: Set<String> {
+        var ids = Set(restarting.keys).union(restartsDue)
+        ids.formUnion(preparing.keys.filter { shelf.title($0)?.isReady != true })
+        for title in shelf.titles where title.signedOut != true {
+            guard case .downloading = title.state else { continue }
+            if title.automaticWiFi == true, allowsCellular, isWaitingForWiFi(title) { continue }
+            ids.insert(title.id)
+        }
+        return ids
+    }
+
+    func eventsDelivered(_ session: String) { delivered.insert(session) }
+
+    /// Waits for what a session woke the app to say. The system allows about
+    /// 30 seconds in all, so not for ever.
+    func waitForEvents(_ session: String, atMost limit: Duration = .seconds(10)) async {
+        let clock = ContinuousClock()
+        let end = clock.now + limit
+        while delivered.remove(session) == nil, clock.now < end, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     /// The saved video, if it's ready to play.
     func playableURL(_ id: String) -> URL? {
         guard let title = shelf.title(id), title.isReady, title.removalRequested != true, let url = fileURL(title.path),
@@ -366,12 +395,16 @@ final class OfflineLibrary {
     // MARK: Downloading
 
     /// Asks Churn for the stream at download quality and saves it.
-    /// - Parameter queued: nobody is waiting for the answer. With no connection
-    ///   it says nothing, so it can be tried again, and never asks about space.
+    /// - Parameters:
+    ///   - queued: nobody is waiting for the answer. With no connection it
+    ///     says nothing, so it can be tried again, and never asks about space.
+    ///   - refused: it can't be saved, and `problem` says why. When neither
+    ///     this nor `didStart` is called, nothing was decided.
 	func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, automaticWiFi: Bool = false,
-				  queued: Bool = false, allowed: () -> Bool = { true }, stillRequested: () -> Bool = { true }, didStart: () -> Void = {}) async {
+				  queued: Bool = false, allowed: () -> Bool = { true }, stillRequested: () -> Bool = { true }, didStart: () -> Void = {}, refused: () -> Void = {}) async {
         if shelf.unreadable {
             problems[itemId] = String(localized:"Open Downloads to check your saved videos.")
+            refused()
             return
         }
         if case .downloading = shelf.title(itemId)?.state { return }
@@ -384,6 +417,7 @@ final class OfflineLibrary {
 		let client = requiresWiFi ? client.wifiOnly : client
         guard localFile("art", itemId, "jpg") != nil, localFile("captions", itemId, "vtt") != nil else {
             problems[itemId] = OfflineStorage.failureMessage(CocoaError(.fileWriteInvalidFileName))
+            refused()
             return
         }
         let attempt = UUID()
@@ -394,6 +428,7 @@ final class OfflineLibrary {
         defer {
             preparationSeeds[attempt] = nil
             if preparing[itemId] == attempt { preparing[itemId] = nil }
+            if !queued { onSettled?() }
         }
 
         let generation = downloadGeneration
@@ -405,6 +440,7 @@ final class OfflineLibrary {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
             if let current = shelf.title(itemId), current.unsent, current.positionPairing?.isEmpty == false,
                current.positionPairing == pairing(client) {
+                if queued { return }
                 problems[itemId] = String(localized: "This download is waiting for watch history to sync. Try again after reconnecting.")
                 return
             }
@@ -429,6 +465,7 @@ final class OfflineLibrary {
 				if automaticWiFi || queued {
 					if automaticWiFi { automaticProblems.insert(itemId) }
 					problems[itemId] = String(localized: "Free up space, then try again.")
+					refused()
 					return
 				}
                 if let current = storagePrompt {
@@ -529,12 +566,15 @@ final class OfflineLibrary {
 			if automaticWiFi { automaticProblems.insert(itemId); problems[itemId] = message }
 			if shelf.title(itemId)?.isReady == true { problems[itemId] = message }
 			else { recordFailure(itemId, message: message) }
+			refused()
         }
     }
 
     /// Worth trying again later: nothing got through, or Churn is down.
     private static func passes(_ error: any Error) -> Bool {
         if case ChurnError.http(502...504, _, _) = error { return true }
+        // The app's own: the system wouldn't make the download.
+        if (error as? URLError)?.code == .cannotCreateFile { return false }
         return error is URLError || error is CancellationError || Connection(after: error) == .offline
     }
 
@@ -666,7 +706,9 @@ final class OfflineLibrary {
             try deleteDownload(id)
             if let again, !signedOut {
                 let generation = downloadGeneration
+                restartsDue.insert(id)
                 scheduledRestart = Task {
+                    restartsDue.remove(id)
                     guard generation == downloadGeneration else { return }
                     await download(id, seriesId: seriesId, client: again)
                 }
@@ -1929,6 +1971,7 @@ final class OfflineLibrary {
             }
         } catch {
             recordFailure(id, message: String(localized: "Churn couldn't remove the incomplete download. Try again."))
+            onSettled?()
             return
         }
 
@@ -1937,6 +1980,7 @@ final class OfflineLibrary {
                                                        runtimeTicks: title.runtimeTicks)
             if let warning = storageWarning(for: request) {
                 recordFailure(id, message: warning.failureMessage)
+                onSettled?()
                 return
             }
         }
@@ -2229,6 +2273,11 @@ private final class SessionEvents: NSObject, AVAssetDownloadDelegate, URLSession
     }
 
     // Both
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        guard let identifier = session.configuration.identifier else { return }
+        MainActor.assumeIsolated { library?.eventsDelivered(identifier) }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         if task is AVAssetDownloadTask {
             let key = key(session, task)

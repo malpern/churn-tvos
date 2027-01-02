@@ -101,9 +101,9 @@ struct PhoneApp: App {
 			await refreshInBackground()
 		}
         // A download ended with the app closed.
-        .backgroundTask(.urlSession(matching: { _ in true })) { _ in
+        .backgroundTask(.urlSession(matching: { _ in true })) { session in
             guard !UnitTests.running else { return }
-            await model.continueSavingInBackground()
+            await model.continueSavingInBackground(session)
         }
 	}
 

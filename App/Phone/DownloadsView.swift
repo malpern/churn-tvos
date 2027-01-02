@@ -209,9 +209,11 @@ private struct SavedDownloadsView: View {
                     ShelfTitle(LocalizedStringKey(show.name))
                 }
             }
-            if !model.queuedEpisodes.isEmpty {
+            // One that failed before has its row above, which says so.
+            let waiting = model.queuedEpisodes.filter { offline.title($0.id) == nil }
+            if !waiting.isEmpty {
                 Section {
-                    ForEach(model.queuedEpisodes) { QueuedRow(episode: $0) }
+                    ForEach(waiting) { QueuedRow(episode: $0) }
                 } header: {
                     ShelfTitle("Queued")
                 }
@@ -237,7 +239,7 @@ private struct SavedDownloadsView: View {
 
     private func remove(_ titles: [OfflineTitle], at offsets: IndexSet) {
         let ids = offsets.map { titles[$0].id }
-        Task { for id in ids { await offline.remove(id) } }
+        Task { for id in ids { await model.removeDownload(id) } }
     }
 }
 
@@ -336,6 +338,8 @@ struct SavedRow: View {
             Text(verbatim: [Format.episode(title.seasonNumber, title.episodeNumber),
                             title.bytes.map { $0.formatted(.byteCount(style: .file)) }]
                 .compactMap { $0 }.joined(separator: " · "))
+        case .failed where model.isQueued(title.id):
+            Text("Queued")
         case let .failed(message):
             Text("Didn't download: \(message) Tap to try again.")
         }
@@ -362,7 +366,7 @@ struct RemoveDownload: View {
         RowAction(full: stops ? String(localized: "Stop Download") : String(localized: "Remove Download"),
                   short: stops ? String(localized: "Stop") : String(localized: "Remove"),
                   symbol: stops ? "stop.circle" : "trash", role: role, swiped: swiped) {
-            Task { await model.offline.remove(title.id) }
+            Task { await model.removeDownload(title.id) }
         }
     }
 }
@@ -425,10 +429,10 @@ struct DownloadButton: View {
         .modifier(DownloadButtonStyle(compact: compact))
         .disabled(model.client == nil && title == nil)
         .accessibilityLabel(label(title))
+        .accessibilityHint(queued ? Text("Stops the download") : Text(verbatim: ""))
         .confirmationDialog(Text(confirmTitle(title)), isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button(title?.isReady == true ? "Remove Download" : "Stop Download", role: .destructive) {
-                model.unqueue([itemId])
-                Task { await model.offline.remove(itemId) }
+                Task { await model.removeDownload(itemId) }
             }
         }
     }
