@@ -254,7 +254,7 @@ struct SavedRow: View {
                 }
                 Spacer(minLength: 0)
                 if title.isReady {
-                    Image(systemName: "play.fill").foregroundStyle(Brand.quiet)
+                    PlaySymbol(itemId: title.id, color: Brand.quiet)
                 }
             }
             .contentShape(.rect)

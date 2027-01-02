@@ -15,6 +15,8 @@ final class StandInChurn: Sendable {
         case none
         /// Wi-Fi that leads nowhere: requests are taken and never answered.
         case silent
+        /// Online, but Churn is down: whatever it sits behind answers with errors.
+        case down
     }
 
     private struct State {
@@ -82,7 +84,7 @@ final class StandInChurn: Sendable {
                 if complete { connection.cancel() } else { self.read(connection, all) }
                 return
             }
-            guard self.state.withLock({ $0.mode }) == .good else { return }
+            guard [.good, .down].contains(self.state.withLock({ $0.mode })) else { return }
             Task { await self.answer(connection, request) }
         }
     }
@@ -108,6 +110,7 @@ final class StandInChurn: Sendable {
         let path = request.url!.path
         let method = request.httpMethod ?? "GET"
         state.withLock { $0.asked.append("\(method) \(path.replacingOccurrences(of: "/api/v1/", with: ""))") }
+        if state.withLock({ $0.mode }) == .down { return send(connection, head("502 Bad Gateway", "text/plain", 0)) }
         if path == "/movie.mp4" { return send(connection, movieAnswer(request), cutShort: method == "HEAD") }
         if path.hasPrefix("/pair/") { return send(connection, head("200 OK", "text/html", 9) + Data("Signed in".utf8)) }
         guard let (data, response) = try? await demo.send(request) else { return connection.cancel() }
@@ -133,7 +136,7 @@ final class StandInChurn: Sendable {
 
     private func send(_ connection: NWConnection, _ data: Data, cutShort: Bool = false) {
         // It can have gone silent while the answer was made.
-        guard state.withLock({ $0.mode }) == .good else { return }
+        guard [.good, .down].contains(state.withLock({ $0.mode })) else { return }
         let end = data.range(of: Data("\r\n\r\n".utf8))?.upperBound
         connection.send(content: cutShort ? data.prefix(upTo: end ?? data.endIndex) : data, completion: .contentProcessed { [weak self] _ in
             connection.cancel()

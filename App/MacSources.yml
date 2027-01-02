@@ -35,6 +35,7 @@ targetTemplates:
       - Shared/DemoServer.swift
       - Shared/DemoCatalogue.swift
       - Shared/QuietPlayer.swift
+      - Shared/CannotPlay.swift
       - Shared/FilmScan.swift
       - Shared/Services.swift
       - Shared/CaptionPreference.swift

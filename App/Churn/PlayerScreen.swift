@@ -19,7 +19,7 @@ struct PlayerScreen: View {
             Color.black
             if let problem = session.problem {
                 VStack(spacing: 24) {
-                    Text("Can't play \(request.title)").font(.title2)
+                    Text(verbatim: .cannotPlay(request.title)).font(.title2)
                     Text(problem).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Button("Close") { model.playing = nil }
                 }

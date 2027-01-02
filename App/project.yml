@@ -26,6 +26,7 @@ targets:
       - Shared/DemoServer.swift
       - Shared/DemoCatalogue.swift
       - Shared/QuietPlayer.swift
+      - Shared/CannotPlay.swift
       - Shared/FilmScan.swift
       # What the model reaches outside itself, so unit tests can replace it.
       - Shared/Services.swift
@@ -193,6 +194,7 @@ targets:
       - Shared/DemoServer.swift
       - Shared/DemoCatalogue.swift
       - Shared/QuietPlayer.swift
+      - Shared/CannotPlay.swift
       - Shared/Services.swift
       - Shared/CaptionPreference.swift
       - Shared/DownloadQualitySection.swift

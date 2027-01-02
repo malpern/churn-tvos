@@ -138,6 +138,51 @@ final class OfflineUITests: XCTestCase {
         resume.tap()
         XCTAssertTrue(app.alerts["You're Offline"].waitForExistence(timeout: 20), app.debugDescription)
         picture("play on bad wifi")
+        app.alerts.buttons["OK"].tap()
+
+        // Tapped again, Play shows it was heard while it asks once more. Just
+        // after a question went unanswered it says so at once instead.
+        let asking = app.buttons.matching(NSPredicate(format: "value == 'Checking the connection'")).firstMatch
+        var showed = false
+        for _ in 0..<12 where !showed {
+            resume.tap()
+            showed = asking.waitForExistence(timeout: 2)
+            if showed { picture("finding out") }
+            XCTAssertTrue(app.alerts["You're Offline"].waitForExistence(timeout: 20), app.debugDescription)
+            app.alerts.buttons["OK"].tap()
+        }
+        XCTAssertTrue(showed, "Nothing showed while Play asked Churn again")
+        XCTAssertFalse(asking.exists)
+    }
+
+    /// A page opened while Churn is down fills in when it's back, untouched.
+    func testAPageThatFailedFillsInByItself() throws {
+        try signIn()
+        // A show's page forgets its trouble as soon as it asks again.
+        let show = app.buttons.matching(NSPredicate(format: "label == 'The Bear' AND value == '2022'")).firstMatch
+        for _ in 0..<4 where !show.isHittable { app.swipeUp() }
+        churn.connection(.down)
+        show.tap()
+        let season = app.buttons["Season"]
+        XCTAssertFalse(season.waitForExistence(timeout: 6))
+        picture("show with churn down")
+        churn.connection(.good)
+        XCTAssertTrue(season.waitForExistence(timeout: 20), app.debugDescription)
+        picture("show with churn back")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        openTab("Discover")
+        let learn = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Learn Something'")).firstMatch
+        XCTAssertTrue(learn.waitForExistence(timeout: 20), app.debugDescription)
+        churn.connection(.down)
+        learn.tap()
+        XCTAssertTrue(app.navigationBars["Learn Something"].waitForExistence(timeout: 10))
+        let row = app.staticTexts["Popular documentaries"]
+        XCTAssertFalse(row.waitForExistence(timeout: 6))
+        picture("churn down")
+        churn.connection(.good)
+        XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
+        picture("churn back")
     }
 
     // MARK: Steps

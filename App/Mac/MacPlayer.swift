@@ -113,7 +113,7 @@ struct MacPlayerWindow: View {
                 activity.webpageURL = model.client?.baseURL
                 activity.isEligibleForHandoff = true
             }
-            .alert(Text("Can't play \((playback.current ?? request).title)"), isPresented: .constant(problem != nil)) {
+            .alert(Text(verbatim: .cannotPlay((playback.current ?? request).title)), isPresented: .constant(problem != nil)) {
                 Button("OK") { dismiss() }
             } message: {
                 Text(verbatim: problem ?? "")

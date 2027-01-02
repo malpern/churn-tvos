@@ -160,6 +160,35 @@ struct Loading<Title: Hashable>: Hashable {
     init(_ title: Title, _ model: PhoneModel) { (self.title, online, session) = (title, !model.isOffline, model.signOuts) }
 }
 
+/// Loads a page, and again by itself when Churn is back if it couldn't. A page
+/// that has what it needs is left alone.
+private struct LoadsPage<Title: Hashable>: ViewModifier {
+    private struct Attempt: Hashable { let page: Loading<Title>, count: Int }
+    private struct Trouble: Hashable { let attempt: Attempt, failed: Bool }
+
+    @Environment(PhoneModel.self) private var model
+    let title: Title, failed: Bool
+    let load: @MainActor () async -> Void
+    @State private var count = 0
+
+    func body(content: Content) -> some View {
+        let attempt = Attempt(page: Loading(title, model), count: count)
+        content
+            .task(id: attempt) { await load() }
+            // Only asks for another load: loading can clear `failed`, which ends this.
+            .task(id: Trouble(attempt: attempt, failed: failed)) {
+                if failed, await model.churnCameBack() { count += 1 }
+            }
+    }
+}
+
+extension View {
+    /// - Parameter failed: the page is missing what it asked Churn for.
+    func loads(_ title: some Hashable, failed: Bool, _ load: @escaping @MainActor () async -> Void) -> some View {
+        modifier(LoadsPage(title: title, failed: failed, load: load))
+    }
+}
+
 /// An empty page whose contents only Churn knows, until it answers.
 struct WaitingForChurn: View {
     @Environment(PhoneModel.self) private var model
@@ -265,6 +294,10 @@ extension View {
     func dimmed(_ isDimmed: Bool) -> some View { modifier(Dimmed(isDimmed: isDimmed)) }
 
     #if os(iOS)
+    /// Over a picture with no play symbol of its own: Play was heard, and
+    /// whether this can play is being found out.
+    func showsFindingOut(_ itemId: String?) -> some View { modifier(FindingOutOverlay(itemId: itemId)) }
+
     /// Says why something didn't play offline, and offers what would.
     func saysWhatNeedsAConnection(seeSaved: @escaping @MainActor () -> Void) -> some View {
         modifier(NeedsConnectionAlert(seeSaved: seeSaved))
@@ -277,6 +310,45 @@ extension View {
 }
 
 #if os(iOS)
+/// The play symbol, or a small spinner in its place while whether the title
+/// can play is being found out.
+struct PlaySymbol: View {
+    @Environment(PhoneModel.self) private var model
+    let itemId: String
+    /// As the symbol itself: a spinner takes the button's tint, and would vanish into it.
+    var color = Brand.text
+
+    var body: some View {
+        let isFindingOut = model.findingOut == itemId
+        // Hidden, not gone: nothing beside it moves.
+        Image(systemName: "play.fill")
+            .foregroundStyle(color)
+            .opacity(isFindingOut ? 0 : 1)
+            .overlay { if isFindingOut { FindingOutSpinner(color: color) } }
+    }
+}
+
+private struct FindingOutSpinner: View {
+    var color = Brand.text
+
+    var body: some View {
+        ProgressView().controlSize(.small).tint(color).accessibilityLabel(Text("Checking the connection"))
+    }
+}
+
+private struct FindingOutOverlay: ViewModifier {
+    @Environment(PhoneModel.self) private var model
+    let itemId: String?
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if let itemId, model.findingOut == itemId {
+                FindingOutSpinner().padding(14).glassEffect(.regular, in: .circle)
+            }
+        }
+    }
+}
+
 private struct NeedsConnectionAlert: ViewModifier {
     @Environment(PhoneModel.self) private var model
     let seeSaved: @MainActor () -> Void

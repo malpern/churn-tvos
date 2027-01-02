@@ -150,6 +150,30 @@ import Testing
         #expect(rig.model.playing?.itemId == "j1")
     }
 
+    /// Churn restarting behind its web address, which answers with errors meanwhile.
+    @Test func aPageThatFailedWhileChurnWasDownHearsItIsBack() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET auth/session", status: 502, [:])
+        let waits = Mutex(0)
+        let back = await rig.model.churnCameBack { _ in
+            let count = waits.withLock { $0 += 1; return $0 }
+            if count == 3 { rig.churn.answer("GET auth/session", ["authenticated": true, "user": StubChurn.sam]) }
+        }
+        #expect(back)
+        #expect(waits.withLock { $0 } == 3)
+    }
+
+    /// Its trouble is its own: asking again would only repeat it, and a show from search adds itself.
+    @Test func aPageThatFailedWhileChurnAnswersIsNotAskedForAgain() async {
+        let rig = await PhoneRig.ready()
+        #expect(await rig.model.churnCameBack { _ in Issue.record("Nothing to wait for") } == false)
+    }
+
+    @Test func aTitleWithNoNameStillSaysSomething() {
+        #expect(String.cannotPlay("") == "Can't play this")
+        #expect(String.cannotPlay("Arrival") == "Can't play Arrival")
+    }
+
     /// Looking for the library is work for Churn: not every few seconds.
     @Test func aLibraryThatFailsIsLeftAMinuteWhileChurnAnswers() async {
         let rig = await PhoneRig.ready()
@@ -962,6 +986,38 @@ import Testing
         await rig.model.askingToPlay?.value
         #expect((rig.model.playing?.itemId == "j1") == back)
         #expect((rig.model.needsConnection == nil) == back)
+    }
+
+    /// Only a wait long enough to wonder about shows, and only on the latest title.
+    @Test func playShowsItIsFindingOutOnceThatTakesAWhile() async {
+        let rig = await PhoneRig.ready()
+        rig.churn.offline = true
+        await rig.model.checkConnection()
+        rig.churn.offline = false
+        rig.model.missed = .now - .seconds(3600)
+        let answer = AsyncStream<Void>.makeStream()
+        _ = rig.churn.suspend("GET auth/session", until: answer.stream)
+        let wait = AsyncStream<Void>.makeStream()
+        rig.model.beforeFindingOutShows = { for await _ in wait.stream { break } }
+        rig.model.play(PlayRequest(itemId: "j1", title: "Arrival"))
+        #expect(rig.model.findingOut == nil)
+        wait.continuation.finish()
+        await shown("j1", rig.model)
+        let first = rig.model.askingToPlay
+        rig.model.play(PlayRequest(itemId: "j2", title: "Dune"))
+        #expect(rig.model.findingOut == nil)
+        await shown("j2", rig.model)
+        answer.continuation.finish()
+        await first?.value
+        await rig.model.askingToPlay?.value
+        #expect(rig.model.findingOut == nil)
+        #expect(rig.model.playing?.itemId == "j2")
+    }
+
+    private func shown(_ id: String, _ model: PhoneModel) async {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while model.findingOut != id, .now < deadline { await Task.yield() }
+        #expect(model.findingOut == id)
     }
 
     @Test(arguments: [false, true]) func aTrailerOrTheTVIsNotFollowedByATitleStillAsking(onTV: Bool) async {
