@@ -28,6 +28,16 @@ func ok(_ body: String) -> FakeTransport.Canned { .init(status: 200, body: body)
 let base = URL(string: "https://churn.example.net")!
 
 @Suite struct AddressParsing {
+    @Test func churnBeingDownIsSaidPlainly() {
+        func said(_ status: Int, code: String? = nil, _ message: String? = nil) -> String? {
+            ChurnError.http(status: status, code: code, message: message).errorDescription
+        }
+        for status in 502...504 { #expect(said(status) == "Churn isn't answering right now.") }
+        // Churn's own words, and trouble inside Churn, are not that.
+        #expect(said(502, code: "upstream", "Radarr didn't answer.") == "Radarr didn't answer.")
+        #expect(said(500) == "The server answered HTTP 500.")
+    }
+
     @Test(arguments: [
         ("churn.example.net", "https://churn.example.net"),
         ("  http://192.168.1.5:4000/  ", "http://192.168.1.5:4000"),

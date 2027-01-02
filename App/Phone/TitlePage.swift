@@ -337,7 +337,7 @@ struct TitlePage: View {
                         .frame(height: 30)
                 }
                 // A button's label says nothing of its icon.
-                .accessibilityValue(model.findingOut == choice.request.itemId ? Text("Checking the connection") : Text(verbatim: ""))
+                .accessibilityValue(Text("Checking the connection"), isEnabled: model.findingOut == choice.request.itemId)
                 .buttonStyle(.glassProminent)
                 .tint(Brand.peach)
                 .foregroundStyle(.black)
