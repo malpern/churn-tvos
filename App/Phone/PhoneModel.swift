@@ -1264,8 +1264,8 @@ final class PhoneModel {
     private func start(_ episode: QueuedEpisode) async {
         let session = signOuts
         // The app is woken only briefly when a download ends while it's closed.
-        let time = UIApplication.shared.beginBackgroundTask()
-        defer { UIApplication.shared.endBackgroundTask(time) }
+        let time = BackgroundTime()
+        defer { time.end() }
         let settled = await save(episode, session: session)
         guard session == signOuts else { return }
         startingQueued[episode.id] = nil

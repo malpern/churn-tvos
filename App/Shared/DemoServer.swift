@@ -63,7 +63,7 @@ final class DemoServer: HTTPTransport {
     /// TheTVDB. Off in tests, which never touch the network.
     let artwork: Bool
 
-    /// A UI test's own movie, played and downloaded as Paddington 2
+    /// A UI test's own movie, played and downloaded as Paddington 2 and every episode
     /// (CHURN_DEMO_MOVIE, an address on this machine), so it needs no internet.
     private let movie: String?
 
@@ -422,6 +422,10 @@ final class DemoServer: HTTPTransport {
             if index + 1 < DemoTitle.episodes.count {
                 let n = DemoTitle.episodes[index + 1]
                 item["nextEpisode"] = ["id": n.id, "name": n.title, "seasonNumber": n.season, "episodeNumber": n.number]
+            }
+            if let movie {
+                item["streamUrl"] = movie
+                item["playbackMethod"] = "direct"
             }
         } else {
             let film = Self.library.first { $0["id"] as? String == id }

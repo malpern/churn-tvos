@@ -546,6 +546,66 @@ final class PhoneUITests: XCTestCase {
         attach(app, "swiped")
     }
 
+    /// The server holds every download halfway, so two stay under way and the
+    /// third goes on waiting.
+    func testASeasonIsDownloadedTwoAtATimeAndStopped() throws {
+        let movie = try TestMovie(.halfThenHeld)
+        defer { movie.server.stop() }
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
+        app.buttons["The Bear"].firstMatch.tap()
+        openSeasonMenu(app, choosing: "Download Season 2 to \(device)", picture: "season menu")
+
+        let downloading = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Downloading'"))
+        XCTAssertTrue(eventually { downloading.count == 2 && app.buttons["Queued"].exists }, app.debugDescription)
+        XCTAssertTrue(eventually { movie.server.isHolding }, "The downloads never reached the server.")
+        attach(app, "season downloading")
+
+        openTab("Downloads", in: app)
+        let here = app.segmentedControls.firstMatch.buttons["On This \(device)"]
+        XCTAssertTrue(here.waitForExistence(timeout: 10))
+        if !here.isSelected { here.tap() }
+        XCTAssertTrue(app.staticTexts["Queued"].waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "season in Downloads")
+
+        openTab("Home", in: app)
+        if !app.buttons["Season"].exists { app.buttons["The Bear"].firstMatch.tap() }
+        openSeasonMenu(app, choosing: "Stop Downloading Season 2", picture: "season menu while downloading")
+        XCTAssertTrue(eventually { downloading.count == 0 && !app.buttons["Queued"].exists }, app.debugDescription)
+        XCTAssertTrue(eventually { !movie.server.isHolding }, "A download went on after the season was stopped.")
+    }
+
+    func testASavedSeasonIsRemoved() throws {
+        let movie = try TestMovie()
+        defer { movie.server.stop() }
+        let app = signedIn(.portrait, ["CHURN_DEMO_MOVIE": movie.address])
+        app.buttons["The Bear"].firstMatch.tap()
+        openSeasonMenu(app, choosing: "Download Season 2 to \(device)")
+        let saved = app.buttons.matching(NSPredicate(format: "label == 'Downloaded'"))
+        XCTAssertTrue(eventually(30) { saved.count == 3 }, app.debugDescription)
+        attach(app, "season saved")
+
+        openSeasonMenu(app, choosing: "Remove Season 2 from \(device)", picture: "season menu when saved")
+        let remove = app.buttons["Remove 3 Downloads"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "asked before removing")
+        remove.tap()
+        XCTAssertTrue(eventually { saved.count == 0 }, app.debugDescription)
+        XCTAssertTrue(app.buttons["Season"].exists, "The show's page closed.")
+    }
+
+    private var device: String { isPad ? "iPad" : "iPhone" }
+
+    private func openSeasonMenu(_ app: XCUIApplication, choosing choice: String, picture: String? = nil) {
+        XCTAssertTrue(app.buttons["Season"].waitForExistence(timeout: 10), app.debugDescription)
+        let more = app.buttons["More"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 5), app.debugDescription)
+        more.tap()
+        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", choice)).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        if let picture { attach(app, picture) }
+        item.tap()
+    }
+
     private func attach(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name

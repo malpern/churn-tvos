@@ -88,6 +88,7 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | | Getting movies and shows, On Its Way, ready notices, background checks | `PhoneGettingTests`, `PhoneOnItsWayTests`, `PhoneBackgroundTests` |
 | | Preview action contrast in both appearances and wrapped titles at the minimum grid width | `MoviePreviewTests` |
 | | Downloads for offline, when to update the Live Activity | `OfflineLibraryTests`, `LiveActivityTests` |
+| | Saving a season: order, two at a time, failures, no connection, space, relaunch, signing out | `SeasonSavesTests` |
 | | Without a connection: opening, noticing, what still plays, coming back | `WithoutConnectionTests` |
 | | The demo Churn | `DemoServerTests` |
 | | When Today in Fiction opens a title directly; which Downloads section opens | `TodayInFictionTests` |
@@ -169,6 +170,8 @@ minute or more before every tap. A test that types a key asks for the same
 | Open a show waiting in On Its Way and find its seasons | `testAShowOnItsWayOpensItsSeasons` (also on Apple TV) | both |
 | Play a movie, see its picture, close it, and Resume is offered | `testPlayingAMovieThenGoingOnFromThere` | both |
 | Download a movie, stop it partway, and nothing is left | `testStoppingADownloadRemovesIt` | both |
+| Download a season from its menu: two at a time, the rest queued, then stop them all | `testASeasonIsDownloadedTwoAtATimeAndStopped` | both |
+| Take a saved season off the device, after being asked | `testASavedSeasonIsRemoved` | both |
 | Opened with no connection: says so, plays what's saved, and comes back by itself | `OfflineUITests.testOpeningWithNoConnection` | both |
 | The connection goes while the app is open: Home, Play, Downloads, Discover and Search | `OfflineUITests.testLosingTheConnection` | both |
 | Wi-Fi that answers nothing: the app still opens, Play says why it can't, and shows it is asking again | `OfflineUITests.testWiFiThatGoesNowhere` | both |
