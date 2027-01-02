@@ -48,7 +48,7 @@ struct LibraryControls: View {
     }
 
     @ViewBuilder private func controls(stacked: Bool) -> some View {
-        Text(count == 1 ? "1 title" : "\(count) titles").foregroundStyle(.secondary)
+        Text(count == 1 ? "1 title" : "\(count) titles").foregroundStyle(Brand.quiet)
         if !stacked { Spacer() }
         #if os(tvOS)
         Button("Search & Filter", systemImage: filtered ? "line.3.horizontal.decrease.circle.fill" : "magnifyingglass") {

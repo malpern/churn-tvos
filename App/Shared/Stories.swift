@@ -25,7 +25,7 @@ struct StoriesShelf: View {
         // A VStack, not a Group: an empty Group's task would never run.
         VStack(alignment: .leading, spacing: 10) {
             if !stories.isEmpty {
-                Text("Stories").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text("Stories").heading(.shelf).accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, margin)
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: Self.spacing) {
@@ -91,7 +91,7 @@ struct StoryCard: View {
                 }
                 Text(verbatim: story.title).font(.headline).lineLimit(2)
                 if let subtitle = story.subtitle {
-                    Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(verbatim: subtitle).font(.caption).foregroundStyle(Brand.quiet).lineLimit(2)
                 }
             }
             .multilineTextAlignment(.leading)
@@ -316,7 +316,7 @@ struct StoryContents: View {
             VStack(alignment: .leading, spacing: 6) {
                 StoryImage(path: path).clipShape(.rect(cornerRadius: 14))
                 let line = [caption, credit].compactMap(\.self).joined(separator: " ")
-                if !line.isEmpty { Text(verbatim: line).font(.caption).foregroundStyle(.secondary) }
+                if !line.isEmpty { Text(verbatim: line).font(.caption).foregroundStyle(Brand.quiet) }
             }
         case .titles(let keys):
             titles(story.titles(for: keys))
@@ -326,7 +326,7 @@ struct StoryContents: View {
     }
 
     private func heading(_ text: Text) -> some View {
-        text.font(.title2.bold())
+        text.heading(.part)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
             .padding(.top, Self.spacing)
@@ -359,16 +359,16 @@ private struct StoryHeader: View {
             if story.imageUrl != nil || keepsPlace {
                 StoryImage(path: story.imageUrl).clipShape(.rect(cornerRadius: 14))
                 if let caption = story.imageCaption {
-                    Text(verbatim: caption).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: caption).font(.caption).foregroundStyle(Brand.quiet)
                 }
             }
             if let kicker = story.kicker {
                 Text(verbatim: kicker).font(.subheadline.weight(.semibold)).textCase(.uppercase).foregroundStyle(.tint)
                     .padding(.top, 6)
             }
-            Text(verbatim: story.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text(verbatim: story.title).heading(.page).accessibilityAddTraits(.isHeader)
             if let subtitle = story.subtitle {
-                Text(verbatim: subtitle).font(.title3).foregroundStyle(.secondary)
+                Text(verbatim: subtitle).font(.title3).foregroundStyle(Brand.quiet)
             }
             if !isBeingWritten { StoryCount(story: story) }
             StoryCredit(story: story)
@@ -424,7 +424,7 @@ struct StoryCredit: View {
             }
         }
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Brand.quiet)
     }
 
     private static func date(_ value: String) -> String {
@@ -538,7 +538,7 @@ struct StoryTitleRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: result.title).font(.headline)
                 if let year = result.year {
-                    Text(verbatim: String(year)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: String(year)).font(.subheadline).foregroundStyle(Brand.quiet)
                 }
                 status.font(.subheadline)
             }
@@ -561,12 +561,12 @@ struct StoryTitleRow: View {
         let status = model.status(of: result)
         #endif
         if isWatched {
-            Label("Watched", systemImage: "checkmark").foregroundStyle(.secondary)
+            Label("Watched", systemImage: "checkmark").foregroundStyle(Brand.quiet)
         } else if item != nil {
             Label("In your library", systemImage: "checkmark.circle.fill").foregroundStyle(.tint)
         } else if let status {
             #if os(tvOS)
-            status.text.foregroundStyle(.secondary)
+            status.text.foregroundStyle(Brand.quiet)
             #else
             status.text.foregroundStyle(status.tint)
             #endif

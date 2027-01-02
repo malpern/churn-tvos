@@ -27,7 +27,7 @@ struct WaitingForPhoneView: View {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(mac == nil ? "Check that your iPhone shows this code." : "Check that your Mac shows this code.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Brand.quiet)
             }
             .font(.callout)
             Button("Cancel") { model.stopWaitingForPhone() }

@@ -61,6 +61,10 @@
 		<string>com.malpern.churn.title</string>
 		<string>com.malpern.churn.watching</string>
 	</array>
+	<key>UIAppFonts</key>
+	<array>
+		<string>SpaceGrotesk-SemiBold.ttf</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

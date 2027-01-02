@@ -91,6 +91,7 @@ shares the iPhone's model, so `ChurnMacTests` runs the iPhone tests on macOS as 
 | | Without a connection: opening, noticing, what still plays, coming back | `WithoutConnectionTests` |
 | | The demo Churn | `DemoServerTests` |
 | | When Today in Fiction opens a title directly; which Downloads section opens | `TodayInFictionTests` |
+| | The look: heading font, readable colors, buttons that stack at large text | `LookTests` |
 | | Links, Siri, Spotlight and Handoff: where they go, another Churn's refused | `DestinationTests` |
 | Mac | The window's sidebar, pages per section, ⌘1 to ⌘5, Find | `MacNavigatorTests` |
 | Mac | Native elapsed time, keyboard focus after seeks, full-screen exit and idle controls | `PlaybackRegressionTests`, `PlayerSeekTests` |

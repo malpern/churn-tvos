@@ -64,7 +64,7 @@ struct SignInView: View {
             case .launching, .finding, .ready:
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("Looking for Churn…").foregroundStyle(.secondary)
+                    Text("Looking for Churn…").foregroundStyle(Brand.quiet)
                 }
                 .frame(height: 52)
             case .address:
@@ -75,7 +75,7 @@ struct SignInView: View {
                 VStack(spacing: 12) {
                     signInButton(url, waiting: true)
                     Text("Continue in Churn's page to finish.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(Brand.quiet)
                 }
             case let .waitingForPhone(url, code):
                 WaitingForPhoneView(code: code, mac: HomeChurn.macName(url))
@@ -128,7 +128,7 @@ struct SignInView: View {
                     .disabled(waiting)
             }
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Brand.quiet)
         }
     }
 
@@ -150,7 +150,7 @@ struct SignInView: View {
                 .glassEffect(.regular.interactive(), in: .capsule)
             Text("The address you open Churn at in Safari, or the name of the Mac it’s on, like living-room.local.")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Brand.quiet)
             Button {
                 Task { await model.connect() }
             } label: {

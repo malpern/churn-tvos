@@ -72,7 +72,7 @@ struct DownloadsView: View {
                         .padding(.vertical, 8)
                         .frame(maxWidth: layout.readableWidth ?? .infinity)
                         .frame(maxWidth: .infinity)
-                        .background(.background)
+                        .background(Brand.page)
                 }
             }
             .alert("Couldn’t reset downloads. Reopen Churn and try again.",isPresented:$resetFailed) {}
@@ -127,13 +127,13 @@ private struct SavedDownloadsView: View {
 							VStack(alignment: .leading) {
 								Text(verbatim: "\(request.name) · S\(request.season) E\(request.number)")
 								if let issue {
-									Text(verbatim: issue).font(.caption).foregroundStyle(.secondary)
+									Text(verbatim: issue).font(.caption).foregroundStyle(Brand.quiet)
 								} else {
 									let state: LocalizedStringKey = !model.downloadWiFi ? "Waiting for Wi-Fi" :
 										request.itemID == nil ? "Waiting for Library" :
 										model.startingEpisodes.contains(request.id) ? "Preparing" : "Queued"
 									Text(state)
-										.font(.caption).foregroundStyle(.secondary)
+										.font(.caption).foregroundStyle(Brand.quiet)
 								}
 							}
 							Spacer()
@@ -168,11 +168,11 @@ private struct SavedDownloadsView: View {
 							VStack(alignment: .leading) {
 								Text(verbatim: label)
 								if let issue = model.failedRequests[request.id] ?? offline.problems[request.itemId] {
-									Text(verbatim: issue).foregroundStyle(.secondary).font(.caption)
+									Text(verbatim: issue).foregroundStyle(Brand.quiet).font(.caption)
 								} else {
 									let state: LocalizedStringKey = movie == nil ? "Waiting for Library" : (model.downloadWiFi ? "Queued" : "Waiting for Wi-Fi")
 									Text(state)
-										.foregroundStyle(.secondary).font(.caption)
+										.foregroundStyle(Brand.quiet).font(.caption)
 								}
 							}
 							Spacer()
@@ -217,6 +217,7 @@ private struct SavedDownloadsView: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         // On a large screen, rows as wide as you'd read, not the whole screen.
         .frame(maxWidth: layout.readableWidth ?? .infinity)
         .overlay {
@@ -246,14 +247,14 @@ struct SavedRow: View {
                     .frame(width: title.isEpisode ? 112 : 56)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: heading).font(.body.weight(.semibold)).lineLimit(2)
-                    detail.font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    detail.font(.footnote).foregroundStyle(Brand.quiet).lineLimit(2)
                     if case let .downloading(progress) = title.state {
                         ProgressView(value: progress).tint(Brand.accent)
                     }
                 }
                 Spacer(minLength: 0)
                 if title.isReady {
-                    Image(systemName: "play.fill").foregroundStyle(.secondary)
+                    Image(systemName: "play.fill").foregroundStyle(Brand.quiet)
                 }
             }
             .contentShape(.rect)
@@ -436,7 +437,7 @@ private struct DownloadButtonStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         if compact {
-            content.buttonStyle(.plain).foregroundStyle(.secondary)
+            content.buttonStyle(.plain).foregroundStyle(Brand.quiet)
         } else {
             content.buttonStyle(.plain)
         }
@@ -456,10 +457,10 @@ struct DownloadStorageSheet: View {
                     Text(verbatim: prompt.request.title)
                     if let available = prompt.availableBytes {
                         Text("About \(space(prompt.requiredBytes)) needed · \(space(available)) available for downloads")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Brand.quiet)
                     } else {
                         Text("Churn couldn't check the available storage. Try the download again in a moment.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Brand.quiet)
                     }
                 }
                 if prompt.removals.isEmpty {

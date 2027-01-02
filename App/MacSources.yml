@@ -68,4 +68,5 @@ targetTemplates:
       - Shared/Commentary.swift
       - Shared/Trailers.swift
       - Shared/TrailerWait.swift
+      - Shared/Look.swift
       - Shared/Ratings.xcassets

@@ -24,7 +24,7 @@ struct CriticsRow: View {
                             ScoreMark(audience, by: .audience, size: 16)
                             split.text
                         }
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(Brand.quiet)
                     }
                 }
                 .padding(.horizontal, metrics.margin)
@@ -45,10 +45,10 @@ struct CriticsRow: View {
                 HStack(spacing: 8) {
                     Text("Critics")
                     if let critics = ratings.critics { ScoreMark(critics, by: .critics) }
-                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Brand.quiet)
                         .accessibilityHidden(true)
                 }
-                .font(.title3.bold())
+                .heading(.shelf)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -56,7 +56,7 @@ struct CriticsRow: View {
             .accessibilityAddTraits([.isHeader, .isButton])
             .accessibilityHint(Text("Shows every score"))
         } else {
-            Text("Critics").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text("Critics").heading(.shelf).accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -69,7 +69,7 @@ struct CriticsRow: View {
                             Text(verbatim: "“\(review.text)”").font(.callout).lineLimit(5)
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
-                            Text(verbatim: review.byline).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(verbatim: review.byline).font(.caption).foregroundStyle(Brand.quiet).lineLimit(1)
                         }
                         .padding(14)
                         .frame(width: 270, alignment: .leading)
@@ -138,7 +138,7 @@ private struct RatingsSheet: View {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(verbatim: "“\(review.text)”").foregroundStyle(.primary)
                                         .multilineTextAlignment(.leading)
-                                    Text(verbatim: review.byline).font(.caption).foregroundStyle(.secondary)
+                                    Text(verbatim: review.byline).font(.caption).foregroundStyle(Brand.quiet)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(.rect)
@@ -171,7 +171,7 @@ private struct RatingsSheet: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 name
-                if let detail { detail.font(.caption).foregroundStyle(.secondary) }
+                if let detail { detail.font(.caption).foregroundStyle(Brand.quiet) }
             }
             Spacer()
             score().font(.headline)
@@ -197,7 +197,7 @@ struct FilmIdeasRow: View {
                     ForEach(ideas) { idea in
                         VStack(alignment: .leading, spacing: 6) {
                             DiscoverCard(result: idea.result)
-                            Text(verbatim: idea.reason).font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: idea.reason).font(.caption).foregroundStyle(Brand.quiet)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(width: metrics.cardWidth)
@@ -225,9 +225,9 @@ struct FilmIdeasRow: View {
             .buttonStyle(.bordered)
             .disabled(request.asking)
             if request.asking {
-                Text("This can take half a minute.").font(.footnote).foregroundStyle(.secondary)
+                Text("This can take half a minute.").font(.footnote).foregroundStyle(Brand.quiet)
             } else if let problem = request.problem {
-                problem.font(.footnote).foregroundStyle(.secondary)
+                problem.font(.footnote).foregroundStyle(Brand.quiet)
             }
         }
     }
@@ -258,7 +258,7 @@ struct TitleNotesRow: View {
                         ProgressView().controlSize(.small)
                         if notes.why == nil { Text("Reading about it…") } else { Text("Writing…") }
                     }
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(Brand.quiet)
                     .accessibilityElement(children: .combine)
                 } else if let source = notes.source {
                     credit(source)
@@ -284,11 +284,11 @@ struct TitleNotesRow: View {
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Text("About This Film").font(.title3.bold())
-                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                        Text("About This Film").heading(.shelf)
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Brand.quiet)
                             .accessibilityHidden(true)
                     }
-                    (request.problem ?? Text("Why watch it, and what to notice")).font(.callout).foregroundStyle(.secondary)
+                    (request.problem ?? Text("Why watch it, and what to notice")).font(.callout).foregroundStyle(Brand.quiet)
                 }
                 .multilineTextAlignment(.leading)
                 .contentShape(.rect)
@@ -298,8 +298,8 @@ struct TitleNotesRow: View {
             .accessibilityAddTraits([.isHeader, .isButton])
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                Text("About This Film").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                if let problem = request.problem { problem.font(.callout).foregroundStyle(.secondary) }
+                Text("About This Film").heading(.shelf).accessibilityAddTraits(.isHeader)
+                if let problem = request.problem { problem.font(.callout).foregroundStyle(Brand.quiet) }
             }
         }
     }
@@ -310,7 +310,7 @@ struct TitleNotesRow: View {
             ForEach(notes) { note in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: note.heading).font(.callout.weight(.semibold))
-                    Text(verbatim: note.text).font(.callout).foregroundStyle(.secondary)
+                    Text(verbatim: note.text).font(.callout).foregroundStyle(Brand.quiet)
                 }
                 .accessibilityElement(children: .combine)
                 .transition(.opacity)
@@ -328,10 +328,10 @@ struct TitleNotesRow: View {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(verbatim: idea.result.title).font(.callout.weight(.semibold))
                                 if let year = idea.result.year {
-                                    Text(verbatim: String(year)).font(.callout).foregroundStyle(.secondary)
+                                    Text(verbatim: String(year)).font(.callout).foregroundStyle(Brand.quiet)
                                 }
                             }
-                            Text(verbatim: idea.reason).font(.callout).foregroundStyle(.secondary)
+                            Text(verbatim: idea.reason).font(.callout).foregroundStyle(Brand.quiet)
                         }
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
@@ -347,7 +347,7 @@ struct TitleNotesRow: View {
     }
 
     private func part(_ title: Text) -> some View {
-        title.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+        title.font(.subheadline.weight(.semibold)).foregroundStyle(Brand.quiet).accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder private func credit(_ source: TitleRatings.Source) -> some View {
@@ -359,6 +359,6 @@ struct TitleNotesRow: View {
                 text
             }
         }
-        .font(.caption).foregroundStyle(.secondary)
+        .font(.caption).foregroundStyle(Brand.quiet)
     }
 }

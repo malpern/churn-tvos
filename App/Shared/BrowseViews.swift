@@ -13,7 +13,7 @@ struct DiscoveryBrowseLinks: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Self.headingGap) {
-            Text("Browse").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text("Browse").heading(.shelf).accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.gap), count: isCompact ? 2 : 5), spacing: Self.gap) {
                 ForEach(BrowseSection.allCases) { section in
                     let subject = section.subject.flatMap { catalogue?.subjects([$0]).first }
@@ -244,7 +244,7 @@ struct DiscoveryBrowsePage: View {
                 case .curated(let browse):
                     ForEach(browse.shelves) { shelf in
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(shelf.title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                            Text(shelf.title).heading(.shelf).accessibilityAddTraits(.isHeader)
                             BrowsePosterGrid(results: shelf.results)
                         }
                     }
@@ -256,7 +256,7 @@ struct DiscoveryBrowsePage: View {
                 }
                 if let message = contents.retryMessage {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(message).foregroundStyle(.secondary)
+                        Text(message).foregroundStyle(Brand.quiet)
                         Button("Try Again") { reload += 1 }
                             .disabled(reloading)
                     }
@@ -321,7 +321,7 @@ struct DiscoveryBrowsePage: View {
 private struct EarlierBestPictureLinks: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Earlier Oscar Ceremonies").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text("Earlier Oscar Ceremonies").heading(.shelf).accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileWidth), spacing: 12)], spacing: 12) {
                 ForEach(BestPicturePeriod.earlier) { period in
                     BrowseYearsLink(period: period)

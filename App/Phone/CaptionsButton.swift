@@ -26,8 +26,10 @@ struct CaptionsButton: View {
 }
 
 /// A secondary action under Play: a round glass button with a short caption
-/// beneath, sharing a row with the others.
+/// beneath, sharing a row with the others. At the largest text sizes, where a
+/// caption can't fit, it is a wide button with its words beside the icon.
 struct ActionLabel<Icon: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let title: Text
     var highlighted = false
     let icon: Icon
@@ -39,6 +41,23 @@ struct ActionLabel<Icon: View>: View {
     }
 
     var body: some View {
+        if typeSize.isAccessibilitySize { wide } else { round }
+    }
+
+    private var wide: some View {
+        HStack(spacing: 12) {
+            icon.foregroundStyle(highlighted ? Brand.accent : .primary)
+            title.multilineTextAlignment(.center)
+        }
+        .font(.body)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .contentShape(.capsule)
+    }
+
+    private var round: some View {
         VStack(spacing: 6) {
             icon
                 .font(.title3)
@@ -47,7 +66,7 @@ struct ActionLabel<Icon: View>: View {
                 .glassEffect(.regular.interactive(), in: .circle)
             title
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Brand.quiet)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
         }
@@ -55,3 +74,28 @@ struct ActionLabel<Icon: View>: View {
         .contentShape(.rect)
     }
 }
+
+#if os(iOS)
+/// Buttons side by side, or one under another at the full width when the
+/// text is too large for their words to fit in a row.
+struct ActionRow<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.screenLayout) private var layout
+    /// Round buttons caption themselves in small text, so their row lasts longer.
+    var round = false
+    @ViewBuilder let content: (_ stacked: Bool) -> Content
+
+    private var stacked: Bool {
+        typeSize.isAccessibilitySize || (!round && !layout.isLarge && typeSize >= .xxLarge)
+    }
+
+    var body: some View {
+        let arrangement = stacked
+            ? AnyLayout(VStackLayout(spacing: 10))
+            : AnyLayout(HStackLayout(alignment: round ? .top : .center, spacing: round ? 4 : 10))
+        arrangement { content(stacked) }
+            .buttonSizing(stacked ? .flexible : .automatic)
+            .frame(maxWidth: stacked && layout.isLarge ? 420 : nil)
+    }
+}
+#endif

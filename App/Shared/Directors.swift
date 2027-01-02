@@ -57,7 +57,7 @@ struct DirectorsShelf: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("Directors").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text("Directors").heading(.shelf).accessibilityAddTraits(.isHeader)
             #if !os(tvOS)
             Spacer()
             NavigationLink(value: DirectorsRoute.directors) { Text("See All").font(.subheadline) }
@@ -118,7 +118,7 @@ struct DirectorsPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Self.spacing) {
                 #if os(tvOS)
-                Text("Directors").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("Directors").heading(.part).accessibilityAddTraits(.isHeader)
                 #endif
                 if let directors {
                     LazyVGrid(columns: Self.columns, spacing: Self.gap) {
@@ -193,10 +193,10 @@ private struct DirectorCard: View {
                 } else {
                     Text(verbatim: films.map(\.title).formatted(.list(type: .and, width: .narrow)))
                         .font(Self.filmsFont).lineLimit(3)
-                    Text(verbatim: director.title).font(Self.nameFont).foregroundStyle(.secondary)
+                    Text(verbatim: director.title).font(Self.nameFont).foregroundStyle(Brand.quiet)
                 }
                 if showsLine, let line = director.subtitle {
-                    Text(verbatim: line).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: line).font(.caption).foregroundStyle(Brand.quiet)
                 }
             }
             .multilineTextAlignment(.leading)

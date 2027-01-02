@@ -78,11 +78,11 @@ struct FindView: View {
                 if let guide = matches.guide { GuideOfferCard(offer: guide).padding(.horizontal, layout.margin) }
                 if model.isOffline {
                     Label("You're offline, so this is only what's in your library.", systemImage: "wifi.slash")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(Brand.quiet)
                         .padding(.horizontal, layout.margin)
                 } else if let problem = search.problem {
                     Label(problem, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(Brand.quiet)
                         .padding(.horizontal, layout.margin)
                 }
             }
@@ -125,7 +125,7 @@ struct LibraryCard: View {
         NavigationLink(value: Page.title(item)) {
             PosterCard(url: model.image(item.imageUrl) ?? model.image(item.id, width: 300), title: item.name,
                        symbol: item.type == .movie ? "film" : "tv", status: nil) {
-                Text(item.year.map(String.init) ?? "").foregroundStyle(.secondary)
+                Text(item.year.map(String.init) ?? "").foregroundStyle(Brand.quiet)
             }
         }
         .buttonStyle(.plain)
