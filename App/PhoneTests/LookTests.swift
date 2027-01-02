@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import ChurnAPI
 import Testing
 import UIKit
 @testable import Churn
@@ -27,7 +28,7 @@ import UIKit
     }
 
     /// "Trailer" and "Commentary" once broke mid-word at large text sizes.
-    @Test(arguments: [(DynamicTypeSize.large, false), (.xxLarge, true), (.accessibility3, true)])
+    @Test(arguments: [(DynamicTypeSize.large, false), (.xLarge, false), (.xxLarge, true), (.accessibility3, true)])
     func buttonsStackWhenTheirWordsCannotShareARow(size: DynamicTypeSize, stacks: Bool) throws {
         var told: Bool?
         let row = ActionRow { stacked -> AnyView in
@@ -37,6 +38,14 @@ import UIKit
         let height = try #require(ImageRenderer(content: row.environment(\.dynamicTypeSize, size)).uiImage).size.height
         #expect(told == stacks)
         #expect(height == (stacks ? 140 : 40))
+    }
+
+    /// On an iPad the row sits in a narrow column, so it gives way sooner.
+    @Test func buttonsStackSoonerBesideSomethingElse() throws {
+        let row = ActionRow { _ in ForEach(0..<3) { _ in Color.red.frame(width: 40, height: 40) } }
+            .environment(\.screenLayout, ScreenLayout(width: 820, regularWidth: true))
+            .environment(\.dynamicTypeSize, .xLarge)
+        #expect(try #require(ImageRenderer(content: row).uiImage).size.height == 140)
     }
 
     private func contrast(_ one: Color, _ other: Color) -> Double {

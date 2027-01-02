@@ -117,7 +117,7 @@ private struct SavedDownloadsView: View {
     private var offline: OfflineLibrary { model.offline }
 
     var body: some View {
-        List {
+        List { Group {
 			if !model.episodeSaves.isEmpty {
 				Section("Episodes") {
 					ForEach(model.episodeSaves) { request in
@@ -215,7 +215,7 @@ private struct SavedDownloadsView: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-        }
+        }.listRowBackground(Color.clear) }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         // On a large screen, rows as wide as you'd read, not the whole screen.

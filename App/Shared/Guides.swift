@@ -391,7 +391,7 @@ struct PictureCard: View {
             .overlay(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     title
-                        .font(isLarge ? .largeTitle.bold() : .headline)
+                        .font(isLarge ? Heading.page.font : .headline)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
                     if let subtitle {

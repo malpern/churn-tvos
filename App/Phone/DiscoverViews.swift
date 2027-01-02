@@ -41,6 +41,11 @@ struct PageView: View {
     let page: Page
 
     var body: some View {
+        // Here, not where it's opened, so every way in has the page's color.
+        content.onChurnPage()
+    }
+
+    @ViewBuilder private var content: some View {
         switch page {
         #if os(iOS)
         case let .library(kind): LibraryPage(kind: kind)
@@ -75,7 +80,7 @@ extension View {
     /// Opens the app's pages from links inside this stack.
     func opensPages() -> some View {
         onChurnPage()
-            .navigationDestination(for: Page.self) { PageView(page: $0).discoverMetrics().onChurnPage() }
+            .navigationDestination(for: Page.self) { PageView(page: $0).discoverMetrics() }
     }
 
     /// Pull to refresh that always finishes. SwiftUI can cancel the pull's own task when the
@@ -369,7 +374,7 @@ struct LearnBanner: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Label("Learn Something", systemImage: "graduationcap.fill")
-                        .heading(.shelf)
+                        .heading(.shelf, in: .white)
                     Text("Documentaries on science, space, history, music and more")
                         .font(.footnote).foregroundStyle(.white.opacity(0.85))
                         .lineLimit(2)
@@ -531,8 +536,7 @@ struct LearnSubjectPage: View {
                 .padding(.trailing, 24)
                 .accessibilityHidden(true)
             Label(topic.label, systemImage: topic.symbol)
-                .heading(.banner)
-                .foregroundStyle(.white)
+                .heading(.banner, in: .white)
                 .padding(20)
         }
         .frame(height: 160)

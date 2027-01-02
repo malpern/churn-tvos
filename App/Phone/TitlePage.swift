@@ -208,7 +208,7 @@ struct TitlePage: View {
             }
         }
         .overlay {
-            LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black.opacity(0.85), location: 1)],
+            LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: Brand.page.opacity(0.85), location: 1)],
                            startPoint: .top, endPoint: .bottom)
         }
         .accessibilityHidden(true)
@@ -250,7 +250,6 @@ struct TitlePage: View {
             }
             .overlay(alignment: .bottomLeading) {
                 titleBlock
-                    .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.4), radius: 8)
                     .padding(.horizontal, layout.margin)
             }
@@ -262,7 +261,7 @@ struct TitlePage: View {
     private var immersiveBackdrop: some View {
         backdropFill
             .overlay {
-                LinearGradient(colors: [.black.opacity(0.9), .black.opacity(0.4), .clear],
+                LinearGradient(colors: [Brand.page.opacity(0.9), Brand.page.opacity(0.4), .clear],
                                startPoint: .leading, endPoint: .trailing)
             }
             .ignoresSafeArea()

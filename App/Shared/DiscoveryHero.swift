@@ -91,7 +91,7 @@ struct DiscoveryThemeHero: View {
             if let feature {
                 DiscoveryHeroDetails(feature: feature, summary: summary)
             } else {
-                title.heading(.page)
+                title.heading(.page, in: .white)
                     .accessibilityAddTraits(.isHeader)
             }
         }
@@ -149,6 +149,8 @@ private struct DiscoveryHeroDetails: View {
             Text(verbatim: feature.result.title)
                 #if os(tvOS)
                 .font(.system(size: 60, weight: .bold))
+                #elseif os(iOS)
+                .heading(.page, in: .white)
                 #else
                 .font(.system(size: titleSize, weight: .bold))
                 #endif
