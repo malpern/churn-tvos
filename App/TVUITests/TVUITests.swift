@@ -742,6 +742,8 @@ final class TVUITests: XCTestCase {
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
         remote.press(.down)
         app.searchFields.firstMatch.typeText("dune")
+        // Discover, which was here before the results, has posters of it too.
+        XCTAssertTrue(app.buttons["Genres"].firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
         let dune = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Dune'")).firstMatch
         XCTAssertTrue(dune.waitForExistence(timeout: 10), app.debugDescription)
         press(.down, atMost: 8, toReach: dune)
