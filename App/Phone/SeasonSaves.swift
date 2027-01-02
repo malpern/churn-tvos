@@ -5,16 +5,33 @@ import Foundation
 /// An episode waiting its turn to be saved on this device, or a movie Churn is
 /// still getting ready.
 struct QueuedEpisode: Codable, Hashable, Identifiable {
-    /// Jellyfin's id, as for playback.
-    let id: String
+    /// Jellyfin's id, as for playback. A file Churn repackages gets a new one.
+    private(set) var id: String
     let seriesId: String?
     let show: String?
     let title: String
     let season: Int?
     let number: Int?
     let runtimeMinutes: Int?
+    /// What Radarr knows a movie by.
+    var tmdbId: Int? = nil
 
-    init(_ item: PlaybackItem, seriesId: String?) {
+    /// The same title in Jellyfin now, if it's there under another id.
+    func found(in show: ShowDetail) -> QueuedEpisode? {
+        moved(to: show.episodes.first { $0.playable && $0.seasonNumber == season && $0.episodeNumber == number }?.jellyfinId)
+    }
+    func found(in library: [LibraryItem]) -> QueuedEpisode? {
+        moved(to: library.first { $0.type == .movie && (tmdbId == nil ? $0.name == title : $0.tmdbId == tmdbId) }?.id)
+    }
+    private func moved(to new: String?) -> QueuedEpisode? {
+        guard let new, new != id else { return nil }
+        var moved = self
+        moved.id = new
+        return moved
+    }
+
+    init(_ item: PlaybackItem, seriesId: String?, tmdbId: Int? = nil) {
+        self.tmdbId = tmdbId
         id = item.id
         self.seriesId = seriesId
         show = item.seriesName

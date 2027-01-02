@@ -1216,6 +1216,8 @@ final class PhoneModel {
     /// Ones Churn is still getting ready, and when to ask again.
     @ObservationIgnored private var notReady: [String: Instant] = [:]
     @ObservationIgnored var notReadyPause: Duration = .seconds(30)
+    /// How often each wasn't in the library at all.
+    @ObservationIgnored private var timesMissing: [String: Int] = [:]
 
     func isQueued(_ id: String) -> Bool { queuedEpisodes.contains { $0.id == id } }
 
@@ -1265,7 +1267,41 @@ final class PhoneModel {
     /// Keeps a place for one Churn is still getting ready.
     private func saveWhenReady(_ item: PlaybackItem, seriesId: String?) {
         waitUntilReady(item.id)
-        if !isQueued(item.id) { queuedEpisodes.insert(QueuedEpisode(item, seriesId: seriesId), at: 0) }
+        if !isQueued(item.id) { queuedEpisodes.insert(
+            QueuedEpisode(item, seriesId: seriesId, tmdbId: movies.first { $0.id == item.id }?.tmdbId), at: 0) }
+    }
+
+    /// Churn repackaged the file, which gave it a new id. Says whether that's
+    /// settled: with no connection it isn't.
+    private func findAgain(_ episode: QueuedEpisode, client: ChurnClient, session: Int) async -> Bool {
+        let found: QueuedEpisode?
+        do {
+            if let seriesId = episode.seriesId {
+                found = episode.found(in: try await client.show(jellyfinId: seriesId))
+            } else {
+                found = episode.found(in: try await client.library().items)
+            }
+        } catch {
+            guard case ChurnError.http(404, _, _) = error else { return false }
+            found = nil
+        }
+        guard session == signOuts, let index = queuedEpisodes.firstIndex(where: { $0.id == episode.id }) else { return true }
+        if let found {
+            timesMissing[episode.id] = nil
+            if isQueued(found.id) || offline.hasTransferOrCopy(found.id) { queuedEpisodes.remove(at: index) }
+            else { queuedEpisodes[index] = found }
+            return true
+        }
+        // Jellyfin may still be reading it. After five minutes it's gone.
+        timesMissing[episode.id, default: 0] += 1
+        if timesMissing[episode.id, default: 0] < 10 {
+            waitUntilReady(episode.id)
+        } else {
+            timesMissing[episode.id] = nil
+            unqueue([episode.id])
+            offline.validationFailed(episode.id)
+        }
+        return true
     }
 
     /// The others go ahead of it meanwhile.
@@ -1320,6 +1356,7 @@ final class PhoneModel {
         // Its turn comes when that ends, and Churn hasn't failed to answer.
         guard !offline.isOccupied(episode.id) else { return false }
         var decided = false
+        var missing = false
         await offline.download(episode.id, seriesId: episode.seriesId, client: client, protecting: playing?.itemId, queued: true,
                                stillRequested: {
                                    let wanted = session == self.signOuts && self.isQueued(episode.id)
@@ -1335,7 +1372,10 @@ final class PhoneModel {
                                }, notReady: {
                                    decided = true
                                    self.waitUntilReady(episode.id)
-                               })
+                               }, missing: { missing = true })
+        if missing, session == signOuts, isQueued(episode.id) {
+            return await findAgain(episode, client: client, session: session)
+        }
         guard session == signOuts else { return false }
         // Stopped while it was being asked for, and perhaps wanted again since.
         if askedAgain.remove(episode.id) != nil || !isQueued(episode.id) { return true }
@@ -1362,6 +1402,10 @@ final class PhoneModel {
         if phase != .ready { await restoreBackgroundSession() }
         // The system wakes the app before it says which download ended.
         await offline.waitForEvents(session)
+        await saveQueuedInBackground()
+    }
+
+    private func saveQueuedInBackground() async {
         startQueuedEpisodes()
         while let next = startingQueued.values.first { await next.task.value }
     }
@@ -1833,6 +1877,7 @@ final class PhoneModel {
 		unanswered = [:]
 		askedAgain = []
 		notReady = [:]
+		timesMissing = [:]
 		downloadPhoneCode = nil
 		failedRequests = [:]
 		freshMovieRequests.removeAll()
@@ -2225,6 +2270,7 @@ final class PhoneModel {
 		if inTime(deadline) {
 			await prepareNetwork(until: deadline, path: path)
 			if generation == signOuts, inTime(deadline) { await checkQueuedDownloads(verified:generation,until:deadline) }
+			if generation == signOuts, inTime(deadline) { await saveQueuedInBackground() }
 		}
 		_ = await alerts
 	}

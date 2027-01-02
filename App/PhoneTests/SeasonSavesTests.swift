@@ -328,6 +328,54 @@ import Testing
         #expect(await eventually { underWay(rig) == ["m1"] && rig.model.queuedEpisodes.isEmpty })
     }
 
+    private func gone(_ id: String, _ churn: StubChurn) {
+        churn.answer("GET playback/items/\(id)", status: 404, ["error": ["code": "playback_item_not_found", "message": "Item not found"]])
+    }
+
+    /// As Jellyfin does it: the repackaged file is a new item, after a moment.
+    @Test func anEpisodeWithANewIdOnceReadyIsFoundAgain() async throws {
+        let rig = await rig()
+        rig.model.notReadyPause = .milliseconds(20)
+        gettingReady("e1", rig.churn)
+        #expect(rig.model.saveSeason(Array(try await season(rig).missing.prefix(1))) == nil)
+        #expect(await eventually { rig.churn.requested("GET playback/items/e1") })
+
+        gone("e1", rig.churn)
+        let looked = rig.churn.requests.filter { $0 == "GET library/shows/jellyfin/j3" }.count
+        #expect(await eventually { rig.churn.requests.filter { $0 == "GET library/shows/jellyfin/j3" }.count > looked + 1 })
+        #expect(rig.model.isQueued("e1") && rig.model.offline.problem("e1") == nil)
+
+        var show = Self.show
+        var episodes = try #require(show["episodes"] as? [[String: Any]])
+        episodes[0]["jellyfinId"] = "new1"
+        show["episodes"] = episodes
+        gettingReady("new1", rig.churn, false)
+        rig.churn.answer("GET library/shows/jellyfin/j3", show)
+        #expect(await eventually { underWay(rig) == ["new1"] && rig.model.queuedEpisodes.isEmpty })
+        #expect(rig.model.offline.problems.isEmpty)
+    }
+
+    @Test func aMovieWithANewIdOnceReadyIsFoundAgain() async throws {
+        let rig = await rig()
+        rig.model.notReadyPause = .milliseconds(20)
+        gettingReady("m1", rig.churn)
+        await rig.model.download("m1", seriesId: nil)?.value
+        gone("m1", rig.churn)
+        gettingReady("m2", rig.churn, false)
+        rig.churn.answer("GET library", ["state": "ok", "items": [["id": "m2", "name": "Arrived", "type": "Movie"]]])
+        #expect(await eventually { underWay(rig) == ["m2"] && rig.model.queuedEpisodes.isEmpty })
+    }
+
+    @Test func oneThatIsReallyGoneIsGivenUpOn() async throws {
+        let rig = await rig()
+        rig.model.notReadyPause = .milliseconds(5)
+        let first = try await season(rig).missing[0]
+        gone("e1", rig.churn)
+        #expect(rig.model.saveSeason([first]) == nil)
+        #expect(await eventually { rig.model.queuedEpisodes.isEmpty })
+        #expect(rig.model.offline.problem("e1") != nil)
+    }
+
     @Test func oneStillBeingMadeReadyCanBeStopped() async throws {
         let rig = await rig()
         rig.model.notReadyPause = .milliseconds(20)
