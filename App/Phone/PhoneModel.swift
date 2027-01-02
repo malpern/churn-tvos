@@ -1294,6 +1294,8 @@ final class PhoneModel {
             return true
         }
         guard isQueued(episode.id) else { return true }
+        // Its turn comes when that ends, and Churn hasn't failed to answer.
+        guard !offline.isOccupied(episode.id) else { return false }
         var decided = false
         await offline.download(episode.id, seriesId: episode.seriesId, client: client, protecting: playing?.itemId, queued: true,
                                stillRequested: {

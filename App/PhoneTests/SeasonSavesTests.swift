@@ -257,6 +257,40 @@ import Testing
         await next.value
     }
 
+    /// Or the next wake would stop waiting before hearing which download ended.
+    @Test func whatWasSaidWhileOpenIsNotForTheNextWake() async {
+        let rig = await rig()
+        let offline = rig.model.offline
+        offline.eventsDelivered("files")
+        offline.wentToBackground()
+        var done = false
+        let woken = Task { await offline.waitForEvents("files"); done = true }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(!done)
+        offline.eventsDelivered("files")
+        await woken.value
+    }
+
+    /// Churn is still getting it ready, which isn't a failure to answer.
+    @Test func oneBeingPreparedAlreadyKeepsItsTurn() async throws {
+        let rig = await rig()
+        let first = try await season(rig).missing[0]
+        let client = try #require(rig.model.client)
+        let release = AsyncStream<Void>.makeStream()
+        var asked = rig.churn.suspend("GET playback/items/e1", until: release.stream).makeAsyncIterator()
+        let preparing = Task { await rig.model.offline.download("e1", seriesId: "j3", client: client) }
+        _ = await asked.next()
+        #expect(rig.model.saveSeason([first]) == nil)
+        for _ in 0..<5 {
+            rig.model.startQueuedEpisodes()
+            for _ in 0..<100 { await Task.yield() }
+        }
+        #expect(rig.model.isQueued("e1") && rig.model.offline.problem("e1") == nil)
+        release.continuation.finish()
+        await preparing.value
+        #expect(await eventually { underWay(rig) == ["e1"] && rig.model.queuedEpisodes.isEmpty })
+    }
+
     @Test func signingOutWhileOneStartsLeavesNothing() async throws {
         let rig = await rig()
         #expect(rig.model.saveSeason(try await season(rig).missing) == nil)

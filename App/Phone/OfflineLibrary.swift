@@ -327,6 +327,13 @@ final class OfflineLibrary {
         if givenUpOn.remove(session) == nil { delivered.insert(session) }
     }
 
+    /// What was said while the app was open belongs to no wake: kept, the next
+    /// one would stop waiting before hearing which download ended.
+    func wentToBackground() {
+        delivered = []
+        givenUpOn = []
+    }
+
     /// Waits for what a session woke the app to say. The system allows about
     /// 30 seconds in all, so not for ever.
     func waitForEvents(_ session: String, atMost limit: Duration = .seconds(10)) async {
@@ -395,6 +402,11 @@ final class OfflineLibrary {
 		if case .downloading = title.state { return true }
 		return playableURL(id) != nil
 	}
+
+    /// Being prepared or removed for something else, so it can't be asked for yet.
+    func isOccupied(_ id: String) -> Bool {
+        preparing[id] != nil || removing.contains(id) || shelf.title(id)?.removalRequested == true
+    }
 
 	func validationFailed(_ id:String) {
 		guard !hasTransferOrCopy(id) else { return }
