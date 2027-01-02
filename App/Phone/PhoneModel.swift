@@ -1971,9 +1971,9 @@ final class PhoneModel {
         // Until Churn's downloads are known, a title still downloading would
         // look arrived; wait for them.
         let new = downloadsKnown && response?.state == .ok
-            ? arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
+            ? changeArrivals { $0.arrived({ arrival in library.item(for: arrival) != nil && downloads.download(for: arrival) == nil }, at: .now) }
             : []
-        arrivals.prune(at: .now)
+        changeArrivals { $0.prune(at: .now) }
 		// Persist notices before advancing arrivals.
 		for arrival in new { pendingNotices[arrival.key] = PendingNotice(arrival: arrival) }
         saveArrivals()
@@ -2256,8 +2256,8 @@ final class PhoneModel {
 			return current==signOuts && activeCount > 0
 		}
 		do {
-            _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
-                                          at: .now, lastCheck: lastLibraryCheck)
+            _ = changeArrivals { $0.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
+                                          at: .now, lastCheck: lastLibraryCheck) }
             downloads = latest
             downloadsKnown = true
         }
@@ -2807,8 +2807,8 @@ final class PhoneModel {
 		guard !Task.isCancelled, generation == signOuts, !offlineLaunch, !mustVerify else { return }
         heardFromChurn(asked: asked)
         let now = Date.now
-        let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
-											at: now, lastCheck: max(lastLibraryCheck,lastAttempt))
+        let due = changeArrivals { $0.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
+											at: now, lastCheck: max(lastLibraryCheck,lastAttempt)) }
         if latest != downloads { downloads = latest }
         downloadsKnown = true
         syncWithChurn()
@@ -2828,10 +2828,23 @@ final class PhoneModel {
         }
     }
 
+    /// Changes the list, telling the screens that show it only if it is different
+    /// afterwards. Telling them each time Churn is asked about downloads draws
+    /// them all again, and an open menu loses a tap while that happens.
+    private func changeArrivals<Result>(_ change: (inout ArrivalList) -> Result) -> Result {
+        var changed = arrivals
+        let result = change(&changed)
+        if changed != arrivals { arrivals = changed }
+        return result
+    }
+
     private func syncWithChurn(refreshedLibrary: Bool = false) {
         guard let requested, downloadsKnown else { return }
-        if arrivals.sync(requested: requested, downloads: downloads.items, at: .now,
-                         refreshedLibrary: refreshedLibrary, inLibrary: { library.item(for: $0) != nil }) {
+        let changed = changeArrivals {
+            $0.sync(requested: requested, downloads: downloads.items, at: .now, refreshedLibrary: refreshedLibrary,
+                    inLibrary: { arrival in library.item(for: arrival) != nil })
+        }
+        if changed {
             saveArrivals()
         }
     }
