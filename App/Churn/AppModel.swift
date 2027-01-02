@@ -425,6 +425,7 @@ final class AppModel {
         playing = nil
         arrivals = ArrivalList()
         fetchSteps = [:]
+        peopleChanges += 1
         justArrived = nil
         downloads = Downloads()
         downloadsKnown = false
@@ -691,40 +692,99 @@ final class AppModel {
     /// The On its way entry for a search result, if this person asked for it here.
     func arrival(for result: SearchResult) -> Arrival? { arrivals[result.key] }
 
+    /// How often who is watching has changed: what was being got before is no
+    /// longer this list's business, even if the same person comes back.
+    @ObservationIgnored private var peopleChanges = 0
+
     /// One press. A movie is added to Churn and its download started, with
     /// the release the web's Download button would pick; a show is added, and
     /// its seasons are picked on its page.
-    func get(_ result: SearchResult, quality: DownloadQuality? = nil) async {
+    /// - Parameter cinema: a copy filmed in a cinema will do, if there is nothing else.
+    /// - Parameter again: search again, however new Churn's last search is.
+    func get(_ result: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false, again: Bool = false) async {
         guard let client, fetchSteps[result.key] == nil else { return }
-        let key = result.key
+        let key = result.key, people = peopleChanges
+        // The answer to a question about it keeps what was chosen before.
+        let quality = quality ?? (cinema || again ? arrivals[key]?.quality : nil)
         arrivals.add(result, at: .now)
+        arrivals.update(key) { $0.quality = quality }
         saveArrivals()
         fetchSteps[key] = .requesting
         do {
             if result.kind == .series {
                 _ = try await client.requestTitle(result)
             } else {
-                let outcome = try await MovieFetcher(client: client, screen4K: screen4K()).fetch(result, quality: quality) { step in
-                    await self.setStep(step, for: key)
+                let outcome = try await MovieFetcher(client: client, screen4K: screen4K()).fetch(result, quality: quality, cinema: cinema, again: again) { step in
+                    await self.setStep(step, for: key, people: people)
                 }
+                // Someone else may be watching by now: the list is theirs.
+                guard people == peopleChanges else { return }
                 switch outcome {
-                case let .started(movieId):
+                // Unconfirmed: if it never shows up, it can be got again in ten minutes.
+                case let .started(movieId), let .unconfirmed(movieId):
                     arrivals.update(key) {
                         $0.started = true
                         $0.arrId = movieId
                     }
                 case let .noCopy(_, detail): arrivals.update(key) { $0.problem = .noCopy(detail) }
+                case let .cinemaOnly(movieId):
+                    arrivals.update(key) {
+                        $0.problem = .cinemaOnly
+                        $0.arrId = movieId
+                    }
                 }
             }
         } catch {
+            guard people == peopleChanges else { return }
             arrivals.update(key) { $0.problem = .failed(error.localizedDescription) }
         }
+        guard people == peopleChanges else { return }
         fetchSteps[key] = nil
         saveArrivals()
         await refreshDownloads()
     }
 
-    private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
+    private func setStep(_ step: FetchStep, for key: String, people: Int) {
+        if people == peopleChanges { fetchSteps[key] = step }
+    }
+
+    /// Whether a movie's download can be stopped from here: it is downloading,
+    /// waiting or stuck, and not already being added to the library.
+    func canStop(_ arrival: Arrival) -> Bool { stoppable(arrival) != nil }
+
+    /// Radarr's id for it, if its download can be stopped.
+    private func stoppable(_ arrival: Arrival) -> Int? {
+        guard canDownload, !demoArrivals, arrival.kind == .movie, fetchSteps[arrival.key] == nil,
+              let download = downloads.download(for: arrival), download.status != .importing else { return nil }
+        // Churn's own first: a movie removed and added again has a new one.
+        return download.arrId ?? arrival.arrId
+    }
+
+    /// Stops a movie's download in Churn, for the whole household.
+    /// - Returns: what went wrong, if anything.
+    func stop(_ arrival: Arrival) async -> String? {
+        guard let client else { return nil }
+        // Finished, or stopped elsewhere, while the question was open.
+        await refreshDownloads()
+        guard let movieId = stoppable(arrival) else { return String(localized: "It had already finished or stopped downloading.") }
+        let people = peopleChanges
+        do { try await client.cancelMovieDownload(movieId: movieId) } catch {
+            guard people == peopleChanges else { return nil }
+            let unknown = ChurnClient.mayHaveHappened(despite: error)
+            if unknown { arrivals.stopping(arrival.key, at: .now) }
+            await refreshDownloads()
+            guard people == peopleChanges else { return nil }
+            guard unknown else { return error.localizedDescription }
+            if downloads.download(for: arrival) != nil { return String(localized: "Churn didn't answer. It may still stop.") }
+        }
+        // Someone else may have started watching meanwhile: the list is theirs now.
+        guard people == peopleChanges else { return nil }
+        arrivals.stopped(arrival.key, at: .now)
+        downloads = Downloads(downloads.items.filter { !arrival.matches($0) })
+        saveArrivals()
+        await refreshDownloads()
+        return nil
+    }
 
     /// A show's page: its seasons and episodes, and getting them for this TV.
     func showGetting(_ source: ShowGetting.Source) -> ShowGetting? {

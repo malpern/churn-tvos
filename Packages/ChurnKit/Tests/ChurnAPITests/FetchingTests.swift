@@ -60,6 +60,53 @@ private func paths(_ transport: FakeTransport) -> [String] {
         #expect(String(decoding: body, as: UTF8.self) == #"{"releaseId":"ccc"}"#)
     }
 
+    @Test func noAnswerIsToldApartFromARefusal() {
+        func unknown(_ error: any Error) -> Bool { ChurnClient.mayHaveHappened(despite: error) }
+        #expect(unknown(URLError(.networkConnectionLost)) && unknown(URLError(.timedOut)))
+        #expect(unknown(ChurnError.http(status: 502, code: "download_unconfirmed", message: nil)))
+        #expect(!unknown(URLError(.notConnectedToInternet)) && !unknown(ChurnError.http(status: 502, code: "unreachable", message: nil)))
+        #expect(!unknown(CancellationError()))
+    }
+
+    @Test func aCinemaCopyIsNotStartedUntilItWillDo() async throws {
+        let only = releases("ready", groups: #"[{"tier":2,"label":"t","releases":[{"id":"ts","title":"Dune.1080p.HDTS.x264","canGrab":true,"seeders":500,"cam":true}]}]"#)
+        let first = FakeTransport([added, only])
+        #expect(try await fetcher(first).fetch(movie) == .cinemaOnly(movieId: 42))
+        #expect(!paths(first).contains { $0.hasSuffix("/grab") })
+        let second = FakeTransport([added, only, grabbed])
+        #expect(try await fetcher(second).fetch(movie, cinema: true) == .started(movieId: 42))
+        #expect(paths(second).last == "POST /api/v1/library/movies/42/releases/grab")
+    }
+
+    private let cinemaOnly = #"[{"tier":2,"label":"t","releases":[{"id":"ts","title":"Dune.1080p.HDTS.x264","canGrab":true,"seeders":500,"cam":true}]}]"#
+    private let proper = #"[{"tier":2,"label":"t","releases":[{"id":"web","title":"Dune.1080p.WEB-DL.H.264","canGrab":true,"seeders":5,"cam":false}]}]"#
+
+    @Test func anOldSearchIsRunAgainBeforeACinemaCopyIsTaken() async throws {
+        let transport = FakeTransport([added, releases("ready", fetchedAt: "2026-11-01T12:00:00Z", groups: cinemaOnly),
+                                       releases("ready", groups: proper), grabbed])
+        #expect(try await fetcher(transport).fetch(movie, cinema: true) == .started(movieId: 42))
+        #expect(paths(transport).contains("POST /api/v1/library/movies/42/releases/refresh"))
+        #expect(paths(transport).last == "POST /api/v1/library/movies/42/releases/grab")
+    }
+
+    @Test func aFailedNewSearchKeepsTheCinemaCopyThatWillDo() async throws {
+        let transport = FakeTransport([added, releases("ready", fetchedAt: "2026-11-01T12:00:00Z", groups: cinemaOnly),
+                                       releases("error", detail: "Prowlarr is down."), grabbed])
+        #expect(try await fetcher(transport).fetch(movie, cinema: true) == .started(movieId: 42))
+    }
+
+    @Test func lookingAgainSearchesHoweverNewTheLastSearchIs() async throws {
+        let transport = FakeTransport([added, releases("ready", groups: cinemaOnly), releases("ready", groups: proper), grabbed])
+        #expect(try await fetcher(transport).fetch(movie, again: true) == .started(movieId: 42))
+        #expect(paths(transport).contains("POST /api/v1/library/movies/42/releases/refresh"))
+    }
+
+    @Test func stoppingADownloadAsksChurnTo() async throws {
+        let transport = FakeTransport([ok(#"{"status":"cancelled","service":"radarr","queueRemoved":1}"#)])
+        try await ChurnClient(baseURL: base, token: "t", transport: transport).cancelMovieDownload(movieId: 42)
+        #expect(paths(transport) == ["DELETE /api/v1/library/movies/radarr/42/download"])
+    }
+
     @Test func nothingToDownloadSaysSo() async throws {
         let transport = FakeTransport([added, releases("ready", detail: "No indexer returned a usable release.")])
         let outcome = try await fetcher(transport).fetch(movie)
@@ -117,6 +164,27 @@ private func paths(_ transport: FakeTransport) -> [String] {
 
     private let web4K = ("Dune.2021.2160p.WEB-DL.DV.HDR.DDP5.1.Atmos.H.265-GRP", 40, 18.0)
     private let web1080 = ("Dune.2021.1080p.WEB-DL.DDP5.1.H.264-GRP", 80, 7.0)
+
+    /// Ones filmed in a cinema, as Churn marks them, beside proper ones.
+    private func withCinema(_ cinema: [(Int, String)], proper: [(Int, String)] = []) throws -> ReleaseList {
+        let groups = (cinema.map { ($0.0, $0.1, true) } + proper.map { ($0.0, $0.1, false) }).map { tier, title, cam in
+            #"{"tier":\#(tier),"label":"t","releases":[{"id":"\#(title)","title":"\#(title)","canGrab":true,"seeders":500,"sizeBytes":4e9,"protocol":"torrent","cam":\#(cam)}]}"#
+        }
+        return try JSONDecoder().decode(ReleaseList.self, from: Data(#"{"state":"ready","groups":[\#(groups.joined(separator: ","))]}"#.utf8))
+    }
+
+    @Test(arguments: [(2, "Film.1080p.WEB-DL.DTS.x264"), (1, "Film.720p.WEB-DL.x264"), (0, "Film.DVDRip.XviD")])
+    func aProperCopyBeatsOneFilmedInACinema(tier: Int, title: String) throws {
+        let list = try withCinema([(3, "Film.2160p.HDTS.x265"), (2, "Film.1080p.HDTS.x264")], proper: [(tier, title)])
+        #expect(list.best()?.title == title)
+        #expect(list.best(cinema: true)?.title == title)
+    }
+
+    @Test func oneFilmedInACinemaIsOnlyTakenWhenAskedFor() throws {
+        let list = try withCinema([(2, "Film.1080p.HDCAM.x264")])
+        #expect(list.best() == nil)
+        #expect(list.best(cinema: true)?.title == "Film.1080p.HDCAM.x264")
+    }
 
     @Test func a4KWebReleaseOnA4KTV() throws {
         let l = try list([(2, [web1080]), (3, [web4K])])

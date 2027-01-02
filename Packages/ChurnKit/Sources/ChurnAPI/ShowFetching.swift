@@ -99,7 +99,8 @@ public extension ReleaseList {
 
     private func best(screen4K: Bool, quality: DownloadQuality?, where keep: (Release) -> Bool) -> Release? {
         let kept = groups.map { Group(tier: $0.tier, label: $0.label, releases: $0.releases.filter(keep)) }
-        return AppleTVPick.choose(from: kept, screen4K: (quality ?? householdQuality).prefers4K(screen4K: screen4K))
+        // Shows aren't filmed in cinemas: one marked so is likely a misread name, so it is only put last.
+        return AppleTVPick.choose(from: kept, screen4K: (quality ?? householdQuality).prefers4K(screen4K: screen4K), cinema: true)
     }
 }
 

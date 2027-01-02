@@ -291,6 +291,130 @@ import Testing
         #expect(await eventually { underWay(rig) == ["e1"] && rig.model.queuedEpisodes.isEmpty })
     }
 
+    /// Saved before Churn has repackaged it, a file can repeat its last seconds.
+    private func gettingReady(_ id: String, _ churn: StubChurn, _ waiting: Bool = true) {
+        var item: [String: Any] = ["id": id, "name": "Arrived", "type": "Movie", "streamUrl": "/stream/\(id).mp4", "playbackMethod": "direct",
+                                   "quality": "medium", "subtitles": [] as [Any], "runtimeTicks": Ticks.ticks(3000)]
+        if waiting { item["gettingReady"] = true }
+        churn.answer("GET playback/items/\(id)", ["state": "ok", "item": item])
+    }
+
+    @Test func oneStillBeingMadeReadyWaitsWhileTheRestGoAhead() async throws {
+        let rig = await rig()
+        rig.model.notReadyPause = .milliseconds(20)
+        gettingReady("e1", rig.churn)
+        #expect(rig.model.saveSeason(try await season(rig).missing) == nil)
+        #expect(await eventually { underWay(rig) == ["e2", "e4"] })
+        #expect(rig.model.isQueued("e1") && rig.model.offline.problem("e1") == nil)
+
+        try finish("e2", rig)
+        #expect(await eventually { underWay(rig) == ["e4", "e5"] && rig.model.queuedEpisodes.map(\.id) == ["e1"] })
+        try finish("e4", rig)
+        gettingReady("e1", rig.churn, false)
+        // Nothing else asks: it comes back to it by itself.
+        #expect(await eventually { underWay(rig) == ["e1", "e5"] && rig.model.queuedEpisodes.isEmpty })
+    }
+
+    @Test func aMovieStillBeingMadeReadyIsSavedOnceItIs() async throws {
+        let defaults = freshDefaults()
+        let rig = await rig(defaults: defaults)
+        rig.model.notReadyPause = .milliseconds(20)
+        gettingReady("m1", rig.churn)
+        await rig.model.download("m1", seriesId: nil)?.value
+        #expect(rig.model.queuedEpisodes.map(\.title) == ["Arrived"])
+        #expect(underWay(rig).isEmpty && rig.model.offline.problem("m1") == nil)
+
+        gettingReady("m1", rig.churn, false)
+        #expect(await eventually { underWay(rig) == ["m1"] && rig.model.queuedEpisodes.isEmpty })
+    }
+
+    private func gone(_ id: String, _ churn: StubChurn) {
+        churn.answer("GET playback/items/\(id)", status: 404, ["error": ["code": "playback_item_not_found", "message": "Item not found"]])
+    }
+
+    /// As Jellyfin does it: the repackaged file is a new item, after a moment.
+    @Test func anEpisodeWithANewIdOnceReadyIsFoundAgain() async throws {
+        let rig = await rig()
+        rig.model.notReadyPause = .milliseconds(20)
+        gettingReady("e1", rig.churn)
+        #expect(rig.model.saveSeason(Array(try await season(rig).missing.prefix(1))) == nil)
+        #expect(await eventually { rig.churn.requested("GET playback/items/e1") })
+
+        gone("e1", rig.churn)
+        let looked = rig.churn.requests.filter { $0 == "GET library/shows/jellyfin/j3" }.count
+        #expect(await eventually { rig.churn.requests.filter { $0 == "GET library/shows/jellyfin/j3" }.count > looked + 1 })
+        #expect(rig.model.isQueued("e1") && rig.model.offline.problem("e1") == nil)
+
+        var show = Self.show
+        var episodes = try #require(show["episodes"] as? [[String: Any]])
+        episodes[0]["jellyfinId"] = "new1"
+        show["episodes"] = episodes
+        gettingReady("new1", rig.churn, false)
+        rig.churn.answer("GET library/shows/jellyfin/j3", show)
+        #expect(await eventually { underWay(rig) == ["new1"] && rig.model.queuedEpisodes.isEmpty })
+        #expect(rig.model.offline.problems.isEmpty)
+    }
+
+    @Test func aMovieWithANewIdOnceReadyIsFoundAgain() async throws {
+        let rig = await rig()
+        rig.model.notReadyPause = .milliseconds(20)
+        gettingReady("m1", rig.churn)
+        await rig.model.download("m1", seriesId: nil)?.value
+        gone("m1", rig.churn)
+        gettingReady("m2", rig.churn, false)
+        rig.churn.answer("GET library", ["state": "ok", "items": [["id": "m2", "name": "Arrived", "type": "Movie"]]])
+        #expect(await eventually { underWay(rig) == ["m2"] && rig.model.queuedEpisodes.isEmpty })
+    }
+
+    /// One with no show named mustn't become a movie of the same name.
+    @Test func anEpisodeIsNeverFoundAmongTheMovies() async throws {
+        let movie = try JSONDecoder().decode([ChurnAPI.LibraryItem].self, from: Data(#"[{"id":"m2","name":"Pilot","type":"Movie"}]"#.utf8))
+        func queued(_ more: String) throws -> QueuedEpisode {
+            try JSONDecoder().decode(QueuedEpisode.self, from: Data(#"{"id":"old","title":"Pilot"\#(more)}"#.utf8))
+        }
+        #expect(try queued(#","season":1,"number":1"#).found(in: movie) == nil)
+        #expect(try queued("").found(in: movie)?.id == "m2")
+        // Two of that name: neither is a safe guess.
+        #expect(try queued("").found(in: movie + movie) == nil)
+    }
+
+    /// iOS gives a look in the background a few seconds, answer or not.
+    @Test func aBackgroundLookDoesntWaitForOneThatNeverAnswers() async throws {
+        let rig = await rig()
+        let first = try await season(rig).missing[0]
+        let never = AsyncStream<Void>.makeStream()
+        var asked = rig.churn.suspend("GET playback/items/e1", until: never.stream).makeAsyncIterator()
+        #expect(rig.model.saveSeason([first]) == nil)
+        _ = await asked.next()
+        await rig.model.phoneRefresh(until: .now + .seconds(1)) { true }
+        #expect(rig.model.isQueued("e1"))
+        never.continuation.finish()
+        #expect(await eventually { underWay(rig) == ["e1"] })
+    }
+
+    @Test func oneThatIsReallyGoneIsGivenUpOn() async throws {
+        let rig = await rig()
+        rig.model.notReadyPause = .milliseconds(5)
+        let first = try await season(rig).missing[0]
+        gone("e1", rig.churn)
+        #expect(rig.model.saveSeason([first]) == nil)
+        #expect(await eventually { rig.model.queuedEpisodes.isEmpty })
+        #expect(rig.model.offline.problem("e1") != nil)
+    }
+
+    @Test func oneStillBeingMadeReadyCanBeStopped() async throws {
+        let rig = await rig()
+        rig.model.notReadyPause = .milliseconds(20)
+        for id in ["m1", "m2"] {
+            gettingReady(id, rig.churn)
+            await rig.model.download(id, seriesId: nil)?.value
+        }
+        await rig.model.removeDownload("m1")
+        for id in ["m1", "m2"] { gettingReady(id, rig.churn, false) }
+        #expect(await eventually { underWay(rig) == ["m2"] })
+        #expect(rig.model.queuedEpisodes.isEmpty && rig.model.offline.title("m1") == nil)
+    }
+
     @Test func signingOutWhileOneStartsLeavesNothing() async throws {
         let rig = await rig()
         #expect(rig.model.saveSeason(try await season(rig).missing) == nil)

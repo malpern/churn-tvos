@@ -94,7 +94,7 @@ struct PhoneApp: App {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { model.offline.wentToBackground() }
+            if phase == .background { model.wentToBackground() }
             // Closed with something on its way: look now and then for it.
 			if phase == .background, model.phase != .launching { ReadyNotifications.shared.scheduleCheck(waiting: model.hasArrivalWork || wantsPhoneChecks) }
         }

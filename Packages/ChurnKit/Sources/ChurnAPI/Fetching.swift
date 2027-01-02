@@ -25,10 +25,12 @@ public struct ReleaseList: Decodable, Sendable, Equatable {
         public let multiSeason: Bool?
         /// A show's release: which season's search found it, for grabbing it.
         public let searchSeasonNumber: Int?
+        /// Filmed in a cinema, by Churn's reading of its name: poor picture and sound.
+        public let cam: Bool?
 
         private enum CodingKeys: String, CodingKey {
             case id, title, canGrab, seeders, sizeBytes, protocolName = "protocol"
-            case seasonLabel, episodeLabel, mappedEpisodeCount, multiSeason, searchSeasonNumber
+            case seasonLabel, episodeLabel, mappedEpisodeCount, multiSeason, searchSeasonNumber, cam
         }
     }
     public struct Group: Decodable, Sendable, Equatable {
@@ -53,8 +55,9 @@ public struct ReleaseList: Decodable, Sendable, Equatable {
 
     /// The best release for an Apple TV (`AppleTVPick`), or nil if Churn can send none.
     /// - Parameter screen4K: the TV shows 4K, so 2160p is worth its size.
-    public func best(screen4K: Bool = true, quality: DownloadQuality? = nil) -> Release? {
-        AppleTVPick.choose(from: groups, screen4K: (quality ?? householdQuality).prefers4K(screen4K: screen4K))
+    /// - Parameter cinema: take one filmed in a cinema when there is nothing else.
+    public func best(screen4K: Bool = true, quality: DownloadQuality? = nil, cinema: Bool = false) -> Release? {
+        AppleTVPick.choose(from: groups, screen4K: (quality ?? householdQuality).prefers4K(screen4K: screen4K), cinema: cinema)
     }
 
     /// How long ago the search finished, if it has.
@@ -80,8 +83,13 @@ public enum FetchStep: Sendable, Equatable {
 public enum FetchOutcome: Sendable, Equatable {
     /// A download started; it now shows in `/api/activity`.
     case started(movieId: Int)
+    /// Churn was told to download it and the answer was lost: it may have
+    /// started, so it isn't asked for again by itself.
+    case unconfirmed(movieId: Int)
     /// Churn searched and found nothing it can download. `detail` is Churn's reason, if it gave one.
     case noCopy(movieId: Int?, detail: String?)
+    /// All there is was filmed in a cinema, which is only downloaded when someone says so.
+    case cinemaOnly(movieId: Int)
 }
 
 public extension ChurnClient {
@@ -97,6 +105,27 @@ public extension ChurnClient {
     func grabMovieRelease(movieId: Int, releaseId: String) async throws {
         struct Body: Encodable { let releaseId: String }
         let req = try request(url("library/movies/\(movieId)/releases/grab"), method: "POST", body: Body(releaseId: releaseId))
+        let (data, response) = try await transport.send(req)
+        try Self.check(response, data)
+    }
+}
+
+public extension ChurnClient {
+    /// Whether what was asked may have been done although no answer came. A
+    /// refusal, or never having reached Churn, says it wasn't.
+    static func mayHaveHappened(despite error: any Error) -> Bool {
+        switch error {
+        case ChurnError.http(504, _, _), ChurnError.http(_, "download_unconfirmed", _): true
+        case let error as URLError:
+            ![.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed,
+              .internationalRoamingOff].contains(error.code)
+        default: false
+        }
+    }
+
+    /// Stops a movie's download. The movie stays requested, to be got again.
+    func cancelMovieDownload(movieId: Int) async throws {
+        let req = try request(url("library/movies/radarr/\(movieId)/download"), method: "DELETE")
         let (data, response) = try await transport.send(req)
         try Self.check(response, data)
     }
@@ -130,22 +159,32 @@ public struct MovieFetcher: Sendable {
         self.now = now
     }
 
-    public func fetch(_ movie: SearchResult, quality: DownloadQuality? = nil, step: @Sendable (FetchStep) async -> Void = { _ in }) async throws -> FetchOutcome {
-        await step(.requesting)
+    /// - Parameter cinema: a copy filmed in a cinema will do, if there is nothing else.
+    /// - Parameter again: search again however new the last search is, if it found no proper copy.
+    /// - Parameter step: told of each step before it is taken; throwing stops there.
+    public func fetch(_ movie: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false, again: Bool = false, step: @Sendable (FetchStep) async throws -> Void = { _ in }) async throws -> FetchOutcome {
+        try await step(.requesting)
         guard let movieId = try await client.requestTitle(movie).id else {
             return .noCopy(movieId: nil, detail: nil)
         }
-        await step(.finding)
+        try await step(.finding)
         var list = try await settle(client.movieReleases(movieId: movieId), movieId: movieId)
-        if list.best(screen4K: screen4K, quality: quality) == nil, list.state != .searching, (list.age(now: now()) ?? 0) > staleAfter {
+        if list.best(screen4K: screen4K, quality: quality) == nil, list.state != .searching, again || (list.age(now: now()) ?? 0) > staleAfter {
             // An old search, from when this was requested before: search again.
-            list = try await settle(client.refreshMovieReleases(movieId: movieId), movieId: movieId)
+            // Even if a cinema copy will do, a proper one may be out by now.
+            let newer = try await settle(client.refreshMovieReleases(movieId: movieId), movieId: movieId)
+            // One that didn't work says nothing about what there is.
+            if newer.state != .error || !newer.groups.isEmpty || list.groups.isEmpty { list = newer }
         }
-        guard let release = list.best(screen4K: screen4K, quality: quality) else {
+        guard let release = list.best(screen4K: screen4K, quality: quality, cinema: cinema) else {
+            if list.best(screen4K: screen4K, quality: quality, cinema: true) != nil { return .cinemaOnly(movieId: movieId) }
             return .noCopy(movieId: movieId, detail: list.state == .searching ? nil : list.detail)
         }
-        await step(.starting)
-        try await client.grabMovieRelease(movieId: movieId, releaseId: release.id)
+        try await step(.starting)
+        do { try await client.grabMovieRelease(movieId: movieId, releaseId: release.id) } catch {
+            guard ChurnClient.mayHaveHappened(despite: error) else { throw error }
+            return .unconfirmed(movieId: movieId)
+        }
         return .started(movieId: movieId)
     }
 

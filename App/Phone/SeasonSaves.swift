@@ -2,16 +2,47 @@ import ChurnAPI
 import ChurnPlayback
 import Foundation
 
-/// An episode waiting its turn to be saved on this device.
+/// An episode waiting its turn to be saved on this device, or a movie Churn is
+/// still getting ready.
 struct QueuedEpisode: Codable, Hashable, Identifiable {
-    /// Jellyfin's id, as for playback.
-    let id: String
-    let seriesId: String
-    let show: String
+    /// Jellyfin's id, as for playback. A file Churn repackages gets a new one.
+    private(set) var id: String
+    let seriesId: String?
+    let show: String?
     let title: String
-    let season: Int
-    let number: Int
+    let season: Int?
+    let number: Int?
     let runtimeMinutes: Int?
+    /// What Radarr knows a movie by.
+    var tmdbId: Int? = nil
+
+    /// The same title in Jellyfin now, if it's there under another id.
+    func found(in show: ShowDetail) -> QueuedEpisode? {
+        moved(to: show.episodes.first { $0.playable && $0.seasonNumber == season && $0.episodeNumber == number }?.jellyfinId)
+    }
+    func found(in library: [LibraryItem]) -> QueuedEpisode? {
+        // An episode of a show nobody named.
+        guard season == nil, number == nil else { return nil }
+        let matches = library.filter { $0.type == .movie && (tmdbId == nil ? $0.name == title : $0.tmdbId == tmdbId) }
+        return moved(to: matches.count == 1 ? matches[0].id : nil)
+    }
+    private func moved(to new: String?) -> QueuedEpisode? {
+        guard let new, new != id else { return nil }
+        var moved = self
+        moved.id = new
+        return moved
+    }
+
+    init(_ item: PlaybackItem, seriesId: String?, tmdbId: Int? = nil) {
+        self.tmdbId = tmdbId
+        id = item.id
+        self.seriesId = seriesId ?? item.seriesId
+        show = item.seriesName
+        title = item.name
+        season = item.seasonNumber
+        number = item.episodeNumber
+        runtimeMinutes = item.runtimeTicks.map { Int((Ticks.seconds($0) / 60).rounded(.up)) }
+    }
 
     init?(_ episode: ShowEpisode, seriesId: String, show: String) {
         guard episode.playable, let id = episode.jellyfinId else { return nil }

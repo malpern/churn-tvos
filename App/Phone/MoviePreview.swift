@@ -105,8 +105,16 @@ struct GetMovieButton: View {
     @Environment(PhoneModel.self) private var model
     let result: SearchResult
     var showsDescription = true
+    @State private var asking = false
+    @State private var stopping = false
 
     var body: some View {
+        // What is on its way here, or was started elsewhere.
+        let arrival = model.arrivals[result.key] ?? Arrival(result, at: .now)
+        action(arrival).arrivalQuestions(arrival, asking: $asking, stopping: $stopping)
+    }
+
+    @ViewBuilder private func action(_ arrival: Arrival) -> some View {
         let status = model.status(of: result)
         if let item = model.library.item(for: result) {
             NavigationLink(value: Page.title(item)) {
@@ -117,8 +125,32 @@ struct GetMovieButton: View {
             .buttonStyle(.borderedProminent)
             .tint(Brand.accent)
         } else if let status, !status.canRetry {
-            status.text.font(.callout).foregroundStyle(status.tint)
-                .multilineTextAlignment(.center)
+            VStack(spacing: 12) {
+                status.text.font(.callout).foregroundStyle(status.tint)
+                    .multilineTextAlignment(.center)
+                if model.canStop(arrival) {
+                    Button("Stop Download", systemImage: "xmark.circle") { stopping = true }
+                        .buttonStyle(.glass)
+                        .tint(.primary)
+                }
+            }
+        } else if status == .cinemaOnly, model.canGet(result) {
+            VStack(spacing: 12) {
+                CinemaOnlyText()
+                    .font(.footnote).foregroundStyle(Brand.quiet)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button { Task { await model.get(result, again: true) } } label: {
+                    Label("Look Again", systemImage: "arrow.clockwise")
+                        .foregroundStyle(Brand.onAccent)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Brand.accent)
+                Button("Download Anyway") { Task { await model.get(result, cinema: true) } }
+                    .buttonStyle(.glass)
+                    .tint(.primary)
+            }
         } else if model.canGet(result) {
             Button {
                 Task { await model.get(result) }

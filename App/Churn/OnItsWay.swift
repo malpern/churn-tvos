@@ -25,6 +25,7 @@ extension Arrival.Status {
         case .notStarted: Text("Not downloading yet. Press to download.")
         case .requested: Text("Choose seasons")
         case .noCopy: Text("No copy found yet. Press to try again.")
+        case .cinemaOnly: Text("Only filmed in a cinema so far. Press to choose.")
         case .failed: Text("Didn't work. Press to try again.")
         case .ready: Text("Ready to watch")
         }
@@ -123,6 +124,8 @@ struct FindSomethingNewLabel: View {
 struct ArrivalCard: View {
     @Environment(AppModel.self) private var model
     let arrival: Arrival
+    @State private var asking = false
+    @State private var stopping = false
 
     var body: some View {
         let status = model.status(of: arrival)
@@ -137,9 +140,13 @@ struct ArrivalCard: View {
                 .accessibilityHint(Text("Opens the show to choose seasons or episodes"))
         } else {
             Button {
-                if status.canRetry { Task { await model.get(arrival.result) } }
+                if status == .cinemaOnly { asking = true }
+                else if status.canRetry { Task { await model.get(arrival.result) } }
+                else if model.canStop(arrival) { stopping = true }
             } label: { label(status) }
                 .buttonStyle(.borderless)
+                .accessibilityHint(model.canStop(arrival) ? Text("Asks whether to stop the download") : Text(verbatim: ""))
+                .arrivalQuestions(arrival, asking: $asking, stopping: $stopping)
         }
     }
 
@@ -155,6 +162,51 @@ struct ArrivalCard: View {
         }
         .frame(width: CardSize.posterWidth, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension View {
+    /// The questions about a movie on its way: whether a copy filmed in a
+    /// cinema will do, and whether to stop its download.
+    func arrivalQuestions(_ arrival: Arrival, asking: Binding<Bool>, stopping: Binding<Bool>) -> some View {
+        modifier(ArrivalQuestions(arrival: arrival, asking: asking, stopping: stopping))
+    }
+}
+
+private struct ArrivalQuestions: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let arrival: Arrival
+    @Binding var asking: Bool
+    @Binding var stopping: Bool
+    /// Why stopping it didn't work.
+    @State private var problem: String?
+
+    func body(content: Content) -> some View {
+        content
+            // Each apart from the other, and from any on the button: one view shows only one of these.
+            .background {
+                Color.clear
+                    .confirmationDialog(Text(verbatim: arrival.title), isPresented: $asking, titleVisibility: .visible) {
+                        Button("Look Again") { Task { await model.get(arrival.result, again: true) } }
+                        Button("Download Anyway") { Task { await model.get(arrival.result, cinema: true) } }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("The only copy so far was filmed in a cinema, so the picture and sound will be poor. A better one may come later.")
+                    }
+            }
+            .background {
+                Color.clear
+                    .confirmationDialog(Text("Stop downloading \(arrival.title)?"), isPresented: $stopping, titleVisibility: .visible) {
+                        Button("Stop Download", role: .destructive) { Task { problem = await model.stop(arrival) } }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("It stops for everyone in your household.")
+                    }
+            }
+            .alert("Couldn't Stop the Download", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {
+            } message: {
+                if let problem { Text(verbatim: problem) }
+            }
     }
 }
 

@@ -243,7 +243,7 @@ private struct SavedDownloadsView: View {
     }
 }
 
-/// An episode of a season being saved, waiting its turn.
+/// An episode or a movie waiting its turn to be saved.
 private struct QueuedRow: View {
     @Environment(PhoneModel.self) private var model
     let episode: QueuedEpisode
@@ -251,9 +251,12 @@ private struct QueuedRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "\(episode.number). \(episode.title)").font(.body.weight(.semibold)).lineLimit(2)
-                Text(verbatim: [episode.show, Format.episode(episode.season, episode.number)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.footnote).foregroundStyle(Brand.quiet)
+                Text(verbatim: episode.number.map { "\($0). \(episode.title)" } ?? episode.title)
+                    .font(.body.weight(.semibold)).lineLimit(2)
+                if let show = episode.show {
+                    Text(verbatim: [show, Format.episode(episode.season, episode.number)].compactMap { $0 }.joined(separator: " · "))
+                        .font(.footnote).foregroundStyle(Brand.quiet)
+                }
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)

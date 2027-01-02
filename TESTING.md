@@ -167,6 +167,8 @@ minute or more before every tap. A test that types a key asks for the same
 | A misspelt search shows the library's closest title, or offers what was meant | `testAMisspeltSearchStillFindsIt` | both |
 | Searching for a person shows them, then what they were in | `testSearchingForSomeoneShowsWhatTheyWereIn` | both |
 | Search, get a movie, and see it in On Its Way | `testGettingAMovieShowsItOnItsWay` | both |
+| Get a movie, open it from On Its Way and stop its download | `testAMovieOnItsWayCanBeStopped` | both |
+| A copy filmed in a cinema is only downloaded once someone says so | `testACinemaCopyIsAskedAboutFirst` (on Apple TV, `testACinemaCopyIsAskedAboutAndItsDownloadStopped`, which also stops it) | both |
 | Open a show waiting in On Its Way and find its seasons | `testAShowOnItsWayOpensItsSeasons` (also on Apple TV) | both |
 | Play a movie, see its picture, close it, and Resume is offered | `testPlayingAMovieThenGoingOnFromThere` | both |
 | Download a movie, stop it partway, and nothing is left | `testStoppingADownloadRemovesIt` | both |
@@ -255,6 +257,7 @@ household's Churn.
 - [ ] The Top Shelf shows Continue Watching and opens the title.
 - [ ] Siri: "Play The Muppet Christmas Carol in Churn" (PlayIntent).
 - [ ] Get something new from Search; it appears in On Its Way, then plays when ready.
+- [ ] Get a movie and lock the phone at once; on return it is downloading, or carries on by itself.
 
 ### iPhone
 - [ ] Sign in from the web approval page; sign out and back in.

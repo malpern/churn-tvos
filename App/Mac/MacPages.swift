@@ -335,12 +335,14 @@ struct MacOnItsWayPage: View {
 }
 
 /// Something on its way. A ready one opens its page, and a show always
-/// does, to choose seasons; a movie that didn't work offers to try again.
+/// does, to choose seasons; a movie that didn't work offers to try again, and
+/// one still downloading opens its page, where that can be stopped.
 struct MacArrivalTile: View {
     @Environment(PhoneModel.self) private var model
     @Environment(MacNavigator.self) private var navigator
     let arrival: Arrival
     @State private var confirming = false
+    @State private var stopping = false
 
     var body: some View {
         let status = model.status(of: arrival)
@@ -351,6 +353,8 @@ struct MacArrivalTile: View {
                 navigator.open(page)
             } else if status.canRetry {
                 confirming = true
+            } else if let page = Page.movie(arrival, in: model.library) {
+                navigator.open(page)
             }
         } label: {
             PosterCard(url: model.image(arrival.imageUrl), title: arrival.title,
@@ -361,13 +365,8 @@ struct MacArrivalTile: View {
         .buttonStyle(.plain)
         .pointerHover()
         .accessibilityElement(children: .combine)
-        .contextMenu { ArrivalMenu(arrival: arrival) }
-        .confirmationDialog(Text(verbatim: arrival.title), isPresented: $confirming) {
-            Button("Try Again") { Task { await model.get(arrival.result) } }
-        } message: {
-            if case let .noCopy(detail?) = status { Text(verbatim: detail) }
-            else if case let .failed(message) = status { Text(verbatim: message) }
-        }
+        .contextMenu { ArrivalMenu(arrival: arrival) { confirming = true } stop: { stopping = true } }
+        .arrivalQuestions(arrival, asking: $confirming, stopping: $stopping)
     }
 }
 

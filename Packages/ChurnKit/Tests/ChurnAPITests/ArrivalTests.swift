@@ -222,6 +222,92 @@ private let t0 = Date(timeIntervalSince1970: 1_796_000_000)
         #expect(list.items.isEmpty)
     }
 
+    /// Whether this app last saw it waiting, stuck, or not at all.
+    @Test(arguments: [Download.Status.queued, .warning, nil]) func oneStoppedOnAnotherDeviceCanBeGotAgain(_ last: Download.Status?) throws {
+        var movie = Arrival(result(), at: t0)
+        movie.started = true
+        var list = ArrivalList([movie])
+        let asked = try requested(#"{"kind":"movie","arrId":7,"title":"Dune","tmdbId":1,"available":false}"#)
+        func status() -> Arrival.Status? { list["movie:1"]?.status(step: nil, download: nil, inLibrary: false) }
+        _ = list.observeDownloads(from: last.map { Downloads([download($0)]) }, to: Downloads(), at: t0 + 60, lastCheck: t0)
+        list.sync(requested: asked, downloads: [], at: t0 + 60, refreshedLibrary: true, inLibrary: { _ in false })
+        // A download may take a while to show.
+        #expect(status() == .starting)
+        // An old answer about the library isn't enough, nor while it downloads.
+        list.sync(requested: asked, downloads: [], at: t0 + 601, inLibrary: { _ in false })
+        #expect(status() == .starting)
+        list.sync(requested: asked, downloads: [download(.queued)], at: t0 + 601, refreshedLibrary: true, inLibrary: { _ in false })
+        #expect(status() == .starting)
+        list.sync(requested: asked, downloads: [], at: t0 + 601, refreshedLibrary: true, inLibrary: { _ in false })
+        #expect(status() == .notStarted)
+    }
+
+    @Test func aStoppedDownloadIsNotTakenForOneArriving() throws {
+        var movie = Arrival(result(), at: t0)
+        movie.started = true
+        var list = ArrivalList([movie])
+        list.stopped("movie:1", at: t0 + 60)
+        // Churn still lists it for a moment, then it goes.
+        let active = Downloads([download(.downloading, 35)])
+        _ = list.observeDownloads(from: Downloads(), to: active, at: t0 + 61, lastCheck: t0)
+        _ = list.observeDownloads(from: active, to: Downloads(), at: t0 + 71, lastCheck: t0)
+        #expect(list["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .notStarted)
+        // Got again much later, its finishing is an arrival once more.
+        _ = list.observeDownloads(from: active, to: Downloads(), at: t0 + 900, lastCheck: t0)
+        #expect(list["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .importing)
+    }
+
+    /// A movie whose getting was cut off an hour after someone asked for it.
+    private func cutOff(_ change: (inout Arrival) -> Void = { _ in }) -> ArrivalList {
+        var movie = Arrival(result(), at: t0)
+        movie.unfinished = .init(quality: .saveSpace, cinema: false, askedAt: t0)
+        change(&movie)
+        return ArrivalList([movie])
+    }
+
+    private func carriesOn(_ list: inout ArrivalList, at date: Date = t0 + 3600, inLibrary: Bool = false, running: Bool = false) -> Bool {
+        !list.interrupted(at: date, inLibrary: { _ in inLibrary }, running: { _ in running }).isEmpty
+    }
+
+    @Test func gettingThatWasCutOffIsCarriedOnWith() {
+        var list = cutOff()
+        #expect(list["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .fetching(.finding))
+        #expect(!carriesOn(&list, running: true))
+        #expect(carriesOn(&list))
+        #expect(list["movie:1"]?.unfinished?.quality == .saveSpace)
+        // Kept while it waits, even if Churn never heard of it.
+        list.sync(requested: [], downloads: [], at: t0 + 3600, inLibrary: { _ in false })
+        #expect(list.items.count == 1)
+    }
+
+    @Test func gettingThatWasCutOffIsLetGoOnceItNeedNotOrMightSurprise() {
+        var here = cutOff()
+        #expect(!carriesOn(&here, inLibrary: true))
+        var imported = cutOff { $0.imported = true }
+        #expect(!carriesOn(&imported))
+        // Counted from when someone asked, not from the last try.
+        var late = cutOff { $0.requestedAt = t0 + 2 * day }
+        #expect(!carriesOn(&late, at: t0 + 2 * day))
+        #expect(late["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .notStarted)
+        // Churn may have got it, and someone stopped it since.
+        var sent = cutOff { $0.unfinished?.sent = true }
+        #expect(!carriesOn(&sent))
+        #expect(sent["movie:1"]?.status(step: nil, download: nil, inLibrary: false).canRetry == true)
+        var signedOut = cutOff()
+        signedOut.letGoOfUnfinished()
+        #expect(!carriesOn(&signedOut))
+    }
+
+    @Test func gettingThatWasCutOffIsLetGoOnceSeenDownloading() {
+        var list = cutOff()
+        _ = list.observeDownloads(from: nil, to: Downloads([download(.queued)]), at: t0 + 60, lastCheck: t0)
+        #expect(list["movie:1"]?.unfinished == nil)
+        #expect(list["movie:1"]?.started == true)
+        // Stopped elsewhere before it began: not started again.
+        _ = list.observeDownloads(from: Downloads([download(.queued)]), to: Downloads(), at: t0 + 120, lastCheck: t0)
+        #expect(!carriesOn(&list))
+    }
+
     @Test func aResumedDownloadReplacesPendingImportAndAWarnedOneCanStillFail() throws {
         var list = ArrivalList([Arrival(result(), at: t0)])
         let active = Downloads([download(.importing)])

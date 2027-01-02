@@ -67,6 +67,82 @@ import Testing
         #expect(!rig.churn.requested("POST library/movies/7/releases/grab"))
     }
 
+    @Test func aCinemaCopyWaitsForSomeoneToSayItWillDo() async throws {
+        let rig = await TVRig.ready()
+        duneFindable(rig)
+        rig.churn.answer("GET library/movies/7/releases", ["state": "ready", "groups": [[
+            "tier": 2, "label": "1080p", "releases": [["id": "ts", "title": "Dune.1080p.HDTS.x264", "canGrab": true, "seeders": 500, "cam": true]],
+        ]]])
+        let dune = try searchResult(id: Self.dune)
+        await rig.model.get(dune)
+        #expect(rig.model.requestStatus(for: dune) == .cinemaOnly)
+        #expect(!rig.churn.requested("POST library/movies/7/releases/grab"))
+        await rig.model.get(dune, cinema: true)
+        #expect(rig.transport.lastBody("POST library/movies/7/releases/grab")?["releaseId"] as? String == "ts")
+    }
+
+    @Test func whatOnePersonIsGettingStaysOffTheNextOnesList() async throws {
+        let rig = TVRig(signedIn: household([("sam", "Sam"), ("alex", "Alex")], current: "sam"))
+        await rig.model.start()
+        duneFindable(rig)
+        let dune = try searchResult(id: Self.dune)
+        let release = AsyncStream<Void>.makeStream()
+        let asked = rig.churn.suspend("GET library/movies/7/releases", until: release.stream)
+        let getting = Task { await rig.model.get(dune) }
+        for await _ in asked { break }
+        await rig.model.choose(try #require(rig.model.household?.people.first { $0.userId == "alex" }))
+        release.continuation.finish()
+        await getting.value
+        #expect(rig.model.arrival(for: dune) == nil && rig.model.fetchSteps.isEmpty)
+        #expect(savedArrivals(for: "alex", in: rig.defaults)?.items.isEmpty != false)
+    }
+
+    private func activity(_ rig: TVRig, _ downloading: Bool) {
+        let dune: [String: Any] = ["key": "d1", "kind": "movie", "title": "Dune", "tmdbId": Self.dune, "movieId": 7,
+                                   "status": "downloading", "progress": 30]
+        rig.churn.answer("GET activity", ["items": downloading ? [dune] : []])
+    }
+
+    /// Stops it. Churn's list changes only once it has been told.
+    private func stop(_ arrival: Arrival, _ rig: TVRig, stopped: Bool = true) async -> String? {
+        let release = AsyncStream<Void>.makeStream()
+        let asked = rig.churn.suspend("DELETE library/movies/radarr/7/download", until: release.stream)
+        let stopping = Task { await rig.model.stop(arrival) }
+        for await _ in asked { break }
+        activity(rig, !stopped)
+        release.continuation.finish()
+        return await stopping.value
+    }
+
+    @Test(arguments: [true, false]) func aLostAnswerToStoppingIsNotARefusal(stopped: Bool) async throws {
+        let rig = await TVRig.ready()
+        duneFindable(rig)
+        let dune = try searchResult(id: Self.dune)
+        await rig.model.get(dune)
+        activity(rig, true)
+        await rig.model.refreshDownloads()
+        rig.churn.failure = .networkConnectionLost
+        rig.churn.lose("DELETE library/movies/radarr/7/download")
+        let arrival = try #require(rig.model.arrival(for: dune))
+        #expect((await stop(arrival, rig, stopped: stopped) == nil) == stopped)
+        #expect(rig.model.canStop(arrival) == !stopped)
+    }
+
+    @Test func aDownloadCanBeStopped() async throws {
+        let rig = await TVRig.ready()
+        duneFindable(rig)
+        let dune = try searchResult(id: Self.dune)
+        await rig.model.get(dune)
+        activity(rig, true)
+        await rig.model.refreshDownloads()
+        let arrival = try #require(rig.model.arrival(for: dune))
+        #expect(rig.model.canStop(arrival))
+        rig.churn.answer("DELETE library/movies/radarr/7/download", ["status": "cancelled", "service": "radarr", "queueRemoved": 1])
+        #expect(await stop(arrival, rig) == nil)
+        #expect(rig.churn.requested("DELETE library/movies/radarr/7/download"))
+        #expect(rig.model.requestStatus(for: dune) == .notStarted)
+    }
+
     @Test func aFailedRequestSaysWhyAndCanBeTriedAgain() async throws {
         let rig = await TVRig.ready()
         rig.churn.answer("POST requests", status: 500, ["error": ["code": "radarr", "message": "Radarr is down."]])

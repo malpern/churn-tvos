@@ -36,6 +36,9 @@ final class OfflineLibrary {
 	@ObservationIgnored var onReconnectWait: (() -> Void)?
     /// A download finished, failed or was stopped: another can have its place.
     @ObservationIgnored var onSettled: (() -> Void)?
+    /// Someone asked to save one that Churn is still getting ready. Without
+    /// this it's saved as it is.
+    @ObservationIgnored var onNotReady: ((PlaybackItem, String?) -> Void)?
 
 	func waitForTransfers() async {
 		guard let reconnecting else { return }
@@ -413,6 +416,11 @@ final class OfflineLibrary {
 		problems[id] = String(localized:"Couldn’t reach Churn. Try again.")
 	}
 
+    func noLongerInLibrary(_ id: String) {
+        guard !hasTransferOrCopy(id) else { return }
+        problems[id] = String(localized: "This is no longer in the library.")
+    }
+
     // MARK: Downloading
 
     /// Asks Churn for the stream at download quality and saves it.
@@ -421,8 +429,11 @@ final class OfflineLibrary {
     ///     says nothing, so it can be tried again, and never asks about space.
     ///   - refused: it can't be saved, and `problem` says why. When neither
     ///     this nor `didStart` is called, nothing was decided.
+    ///   - notReady: Churn is still getting the file ready, so ask again later.
+    ///   - missing: a queued one isn't in the library under this id any more.
 	func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, automaticWiFi: Bool = false,
-				  queued: Bool = false, allowed: () -> Bool = { true }, stillRequested: () -> Bool = { true }, didStart: () -> Void = {}, refused: () -> Void = {}) async {
+				  queued: Bool = false, allowed: () -> Bool = { true }, stillRequested: () -> Bool = { true }, didStart: () -> Void = {}, refused: () -> Void = {},
+				  notReady: () -> Void = {}, missing: () -> Void = {}) async {
         if shelf.unreadable {
             problems[itemId] = String(localized:"Open Downloads to check your saved videos.")
             refused()
@@ -479,6 +490,12 @@ final class OfflineLibrary {
             }
 			if automaticWiFi { try Task.checkCancellation() }
 			guard stillRequested() else { return }
+            if item.gettingReady == true, item.id == itemId {
+                if queued { notReady(); return }
+                // Asked for again by itself before long. A movie asked for
+                // from elsewhere is known only by this id, which it may lose.
+                if automaticWiFi, seriesId != nil { return }
+            }
             guard item.id == itemId, let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)
@@ -496,6 +513,10 @@ final class OfflineLibrary {
                 } else {
                     storagePrompt = prompt
                 }
+                return
+            }
+            if item.gettingReady == true, !automaticWiFi, let onNotReady {
+                onNotReady(item, seriesId)
                 return
             }
             var title = OfflineTitle(item: item, seriesId: seriesId, addedAt: .now)
@@ -578,6 +599,7 @@ final class OfflineLibrary {
 			if automaticWiFi && !stillRequested() { return }
 			if automaticWiFi && (Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled) { return }
 			if queued, !stillRequested() || Self.passes(error) { return }
+			if queued, case ChurnError.http(404, "playback_item_not_found", _) = error { missing(); return }
 			if automaticWiFi, let network = error as? URLError,
 			   [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
 				.timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code) {

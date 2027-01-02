@@ -269,6 +269,7 @@ final class PhoneModel {
         push.answered = { [weak self] device, allow in await self?.answerFromAlert(device, allow: allow) }
         #if os(iOS)
         offline.onSettled = { [weak self] in self?.startQueuedEpisodes() }
+        offline.onNotReady = { [weak self] in self?.saveWhenReady($0, seriesId: $1) }
         #endif
     }
 
@@ -1212,6 +1213,11 @@ final class PhoneModel {
     @ObservationIgnored private var unanswered: [String: Int] = [:]
     /// Stopped and then wanted again while being asked for.
     @ObservationIgnored private var askedAgain: Set<String> = []
+    /// Ones Churn is still getting ready, and when to ask again.
+    @ObservationIgnored private var notReady: [String: Instant] = [:]
+    @ObservationIgnored var notReadyPause: Duration = .seconds(30)
+    /// How often each wasn't in the library at all.
+    @ObservationIgnored private var timesMissing: [String: Int] = [:]
 
     func isQueued(_ id: String) -> Bool { queuedEpisodes.contains { $0.id == id } }
 
@@ -1258,10 +1264,65 @@ final class PhoneModel {
         await offline.remove(id)
     }
 
+    /// Keeps a place for one Churn is still getting ready.
+    private func saveWhenReady(_ item: PlaybackItem, seriesId: String?) {
+        waitUntilReady(item.id)
+        if !isQueued(item.id) { queuedEpisodes.insert(
+            QueuedEpisode(item, seriesId: seriesId, tmdbId: movies.first { $0.id == item.id }?.tmdbId), at: 0) }
+    }
+
+    /// Churn repackaged the file, which gave it a new id.
+    private func findAgain(_ episode: QueuedEpisode, client: ChurnClient, session: Int) async {
+        let found: QueuedEpisode?
+        var answered = true
+        do {
+            if let seriesId = episode.seriesId {
+                found = episode.found(in: try await client.show(jellyfinId: seriesId))
+            } else {
+                let library = try await client.library()
+                answered = library.state == .ok
+                found = episode.found(in: library.items)
+            }
+        } catch {
+            if case ChurnError.http(404, _, _) = error {} else { answered = false }
+            found = nil
+        }
+        guard session == signOuts, let index = queuedEpisodes.firstIndex(where: { $0.id == episode.id }) else { return }
+        if let found {
+            timesMissing[episode.id] = nil
+            if isQueued(found.id) || offline.hasTransferOrCopy(found.id) { queuedEpisodes.remove(at: index) }
+            else { queuedEpisodes[index] = found }
+            // A row from a time it failed can't be tried again under the old id.
+            if case .failed = offline.title(episode.id)?.state { await offline.remove(episode.id) }
+            return
+        }
+        // Jellyfin may still be reading it. After five minutes it's gone.
+        if answered { timesMissing[episode.id, default: 0] += 1 }
+        if timesMissing[episode.id, default: 0] < 10 {
+            waitUntilReady(episode.id)
+        } else {
+            timesMissing[episode.id] = nil
+            unqueue([episode.id])
+            offline.noLongerInLibrary(episode.id)
+        }
+    }
+
+    /// The others go ahead of it meanwhile.
+    private func waitUntilReady(_ id: String) {
+        let session = signOuts
+        notReady[id] = .now + notReadyPause
+        Task { [weak self, notReadyPause] in
+            try? await Task.sleep(for: notReadyPause)
+            guard let self, session == signOuts else { return }
+            startQueuedEpisodes()
+        }
+    }
+
     /// Gives every free place to the next one waiting. Safe to call at any time.
     func startQueuedEpisodes() {
         guard phase == .ready, client != nil else { return }
-        for next in queuedEpisodes where startingQueued[next.id] == nil {
+        notReady = notReady.filter { $0.value > .now }
+        for next in queuedEpisodes where startingQueued[next.id] == nil && notReady[next.id] == nil {
             guard offline.busy.union(startingQueued.keys).count < Self.savesAtOnce else { return }
             startingQueued[next.id] = (next, Task { await start(next) })
         }
@@ -1282,7 +1343,8 @@ final class PhoneModel {
         }
     }
 
-    /// Whether it started, can't be saved, or is no longer wanted.
+    /// Whether it started, can't be saved, is no longer wanted, or must wait
+    /// for Churn: the next can have its place.
     private func save(_ episode: QueuedEpisode, session: Int) async -> Bool {
         await offline.waitForTransfers()
         guard session == signOuts, let client else { return false }
@@ -1297,6 +1359,7 @@ final class PhoneModel {
         // Its turn comes when that ends, and Churn hasn't failed to answer.
         guard !offline.isOccupied(episode.id) else { return false }
         var decided = false
+        var missing = false
         await offline.download(episode.id, seriesId: episode.seriesId, client: client, protecting: playing?.itemId, queued: true,
                                stillRequested: {
                                    let wanted = session == self.signOuts && self.isQueued(episode.id)
@@ -1309,7 +1372,14 @@ final class PhoneModel {
                                    // Its row says what went wrong, and offers to try again.
                                    decided = true
                                    self.unqueue([episode.id])
-                               })
+                               }, notReady: {
+                                   decided = true
+                                   self.waitUntilReady(episode.id)
+                               }, missing: { missing = true })
+        if missing, session == signOuts, isQueued(episode.id) {
+            await findAgain(episode, client: client, session: session)
+            return true
+        }
         guard session == signOuts else { return false }
         // Stopped while it was being asked for, and perhaps wanted again since.
         if askedAgain.remove(episode.id) != nil || !isQueued(episode.id) { return true }
@@ -1338,6 +1408,15 @@ final class PhoneModel {
         await offline.waitForEvents(session)
         startQueuedEpisodes()
         while let next = startingQueued.values.first { await next.task.value }
+    }
+
+    /// As many as there's time for. One still being asked for has its own
+    /// background time, so it isn't waited for past the deadline.
+    private func startQueuedEpisodes(until deadline: Instant) async {
+        startQueuedEpisodes()
+        while !startingQueued.isEmpty, !Task.isCancelled, inTime(deadline) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
 	// Keep queue cursors across launches.
@@ -1806,6 +1885,8 @@ final class PhoneModel {
 		startingQueued.removeAll()
 		unanswered = [:]
 		askedAgain = []
+		notReady = [:]
+		timesMissing = [:]
 		downloadPhoneCode = nil
 		failedRequests = [:]
 		freshMovieRequests.removeAll()
@@ -1865,6 +1946,7 @@ final class PhoneModel {
 		else { beginDownloadRemoval() }
 		if !retry { forgetPairing() }
         if let cookie = retiring?.sessionCookie { cookies.deleteCookie(cookie) }
+        letGoOfUnfinished()
         client = nil
         user = nil
         downloadsOn = nil
@@ -1875,6 +1957,7 @@ final class PhoneModel {
         stopPlayer()
         playing = nil
         arrivals = ArrivalList()
+        fetchSteps = [:]
         hidden = []
         favourites = []
 		clearAccountSurfaces()
@@ -2196,6 +2279,7 @@ final class PhoneModel {
 		if inTime(deadline) {
 			await prepareNetwork(until: deadline, path: path)
 			if generation == signOuts, inTime(deadline) { await checkQueuedDownloads(verified:generation,until:deadline) }
+			if generation == signOuts, inTime(deadline) { await startQueuedEpisodes(until: deadline) }
 		}
 		_ = await alerts
 	}
@@ -2812,11 +2896,17 @@ final class PhoneModel {
         if latest != downloads { downloads = latest }
         downloadsKnown = true
         syncWithChurn()
+        let cutOff = !cutOffGetting().isEmpty && canDownload && appIsActive() && now.timeIntervalSince(lastAttempt) >= 60
         guard !Task.isCancelled else { return }
 		let aged = now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60
-		if due || (!libraryResting && (!reachable || aged)) {
+		if due || (!libraryResting && (!reachable || aged || cutOff)) {
             // Finished even if nobody watches the downloads any more: an older one may have stepped aside for it.
-            await Task { await refresh() }.value
+            await Task {
+                var complete = false
+                await refreshLibrary(foreground: true) { complete = true }
+                // Now Churn has said what is downloading, then what has arrived.
+                if complete, generation == signOuts { finishGetting() }
+            }.value
         } else {
             await updateActivity()
         }
@@ -2906,12 +2996,32 @@ final class PhoneModel {
 
     /// One tap, as on the TV: a movie is added and the preferred copy starts downloading; a show is added, and its
     /// seasons are chosen on its page.
-    func get(_ result: SearchResult, quality: DownloadQuality? = nil) async {
+    /// - Parameter cinema: a copy filmed in a cinema will do, if there is nothing else.
+    /// - Parameter again: search again, however new Churn's last search is.
+    func get(_ result: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false, again: Bool = false) async {
+        // The answer to a question about it keeps what was chosen before.
+        let quality = quality ?? (cinema || again ? arrivals[result.key]?.quality : nil)
+        await get(result, .init(quality: quality, cinema: cinema, again: again, askedAt: .now))
+    }
+
+    private func get(_ result: SearchResult, _ asked: Arrival.Unfinished) async {
         guard let client, fetchSteps[result.key] == nil else { return }
-        let key = result.key
+        let key = result.key, session = signOuts, before = timesLeft
+        #if os(iOS)
+        // Finding a copy takes a moment, and the phone is often put away meanwhile.
+        let time = BackgroundTime("Start a download")
+        defer { time.end() }
+        #endif
         arrivals.add(result, at: .now)
+        if result.kind == .movie {
+            arrivals.update(key) {
+                $0.unfinished = asked
+                $0.quality = asked.quality
+            }
+        }
         saveArrivals()
         fetchSteps[key] = .requesting
+        var unconfirmed = false
         // Asked here, where the reason is plain: it will say when this arrives.
         Task { await notices.askIfNeeded() }
         do {
@@ -2921,20 +3031,42 @@ final class PhoneModel {
                 let fetcher = demo
                     ? MovieFetcher(client: client, screen4K: display4K, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
                     : MovieFetcher(client: client, screen4K: display4K)
-                let outcome = try await fetcher.fetch(result, quality: quality) { step in await self.setStep(step, for: key) }
+                let outcome = try await fetcher.fetch(result, quality: asked.quality, cinema: asked.cinema, again: asked.again) { step in
+                    try await self.setStep(step, for: key, session: session)
+                }
+                guard session == signOuts else { return }
+                if case .unconfirmed = outcome { unconfirmed = true }
                 switch outcome {
-                case let .started(movieId):
+                // Unconfirmed: if it never shows up, it can be got again in ten minutes.
+                case let .started(movieId), let .unconfirmed(movieId):
                     arrivals.update(key) {
                         $0.started = true
                         $0.arrId = movieId
                     }
                 case let .noCopy(_, detail): arrivals.update(key) { $0.problem = .noCopy(detail) }
+                case let .cinemaOnly(movieId):
+                    arrivals.update(key) {
+                        $0.problem = .cinemaOnly
+                        $0.arrId = movieId
+                    }
                 }
             }
-            finished(arrivals[key]?.problem == nil)
+            guard session == signOuts else { return }
+            arrivals.update(key) { $0.unfinished = nil }
+            if !unconfirmed { finished(arrivals[key]?.problem == nil) }
         } catch {
+            // Signed out meanwhile: the list may be someone else's by now.
+            guard session == signOuts else { return }
+            // Cut off because the phone was put away: carried on with on return.
+            if result.kind == .movie, error is URLError, timesLeft != before {
+                fetchSteps[key] = nil
+                return saveArrivals()
+            }
             finished(false)
-            arrivals.update(key) { $0.problem = .failed(error.localizedDescription) }
+            arrivals.update(key) {
+                $0.problem = .failed(error.localizedDescription)
+                $0.unfinished = nil
+            }
         }
         fetchSteps[key] = nil
         saveArrivals()
@@ -2942,11 +3074,87 @@ final class PhoneModel {
         await updateActivity()
     }
 
+    /// How often the app has gone to the background.
+    @ObservationIgnored private var timesLeft = 0
+
+    func wentToBackground() {
+        timesLeft += 1
+        offline.wentToBackground()
+    }
+
+    /// Movies whose getting was cut off when the app was closed or put to sleep.
+    private func cutOffGetting() -> [Arrival] {
+        let before = arrivals
+        let cut = changeArrivals {
+            $0.interrupted(at: .now, inLibrary: { arrival in library.item(for: arrival) != nil },
+                           running: { arrival in fetchSteps[arrival.key] != nil })
+        }
+        if arrivals != before { saveArrivals() }
+        return cut
+    }
+
+    /// Carries on getting them. Only once Churn has said what is downloading
+    /// and then what has arrived, so nothing is got twice.
+    private func finishGetting() {
+        let cut = cutOffGetting()
+        guard canDownload, appIsActive() else { return }
+        for movie in cut {
+            guard let asked = movie.unfinished else { continue }
+            Task { await get(movie.result, asked) }
+        }
+    }
+
+    /// Whether a movie's download can be stopped from here: it is downloading,
+    /// waiting or stuck, and not already being added to the library.
+    func canStop(_ arrival: Arrival) -> Bool { stoppable(arrival) != nil }
+
+    /// Radarr's id for it, if its download can be stopped.
+    private func stoppable(_ arrival: Arrival) -> Int? {
+        guard canDownload, arrival.kind == .movie, fetchSteps[arrival.key] == nil,
+              let download = downloads.download(for: arrival), download.status != .importing else { return nil }
+        // Churn's own first: a movie removed and added again has a new one.
+        return download.arrId ?? arrival.arrId
+    }
+
+    /// Stops a movie's download in Churn, for the whole household.
+    /// - Returns: what went wrong, if anything.
+    func stop(_ arrival: Arrival) async -> String? {
+        guard let client else { return nil }
+        // Finished, or stopped elsewhere, while the question was open.
+        await refreshDownloads()
+        guard let movieId = stoppable(arrival) else { return String(localized: "It had already finished or stopped downloading.") }
+        let session = signOuts
+        do { try await client.cancelMovieDownload(movieId: movieId) } catch {
+            guard session == signOuts else { return nil }
+            let unknown = ChurnClient.mayHaveHappened(despite: error)
+            if unknown { arrivals.stopping(arrival.key, at: .now) }
+            await refreshDownloads()
+            guard session == signOuts else { return nil }
+            guard unknown else { return error.localizedDescription }
+            if downloads.download(for: arrival) != nil { return String(localized: "Churn didn't answer. It may still stop.") }
+        }
+        guard session == signOuts else { return nil }
+        arrivals.stopped(arrival.key, at: .now)
+        downloads = Downloads(downloads.items.filter { !arrival.matches($0) })
+        saveArrivals()
+        await refreshDownloads()
+        await updateActivity()
+        return nil
+    }
+
     private func finished(_ succeeded: Bool) {
         outcome = Outcome(succeeded: succeeded, count: (outcome?.count ?? 0) + 1)
     }
 
-    private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
+    /// Before each step of getting a movie. Nothing more is asked of Churn once signed out.
+    private func setStep(_ step: FetchStep, for key: String, session: Int) throws {
+        guard session == signOuts else { throw CancellationError() }
+        fetchSteps[key] = step
+        if step == .starting {
+            arrivals.update(key) { $0.unfinished?.sent = true }
+            saveArrivals()
+        }
+    }
 
     /// A show's page: its seasons and episodes, and getting them. Anything
     /// started shows in On Its Way at once.
@@ -3193,6 +3401,16 @@ final class PhoneModel {
         guard !demo, let arrivalsKey, let data = defaults.data(forKey: arrivalsKey),
               let saved = try? JSONDecoder().decode(ArrivalList.self, from: data) else { return }
         arrivals = saved
+    }
+
+    /// Nothing carries on after signing out. Changes the saved list itself:
+    /// signing out can come before it was loaded, as when Churn no longer
+    /// knows this phone as the app opens.
+    private func letGoOfUnfinished() {
+        guard !demo, let arrivalsKey, let data = defaults.data(forKey: arrivalsKey),
+              var saved = try? JSONDecoder().decode(ArrivalList.self, from: data) else { return }
+        saved.letGoOfUnfinished()
+        if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: arrivalsKey) }
     }
 
     private func saveArrivals() {

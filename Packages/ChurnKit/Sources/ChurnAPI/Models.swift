@@ -312,6 +312,9 @@ public struct PlaybackItem: Decodable, Sendable {
     public var audioTracks: [PlaybackAudioTrack]? = nil
     /// This season has later episodes that aren't in the library yet.
     public var seasonContinues: Bool? = nil
+    /// Churn will soon repackage the file. It plays now, but a copy saved
+    /// before then can repeat its last seconds. Nil from older servers.
+    public var gettingReady: Bool? = nil
 }
 
 public struct PlaybackChapter: Decodable, Sendable, Hashable {
