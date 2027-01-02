@@ -36,10 +36,28 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
     /// from this app starting the download. Matches a download Churn can't
     /// name yet.
     public var arrId: Int?
+    /// Someone stopped its download here, so its leaving Churn's list isn't it arriving.
+    fileprivate var stoppedAt: Date?
+    /// Being got by this app, and how, until that ends. Left behind when the
+    /// app was closed or put to sleep partway, so it can carry on.
+    public var unfinished: Unfinished?
+
+    public struct Unfinished: Codable, Sendable, Hashable {
+        public let quality: DownloadQuality?
+        /// A copy filmed in a cinema will do.
+        public let cinema: Bool
+
+        public init(quality: DownloadQuality?, cinema: Bool) {
+            self.quality = quality
+            self.cinema = cinema
+        }
+    }
 
     public enum Problem: Codable, Sendable, Hashable {
         /// Churn searched and found nothing to download.
         case noCopy(String?)
+        /// All there is was filmed in a cinema.
+        case cinemaOnly
         /// Something went wrong; the message says what.
         case failed(String)
     }
@@ -123,8 +141,10 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
         // After the download, so a show getting a new episode shows its progress.
         if inLibrary { return .ready }
         if imported == true || leftActivityAt != nil { return .importing }
+        if unfinished != nil { return .fetching(.finding) }
         switch problem {
         case .noCopy(let detail): return .noCopy(detail)
+        case .cinemaOnly: return .cinemaOnly
         case .failed(let message): return .failed(message)
         case nil:
             if kind == .series { return .requested }
@@ -149,13 +169,15 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
         /// A show: added to Churn, with nothing downloading until seasons are chosen on its page.
         case requested
         case noCopy(String?)
+        /// All there is was filmed in a cinema: someone has to say whether that will do.
+        case cinemaOnly
         case failed(String)
         case ready
 
         /// Worth asking again from the TV.
         public var canRetry: Bool {
             switch self {
-            case .noCopy, .failed, .notStarted: true
+            case .noCopy, .cinemaOnly, .failed, .notStarted: true
             default: false
             }
         }
@@ -173,6 +195,11 @@ public struct ArrivalList: Codable, Sendable, Equatable {
 
     /// How long a ready title stays on the list unless it is played first.
     public static let keepReady: TimeInterval = 3 * 86_400
+    /// How long getting a title that was cut off is carried on by itself.
+    /// After that, a download starting would be a surprise.
+    public static let keepUnfinished: TimeInterval = 86_400
+    /// How long a download stopped here may take to leave Churn's list.
+    private static let stopping: TimeInterval = 300
     /// How long a title that never arrives stays on the list.
     public static let keepWaiting: TimeInterval = 30 * 86_400
 
@@ -189,6 +216,30 @@ public struct ArrivalList: Codable, Sendable, Equatable {
         change(&items[index])
     }
 
+    /// Its download was stopped here: it can be got again at once.
+    public mutating func stopped(_ key: String, at date: Date) {
+        update(key) {
+            $0.stoppedAt = date
+            $0.leftActivityAt = nil
+            $0.started = nil
+            $0.problem = nil
+        }
+    }
+
+    /// Movies being got when the app was closed or put to sleep, to carry on
+    /// with. One that got as far as downloading, or was left too long, is let go.
+    public mutating func interrupted(downloads: Downloads, at date: Date, inLibrary: (Arrival) -> Bool,
+                                     running: (Arrival) -> Bool) -> [Arrival] {
+        for i in items.indices where items[i].unfinished != nil && !running(items[i]) {
+            let downloading = downloads.download(for: items[i]) != nil
+            if downloading { items[i].started = true }
+            if downloading || inLibrary(items[i]) || date.timeIntervalSince(items[i].requestedAt) > Self.keepUnfinished {
+                items[i].unfinished = nil
+            }
+        }
+        return items.filter { $0.unfinished != nil && !running($0) }
+    }
+
     /// Compare consecutive successful activity reads before syncing with the
     /// cached requests. Return true when the library should be checked now.
     public mutating func observeDownloads(from previous: Downloads?, to latest: Downloads,
@@ -202,7 +253,8 @@ public struct ArrivalList: Codable, Sendable, Equatable {
             } else if let old = previous?.download(for: items[i]) {
                 // Don't throttle the transition itself, even just after a read.
                 check = true
-                if items[i].kind == .movie, old.status == .downloading || old.status == .importing {
+                let stopped = items[i].stoppedAt.map { date.timeIntervalSince($0) < Self.stopping } ?? false
+                if items[i].kind == .movie, !stopped, old.status == .downloading || old.status == .importing {
                     items[i].leftActivityAt = date
                 }
             }
@@ -264,7 +316,7 @@ public struct ArrivalList: Codable, Sendable, Equatable {
             }
         }
         items.removeAll { item in
-            item.readyAt == nil && item.leftActivityAt == nil && !current.contains(item.key) && !inLibrary(item)
+            item.readyAt == nil && item.leftActivityAt == nil && item.unfinished == nil && !current.contains(item.key) && !inLibrary(item)
                 && date.timeIntervalSince(item.requestedAt) > 600
         }
         return items != before

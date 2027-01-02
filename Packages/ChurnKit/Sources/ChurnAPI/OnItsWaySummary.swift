@@ -70,7 +70,7 @@ public struct OnItsWaySummary: Codable, Hashable, Sendable {
                 }
                 return Item(key: arrival.key, title: arrival.title, stage: .downloading,
                             progress: progress, finishes: finishes, started: started)
-            case .requested, .notStarted, .noCopy, .failed, .ready:
+            case .requested, .notStarted, .noCopy, .cinemaOnly, .failed, .ready:
                 return nil
             }
         }

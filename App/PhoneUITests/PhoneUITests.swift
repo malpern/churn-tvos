@@ -976,6 +976,62 @@ final class PhoneUITests: XCTestCase {
         attach(app, "on-its-way")
     }
 
+    /// Finds a movie Churn can get and opens its page.
+    private func openDune(in app: XCUIApplication) {
+        openTab("Search", in: app)
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("dune")
+        let result = app.staticTexts.matching(NSPredicate(format: "label == 'Dune: Part Two'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        result.tap()
+    }
+
+    /// Get a movie, find it in On Its Way, and stop it from its page.
+    func testAMovieOnItsWayCanBeStopped() {
+        let app = signedIn()
+        openDune(in: app)
+        let download = app.buttons["Download"].firstMatch
+        XCTAssertTrue(download.waitForExistence(timeout: 10))
+        download.tap()
+        XCTAssertTrue(app.buttons["Stop Download"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+
+        openTab("Downloads", in: app)
+        app.segmentedControls.firstMatch.buttons["On Its Way"].tap()
+        let tile = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Dune: Part Two'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 15), app.debugDescription)
+        tile.tap()
+        let stop = app.buttons["Stop Download"].firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout: 10), "The tile didn't open the movie.")
+        attach(app, "movie-downloading")
+        stop.tap()
+        XCTAssertTrue(app.staticTexts["It stops for everyone in your household."].waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "movie-stop")
+        // The question's own button comes after the page's.
+        let buttons = app.buttons.matching(identifier: "Stop Download")
+        buttons.element(boundBy: buttons.count - 1).tap()
+        XCTAssertTrue(app.buttons["Try Again"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        attach(app, "movie-stopped")
+    }
+
+    /// When all there is was filmed in a cinema, nothing downloads until someone says so.
+    func testACinemaCopyIsAskedAboutFirst() {
+        let app = signedIn(.portrait, ["CHURN_DEMO_CINEMA": "1"])
+        openDune(in: app)
+        let download = app.buttons["Download"].firstMatch
+        XCTAssertTrue(download.waitForExistence(timeout: 10))
+        download.tap()
+        let anyway = app.buttons["Download Anyway"].firstMatch
+        XCTAssertTrue(anyway.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["Look Again"].exists)
+        XCTAssertFalse(app.buttons["Stop Download"].exists)
+        attach(app, "cinema-copy")
+        anyway.tap()
+        XCTAssertTrue(app.buttons["Stop Download"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+    }
+
     /// Opening a show from search adds it, with nothing downloading. Its tile
     /// has to lead back to where its seasons are got.
     func testAShowOnItsWayOpensItsSeasons() {

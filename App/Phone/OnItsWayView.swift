@@ -51,6 +51,7 @@ struct ArrivalCard: View {
     @Environment(PhoneModel.self) private var model
     let arrival: Arrival
     @State private var confirming = false
+    @State private var stopping = false
 
     var body: some View {
         let status = model.status(of: arrival)
@@ -58,20 +59,21 @@ struct ArrivalCard: View {
             if let page = Page.show(arrival, in: model.library) {
                 NavigationLink(value: page) { card(status) }
                     .accessibilityHint(Text("Opens the show to choose seasons or episodes"))
+            } else if status.canRetry {
+                Button { confirming = true } label: { card(status) }
+            } else if let page = Page.movie(arrival, in: model.library) {
+                // To play it once it's here, or stop its download.
+                NavigationLink(value: page) { card(status) }
+                    .accessibilityHint(Text("Opens its page"))
             } else {
-                Button { if status.canRetry { confirming = true } } label: { card(status) }
+                card(status)
             }
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
-        .contextMenu { ArrivalMenu(arrival: arrival) }
-        .confirmationDialog(Text(verbatim: arrival.title), isPresented: $confirming, titleVisibility: .visible) {
-            Button("Try Again") { Task { await model.get(arrival.result) } }
-        } message: {
-            if case let .noCopy(detail?) = status { Text(verbatim: detail) }
-            else if case let .failed(message) = status { Text(verbatim: message) }
-        }
+        .contextMenu { ArrivalMenu(arrival: arrival) { confirming = true } stop: { stopping = true } }
+        .arrivalQuestions(arrival, asking: $confirming, stopping: $stopping)
     }
 
     private func card(_ status: Arrival.Status) -> some View {

@@ -65,6 +65,37 @@ import Testing
         #expect(!rig.churn.requested("POST library/movies/7/releases/grab"))
     }
 
+    @Test func aCinemaCopyWaitsForSomeoneToSayItWillDo() async throws {
+        let rig = await TVRig.ready()
+        duneFindable(rig)
+        rig.churn.answer("GET library/movies/7/releases", ["state": "ready", "groups": [[
+            "tier": 2, "label": "1080p", "releases": [["id": "ts", "title": "Dune.1080p.HDTS.x264", "canGrab": true, "seeders": 500, "cam": true]],
+        ]]])
+        let dune = try searchResult(id: Self.dune)
+        await rig.model.get(dune)
+        #expect(rig.model.requestStatus(for: dune) == .cinemaOnly)
+        #expect(!rig.churn.requested("POST library/movies/7/releases/grab"))
+        await rig.model.get(dune, cinema: true)
+        #expect(rig.transport.lastBody("POST library/movies/7/releases/grab")?["releaseId"] as? String == "ts")
+    }
+
+    @Test func aDownloadCanBeStopped() async throws {
+        let rig = await TVRig.ready()
+        duneFindable(rig)
+        let dune = try searchResult(id: Self.dune)
+        await rig.model.get(dune)
+        rig.churn.answer("GET activity", ["items": [["key": "d1", "kind": "movie", "title": "Dune", "tmdbId": Self.dune,
+                                                         "movieId": 7, "status": "downloading", "progress": 30]]])
+        await rig.model.refreshDownloads()
+        let arrival = try #require(rig.model.arrival(for: dune))
+        #expect(rig.model.canStop(arrival))
+        rig.churn.answer("DELETE library/movies/radarr/7/download", ["status": "cancelled", "service": "radarr", "queueRemoved": 1])
+        rig.churn.answer("GET activity", ["items": [] as [Any]])
+        #expect(await rig.model.stop(arrival) == nil)
+        #expect(rig.churn.requested("DELETE library/movies/radarr/7/download"))
+        #expect(rig.model.requestStatus(for: dune) == .notStarted)
+    }
+
     @Test func aFailedRequestSaysWhyAndCanBeTriedAgain() async throws {
         let rig = await TVRig.ready()
         rig.churn.answer("POST requests", status: 500, ["error": ["code": "radarr", "message": "Radarr is down."]])

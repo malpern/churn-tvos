@@ -694,7 +694,8 @@ final class AppModel {
     /// One press. A movie is added to Churn and its download started, with
     /// the release the web's Download button would pick; a show is added, and
     /// its seasons are picked on its page.
-    func get(_ result: SearchResult, quality: DownloadQuality? = nil) async {
+    /// - Parameter cinema: a copy filmed in a cinema will do, if there is nothing else.
+    func get(_ result: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false) async {
         guard let client, fetchSteps[result.key] == nil else { return }
         let key = result.key
         arrivals.add(result, at: .now)
@@ -704,7 +705,7 @@ final class AppModel {
             if result.kind == .series {
                 _ = try await client.requestTitle(result)
             } else {
-                let outcome = try await MovieFetcher(client: client, screen4K: screen4K()).fetch(result, quality: quality) { step in
+                let outcome = try await MovieFetcher(client: client, screen4K: screen4K()).fetch(result, quality: quality, cinema: cinema) { step in
                     await self.setStep(step, for: key)
                 }
                 switch outcome {
@@ -714,6 +715,11 @@ final class AppModel {
                         $0.arrId = movieId
                     }
                 case let .noCopy(_, detail): arrivals.update(key) { $0.problem = .noCopy(detail) }
+                case let .cinemaOnly(movieId):
+                    arrivals.update(key) {
+                        $0.problem = .cinemaOnly
+                        $0.arrId = movieId
+                    }
                 }
             }
         } catch {
@@ -725,6 +731,35 @@ final class AppModel {
     }
 
     private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
+
+    /// Whether a movie's download can be stopped from here: it is downloading,
+    /// waiting or stuck, and not already being added to the library.
+    func canStop(_ arrival: Arrival) -> Bool { stoppable(arrival) != nil }
+
+    /// Radarr's id for it, if its download can be stopped.
+    private func stoppable(_ arrival: Arrival) -> Int? {
+        guard canDownload, !demoArrivals, arrival.kind == .movie, fetchSteps[arrival.key] == nil,
+              let download = downloads.download(for: arrival), download.status != .importing else { return nil }
+        return arrival.arrId ?? download.arrId
+    }
+
+    /// Stops a movie's download in Churn, for the whole household.
+    /// - Returns: what went wrong, if anything.
+    func stop(_ arrival: Arrival) async -> String? {
+        guard let client, let movieId = stoppable(arrival) else { return nil }
+        let person = arrivalsKey
+        do { try await client.cancelMovieDownload(movieId: movieId) } catch {
+            await refreshDownloads()
+            return error.localizedDescription
+        }
+        // Someone else may have started watching meanwhile: the list is theirs now.
+        guard person == arrivalsKey else { return nil }
+        arrivals.stopped(arrival.key, at: .now)
+        downloads = Downloads(downloads.items.filter { !arrival.matches($0) })
+        saveArrivals()
+        await refreshDownloads()
+        return nil
+    }
 
     /// A show's page: its seasons and episodes, and getting them for this TV.
     func showGetting(_ source: ShowGetting.Source) -> ShowGetting? {

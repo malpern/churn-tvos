@@ -64,6 +64,11 @@ struct GetMovieButton: View {
     let result: SearchResult
     @State private var confirming = false
     @State private var oneTimeQuality: DownloadQuality?
+    @State private var asking = false
+    @State private var stopping = false
+
+    /// What is on its way here, or was started elsewhere.
+    private var arrival: Arrival { model.arrival(for: result) ?? Arrival(result, at: .now) }
 
     private var name: String {
         [result.title, result.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
@@ -71,6 +76,7 @@ struct GetMovieButton: View {
 
     var body: some View {
         action
+        .arrivalQuestions(arrival, asking: $asking, stopping: $stopping)
         .confirmationDialog(Text("Download \(name)?"), isPresented: $confirming, titleVisibility: .visible) {
             Button("Download") { [oneTimeQuality] in Task { await model.get(result, quality: oneTimeQuality) } }
             Button("Cancel", role: .cancel) {}
@@ -90,6 +96,13 @@ struct GetMovieButton: View {
             VStack(alignment: .leading, spacing: 8) {
                 status.text.font(.callout)
                 ArrivalProgress(status: status)
+                if model.canStop(arrival) {
+                    Button("Stop Download", systemImage: "xmark.circle") { stopping = true }
+                }
+            }
+        } else if status == .cinemaOnly, model.canRequest(result) {
+            Button { asking = true } label: {
+                Label("Cinema copy only", systemImage: "exclamationmark.circle")
             }
         } else if model.canRequest(result) {
             Button { oneTimeQuality = nil; confirming = true } label: {

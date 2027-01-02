@@ -2810,6 +2810,7 @@ final class PhoneModel {
         if latest != downloads { downloads = latest }
         downloadsKnown = true
         syncWithChurn()
+        finishGetting()
         guard !Task.isCancelled else { return }
 		let aged = now.timeIntervalSince(lastLibraryCheck) > Self.libraryMaxAge && now.timeIntervalSince(lastAttempt) >= 60
 		if due || (!libraryResting && (!reachable || aged)) {
@@ -2891,10 +2892,19 @@ final class PhoneModel {
 
     /// One tap, as on the TV: a movie is added and the preferred copy starts downloading; a show is added, and its
     /// seasons are chosen on its page.
-    func get(_ result: SearchResult, quality: DownloadQuality? = nil) async {
+    /// - Parameter cinema: a copy filmed in a cinema will do, if there is nothing else.
+    func get(_ result: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false) async {
         guard let client, fetchSteps[result.key] == nil else { return }
-        let key = result.key
+        let key = result.key, session = signOuts, before = timesLeft
+        #if os(iOS)
+        // Finding a copy takes a moment, and the phone is often put away meanwhile.
+        let time = BackgroundTime("Start a download")
+        defer { time.end() }
+        #endif
         arrivals.add(result, at: .now)
+        if result.kind == .movie {
+            arrivals.update(key) { $0.unfinished = .init(quality: quality, cinema: cinema) }
+        }
         saveArrivals()
         fetchSteps[key] = .requesting
         // Asked here, where the reason is plain: it will say when this arrives.
@@ -2906,7 +2916,7 @@ final class PhoneModel {
                 let fetcher = demo
                     ? MovieFetcher(client: client, screen4K: display4K, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
                     : MovieFetcher(client: client, screen4K: display4K)
-                let outcome = try await fetcher.fetch(result, quality: quality) { step in await self.setStep(step, for: key) }
+                let outcome = try await fetcher.fetch(result, quality: quality, cinema: cinema) { step in await self.setStep(step, for: key) }
                 switch outcome {
                 case let .started(movieId):
                     arrivals.update(key) {
@@ -2914,17 +2924,80 @@ final class PhoneModel {
                         $0.arrId = movieId
                     }
                 case let .noCopy(_, detail): arrivals.update(key) { $0.problem = .noCopy(detail) }
+                case let .cinemaOnly(movieId):
+                    arrivals.update(key) {
+                        $0.problem = .cinemaOnly
+                        $0.arrId = movieId
+                    }
                 }
             }
+            arrivals.update(key) { $0.unfinished = nil }
             finished(arrivals[key]?.problem == nil)
         } catch {
+            // Cut off because the phone was put away: carried on with on return.
+            if result.kind == .movie, error is URLError, timesLeft != before, session == signOuts {
+                fetchSteps[key] = nil
+                return saveArrivals()
+            }
             finished(false)
-            arrivals.update(key) { $0.problem = .failed(error.localizedDescription) }
+            arrivals.update(key) {
+                $0.problem = .failed(error.localizedDescription)
+                $0.unfinished = nil
+            }
         }
         fetchSteps[key] = nil
         saveArrivals()
         await refreshDownloads()
         await updateActivity()
+    }
+
+    /// How often the app has gone to the background.
+    @ObservationIgnored private var timesLeft = 0
+
+    func wentToBackground() { timesLeft += 1 }
+
+    /// Carries on getting movies that were cut off when the app was closed or
+    /// put to sleep. Only after Churn has said what is downloading, so nothing
+    /// is got twice.
+    private func finishGetting() {
+        guard canDownload, appIsActive() else { return }
+        let before = arrivals
+        let cut = arrivals.interrupted(downloads: downloads, at: .now, inLibrary: { library.item(for: $0) != nil },
+                                       running: { fetchSteps[$0.key] != nil })
+        if arrivals != before { saveArrivals() }
+        for movie in cut {
+            guard let how = movie.unfinished else { continue }
+            Task { await get(movie.result, quality: how.quality, cinema: how.cinema) }
+        }
+    }
+
+    /// Whether a movie's download can be stopped from here: it is downloading,
+    /// waiting or stuck, and not already being added to the library.
+    func canStop(_ arrival: Arrival) -> Bool { stoppable(arrival) != nil }
+
+    /// Radarr's id for it, if its download can be stopped.
+    private func stoppable(_ arrival: Arrival) -> Int? {
+        guard canDownload, arrival.kind == .movie, fetchSteps[arrival.key] == nil,
+              let download = downloads.download(for: arrival), download.status != .importing else { return nil }
+        return arrival.arrId ?? download.arrId
+    }
+
+    /// Stops a movie's download in Churn, for the whole household.
+    /// - Returns: what went wrong, if anything.
+    func stop(_ arrival: Arrival) async -> String? {
+        guard let client, let movieId = stoppable(arrival) else { return nil }
+        let session = signOuts
+        do { try await client.cancelMovieDownload(movieId: movieId) } catch {
+            if session == signOuts { await refreshDownloads() }
+            return error.localizedDescription
+        }
+        guard session == signOuts else { return nil }
+        arrivals.stopped(arrival.key, at: .now)
+        downloads = Downloads(downloads.items.filter { !arrival.matches($0) })
+        saveArrivals()
+        await refreshDownloads()
+        await updateActivity()
+        return nil
     }
 
     private func finished(_ succeeded: Bool) {

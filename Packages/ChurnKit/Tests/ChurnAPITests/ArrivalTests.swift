@@ -222,6 +222,51 @@ private let t0 = Date(timeIntervalSince1970: 1_796_000_000)
         #expect(list.items.isEmpty)
     }
 
+    @Test func aStoppedDownloadIsNotTakenForOneArriving() throws {
+        var movie = Arrival(result(), at: t0)
+        movie.started = true
+        var list = ArrivalList([movie])
+        list.stopped("movie:1", at: t0 + 60)
+        // Churn still lists it for a moment, then it goes.
+        let active = Downloads([download(.downloading, 35)])
+        _ = list.observeDownloads(from: Downloads(), to: active, at: t0 + 61, lastCheck: t0)
+        _ = list.observeDownloads(from: active, to: Downloads(), at: t0 + 71, lastCheck: t0)
+        #expect(list["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .notStarted)
+        // Got again much later, its finishing is an arrival once more.
+        _ = list.observeDownloads(from: active, to: Downloads(), at: t0 + 900, lastCheck: t0)
+        #expect(list["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .importing)
+    }
+
+    @Test func gettingThatWasCutOffIsCarriedOnWithUnlessItNeedNotBe() throws {
+        func list(_ age: TimeInterval = 60) -> ArrivalList {
+            var movie = Arrival(result(), at: t0 - age)
+            movie.unfinished = .init(quality: .saveSpace, cinema: false)
+            return ArrivalList([movie])
+        }
+        func cut(_ list: inout ArrivalList, _ downloads: [Download] = [], inLibrary: Bool = false, running: Bool = false) -> Int {
+            list.interrupted(downloads: Downloads(downloads), at: t0, inLibrary: { _ in inLibrary }, running: { _ in running }).count
+        }
+        var waiting = list()
+        #expect(waiting["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .fetching(.finding))
+        #expect(cut(&waiting) == 1)
+        #expect(cut(&waiting, running: true) == 0)
+        #expect(waiting["movie:1"]?.unfinished?.quality == .saveSpace)
+        // Kept while it waits, even if Churn never heard of it.
+        var old = list(3600)
+        old.sync(requested: [], downloads: [], at: t0, inLibrary: { _ in false })
+        #expect(old.items.count == 1)
+        // It had started after all, is here, or was left too long.
+        var started = list()
+        #expect(cut(&started, [download(.downloading, 5)]) == 0)
+        #expect(started["movie:1"]?.unfinished == nil)
+        #expect(started["movie:1"]?.started == true)
+        var here = list()
+        #expect(cut(&here, inLibrary: true) == 0)
+        var late = list(2 * day)
+        #expect(cut(&late) == 0)
+        #expect(late["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .notStarted)
+    }
+
     @Test func aResumedDownloadReplacesPendingImportAndAWarnedOneCanStillFail() throws {
         var list = ArrivalList([Arrival(result(), at: t0)])
         let active = Downloads([download(.importing)])

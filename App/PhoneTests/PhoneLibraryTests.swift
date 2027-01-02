@@ -245,6 +245,89 @@ import Testing
         #expect(rig.model.canGet(dune))
     }
 
+    @Test func aCinemaCopyWaitsForSomeoneToSayItWillDo() async throws {
+        let rig = await readyToFetch()
+        rig.churn.answer("GET library/movies/42/releases", ["state": "ready", "groups": [[
+            "tier": 2, "label": "1080p", "releases": [["id": "ts", "title": "Dune.1080p.HDTS.x264", "canGrab": true, "seeders": 500, "cam": true]],
+        ]]])
+        let dune = try movie()
+        await rig.model.get(dune)
+        #expect(rig.model.status(of: dune) == .cinemaOnly)
+        #expect(rig.model.canGet(dune))
+        #expect(!rig.churn.requested("POST library/movies/42/releases/grab"))
+        await rig.model.get(dune, cinema: true)
+        #expect(rig.churn.requested("POST library/movies/42/releases/grab"))
+        #expect(rig.model.status(of: dune) == .starting)
+    }
+
+    private func downloading(_ status: String = "downloading") -> [String: Any] {
+        ["key": "d1", "kind": "movie", "title": "Dune", "tmdbId": 438_631, "movieId": 42, "status": status, "progress": 30]
+    }
+
+    @Test(arguments: ["downloading", "queued", "warning"])
+    func aDownloadCanBeStoppedAndGotAgain(status: String) async throws {
+        let rig = await readyToFetch()
+        let dune = try movie()
+        await rig.model.get(dune)
+        #expect(!rig.model.canStop(try #require(rig.model.arrivals[Fixture.duneKey])))
+        rig.churn.answer("GET activity", ["items": [downloading(status)]])
+        await rig.model.refreshDownloads()
+        let arrival = try #require(rig.model.arrivals[Fixture.duneKey])
+        #expect(rig.model.canStop(arrival))
+        rig.churn.answer("DELETE library/movies/radarr/42/download", ["status": "cancelled", "service": "radarr", "queueRemoved": 1])
+        rig.churn.answer("GET activity", ["items": [] as [Any]])
+        #expect(await rig.model.stop(arrival) == nil)
+        #expect(rig.churn.requested("DELETE library/movies/radarr/42/download"))
+        #expect(rig.model.status(of: dune) == .notStarted)
+        #expect(rig.model.canGet(dune))
+    }
+
+    @Test func aDownloadThatCantBeStoppedSaysWhyAndStays() async throws {
+        let rig = await readyToFetch()
+        await rig.model.get(try movie())
+        rig.churn.answer("GET activity", ["items": [downloading()]])
+        await rig.model.refreshDownloads()
+        rig.churn.answer("DELETE library/movies/radarr/42/download", status: 500, ["error": ["code": "boom", "message": "Radarr is down."]])
+        let arrival = try #require(rig.model.arrivals[Fixture.duneKey])
+        #expect(await rig.model.stop(arrival) == "Radarr is down.")
+        #expect(rig.model.canStop(arrival))
+        // Being added to the library is past stopping.
+        rig.churn.answer("GET activity", ["items": [downloading("importing")]])
+        await rig.model.refreshDownloads()
+        #expect(!rig.model.canStop(arrival))
+    }
+
+    @Test func gettingCutOffWithThePhoneAwayIsCarriedOnWith() async throws {
+        let rig = await readyToFetch()
+        let dune = try movie()
+        // Put away while Churn searches, and the connection goes with it.
+        let release = AsyncStream<Void>.makeStream()
+        rig.churn.failure = .networkConnectionLost
+        rig.churn.lose("GET library/movies/42/releases")
+        let asked = rig.churn.suspend("GET library/movies/42/releases", until: release.stream)
+        let getting = Task { await rig.model.get(dune, quality: .saveSpace) }
+        for await _ in asked { break }
+        rig.model.wentToBackground()
+        release.continuation.finish()
+        await getting.value
+        #expect(rig.model.status(of: dune) == .fetching(.finding))
+        #expect(!rig.churn.requested("POST library/movies/42/releases/grab"))
+        #expect(rig.model.outcome == nil)
+
+        rig.churn.answer("GET library/movies/42/releases", Fixture.releases)
+        await rig.model.refreshDownloads()
+        #expect(await eventually { rig.model.status(of: dune) == .starting })
+        #expect(rig.churn.requests.filter { $0 == "POST library/movies/42/releases/grab" }.count == 1)
+        #expect(rig.model.arrivals[Fixture.duneKey]?.unfinished == nil)
+    }
+
+    @Test func aMovieOnItsWayOpensItsPage() throws {
+        let arrival = Arrival(try movie(), at: .now)
+        #expect(Page.movie(arrival, in: []) == .movie(arrival.result))
+        let item: LibraryItem = try decode(["id": "j9", "type": "Movie", "name": "Dune", "tmdbId": 438_631])
+        #expect(Page.movie(arrival, in: [item]) == .title(item))
+    }
+
     @Test func aFailureIsKeptAndCanBeTriedAgain() async throws {
         let rig = await PhoneRig.ready()
         rig.churn.answer("POST requests", status: 500, ["error": ["code": "boom", "message": "Radarr is down."]])

@@ -31,8 +31,11 @@ struct RequestCard: View {
     let result: SearchResult
     var because: String?
     @State private var confirming = false
+    @State private var asking = false
+    @State private var stopping = false
 
     private var status: Arrival.Status? { model.requestStatus(for: result) }
+    private var arrival: Arrival { model.arrival(for: result) ?? Arrival(result, at: .now) }
     private var canGet: Bool { model.canRequest(result) }
 
     private var line: Text {
@@ -57,10 +60,15 @@ struct RequestCard: View {
         .buttonStyle(.borderless)
         .contextMenu {
             if result.kind == .movie, canGet {
-                Button("Download", systemImage: "arrow.down.circle") { confirming = true }
+                Button("Download", systemImage: "arrow.down.circle") {
+                    if status == .cinemaOnly { asking = true } else { confirming = true }
+                }
+            } else if model.canStop(arrival) {
+                Button("Stop Download", systemImage: "xmark.circle", role: .destructive) { stopping = true }
             }
             DiscoveryMenu(result: result)
         }
+        .arrivalQuestions(arrival, asking: $asking, stopping: $stopping)
         .confirmationDialog(Text(result.kind == .movie ? "Download \(name)?" : "Request \(name)?"),
                             isPresented: $confirming, titleVisibility: .visible) {
             Button(result.kind == .movie ? "Download" : "Request") { Task { await model.get(result) } }

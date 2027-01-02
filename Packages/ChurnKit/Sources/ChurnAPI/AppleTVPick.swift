@@ -19,6 +19,8 @@ import Foundation
 /// 3. 720p, plays directly, 10+ seeders.
 /// 4. The same three qualities with any video, 5+ seeders (Churn's own bar).
 /// 5. Anything Churn can send, 1080p first.
+///
+/// One filmed in a cinema loses to all of these, whatever it says its quality is.
 public enum AppleTVPick {
     public enum Playback: Int, Comparable, Sendable {
         /// H.264 or HEVC, audio Apple TV plays.
@@ -40,8 +42,15 @@ public enum AppleTVPick {
     static let minimumSeeders = 5
     static let largest4K = 40.0 * 1_000_000_000
 
-    static func choose(from groups: [ReleaseList.Group], screen4K: Bool) -> ReleaseList.Release? {
-        let byTier = Dictionary(groups.map { ($0.tier, $0.releases.filter(\.canGrab)) }, uniquingKeysWith: +)
+    /// - Parameter cinema: take one filmed in a cinema when there is nothing else.
+    static func choose(from groups: [ReleaseList.Group], screen4K: Bool, cinema: Bool) -> ReleaseList.Release? {
+        choose(from: groups, screen4K: screen4K) { $0.cam != true }
+            ?? (cinema ? choose(from: groups, screen4K: screen4K) { $0.cam == true } : nil)
+    }
+
+    private static func choose(from groups: [ReleaseList.Group], screen4K: Bool,
+                               where keep: (ReleaseList.Release) -> Bool) -> ReleaseList.Release? {
+        let byTier = Dictionary(groups.map { ($0.tier, $0.releases.filter { $0.canGrab && keep($0) }) }, uniquingKeysWith: +)
         func pick(_ tier: Int, _ accept: (ReleaseList.Release) -> Bool) -> ReleaseList.Release? {
             // Fully direct before needing the audio fix; otherwise Churn's order.
             let fits = (byTier[tier] ?? []).filter(accept)

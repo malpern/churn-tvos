@@ -34,6 +34,14 @@ enum Page: Hashable {
         if let item = library.item(for: arrival) { return .title(item) }
         return arrival.tvdbId == nil ? nil : .show(ShowRoute(result: arrival.result))
     }
+
+    /// The page a movie on its way opens: the library's once it's here, else
+    /// the one search opens. None for a download Churn hasn't matched to a movie yet.
+    static func movie(_ arrival: Arrival, in library: [ChurnAPI.LibraryItem]) -> Page? {
+        guard arrival.kind == .movie else { return nil }
+        if let item = library.item(for: arrival) { return .title(item) }
+        return arrival.tmdbId == nil ? nil : .movie(arrival.result)
+    }
 }
 
 /// What every NavigationStack in the app opens a `Page` with.

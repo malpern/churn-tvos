@@ -62,7 +62,7 @@ struct PosterBadge: View {
                 ProgressView()
                     .padding(10)
                     .background(.ultraThinMaterial, in: .circle)
-            case .attention?, .noCopy?, .failed?:
+            case .attention?, .noCopy?, .cinemaOnly?, .failed?:
                 corner("exclamationmark.circle.fill", .orange)
             case .ready?:
                 corner("checkmark.circle.fill", .green)
@@ -111,6 +111,7 @@ extension Arrival.Status {
         case .notStarted: Text("Not downloading")
         case .requested: Text("Choose seasons")
         case .noCopy: Text("No copy found")
+        case .cinemaOnly: Text("Cinema copy only")
         case .failed: Text("Didn't work")
         case .ready: Text("Ready to watch")
         }
@@ -127,7 +128,7 @@ extension Arrival.Status {
     var tint: AnyShapeStyle {
         switch self {
         case .ready: AnyShapeStyle(.green)
-        case .attention, .noCopy, .failed: AnyShapeStyle(.orange)
+        case .attention, .noCopy, .cinemaOnly, .failed: AnyShapeStyle(.orange)
         default: AnyShapeStyle(Brand.quiet)
         }
     }
@@ -304,13 +305,80 @@ extension View {
 struct ArrivalMenu: View {
     @Environment(PhoneModel.self) private var model
     let arrival: Arrival
+    /// Asks what to do about one that didn't work.
+    let ask: () -> Void
+    /// Asks before stopping its download.
+    let stop: () -> Void
 
     var body: some View {
         if let item = model.library.item(for: arrival) {
             LibraryMenuItems(item: item)
         } else if model.status(of: arrival).canRetry {
-            Button("Try Again", systemImage: "arrow.clockwise") { Task { await model.get(arrival.result) } }
+            if model.status(of: arrival) == .cinemaOnly {
+                Button("Choose What to Do", systemImage: "questionmark.circle", action: ask)
+            } else {
+                Button("Try Again", systemImage: "arrow.clockwise") { Task { await model.get(arrival.result) } }
+            }
+        } else if model.canStop(arrival) {
+            Button("Stop Download", systemImage: "xmark.circle", role: .destructive, action: stop)
         }
+    }
+}
+
+extension View {
+    /// The questions about a movie on its way: what to do about one that
+    /// didn't work, and whether to stop its download.
+    func arrivalQuestions(_ arrival: Arrival, asking: Binding<Bool>, stopping: Binding<Bool>) -> some View {
+        modifier(ArrivalQuestions(arrival: arrival, asking: asking, stopping: stopping))
+    }
+}
+
+private struct ArrivalQuestions: ViewModifier {
+    @Environment(PhoneModel.self) private var model
+    let arrival: Arrival
+    @Binding var asking: Bool
+    @Binding var stopping: Bool
+    /// Why stopping it didn't work.
+    @State private var problem: String?
+
+    func body(content: Content) -> some View {
+        let status = model.status(of: arrival)
+        content
+            .confirmationDialog(Text(verbatim: arrival.title), isPresented: $asking, titleVisibility: .visible) {
+                if status == .cinemaOnly {
+                    Button("Download Anyway") { Task { await model.get(arrival.result, cinema: true) } }
+                    Button("Look Again") { Task { await model.get(arrival.result) } }
+                } else {
+                    Button("Try Again") { Task { await model.get(arrival.result) } }
+                }
+            } message: {
+                switch status {
+                case .cinemaOnly: CinemaOnlyText()
+                case let .noCopy(detail?): Text(verbatim: detail)
+                case let .failed(message): Text(verbatim: message)
+                default: EmptyView()
+                }
+            }
+            // Apart from the other question: one view shows only one of these.
+            .background {
+                Color.clear
+                    .confirmationDialog(Text("Stop downloading \(arrival.title)?"), isPresented: $stopping, titleVisibility: .visible) {
+                        Button("Stop Download", role: .destructive) { Task { problem = await model.stop(arrival) } }
+                    } message: {
+                        Text("It stops for everyone in your household.")
+                    }
+            }
+            .alert("The Download Wasn't Stopped", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {
+            } message: {
+                if let problem { Text(verbatim: problem) }
+            }
+    }
+}
+
+/// Why a movie wasn't downloaded when all there is was filmed in a cinema.
+struct CinemaOnlyText: View {
+    var body: some View {
+        Text("The only copy so far was filmed in a cinema, so the picture and sound will be poor. A better one may come later.")
     }
 }
 

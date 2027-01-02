@@ -347,11 +347,17 @@ final class DemoServer: HTTPTransport {
             let id = Int(p.split(separator: "/")[2]) ?? 0
             state.withLock { $0.started[id] = .now }
             json = [:] as [String: Any]
+        case let ("DELETE", p) where p.hasPrefix("library/movies/radarr/") && p.hasSuffix("/download"):
+            let id = Int(p.split(separator: "/")[3]) ?? 0
+            state.withLock { _ = $0.started.removeValue(forKey: id) }
+            json = ["status": "cancelled", "service": "radarr", "queueRemoved": 1]
         case let (_, p) where p.hasSuffix("/releases"):
+            // CHURN_DEMO_CINEMA=1: all there is was filmed in a cinema.
+            let cinema = ProcessInfo.processInfo.environment["CHURN_DEMO_CINEMA"] == "1"
             json = ["state": "ready", "fetchedAt": ISO8601DateFormatter().string(from: .now), "groups": [[
                 "tier": 3, "label": "2160p", "releases": [[
-                    "id": "r1", "title": "Demo.2160p.WEB-DL.DDP5.1.H.265", "canGrab": true,
-                    "seeders": 120, "sizeBytes": 18_000_000_000.0, "protocol": "torrent",
+                    "id": "r1", "title": cinema ? "Demo.2160p.HDTS.H.265" : "Demo.2160p.WEB-DL.DDP5.1.H.265", "canGrab": true,
+                    "seeders": 120, "sizeBytes": 18_000_000_000.0, "protocol": "torrent", "cam": cinema,
                 ]],
             ]]]
         default:
