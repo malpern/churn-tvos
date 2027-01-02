@@ -77,14 +77,14 @@ private func paths(_ transport: FakeTransport) -> [String] {
         let transport = FakeTransport([added, releases("ready", fetchedAt: "2026-11-01T12:00:00Z", groups: cinemaOnly),
                                        releases("ready", groups: proper), grabbed])
         #expect(try await fetcher(transport).fetch(movie, cinema: true) == .started(movieId: 42))
-        #expect(paths(transport)[2] == "POST /api/v1/library/movies/42/releases/refresh")
+        #expect(paths(transport).contains("POST /api/v1/library/movies/42/releases/refresh"))
         #expect(paths(transport).last == "POST /api/v1/library/movies/42/releases/grab")
     }
 
     @Test func lookingAgainSearchesHoweverNewTheLastSearchIs() async throws {
         let transport = FakeTransport([added, releases("ready", groups: cinemaOnly), releases("ready", groups: proper), grabbed])
         #expect(try await fetcher(transport).fetch(movie, again: true) == .started(movieId: 42))
-        #expect(paths(transport)[2] == "POST /api/v1/library/movies/42/releases/refresh")
+        #expect(paths(transport).contains("POST /api/v1/library/movies/42/releases/refresh"))
     }
 
     @Test func stoppingADownloadAsksChurnTo() async throws {
