@@ -776,7 +776,7 @@ final class TVUITests: XCTestCase {
 
     private func reach(_ label: String, in app: XCUIApplication) {
         let focused = app.buttons.matching(NSPredicate(format: "label == %@ AND hasFocus == true", label)).firstMatch
-        for direction in [XCUIRemote.Button.left, .up, .up, .left, .down, .down, .down] where !focused.waitForExistence(timeout: 2) {
+        for direction in [XCUIRemote.Button.up, .right, .up, .down, .down, .down] where !focused.waitForExistence(timeout: 2) {
             remote.press(direction)
         }
         XCTAssertTrue(focused.waitForExistence(timeout: 2), app.debugDescription)
