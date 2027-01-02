@@ -155,7 +155,7 @@ final class PhonePlayer: NSObject, @MainActor AVPlayerViewControllerDelegate {
     }
 
     private func show(problem: String, title: String, session: ItemSession) {
-        let alert = UIAlertController(title: String(localized: "Can't play \(title)"), message: problem, preferredStyle: .alert)
+        let alert = UIAlertController(title: .cannotPlay(title), message: problem, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak self, weak session] _ in
             guard let session, self?.session === session else { return }
             self?.dismiss()

@@ -281,6 +281,7 @@ struct EpisodeRow: View {
                             ProgressView(value: min(percent, 100), total: 100).tint(.white).padding(8)
                         }
                     }
+                    .showsFindingOut(playable)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: "\(episode.episodeNumber). \(episode.title)")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Brand.text).lineLimit(2)
@@ -296,7 +297,7 @@ struct EpisodeRow: View {
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
-        .dimmed(playable.map { !model.playsNow($0) } ?? false)
+        .dimmed(playable.map { !model.playsNow($0) && model.findingOut != $0 } ?? false)
         .disabled(playable == nil)
         .accessibilityElement(children: .combine)
     }
@@ -356,7 +357,7 @@ struct ShowPage: View {
         .navigationTitle(Text(verbatim: result.title))
         .navigationBarTitleDisplayMode(.inline)
         .findsTrailer(of: TrailerOf(result), client: model.client, revision: model.extras.revision, into: $trailer)
-        .task(id: Loading(route, model)) {
+        .loads(route, failed: getting?.problem != nil) {
             // What's here stays when the connection goes, and a season being got keeps its place.
             getting = model.showGetting(.search(result), keeping: getting)
             await model.load(getting)

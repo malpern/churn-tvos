@@ -143,7 +143,7 @@ struct ContinueCard: View {
                         }
                     }
                     .overlay(alignment: .center) {
-                        Image(systemName: "play.fill")
+                        PlaySymbol(itemId: item.id)
                             .font(.title3)
                             .padding(14)
                             .glassEffect(.regular, in: .circle)
@@ -158,9 +158,9 @@ struct ContinueCard: View {
         .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: item.spokenResumeTitle))
-        .accessibilityValue(item.spokenResumeProgress)
+        .accessibilityValue(model.findingOut == item.id ? Text("Checking the connection") : item.spokenResumeProgress)
         .accessibilityHint(Text(item.positionTicks > 0 ? "Resumes playing" : "Plays"), isEnabled: model.playsNow(item.id))
-        .dimmed(!model.playsNow(item.id))
+        .dimmed(!model.playsNow(item.id) && model.findingOut != item.id)
         // Touch and hold: start over, or save it for later, without opening the page.
         .contextMenu {
             let title = item.episodeTitle ?? item.title

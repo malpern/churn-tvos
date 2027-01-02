@@ -462,7 +462,7 @@ struct LearnPage: View {
             .padding(.vertical, 16)
         }
         .navigationTitle("Learn Something")
-        .task(id: Loading("learn", model)) { await load() }
+        .loads("learn", failed: learn == nil && problem != nil, load)
         .watchesDownloads()
     }
 
@@ -522,7 +522,7 @@ struct LearnSubjectPage: View {
             .padding(.vertical, 16)
         }
         .navigationTitle(Text(verbatim: topic.label))
-        .task(id: Loading(subject.id, model)) { await load() }
+        .loads(subject.id, failed: answer == nil && problem != nil, load)
         .watchesDownloads()
     }
 
@@ -659,7 +659,7 @@ struct PersonPage: View {
             .padding(.vertical, 16)
         }
         .navigationTitle(Text(verbatim: page?.person.name ?? name))
-        .task(id: Loading(id, model)) { await load() }
+        .loads(id, failed: page == nil && problem != nil, load)
         .watchesDownloads()
     }
 

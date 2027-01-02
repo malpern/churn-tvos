@@ -119,6 +119,11 @@ final class PhoneModel {
     #if os(iOS)
     /// Finding out whether a title can play, before it does.
     @ObservationIgnored private(set) var askingToPlay: Task<Void, Never>?
+    /// The title being looked into, once that takes long enough to show.
+    private(set) var findingOut: String?
+    @ObservationIgnored private var findingOutCount = 0
+    /// How long a tap on Play goes without a sign that it was heard.
+    @ObservationIgnored var beforeFindingOutShows: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(0.5)) }
     #endif
     /// When the library shown was asked for: an older one can come later.
     @ObservationIgnored private var libraryAsked = ContinuousClock.now
@@ -1642,7 +1647,7 @@ final class PhoneModel {
 		foregroundOpening = nil
 		#if os(iOS)
 		needsConnection = nil
-		askingToPlay?.cancel()
+		stopFindingOut()
 		if !demo && !keepDownloads { defaults.set(true, forKey: "offlineCleanupRequired") }
 		for task in acquisitions.values { task.cancel() }
 		acquisitions.removeAll()
@@ -2396,6 +2401,24 @@ final class PhoneModel {
         }
     }
 
+    /// For a page that couldn't load: waits while Churn is down, and says
+    /// whether it was and is back. If it answers already, the page's trouble is
+    /// its own, and asking again would only repeat it.
+    func churnCameBack(pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async -> Bool {
+        let ask = asksChurn()
+        var wasDown = false
+        // Coming back from offline loads every page again by itself: `Loading`.
+        while !isOffline {
+            do {
+                try await ask()
+                if connection != .churnDown { return wasDown && !Task.isCancelled }
+            } catch is CancellationError { return false } catch { /* Still down. */ }
+            wasDown = true
+            do { try await pause(.seconds(5)) } catch { return false }
+        }
+        return false
+    }
+
     /// What to do if nothing gets through while the title just asked for
     /// opens. The player closes first, and by then someone else may have
     /// signed in, or another title started: that one isn't to be stopped.
@@ -2864,7 +2887,7 @@ final class PhoneModel {
         }
         #if os(iOS)
         // Not here as well, if that was still being looked into.
-        askingToPlay?.cancel()
+        stopFindingOut()
         #endif
         tvPlay = TVPlayStatus(tv: tv.name, stage: .sending)
         switch tv {
@@ -2939,20 +2962,35 @@ final class PhoneModel {
     /// finding out whether it can.
     func stopPlaying() {
         #if os(iOS)
-        askingToPlay?.cancel()
+        stopFindingOut()
         #endif
         stopPlayer()
     }
 
-    func play(_ request: PlayRequest) {
-        #if os(iOS)
+    #if os(iOS)
+    private func stopFindingOut() {
         askingToPlay?.cancel()
         askingToPlay = nil
+        findingOut = nil
+        findingOutCount += 1
+    }
+    #endif
+
+    func play(_ request: PlayRequest) {
+        #if os(iOS)
+        stopFindingOut()
         // A Mac's player window says so itself.
         if isOffline, offline.playableURL(request.itemId) == nil {
+            let count = findingOutCount
             askingToPlay = Task {
+                let slow = Task {
+                    do { try await beforeFindingOutShows() } catch { return }
+                    if !Task.isCancelled, count == findingOutCount { findingOut = request.itemId }
+                }
                 let offline = await isOfflineNow()
+                slow.cancel()
                 guard !Task.isCancelled else { return }
+                findingOut = nil
                 if offline { needsConnection = request } else { play(request) }
             }
             return

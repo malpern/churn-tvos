@@ -171,7 +171,8 @@ minute or more before every tap. A test that types a key asks for the same
 | Download a movie, stop it partway, and nothing is left | `testStoppingADownloadRemovesIt` | both |
 | Opened with no connection: says so, plays what's saved, and comes back by itself | `OfflineUITests.testOpeningWithNoConnection` | both |
 | The connection goes while the app is open: Home, Play, Downloads, Discover and Search | `OfflineUITests.testLosingTheConnection` | both |
-| Wi-Fi that answers nothing: the app still opens, and Play says why it can't | `OfflineUITests.testWiFiThatGoesNowhere` | both |
+| Wi-Fi that answers nothing: the app still opens, Play says why it can't, and shows it is asking again | `OfflineUITests.testWiFiThatGoesNowhere` | both |
+| A page opened while Churn is down fills in by itself when it's back | `OfflineUITests.testAPageThatFailedFillsInByItself` | both |
 | Started without a test's settings, the app still uses the demo | `testStartedWithoutItsSettingsItStillUsesTheDemo` | both |
 
 `OfflineUITests` uses no demo: it runs `StandIn/StandInChurn.swift`, the demo Churn at a real

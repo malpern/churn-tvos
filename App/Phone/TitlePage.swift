@@ -60,7 +60,7 @@ struct TitlePage: View {
             activity.webpageURL = model.client?.baseURL
             activity.isEligibleForHandoff = true
         }
-        .task(id: Loading(item.id, model)) { await load() }
+        .loads(item.id, failed: getting?.problem != nil, load)
         .findsExtraAudio(for: item, client: model.client, into: $extraAudio)
         .findsTrailer(of: TrailerOf(item), client: model.client, revision: model.extras.revision, into: $trailer)
     }
@@ -331,11 +331,13 @@ struct TitlePage: View {
                 Button {
                     model.play(choice.request)
                 } label: {
-                    Label { Text(verbatim: choice.label) } icon: { Image(systemName: "play.fill") }
+                    Label { Text(verbatim: choice.label) } icon: { PlaySymbol(itemId: choice.request.itemId, color: .black) }
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .frame(height: 30)
                 }
+                // A button's label says nothing of its icon.
+                .accessibilityValue(model.findingOut == choice.request.itemId ? Text("Checking the connection") : Text(verbatim: ""))
                 .buttonStyle(.glassProminent)
                 .tint(Brand.peach)
                 .foregroundStyle(.black)

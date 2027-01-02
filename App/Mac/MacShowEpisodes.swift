@@ -246,7 +246,7 @@ struct MacShowPage: View {
         }
         .navigationTitle(result.title)
         .findsTrailer(of: TrailerOf(result), client: model.client, revision: model.extras.revision, into: $trailer)
-        .task(id: Loading(route, model)) {
+        .loads(route, failed: getting?.problem != nil) {
             // What's here stays when the connection goes, and a season being got keeps its place.
             getting = model.showGetting(.search(result), keeping: getting)
             await model.load(getting)

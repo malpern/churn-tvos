@@ -237,10 +237,15 @@ struct ShelfTitle: View {
 /// Long-press (or right-click) a library title: play it, start it over, or
 /// save it to this iPhone, without opening its page.
 struct LibraryContextMenu: ViewModifier {
+    @Environment(PhoneModel.self) private var model
     let item: ChurnAPI.LibraryItem
 
     func body(content: Content) -> some View {
-        content.contextMenu { LibraryMenuItems(item: item) }
+        content
+            #if os(iOS)
+            .showsFindingOut(item.type == .movie ? item.id : model.resumeItem(forSeries: item.id)?.id)
+            #endif
+            .contextMenu { LibraryMenuItems(item: item) }
     }
 }
 
