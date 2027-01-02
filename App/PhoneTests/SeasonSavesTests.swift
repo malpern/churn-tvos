@@ -23,11 +23,11 @@ import Testing
     private func answer(_ churn: StubChurn) {
         churn.answer("GET library/shows/jellyfin/j3", Self.show)
         for n in [1, 2, 4, 5] {
-            churn.answer("GET playback/items/e\(n)", [
+            churn.answer("GET playback/items/e\(n)", ["state": "ok", "item": [
                 "id": "e\(n)", "name": "Part \(n)", "type": "Episode", "streamUrl": "/stream/e\(n).mp4", "playbackMethod": "direct",
                 "quality": "medium", "subtitles": [] as [Any], "seriesName": "Severance", "seasonNumber": 1, "episodeNumber": n,
                 "runtimeTicks": Ticks.ticks(3000),
-            ])
+            ] as [String: Any]])
         }
     }
 
