@@ -704,7 +704,10 @@ final class AppModel {
     func get(_ result: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false, again: Bool = false) async {
         guard let client, fetchSteps[result.key] == nil else { return }
         let key = result.key, people = peopleChanges
+        // The answer to a question about it keeps what was chosen before.
+        let quality = quality ?? (cinema || again ? arrivals[key]?.quality : nil)
         arrivals.add(result, at: .now)
+        arrivals.update(key) { $0.quality = quality }
         saveArrivals()
         fetchSteps[key] = .requesting
         do {
@@ -717,7 +720,8 @@ final class AppModel {
                 // Someone else may be watching by now: the list is theirs.
                 guard people == peopleChanges else { return }
                 switch outcome {
-                case let .started(movieId):
+                // Unconfirmed: if it never shows up, it can be got again in ten minutes.
+                case let .started(movieId), let .unconfirmed(movieId):
                     arrivals.update(key) {
                         $0.started = true
                         $0.arrId = movieId
@@ -752,7 +756,8 @@ final class AppModel {
     private func stoppable(_ arrival: Arrival) -> Int? {
         guard canDownload, !demoArrivals, arrival.kind == .movie, fetchSteps[arrival.key] == nil,
               let download = downloads.download(for: arrival), download.status != .importing else { return nil }
-        return arrival.arrId ?? download.arrId
+        // Churn's own first: a movie removed and added again has a new one.
+        return download.arrId ?? arrival.arrId
     }
 
     /// Stops a movie's download in Churn, for the whole household.
@@ -760,11 +765,17 @@ final class AppModel {
     func stop(_ arrival: Arrival) async -> String? {
         guard let client else { return nil }
         // Finished, or stopped elsewhere, while the question was open.
+        await refreshDownloads()
         guard let movieId = stoppable(arrival) else { return String(localized: "It had already finished or stopped downloading.") }
         let people = peopleChanges
         do { try await client.cancelMovieDownload(movieId: movieId) } catch {
+            guard people == peopleChanges else { return nil }
+            let unknown = ChurnClient.mayHaveHappened(despite: error)
+            if unknown { arrivals.stopping(arrival.key, at: .now) }
             await refreshDownloads()
-            return error.localizedDescription
+            guard people == peopleChanges else { return nil }
+            guard unknown else { return error.localizedDescription }
+            if downloads.download(for: arrival) != nil { return String(localized: "Churn didn't answer. It may still stop.") }
         }
         // Someone else may have started watching meanwhile: the list is theirs now.
         guard people == peopleChanges else { return nil }

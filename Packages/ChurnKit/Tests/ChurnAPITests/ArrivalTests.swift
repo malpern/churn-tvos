@@ -222,6 +222,26 @@ private let t0 = Date(timeIntervalSince1970: 1_796_000_000)
         #expect(list.items.isEmpty)
     }
 
+    /// Whether this app last saw it waiting, stuck, or not at all.
+    @Test(arguments: [Download.Status.queued, .warning, nil]) func oneStoppedOnAnotherDeviceCanBeGotAgain(_ last: Download.Status?) throws {
+        var movie = Arrival(result(), at: t0)
+        movie.started = true
+        var list = ArrivalList([movie])
+        let asked = try requested(#"{"kind":"movie","arrId":7,"title":"Dune","tmdbId":1,"available":false}"#)
+        func status() -> Arrival.Status? { list["movie:1"]?.status(step: nil, download: nil, inLibrary: false) }
+        _ = list.observeDownloads(from: last.map { Downloads([download($0)]) }, to: Downloads(), at: t0 + 60, lastCheck: t0)
+        list.sync(requested: asked, downloads: [], at: t0 + 60, refreshedLibrary: true, inLibrary: { _ in false })
+        // A download may take a while to show.
+        #expect(status() == .starting)
+        // An old answer about the library isn't enough, nor while it downloads.
+        list.sync(requested: asked, downloads: [], at: t0 + 601, inLibrary: { _ in false })
+        #expect(status() == .starting)
+        list.sync(requested: asked, downloads: [download(.queued)], at: t0 + 601, refreshedLibrary: true, inLibrary: { _ in false })
+        #expect(status() == .starting)
+        list.sync(requested: asked, downloads: [], at: t0 + 601, refreshedLibrary: true, inLibrary: { _ in false })
+        #expect(status() == .notStarted)
+    }
+
     @Test func aStoppedDownloadIsNotTakenForOneArriving() throws {
         var movie = Arrival(result(), at: t0)
         movie.started = true

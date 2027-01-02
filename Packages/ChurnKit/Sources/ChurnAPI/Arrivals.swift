@@ -41,19 +41,24 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
     /// Being got by this app, and how, until that ends. Left behind when the
     /// app was closed or put to sleep partway, so it can carry on.
     public var unfinished: Unfinished?
+    /// The quality chosen for it here, for when it has to be asked for again.
+    public var quality: DownloadQuality?
 
     public struct Unfinished: Codable, Sendable, Hashable {
         public let quality: DownloadQuality?
         /// A copy filmed in a cinema will do.
         public let cinema: Bool
+        /// Search again, however new the last search is.
+        public let again: Bool
         /// When someone asked, however often it has been cut off since.
         public let askedAt: Date
         /// Churn may have been told to download it, so it is never told again unasked.
         public var sent = false
 
-        public init(quality: DownloadQuality?, cinema: Bool, askedAt: Date) {
+        public init(quality: DownloadQuality?, cinema: Bool, again: Bool = false, askedAt: Date) {
             self.quality = quality
             self.cinema = cinema
+            self.again = again
             self.askedAt = askedAt
         }
     }
@@ -203,6 +208,8 @@ public struct ArrivalList: Codable, Sendable, Equatable {
     /// How long getting a title that was cut off is carried on by itself.
     /// After that, a download starting would be a surprise.
     public static let keepUnfinished: TimeInterval = 86_400
+    /// How long a download started here may take to show in Churn's list.
+    private static let starting: TimeInterval = 600
     /// How long a download stopped here may take to leave Churn's list.
     private static let stopping: TimeInterval = 300
     /// How long a title that never arrives stays on the list.
@@ -229,6 +236,12 @@ public struct ArrivalList: Codable, Sendable, Equatable {
             $0.started = nil
             $0.problem = nil
         }
+    }
+
+    /// Churn was asked to stop its download and hasn't answered. Its leaving
+    /// Churn's list from now on isn't it arriving.
+    public mutating func stopping(_ key: String, at date: Date) {
+        update(key) { $0.stoppedAt = date }
     }
 
     /// Movies being got when the app was closed or put to sleep, to carry on
@@ -329,6 +342,18 @@ public struct ArrivalList: Codable, Sendable, Equatable {
                 var new = arrival
                 new.imported = item.available
                 items.append(new)
+            }
+        }
+        // Started here, and neither downloading nor arrived: stopped on another
+        // device, or Churn never answered and never began. It can be got again.
+        if refreshedLibrary {
+            for i in items.indices where items[i].kind == .movie && items[i].started == true {
+                let item = items[i]
+                if item.readyAt == nil, item.leftActivityAt == nil, item.imported != true,
+                   date.timeIntervalSince(item.requestedAt) > Self.starting,
+                   !downloads.contains(where: item.matches), !inLibrary(item) {
+                    items[i].started = nil
+                }
             }
         }
         items.removeAll { item in

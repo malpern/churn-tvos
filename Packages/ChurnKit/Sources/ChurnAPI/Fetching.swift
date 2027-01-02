@@ -83,6 +83,9 @@ public enum FetchStep: Sendable, Equatable {
 public enum FetchOutcome: Sendable, Equatable {
     /// A download started; it now shows in `/api/activity`.
     case started(movieId: Int)
+    /// Churn was told to download it and the answer was lost: it may have
+    /// started, so it isn't asked for again by itself.
+    case unconfirmed(movieId: Int)
     /// Churn searched and found nothing it can download. `detail` is Churn's reason, if it gave one.
     case noCopy(movieId: Int?, detail: String?)
     /// All there is was filmed in a cinema, which is only downloaded when someone says so.
@@ -108,6 +111,18 @@ public extension ChurnClient {
 }
 
 public extension ChurnClient {
+    /// Whether what was asked may have been done although no answer came. A
+    /// refusal, or never having reached Churn, says it wasn't.
+    static func mayHaveHappened(despite error: any Error) -> Bool {
+        switch error {
+        case ChurnError.http(504, _, _), ChurnError.http(_, "download_unconfirmed", _): true
+        case let error as URLError:
+            ![.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed,
+              .internationalRoamingOff].contains(error.code)
+        default: false
+        }
+    }
+
     /// Stops a movie's download. The movie stays requested, to be got again.
     func cancelMovieDownload(movieId: Int) async throws {
         let req = try request(url("library/movies/radarr/\(movieId)/download"), method: "DELETE")
@@ -166,7 +181,10 @@ public struct MovieFetcher: Sendable {
             return .noCopy(movieId: movieId, detail: list.state == .searching ? nil : list.detail)
         }
         try await step(.starting)
-        try await client.grabMovieRelease(movieId: movieId, releaseId: release.id)
+        do { try await client.grabMovieRelease(movieId: movieId, releaseId: release.id) } catch {
+            guard ChurnClient.mayHaveHappened(despite: error) else { throw error }
+            return .unconfirmed(movieId: movieId)
+        }
         return .started(movieId: movieId)
     }
 

@@ -368,7 +368,7 @@ private struct ArrivalQuestions: ViewModifier {
                         Text("It stops for everyone in your household.")
                     }
             }
-            .alert("The Download Wasn't Stopped", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {
+            .alert("Couldn't Stop the Download", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {
             } message: {
                 if let problem { Text(verbatim: problem) }
             }

@@ -2999,10 +2999,12 @@ final class PhoneModel {
     /// - Parameter cinema: a copy filmed in a cinema will do, if there is nothing else.
     /// - Parameter again: search again, however new Churn's last search is.
     func get(_ result: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false, again: Bool = false) async {
-        await get(result, .init(quality: quality, cinema: cinema, askedAt: .now), again: again)
+        // The answer to a question about it keeps what was chosen before.
+        let quality = quality ?? (cinema || again ? arrivals[result.key]?.quality : nil)
+        await get(result, .init(quality: quality, cinema: cinema, again: again, askedAt: .now))
     }
 
-    private func get(_ result: SearchResult, _ asked: Arrival.Unfinished, again: Bool = false) async {
+    private func get(_ result: SearchResult, _ asked: Arrival.Unfinished) async {
         guard let client, fetchSteps[result.key] == nil else { return }
         let key = result.key, session = signOuts, before = timesLeft
         #if os(iOS)
@@ -3012,10 +3014,14 @@ final class PhoneModel {
         #endif
         arrivals.add(result, at: .now)
         if result.kind == .movie {
-            arrivals.update(key) { $0.unfinished = asked }
+            arrivals.update(key) {
+                $0.unfinished = asked
+                $0.quality = asked.quality
+            }
         }
         saveArrivals()
         fetchSteps[key] = .requesting
+        var unconfirmed = false
         // Asked here, where the reason is plain: it will say when this arrives.
         Task { await notices.askIfNeeded() }
         do {
@@ -3025,12 +3031,14 @@ final class PhoneModel {
                 let fetcher = demo
                     ? MovieFetcher(client: client, screen4K: display4K, sleep: { _ in try await Task.sleep(for: .milliseconds(600)) })
                     : MovieFetcher(client: client, screen4K: display4K)
-                let outcome = try await fetcher.fetch(result, quality: asked.quality, cinema: asked.cinema, again: again) { step in
+                let outcome = try await fetcher.fetch(result, quality: asked.quality, cinema: asked.cinema, again: asked.again) { step in
                     try await self.setStep(step, for: key, session: session)
                 }
                 guard session == signOuts else { return }
+                if case .unconfirmed = outcome { unconfirmed = true }
                 switch outcome {
-                case let .started(movieId):
+                // Unconfirmed: if it never shows up, it can be got again in ten minutes.
+                case let .started(movieId), let .unconfirmed(movieId):
                     arrivals.update(key) {
                         $0.started = true
                         $0.arrId = movieId
@@ -3045,7 +3053,7 @@ final class PhoneModel {
             }
             guard session == signOuts else { return }
             arrivals.update(key) { $0.unfinished = nil }
-            finished(arrivals[key]?.problem == nil)
+            if !unconfirmed { finished(arrivals[key]?.problem == nil) }
         } catch {
             // Signed out meanwhile: the list may be someone else's by now.
             guard session == signOuts else { return }
@@ -3104,7 +3112,8 @@ final class PhoneModel {
     private func stoppable(_ arrival: Arrival) -> Int? {
         guard canDownload, arrival.kind == .movie, fetchSteps[arrival.key] == nil,
               let download = downloads.download(for: arrival), download.status != .importing else { return nil }
-        return arrival.arrId ?? download.arrId
+        // Churn's own first: a movie removed and added again has a new one.
+        return download.arrId ?? arrival.arrId
     }
 
     /// Stops a movie's download in Churn, for the whole household.
@@ -3112,11 +3121,17 @@ final class PhoneModel {
     func stop(_ arrival: Arrival) async -> String? {
         guard let client else { return nil }
         // Finished, or stopped elsewhere, while the question was open.
+        await refreshDownloads()
         guard let movieId = stoppable(arrival) else { return String(localized: "It had already finished or stopped downloading.") }
         let session = signOuts
         do { try await client.cancelMovieDownload(movieId: movieId) } catch {
-            if session == signOuts { await refreshDownloads() }
-            return error.localizedDescription
+            guard session == signOuts else { return nil }
+            let unknown = ChurnClient.mayHaveHappened(despite: error)
+            if unknown { arrivals.stopping(arrival.key, at: .now) }
+            await refreshDownloads()
+            guard session == signOuts else { return nil }
+            guard unknown else { return error.localizedDescription }
+            if downloads.download(for: arrival) != nil { return String(localized: "Churn didn't answer. It may still stop.") }
         }
         guard session == signOuts else { return nil }
         arrivals.stopped(arrival.key, at: .now)

@@ -298,11 +298,50 @@ import Testing
         let arrival = try #require(rig.model.arrivals[Fixture.duneKey])
         #expect(rig.model.canStop(arrival))
         rig.churn.answer("DELETE library/movies/radarr/42/download", ["status": "cancelled", "service": "radarr", "queueRemoved": 0, "downloadClientRemoved": 1])
-        rig.churn.answer("GET activity", ["items": [] as [Any]])
-        #expect(await rig.model.stop(arrival) == nil)
+        #expect(await stop(arrival, rig, leaving: []) == nil)
         #expect(rig.churn.requested("DELETE library/movies/radarr/42/download"))
         #expect(rig.model.status(of: dune) == .notStarted)
         #expect(rig.model.canGet(dune))
+    }
+
+    private static let delete = "DELETE library/movies/radarr/42/download"
+
+    /// Stops it, with these downloads left in Churn from the moment it's told.
+    private func stop(_ arrival: Arrival, _ rig: PhoneRig, leaving left: [[String: Any]]) async -> String? {
+        let release = AsyncStream<Void>.makeStream()
+        let asked = rig.churn.suspend(Self.delete, until: release.stream)
+        let stopping = Task { await rig.model.stop(arrival) }
+        for await _ in asked { break }
+        rig.churn.answer("GET activity", ["items": left])
+        release.continuation.finish()
+        return await stopping.value
+    }
+
+    /// The answer was lost, so only Churn's list can say.
+    @Test(arguments: [true, false]) func aLostAnswerToStoppingIsNotARefusal(stopped: Bool) async throws {
+        let rig = await readyToFetch()
+        let dune = try movie()
+        await rig.model.get(dune)
+        rig.churn.answer("GET activity", ["items": [downloading()]])
+        await rig.model.refreshDownloads()
+        rig.churn.failure = .networkConnectionLost
+        rig.churn.lose(Self.delete)
+        let arrival = try #require(rig.model.arrivals[Fixture.duneKey])
+        let said = await stop(arrival, rig, leaving: stopped ? [] : [downloading()])
+        #expect((said == nil) == stopped)
+        #expect(rig.model.canStop(arrival) == !stopped)
+        #expect(!stopped || rig.model.status(of: dune) == .notStarted)
+    }
+
+    @Test func aLostAnswerToADownloadIsNotAFailure() async throws {
+        let rig = await readyToFetch()
+        let dune = try movie()
+        rig.churn.failure = .networkConnectionLost
+        rig.churn.lose(Self.grab)
+        await rig.model.get(dune)
+        #expect(rig.model.status(of: dune) == .starting)
+        #expect(rig.model.arrivals[Fixture.duneKey]?.problem == nil && rig.model.outcome == nil)
+        #expect(grabs(rig) == 1)
     }
 
     @Test func aDownloadThatCantBeStoppedSaysWhyAndStays() async throws {
@@ -335,7 +374,7 @@ import Testing
         rig.model.wentToBackground()
         release.continuation.finish()
         await getting.value
-        #expect(rig.model.status(of: dune) == .fetching(.finding))
+        #expect(rig.model.status(of: dune) == (route == Self.grab ? .starting : .fetching(.finding)))
         #expect(rig.model.outcome == nil)
         return rig
     }
@@ -376,7 +415,7 @@ import Testing
         let rig = try await cutOff(at: Self.grab)
         #expect(grabs(rig) == 1)
         await rig.model.refreshDownloads()
-        #expect(rig.model.status(of: try movie()) == .notStarted)
+        #expect(rig.model.status(of: try movie()) == .starting)
         #expect(rig.model.fetchSteps.isEmpty)
         #expect(grabs(rig) == 1)
     }

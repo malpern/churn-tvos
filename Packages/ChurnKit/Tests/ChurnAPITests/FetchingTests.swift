@@ -60,6 +60,14 @@ private func paths(_ transport: FakeTransport) -> [String] {
         #expect(String(decoding: body, as: UTF8.self) == #"{"releaseId":"ccc"}"#)
     }
 
+    @Test func noAnswerIsToldApartFromARefusal() {
+        func unknown(_ error: any Error) -> Bool { ChurnClient.mayHaveHappened(despite: error) }
+        #expect(unknown(URLError(.networkConnectionLost)) && unknown(URLError(.timedOut)))
+        #expect(unknown(ChurnError.http(status: 502, code: "download_unconfirmed", message: nil)))
+        #expect(!unknown(URLError(.notConnectedToInternet)) && !unknown(ChurnError.http(status: 502, code: "unreachable", message: nil)))
+        #expect(!unknown(CancellationError()))
+    }
+
     @Test func aCinemaCopyIsNotStartedUntilItWillDo() async throws {
         let only = releases("ready", groups: #"[{"tier":2,"label":"t","releases":[{"id":"ts","title":"Dune.1080p.HDTS.x264","canGrab":true,"seeders":500,"cam":true}]}]"#)
         let first = FakeTransport([added, only])
