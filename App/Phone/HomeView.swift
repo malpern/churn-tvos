@@ -94,10 +94,9 @@ struct Shelf<Content: View>: View {
                 if let library {
                     NavigationLink(value: Page.library(library)) {
                         HStack(spacing: 8) {
-                            Text(title).font(.title3.bold())
-                                .foregroundStyle(model.isOffline ? .secondary : .primary)
-                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
-                            Text(count.formatted()).font(.subheadline).foregroundStyle(.secondary)
+                            Text(title).heading(.shelf, in: model.isOffline ? Brand.quiet : Brand.text)
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Brand.quiet)
+                            Text(count.formatted()).font(.subheadline).foregroundStyle(Brand.quiet)
                         }
                     }
                     .buttonStyle(.plain)
@@ -106,7 +105,7 @@ struct Shelf<Content: View>: View {
                     .accessibilityValue(count == 1 ? Text("1 title") : Text("\(count) titles"))
                     .accessibilityHint("See All")
                 } else {
-                    ShelfTitle(title).foregroundStyle(model.isOffline && !isSaved ? .secondary : .primary)
+                    ShelfTitle(title, dimmed: model.isOffline && !isSaved)
                 }
             }
             .padding(.horizontal, layout.margin)
@@ -149,9 +148,9 @@ struct ContinueCard: View {
                             .padding(14)
                             .glassEffect(.regular, in: .circle)
                     }
-                Text(verbatim: item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(verbatim: item.title).font(.subheadline.weight(.semibold)).foregroundStyle(Brand.text).lineLimit(1)
                 Text(verbatim: item.resumeDetail)
-                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.footnote).foregroundStyle(Brand.quiet).lineLimit(1)
             }
             .frame(width: layout.continueCardWidth, alignment: .leading)
         }
@@ -191,6 +190,8 @@ struct Still: View {
     let url: URL?
     var symbol = "tv"
     var ratio: Double = 16 / 9
+    /// False for a picture that runs to the edges of the page.
+    var framed = true
 
     var body: some View {
         Color.clear
@@ -205,7 +206,15 @@ struct Still: View {
                     }
                 }
             }
-            .clipShape(.rect(cornerRadius: 10))
+            .modifier(StillShape(framed: framed))
+    }
+}
+
+private struct StillShape: ViewModifier {
+    let framed: Bool
+
+    func body(content: Content) -> some View {
+        if framed { content.artworkShape() } else { content.clipped() }
     }
 }
 

@@ -149,7 +149,7 @@ private struct FictionEventShelf: View {
                 }
                 if lookupFailed {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Some titles couldn’t be loaded.").foregroundStyle(.secondary)
+                        Text("Some titles couldn’t be loaded.").foregroundStyle(Brand.quiet)
                         Button("Try Again") { retry += 1 }
                     }
                 }
@@ -282,7 +282,7 @@ struct FictionContext: View {
                 Label("Today in Fiction", systemImage: "calendar")
                     .font(.headline)
                 if let note = event.note {
-                    Text(verbatim: note).font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: note).font(.subheadline).foregroundStyle(Brand.quiet)
                 }
                 if let blurb = event.blurb {
                     Text(verbatim: blurb).font(.callout)
@@ -320,7 +320,7 @@ private struct FictionCredit: View {
         }
         .font(.caption)
         #if os(tvOS)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Brand.quiet)
         #endif
     }
 
@@ -447,10 +447,10 @@ private struct FictionEventDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: result?.title ?? event.title)
-                .font(.title3.bold())
+                .heading(.shelf)
                 .accessibilityAddTraits(.isHeader)
             if let note = event.note {
-                Text(verbatim: note).font(.subheadline).foregroundStyle(.secondary)
+                Text(verbatim: note).font(.subheadline).foregroundStyle(Brand.quiet)
             }
             if let blurb = event.blurb {
                 Text(verbatim: blurb).font(.callout)
@@ -460,7 +460,7 @@ private struct FictionEventDetails: View {
             if let result {
                 FictionDownloadActions(result: result, item: item)
             } else if lookupComplete {
-                Text("No matching title in Churn").font(.caption).foregroundStyle(.secondary)
+                Text("No matching title in Churn").font(.caption).foregroundStyle(Brand.quiet)
             }
         }
     }

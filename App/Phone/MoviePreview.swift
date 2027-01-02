@@ -84,14 +84,14 @@ struct MoviePreviewPage: View {
 
     private var facts: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(verbatim: result.title).font(.largeTitle.bold())
+            Text(verbatim: result.title).heading(.page)
                 .accessibilityAddTraits(.isHeader)
             if let year = result.year {
-                Text(verbatim: String(year)).font(.subheadline).foregroundStyle(.secondary)
+                Text(verbatim: String(year)).font(.subheadline).foregroundStyle(Brand.quiet)
             }
             FictionContext()
             if let overview = result.overview, !overview.isEmpty {
-                Text(verbatim: overview).font(.callout)
+                Text(verbatim: overview).font(.callout).foregroundStyle(Brand.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -132,12 +132,12 @@ struct GetMovieButton: View {
             .downloadOptions { await model.get(result, quality: $0) }
             if showsDescription {
                 Text("Churn downloads this movie to your library.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(Brand.quiet)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
         } else if result.inLibrary == true {
-            Text("Requested").font(.callout).foregroundStyle(.secondary)
+            Text("Requested").font(.callout).foregroundStyle(Brand.quiet)
         }
     }
 }

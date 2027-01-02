@@ -27,7 +27,7 @@ struct ShowEpisodes: View {
 			if UIDevice.current.userInterfaceIdiom == .phone,
 			   getting.episodes(in: season ?? -1).contains(where: { getting.action(for: $0) == .get }) {
 				Text("Get adds an episode to the library, then saves it on this iPhone over Wi-Fi.")
-					.font(.footnote).foregroundStyle(.secondary)
+					.font(.footnote).foregroundStyle(Brand.quiet)
 			}
             if getting.scanning { ProgressView("Scanning for episodes…") }
             if getting.libraryDelayed {
@@ -35,7 +35,7 @@ struct ShowEpisodes: View {
             }
             if let notice = getting.notice {
                 Label(notice, systemImage: "info.circle")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(Brand.quiet)
             }
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(getting.episodes(in: season ?? -1)) { episode in
@@ -74,10 +74,9 @@ struct ShowEpisodes: View {
                     HStack(spacing: 6) {
                         Text(verbatim: current?.name ?? "")
                         Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Brand.quiet)
                     }
-                    .font(.title3.bold())
-                    .foregroundStyle(.primary)
+                    .heading(.shelf)
                 }
                 .accessibilityLabel(Text("Season"))
                 .accessibilityValue(Text(verbatim: current?.name ?? ""))
@@ -108,7 +107,7 @@ struct ShowEpisodes: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title).font(.headline)
-                    Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary)
+                    Text(verbatim: detail).font(.footnote).foregroundStyle(Brand.quiet)
                 }
                 Spacer(minLength: 0)
             }
@@ -157,7 +156,7 @@ struct EpisodeRow: View {
 					let failed = model.failedRequests["episode." + pending.id.uuidString] != nil ||
 						pending.itemID.flatMap { model.offline.problems[$0] } != nil
 					Text(failed ? "Couldn’t save to iPhone. Retry in Downloads." : "Queued for iPhone")
-						.font(.footnote).foregroundStyle(.secondary)
+						.font(.footnote).foregroundStyle(Brand.quiet)
 						.padding(.leading, layout.episodeStillWidth + 12)
 						.accessibilityActions {
 							if !model.submitting.contains(pending.id) {
@@ -284,11 +283,11 @@ struct EpisodeRow: View {
                     }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: "\(episode.episodeNumber). \(episode.title)")
-                        .font(.subheadline.weight(.semibold)).lineLimit(2)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Brand.text).lineLimit(2)
                     Text(verbatim: getting.statusLine(for: episode, runtime: Format.duration(minutes:)))
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(Brand.quiet)
                     if let overview = episode.overview {
-                        Text(verbatim: overview).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        Text(verbatim: overview).font(.footnote).foregroundStyle(Brand.quiet).lineLimit(2)
                     }
                 }
                 Spacer(minLength: 0)
@@ -320,20 +319,19 @@ struct ShowPage: View {
                 HStack(alignment: .top, spacing: 16) {
                     Still(url: model.image(getting?.detail?.series.imageUrl ?? result.imageUrl), symbol: "tv", ratio: 2 / 3)
                         .frame(width: 120)
-                        .clipShape(.rect(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: result.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Text(verbatim: result.title).heading(.part).accessibilityAddTraits(.isHeader)
                         let facts = [result.year.map(String.init), getting?.detail?.series.network].compactMap { $0 }
                         if !facts.isEmpty {
-                            Text(verbatim: facts.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                            Text(verbatim: facts.joined(separator: " · ")).font(.subheadline).foregroundStyle(Brand.quiet)
                         }
                     }
                 }
                 FictionContext()
                 if let overview = getting?.detail?.series.overview ?? result.overview {
-                    Text(verbatim: overview).font(.callout)
+                    Text(verbatim: overview).font(.callout).foregroundStyle(Brand.text)
                 }
-                HStack(spacing: 10) {
+                ActionRow { _ in
                     TrailerButton(trailer: trailer, title: TrailerOf(result), art: model.image(result.imageUrl),
                                   client: model.client) { model.stopPlaying() }
                     WatchLaterButton(title: result, named: true)
@@ -343,7 +341,7 @@ struct ShowPage: View {
                 .hoverEffect(.highlight)
                 if let getting {
                     if let problem = model.problem(with: getting) {
-                        ProblemLabel(problem).font(.footnote).foregroundStyle(.secondary)
+                        ProblemLabel(problem).font(.footnote).foregroundStyle(Brand.quiet)
                     } else if getting.detail == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
                     } else {

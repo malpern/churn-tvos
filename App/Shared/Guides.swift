@@ -119,7 +119,7 @@ struct GuidesShelf: View {
 
     private func header(hasMore: Bool) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("Guides").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text("Guides").heading(.shelf).accessibilityAddTraits(.isHeader)
             #if !os(tvOS)
             Spacer()
             if hasMore {
@@ -164,7 +164,13 @@ struct MovieGuides: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Self.headingSpacing) {
             if let loaded, loaded.tmdbId == tmdbId, case let reading = loaded.reading, !(reading.guides.isEmpty && reading.stories.isEmpty) {
-                Text("Guides and Stories").font(.title3).fontWeight(Self.weight).accessibilityAddTraits(.isHeader)
+                Text("Guides and Stories")
+                    #if os(tvOS)
+                    .font(.title3).fontWeight(.semibold)
+                    #else
+                    .heading(.shelf)
+                    #endif
+                    .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, margin)
                 ScrollView(.horizontal) {
                     // Not lazy, so every card can be as tall as the tallest.
@@ -199,13 +205,11 @@ struct MovieGuides: View {
     private static let cardWidth: CGFloat = 480
     private static let spacing: CGFloat = 40
     private static let headingSpacing: CGFloat = 20
-    private static let weight = Font.Weight.semibold
     #else
     private var margin: CGFloat { metrics.margin }
     private static let cardWidth: CGFloat = 260
     private static let spacing: CGFloat = 14
     private static let headingSpacing: CGFloat = 10
-    private static let weight = Font.Weight.bold
     #endif
 }
 
@@ -229,7 +233,7 @@ struct GuidesPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Self.spacing) {
                 #if os(tvOS)
-                Text("Guides").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("Guides").heading(.part).accessibilityAddTraits(.isHeader)
                 #endif
                 if let catalogue {
                     contents(catalogue)
@@ -269,7 +273,7 @@ struct GuidesPage: View {
     @ViewBuilder
     private func contents(_ catalogue: GuideCatalogue) -> some View {
         if catalogue.isEmpty {
-            Text("There are no guides here yet.").foregroundStyle(.secondary)
+            Text("There are no guides here yet.").foregroundStyle(Brand.quiet)
         }
         if !catalogue.guides.isEmpty {
             // Another finished one each day.
@@ -387,7 +391,7 @@ struct PictureCard: View {
             .overlay(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
                     title
-                        .font(isLarge ? .largeTitle.bold() : .headline)
+                        .font(isLarge ? Heading.page.font : .headline)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
                     if let subtitle {
@@ -460,7 +464,7 @@ struct GuideOfferCard: View {
                 } else {
                     Text("A guide to \(offer.title)").font(.headline)
                 }
-                detail.font(.subheadline).foregroundStyle(.secondary)
+                detail.font(.subheadline).foregroundStyle(Brand.quiet)
             }
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -639,7 +643,7 @@ struct GuidePage: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Guide").font(.subheadline.weight(.semibold)).textCase(.uppercase).foregroundStyle(.tint)
-                Text(verbatim: guide?.title ?? offer.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Text(verbatim: guide?.title ?? offer.title).heading(.page).accessibilityAddTraits(.isHeader)
                 if request.writing {
                     progress(Text("Reading about it…"))
                 } else if guide == nil, !request.failed {
@@ -653,7 +657,7 @@ struct GuidePage: View {
             if request.failed {
                 lostTouch
             } else if let state = guide?.state, !request.writing {
-                explanation(state).foregroundStyle(.secondary)
+                explanation(state).foregroundStyle(Brand.quiet)
                 if state == .ready || state == .unavailable {
                     Button(state == .ready ? "Write the Guide" : "Try Again") {
                         request.press()
@@ -681,7 +685,7 @@ struct GuidePage: View {
 
     private var lostTouch: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Churn didn't answer.").foregroundStyle(.secondary)
+            Text("Churn didn't answer.").foregroundStyle(Brand.quiet)
             Button("Try Again") { attempt += 1 }
         }
     }
@@ -694,7 +698,7 @@ struct GuidePage: View {
                 #endif
             text
         }
-        .font(.callout).foregroundStyle(.secondary)
+        .font(.callout).foregroundStyle(Brand.quiet)
         .accessibilityElement(children: .combine)
     }
 }
@@ -729,7 +733,7 @@ private struct SubjectHeader: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: films.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text(verbatim: films.title).heading(.page).accessibilityAddTraits(.isHeader)
             if let line = films.subtitle { Text(verbatim: line).font(.title3).opacity(0.75) }
             StoryCount(story: films)
         }
@@ -768,7 +772,7 @@ private struct WriteCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Want the story behind them?").font(.headline)
             (problem ?? Text("Claude can write a guide in about two minutes."))
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(Brand.quiet)
         }
     }
 
@@ -798,7 +802,7 @@ struct KeepExploring: View {
     var body: some View {
         if !subjects.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Keep Exploring").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text("Keep Exploring").heading(.shelf).accessibilityAddTraits(.isHeader)
                 SubjectGrid(subjects: subjects)
             }
             #if !os(tvOS)

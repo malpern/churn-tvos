@@ -186,7 +186,7 @@ struct ConnectionLine: View {
         if model.isOffline || model.connection == .churnDown {
             Label(model.isOffline ? "You're offline" : "Can't reach Churn", systemImage: "wifi.slash")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Brand.quiet)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -383,7 +383,7 @@ private struct SavedPoster: View {
     var body: some View {
         SavedCardButton(title: title) {
             VStack(alignment: .leading, spacing: 6) {
-                SavedArt(url: model.offline.artwork(title.id), symbol: "film").clipShape(.rect(cornerRadius: 10))
+                SavedArt(url: model.offline.artwork(title.id), symbol: "film").artworkShape()
                 Text(verbatim: title.name).font(.footnote).lineLimit(1)
             }
             .frame(width: layout.homePosterWidth, alignment: .leading)
@@ -399,11 +399,11 @@ private struct SavedStill: View {
     var body: some View {
         SavedCardButton(title: title) {
             VStack(alignment: .leading, spacing: 6) {
-                SavedArt(url: model.offline.artwork(title.id), symbol: "tv").clipShape(.rect(cornerRadius: 10))
+                SavedArt(url: model.offline.artwork(title.id), symbol: "tv").artworkShape()
                 Text(verbatim: title.seriesName ?? title.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text(verbatim: [Format.episode(title.seasonNumber, title.episodeNumber), title.name]
                     .compactMap { $0 }.joined(separator: " · "))
-                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.footnote).foregroundStyle(Brand.quiet).lineLimit(1)
             }
             .frame(width: layout.continueCardWidth, alignment: .leading)
         }
