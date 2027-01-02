@@ -274,7 +274,7 @@ import Testing
         await rig.model.refreshDownloads()
         let arrival = try #require(rig.model.arrivals[Fixture.duneKey])
         #expect(rig.model.canStop(arrival))
-        rig.churn.answer("DELETE library/movies/radarr/42/download", ["status": "cancelled", "service": "radarr", "queueRemoved": 1])
+        rig.churn.answer("DELETE library/movies/radarr/42/download", ["status": "cancelled", "service": "radarr", "queueRemoved": 0, "downloadClientRemoved": 1])
         rig.churn.answer("GET activity", ["items": [] as [Any]])
         #expect(await rig.model.stop(arrival) == nil)
         #expect(rig.churn.requested("DELETE library/movies/radarr/42/download"))
@@ -295,30 +295,84 @@ import Testing
         rig.churn.answer("GET activity", ["items": [downloading("importing")]])
         await rig.model.refreshDownloads()
         #expect(!rig.model.canStop(arrival))
+        // Nor does it look stopped.
+        #expect(await rig.model.stop(arrival) != nil)
     }
 
-    @Test func gettingCutOffWithThePhoneAwayIsCarriedOnWith() async throws {
+    /// Gets Dune, cut off at `route` by the phone being put away.
+    private func cutOff(at route: String) async throws -> PhoneRig {
         let rig = await readyToFetch()
         let dune = try movie()
-        // Put away while Churn searches, and the connection goes with it.
         let release = AsyncStream<Void>.makeStream()
         rig.churn.failure = .networkConnectionLost
-        rig.churn.lose("GET library/movies/42/releases")
-        let asked = rig.churn.suspend("GET library/movies/42/releases", until: release.stream)
+        rig.churn.lose(route)
+        let asked = rig.churn.suspend(route, until: release.stream)
         let getting = Task { await rig.model.get(dune, quality: .saveSpace) }
         for await _ in asked { break }
         rig.model.wentToBackground()
         release.continuation.finish()
         await getting.value
         #expect(rig.model.status(of: dune) == .fetching(.finding))
-        #expect(!rig.churn.requested("POST library/movies/42/releases/grab"))
         #expect(rig.model.outcome == nil)
+        return rig
+    }
 
-        rig.churn.answer("GET library/movies/42/releases", Fixture.releases)
+    private static let grab = "POST library/movies/42/releases/grab"
+    private func grabs(_ rig: PhoneRig) -> Int { rig.churn.requests.filter { $0 == Self.grab }.count }
+
+    @Test func gettingCutOffWithThePhoneAwayIsCarriedOnWith() async throws {
+        let rig = try await cutOff(at: "GET library/movies/42/releases")
+        #expect(grabs(rig) == 0)
         await rig.model.refreshDownloads()
-        #expect(await eventually { rig.model.status(of: dune) == .starting })
-        #expect(rig.churn.requests.filter { $0 == "POST library/movies/42/releases/grab" }.count == 1)
+        #expect(await eventually { rig.model.arrivals[Fixture.duneKey]?.started == true })
+        #expect(grabs(rig) == 1)
         #expect(rig.model.arrivals[Fixture.duneKey]?.unfinished == nil)
+    }
+
+    @Test func oneThatArrivedMeanwhileIsNotGotAgain() async throws {
+        let rig = try await cutOff(at: "GET library/movies/42/releases")
+        // The library this app knows is from before it arrived.
+        rig.churn.answer("GET library", ["state": "ok", "items": [["id": "j9", "type": "Movie", "name": "Dune", "tmdbId": 438_631]]])
+        await rig.model.refreshDownloads()
+        #expect(rig.model.library.contains { $0.id == "j9" })
+        #expect(rig.model.fetchSteps.isEmpty)
+        #expect(rig.model.arrivals[Fixture.duneKey]?.unfinished == nil)
+        #expect(grabs(rig) == 0)
+    }
+
+    @Test func nothingIsCarriedOnWithUntilTheLibraryAnswers() async throws {
+        let rig = try await cutOff(at: "GET library/movies/42/releases")
+        rig.churn.answer("GET library", status: 500, ["error": ["code": "boom", "message": "Down."]])
+        await rig.model.refreshDownloads()
+        #expect(rig.model.fetchSteps.isEmpty)
+        #expect(rig.model.arrivals[Fixture.duneKey]?.unfinished != nil)
+        #expect(grabs(rig) == 0)
+    }
+
+    @Test func oneChurnMayHaveStartedIsNotStartedAgain() async throws {
+        let rig = try await cutOff(at: Self.grab)
+        #expect(grabs(rig) == 1)
+        await rig.model.refreshDownloads()
+        #expect(rig.model.status(of: try movie()) == .notStarted)
+        #expect(rig.model.fetchSteps.isEmpty)
+        #expect(grabs(rig) == 1)
+    }
+
+    @Test func signingOutStopsGettingBeforeItStartsADownload() async throws {
+        let rig = await readyToFetch()
+        let dune = try movie()
+        let release = AsyncStream<Void>.makeStream()
+        let asked = rig.churn.suspend("GET library/movies/42/releases", until: release.stream)
+        let getting = Task { await rig.model.get(dune) }
+        for await _ in asked { break }
+        let key = try #require(rig.defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("arrivals.") })
+        rig.model.signOut()
+        release.continuation.finish()
+        await getting.value
+        #expect(grabs(rig) == 0)
+        #expect(rig.model.fetchSteps.isEmpty)
+        let saved = try JSONDecoder().decode(ArrivalList.self, from: try #require(rig.defaults.data(forKey: key)))
+        #expect(saved.items.allSatisfy { $0.unfinished == nil })
     }
 
     @Test func aMovieOnItsWayOpensItsPage() throws {

@@ -140,7 +140,7 @@ struct GetMovieButton: View {
                     .font(.footnote).foregroundStyle(Brand.quiet)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Button { Task { await model.get(result) } } label: {
+                Button { Task { await model.get(result, again: true) } } label: {
                     Label("Look Again", systemImage: "arrow.clockwise")
                         .foregroundStyle(Brand.onAccent)
                         .frame(maxWidth: .infinity)

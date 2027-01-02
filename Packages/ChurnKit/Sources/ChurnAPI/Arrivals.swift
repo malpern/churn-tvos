@@ -46,10 +46,15 @@ public struct Arrival: Codable, Sendable, Hashable, Identifiable {
         public let quality: DownloadQuality?
         /// A copy filmed in a cinema will do.
         public let cinema: Bool
+        /// When someone asked, however often it has been cut off since.
+        public let askedAt: Date
+        /// Churn may have been told to download it, so it is never told again unasked.
+        public var sent = false
 
-        public init(quality: DownloadQuality?, cinema: Bool) {
+        public init(quality: DownloadQuality?, cinema: Bool, askedAt: Date) {
             self.quality = quality
             self.cinema = cinema
+            self.askedAt = askedAt
         }
     }
 
@@ -227,17 +232,24 @@ public struct ArrivalList: Codable, Sendable, Equatable {
     }
 
     /// Movies being got when the app was closed or put to sleep, to carry on
-    /// with. One that got as far as downloading, or was left too long, is let go.
-    public mutating func interrupted(downloads: Downloads, at date: Date, inLibrary: (Arrival) -> Bool,
-                                     running: (Arrival) -> Bool) -> [Arrival] {
-        for i in items.indices where items[i].unfinished != nil && !running(items[i]) {
-            let downloading = downloads.download(for: items[i]) != nil
-            if downloading { items[i].started = true }
-            if downloading || inLibrary(items[i]) || date.timeIntervalSince(items[i].requestedAt) > Self.keepUnfinished {
+    /// with. One that needs nothing more, that Churn may already have been told
+    /// to download, or that was left too long is let go. (`observeDownloads`
+    /// lets go of one seen downloading.)
+    /// - Parameter running: the app is getting it right now.
+    public mutating func interrupted(at date: Date, inLibrary: (Arrival) -> Bool, running: (Arrival) -> Bool) -> [Arrival] {
+        for i in items.indices where !running(items[i]) {
+            guard let unfinished = items[i].unfinished else { continue }
+            let arrived = items[i].readyAt != nil || items[i].imported == true || items[i].leftActivityAt != nil || inLibrary(items[i])
+            if arrived || unfinished.sent || date.timeIntervalSince(unfinished.askedAt) > Self.keepUnfinished {
                 items[i].unfinished = nil
             }
         }
         return items.filter { $0.unfinished != nil && !running($0) }
+    }
+
+    /// Signed out: nothing carries on by itself.
+    public mutating func letGoOfUnfinished() {
+        for i in items.indices { items[i].unfinished = nil }
     }
 
     /// Compare consecutive successful activity reads before syncing with the
@@ -250,6 +262,10 @@ public struct ArrivalList: Codable, Sendable, Equatable {
             let current = latest.download(for: items[i])
             if current != nil {
                 items[i].leftActivityAt = nil
+                if items[i].unfinished != nil {
+                    items[i].unfinished = nil
+                    items[i].started = true
+                }
             } else if let old = previous?.download(for: items[i]) {
                 // Don't throttle the transition itself, even just after a read.
                 check = true

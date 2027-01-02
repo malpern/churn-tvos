@@ -70,6 +70,23 @@ private func paths(_ transport: FakeTransport) -> [String] {
         #expect(paths(second).last == "POST /api/v1/library/movies/42/releases/grab")
     }
 
+    private let cinemaOnly = #"[{"tier":2,"label":"t","releases":[{"id":"ts","title":"Dune.1080p.HDTS.x264","canGrab":true,"seeders":500,"cam":true}]}]"#
+    private let proper = #"[{"tier":2,"label":"t","releases":[{"id":"web","title":"Dune.1080p.WEB-DL.H.264","canGrab":true,"seeders":5,"cam":false}]}]"#
+
+    @Test func anOldSearchIsRunAgainBeforeACinemaCopyIsTaken() async throws {
+        let transport = FakeTransport([added, releases("ready", fetchedAt: "2026-11-01T12:00:00Z", groups: cinemaOnly),
+                                       releases("ready", groups: proper), grabbed])
+        #expect(try await fetcher(transport).fetch(movie, cinema: true) == .started(movieId: 42))
+        #expect(paths(transport)[2] == "POST /api/v1/library/movies/42/releases/refresh")
+        #expect(paths(transport).last == "POST /api/v1/library/movies/42/releases/grab")
+    }
+
+    @Test func lookingAgainSearchesHoweverNewTheLastSearchIs() async throws {
+        let transport = FakeTransport([added, releases("ready", groups: cinemaOnly), releases("ready", groups: proper), grabbed])
+        #expect(try await fetcher(transport).fetch(movie, again: true) == .started(movieId: 42))
+        #expect(paths(transport)[2] == "POST /api/v1/library/movies/42/releases/refresh")
+    }
+
     @Test func stoppingADownloadAsksChurnTo() async throws {
         let transport = FakeTransport([ok(#"{"status":"cancelled","service":"radarr","queueRemoved":1}"#)])
         try await ChurnClient(baseURL: base, token: "t", transport: transport).cancelMovieDownload(movieId: 42)

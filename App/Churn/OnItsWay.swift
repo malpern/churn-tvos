@@ -145,6 +145,7 @@ struct ArrivalCard: View {
                 else if model.canStop(arrival) { stopping = true }
             } label: { label(status) }
                 .buttonStyle(.borderless)
+                .accessibilityHint(model.canStop(arrival) ? Text("Asks whether to stop the download") : Text(verbatim: ""))
                 .arrivalQuestions(arrival, asking: $asking, stopping: $stopping)
         }
     }
@@ -182,14 +183,17 @@ private struct ArrivalQuestions: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog(Text(verbatim: arrival.title), isPresented: $asking, titleVisibility: .visible) {
-                Button("Look Again") { Task { await model.get(arrival.result) } }
-                Button("Download Anyway") { Task { await model.get(arrival.result, cinema: true) } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("The only copy so far was filmed in a cinema, so the picture and sound will be poor. A better one may come later.")
+            // Each apart from the other, and from any on the button: one view shows only one of these.
+            .background {
+                Color.clear
+                    .confirmationDialog(Text(verbatim: arrival.title), isPresented: $asking, titleVisibility: .visible) {
+                        Button("Look Again") { Task { await model.get(arrival.result, again: true) } }
+                        Button("Download Anyway") { Task { await model.get(arrival.result, cinema: true) } }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("The only copy so far was filmed in a cinema, so the picture and sound will be poor. A better one may come later.")
+                    }
             }
-            // Apart from the other question: one view shows only one of these.
             .background {
                 Color.clear
                     .confirmationDialog(Text("Stop downloading \(arrival.title)?"), isPresented: $stopping, titleVisibility: .visible) {

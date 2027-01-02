@@ -347,7 +347,7 @@ private struct ArrivalQuestions: ViewModifier {
             .confirmationDialog(Text(verbatim: arrival.title), isPresented: $asking, titleVisibility: .visible) {
                 if status == .cinemaOnly {
                     Button("Download Anyway") { Task { await model.get(arrival.result, cinema: true) } }
-                    Button("Look Again") { Task { await model.get(arrival.result) } }
+                    Button("Look Again") { Task { await model.get(arrival.result, again: true) } }
                 } else {
                     Button("Try Again") { Task { await model.get(arrival.result) } }
                 }

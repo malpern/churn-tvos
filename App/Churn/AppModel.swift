@@ -695,9 +695,10 @@ final class AppModel {
     /// the release the web's Download button would pick; a show is added, and
     /// its seasons are picked on its page.
     /// - Parameter cinema: a copy filmed in a cinema will do, if there is nothing else.
-    func get(_ result: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false) async {
+    /// - Parameter again: search again, however new Churn's last search is.
+    func get(_ result: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false, again: Bool = false) async {
         guard let client, fetchSteps[result.key] == nil else { return }
-        let key = result.key
+        let key = result.key, person = arrivalsKey
         arrivals.add(result, at: .now)
         saveArrivals()
         fetchSteps[key] = .requesting
@@ -705,9 +706,11 @@ final class AppModel {
             if result.kind == .series {
                 _ = try await client.requestTitle(result)
             } else {
-                let outcome = try await MovieFetcher(client: client, screen4K: screen4K()).fetch(result, quality: quality, cinema: cinema) { step in
-                    await self.setStep(step, for: key)
+                let outcome = try await MovieFetcher(client: client, screen4K: screen4K()).fetch(result, quality: quality, cinema: cinema, again: again) { step in
+                    await self.setStep(step, for: key, person: person)
                 }
+                // Someone else may be watching by now: the list is theirs.
+                guard person == arrivalsKey else { return }
                 switch outcome {
                 case let .started(movieId):
                     arrivals.update(key) {
@@ -723,14 +726,18 @@ final class AppModel {
                 }
             }
         } catch {
+            guard person == arrivalsKey else { return }
             arrivals.update(key) { $0.problem = .failed(error.localizedDescription) }
         }
+        guard person == arrivalsKey else { return }
         fetchSteps[key] = nil
         saveArrivals()
         await refreshDownloads()
     }
 
-    private func setStep(_ step: FetchStep, for key: String) { fetchSteps[key] = step }
+    private func setStep(_ step: FetchStep, for key: String, person: String?) {
+        if person == arrivalsKey { fetchSteps[key] = step }
+    }
 
     /// Whether a movie's download can be stopped from here: it is downloading,
     /// waiting or stuck, and not already being added to the library.
@@ -746,7 +753,9 @@ final class AppModel {
     /// Stops a movie's download in Churn, for the whole household.
     /// - Returns: what went wrong, if anything.
     func stop(_ arrival: Arrival) async -> String? {
-        guard let client, let movieId = stoppable(arrival) else { return nil }
+        guard let client else { return nil }
+        // Finished, or stopped elsewhere, while the question was open.
+        guard let movieId = stoppable(arrival) else { return String(localized: "It had already finished or stopped downloading.") }
         let person = arrivalsKey
         do { try await client.cancelMovieDownload(movieId: movieId) } catch {
             await refreshDownloads()

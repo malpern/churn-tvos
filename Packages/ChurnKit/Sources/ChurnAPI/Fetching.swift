@@ -108,7 +108,7 @@ public extension ChurnClient {
 }
 
 public extension ChurnClient {
-    /// Stops a movie's download. Churn won't pick the same copy again.
+    /// Stops a movie's download. The movie stays requested, to be got again.
     func cancelMovieDownload(movieId: Int) async throws {
         let req = try request(url("library/movies/radarr/\(movieId)/download"), method: "DELETE")
         let (data, response) = try await transport.send(req)
@@ -145,22 +145,25 @@ public struct MovieFetcher: Sendable {
     }
 
     /// - Parameter cinema: a copy filmed in a cinema will do, if there is nothing else.
-    public func fetch(_ movie: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false, step: @Sendable (FetchStep) async -> Void = { _ in }) async throws -> FetchOutcome {
-        await step(.requesting)
+    /// - Parameter again: search again however new the last search is, if it found no proper copy.
+    /// - Parameter step: told of each step before it is taken; throwing stops there.
+    public func fetch(_ movie: SearchResult, quality: DownloadQuality? = nil, cinema: Bool = false, again: Bool = false, step: @Sendable (FetchStep) async throws -> Void = { _ in }) async throws -> FetchOutcome {
+        try await step(.requesting)
         guard let movieId = try await client.requestTitle(movie).id else {
             return .noCopy(movieId: nil, detail: nil)
         }
-        await step(.finding)
+        try await step(.finding)
         var list = try await settle(client.movieReleases(movieId: movieId), movieId: movieId)
-        if list.best(screen4K: screen4K, quality: quality, cinema: cinema) == nil, list.state != .searching, (list.age(now: now()) ?? 0) > staleAfter {
+        if list.best(screen4K: screen4K, quality: quality) == nil, list.state != .searching, again || (list.age(now: now()) ?? 0) > staleAfter {
             // An old search, from when this was requested before: search again.
+            // Even if a cinema copy will do, a proper one may be out by now.
             list = try await settle(client.refreshMovieReleases(movieId: movieId), movieId: movieId)
         }
         guard let release = list.best(screen4K: screen4K, quality: quality, cinema: cinema) else {
             if list.best(screen4K: screen4K, quality: quality, cinema: true) != nil { return .cinemaOnly(movieId: movieId) }
             return .noCopy(movieId: movieId, detail: list.state == .searching ? nil : list.detail)
         }
-        await step(.starting)
+        try await step(.starting)
         try await client.grabMovieRelease(movieId: movieId, releaseId: release.id)
         return .started(movieId: movieId)
     }

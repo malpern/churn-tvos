@@ -237,34 +237,55 @@ private let t0 = Date(timeIntervalSince1970: 1_796_000_000)
         #expect(list["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .importing)
     }
 
-    @Test func gettingThatWasCutOffIsCarriedOnWithUnlessItNeedNotBe() throws {
-        func list(_ age: TimeInterval = 60) -> ArrivalList {
-            var movie = Arrival(result(), at: t0 - age)
-            movie.unfinished = .init(quality: .saveSpace, cinema: false)
-            return ArrivalList([movie])
-        }
-        func cut(_ list: inout ArrivalList, _ downloads: [Download] = [], inLibrary: Bool = false, running: Bool = false) -> Int {
-            list.interrupted(downloads: Downloads(downloads), at: t0, inLibrary: { _ in inLibrary }, running: { _ in running }).count
-        }
-        var waiting = list()
-        #expect(waiting["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .fetching(.finding))
-        #expect(cut(&waiting) == 1)
-        #expect(cut(&waiting, running: true) == 0)
-        #expect(waiting["movie:1"]?.unfinished?.quality == .saveSpace)
+    /// A movie whose getting was cut off an hour after someone asked for it.
+    private func cutOff(_ change: (inout Arrival) -> Void = { _ in }) -> ArrivalList {
+        var movie = Arrival(result(), at: t0)
+        movie.unfinished = .init(quality: .saveSpace, cinema: false, askedAt: t0)
+        change(&movie)
+        return ArrivalList([movie])
+    }
+
+    private func carriesOn(_ list: inout ArrivalList, at date: Date = t0 + 3600, inLibrary: Bool = false, running: Bool = false) -> Bool {
+        !list.interrupted(at: date, inLibrary: { _ in inLibrary }, running: { _ in running }).isEmpty
+    }
+
+    @Test func gettingThatWasCutOffIsCarriedOnWith() {
+        var list = cutOff()
+        #expect(list["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .fetching(.finding))
+        #expect(!carriesOn(&list, running: true))
+        #expect(carriesOn(&list))
+        #expect(list["movie:1"]?.unfinished?.quality == .saveSpace)
         // Kept while it waits, even if Churn never heard of it.
-        var old = list(3600)
-        old.sync(requested: [], downloads: [], at: t0, inLibrary: { _ in false })
-        #expect(old.items.count == 1)
-        // It had started after all, is here, or was left too long.
-        var started = list()
-        #expect(cut(&started, [download(.downloading, 5)]) == 0)
-        #expect(started["movie:1"]?.unfinished == nil)
-        #expect(started["movie:1"]?.started == true)
-        var here = list()
-        #expect(cut(&here, inLibrary: true) == 0)
-        var late = list(2 * day)
-        #expect(cut(&late) == 0)
+        list.sync(requested: [], downloads: [], at: t0 + 3600, inLibrary: { _ in false })
+        #expect(list.items.count == 1)
+    }
+
+    @Test func gettingThatWasCutOffIsLetGoOnceItNeedNotOrMightSurprise() {
+        var here = cutOff()
+        #expect(!carriesOn(&here, inLibrary: true))
+        var imported = cutOff { $0.imported = true }
+        #expect(!carriesOn(&imported))
+        // Counted from when someone asked, not from the last try.
+        var late = cutOff { $0.requestedAt = t0 + 2 * day }
+        #expect(!carriesOn(&late, at: t0 + 2 * day))
         #expect(late["movie:1"]?.status(step: nil, download: nil, inLibrary: false) == .notStarted)
+        // Churn may have got it, and someone stopped it since.
+        var sent = cutOff { $0.unfinished?.sent = true }
+        #expect(!carriesOn(&sent))
+        #expect(sent["movie:1"]?.status(step: nil, download: nil, inLibrary: false).canRetry == true)
+        var signedOut = cutOff()
+        signedOut.letGoOfUnfinished()
+        #expect(!carriesOn(&signedOut))
+    }
+
+    @Test func gettingThatWasCutOffIsLetGoOnceSeenDownloading() {
+        var list = cutOff()
+        _ = list.observeDownloads(from: nil, to: Downloads([download(.queued)]), at: t0 + 60, lastCheck: t0)
+        #expect(list["movie:1"]?.unfinished == nil)
+        #expect(list["movie:1"]?.started == true)
+        // Stopped elsewhere before it began: not started again.
+        _ = list.observeDownloads(from: Downloads([download(.queued)]), to: Downloads(), at: t0 + 120, lastCheck: t0)
+        #expect(!carriesOn(&list))
     }
 
     @Test func aResumedDownloadReplacesPendingImportAndAWarnedOneCanStillFail() throws {
