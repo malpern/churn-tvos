@@ -670,7 +670,13 @@ final class TVUITests: XCTestCase {
         let question = app.staticTexts["What did you think of Paddington 2?"]
         XCTAssertTrue(question.waitForExistence(timeout: 10), app.debugDescription)
         captureScreen(named: "question")
+        // A press before the question has the focus is lost.
+        func answer(_ label: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@ AND hasFocus == true", label)).firstMatch
+        }
+        XCTAssertTrue(answer("I Liked It").waitForExistence(timeout: 5), app.debugDescription)
         remote.press(.right)
+        XCTAssertTrue(answer("I Loved It").waitForExistence(timeout: 5), app.debugDescription)
         remote.press(.select)
         XCTAssertTrue(question.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["I Loved It"].wait(for: \.isSelected, toEqual: true, timeout: 5), app.debugDescription)

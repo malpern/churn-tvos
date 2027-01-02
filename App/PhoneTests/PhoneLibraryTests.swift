@@ -1,5 +1,7 @@
 import ChurnAPI
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import Churn
 
@@ -109,6 +111,27 @@ import Testing
         let rig = PhoneRig()
         await rig.model.becameActive()
         #expect(rig.churn.requests.isEmpty)
+    }
+
+    /// The tab bar's badge comes from what's on its way, so saying it changed draws the whole
+    /// app again, and a menu someone has open loses their tap.
+    @Test func askingAboutDownloadsAgainLeavesTheScreensAlone() async throws {
+        let rig = await PhoneRig.ready()
+        rig.churn.answer("GET activity", ["items": [Fixture.downloading(progress: 50)]])
+        await rig.model.refreshDownloads()
+        let changes = Mutex(0)
+        func watch() {
+            withObservationTracking {
+                _ = (rig.model.arrivals, rig.model.downloads, rig.model.activeCount)
+            } onChange: { changes.withLock { $0 += 1 } }
+        }
+        watch()
+        await rig.model.refreshDownloads()
+        #expect(changes.withLock { $0 } == 0)
+        // One that has moved on is still shown.
+        rig.churn.answer("GET activity", ["items": [Fixture.downloading(progress: 60)]])
+        await rig.model.refreshDownloads()
+        #expect(changes.withLock { $0 } == 1)
     }
 
     @Test func openForAWhileReloadsWithNothingOnItsWay() async {

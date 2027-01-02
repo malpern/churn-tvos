@@ -775,7 +775,7 @@ final class AppModel {
               !arrival.seen else { return }
         arrivals.update(arrival.key) { $0.seen = true }
         if justArrived?.key == arrival.key { justArrived = nil }
-        arrivals.prune(at: .now)
+        changeArrivals { $0.prune(at: .now) }
         saveArrivals()
         updateTopShelf(continueWatching)
     }
@@ -785,13 +785,26 @@ final class AppModel {
     /// Whether `downloads` has been fetched at least once.
     private var downloadsKnown = false
 
+    /// Changes the list, telling the screens that show it only if it is different
+    /// afterwards. Telling them each time Churn is asked about downloads draws
+    /// them all again, and an open menu loses a tap while that happens.
+    private func changeArrivals<Result>(_ change: (inout ArrivalList) -> Result) -> Result {
+        var changed = arrivals
+        let result = change(&changed)
+        if changed != arrivals { arrivals = changed }
+        return result
+    }
+
     /// Brings On its way in line with Churn: everything it is downloading and
     /// everything anyone requested that isn't here yet, however it was started.
     /// Waits until both lists have been read, so nothing is dropped by mistake.
     private func syncWithChurn(refreshedLibrary: Bool = false) {
         guard let lastRequested, downloadsKnown else { return }
-        if arrivals.sync(requested: lastRequested, downloads: downloads.items, at: .now,
-                         refreshedLibrary: refreshedLibrary, inLibrary: { library.item(for: $0) != nil }) {
+        let changed = changeArrivals {
+            $0.sync(requested: lastRequested, downloads: downloads.items, at: .now, refreshedLibrary: refreshedLibrary,
+                    inLibrary: { arrival in library.item(for: arrival) != nil })
+        }
+        if changed {
             saveArrivals()
         }
     }
@@ -804,9 +817,9 @@ final class AppModel {
         // Until Churn's downloads are known, a title still downloading would
         // look arrived; wait for them. The demo's made-up entries need no wait.
         let new = downloadsKnown || demoArrivals
-            ? arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
+            ? changeArrivals { $0.arrived({ arrival in library.item(for: arrival) != nil && downloads.download(for: arrival) == nil }, at: .now) }
             : []
-        arrivals.prune(at: .now)
+        changeArrivals { $0.prune(at: .now) }
         if let first = new.first {
             justArrived = first
             AccessibilityNotification.Announcement(String(localized: "\(first.title) is ready to watch.")).post()
@@ -820,8 +833,8 @@ final class AppModel {
     func refreshDownloads() async {
         guard !demoArrivals, let client, let latest = try? await client.downloads() else { return }
         let now = Date.now
-        let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
-                                            at: now, lastCheck: lastArrivalCheck)
+        let due = changeArrivals { $0.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
+                                            at: now, lastCheck: lastArrivalCheck) }
         if latest != downloads { downloads = latest }
         downloadsKnown = true
         syncWithChurn()

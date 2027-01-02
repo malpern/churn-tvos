@@ -267,6 +267,9 @@ final class PhoneModel {
         nearby.changed = { [weak self] codes in self?.heard(codes) }
         tvPlayer.changed = { [weak self] in self?.tvs = $0 }
         push.answered = { [weak self] device, allow in await self?.answerFromAlert(device, allow: allow) }
+        #if os(iOS)
+        offline.onSettled = { [weak self] in self?.startQueuedEpisodes() }
+        #endif
     }
 
     // MARK: Signing in
@@ -747,7 +750,7 @@ final class PhoneModel {
 
 	private func discardQueue(_ account:String) {
 		let receipts = "phoneMovieReceipts."+account
-		for key in ["episodeSaves."+account,"pendingReady."+account,receipts+".failed",receipts+".inbox"] {
+		for key in ["episodeSaves."+account,"queuedEpisodes."+account,"pendingReady."+account,receipts+".failed",receipts+".inbox"] {
 			defaults.removeObject(forKey:key)
 		}
 	}
@@ -891,6 +894,7 @@ final class PhoneModel {
 		}
 		if !demo { failedRequests = defaults.dictionary(forKey: receiptKey + ".failed") as? [String: String] ?? [:] }
 		restoreEpisodeSaves()
+		restoreQueuedEpisodes()
 		#endif
 		phase = .ready
 		wakeSessionWaiters()
@@ -1192,6 +1196,149 @@ final class PhoneModel {
 		failedRequests["episode." + id.uuidString] = nil
 		episodeSaves.removeAll { $0.id == id }
 	}
+
+    // MARK: Saving a season
+
+    /// Churn converts a large episode as it is saved, so only this many at once.
+    static let savesAtOnce = 2
+
+    /// Episodes waiting their turn, in order.
+    private(set) var queuedEpisodes: [QueuedEpisode] = [] {
+        didSet { persist(queuedEpisodes, accountKey("queuedEpisodes")) }
+    }
+    /// The ones being asked for now.
+    @ObservationIgnored private var startingQueued: [String: (episode: QueuedEpisode, task: Task<Void, Never>)] = [:]
+    /// How often each was asked for and nothing came back.
+    @ObservationIgnored private var unanswered: [String: Int] = [:]
+    /// Stopped and then wanted again while being asked for.
+    @ObservationIgnored private var askedAgain: Set<String> = []
+
+    func isQueued(_ id: String) -> Bool { queuedEpisodes.contains { $0.id == id } }
+
+    func unqueue(_ ids: [String]) {
+        if queuedEpisodes.contains(where: { ids.contains($0.id) }) { queuedEpisodes.removeAll { ids.contains($0.id) } }
+    }
+
+    private func restoreQueuedEpisodes() {
+        let data = accountKey("queuedEpisodes").flatMap { defaults.data(forKey: $0) }
+        queuedEpisodes = data.flatMap { try? JSONDecoder().decode([QueuedEpisode].self, from: $0) } ?? []
+    }
+
+    /// Saves these on this device, a couple at a time. Nothing starts when
+    /// they won't all fit: the answer says how much there is.
+    func saveSeason(_ episodes: [QueuedEpisode]) -> SeasonTooBig? {
+        let new = episodes.filter { !isQueued($0.id) && !offline.hasTransferOrCopy($0.id) }
+        let needed = new.reduce(0) { $0 + $1.bytes }
+        if let room = offline.roomForMore() {
+            let free = max(0, room - queuedEpisodes.reduce(0) { $0 + $1.bytes })
+            if needed > free { return SeasonTooBig(needed: needed, free: free) }
+        }
+        queuedEpisodes += new
+        startQueuedEpisodes()
+        return nil
+    }
+
+    /// Stops the ones waiting or under way.
+    func stopSaving(_ ids: [String]) async {
+        // First, or the next would start as the first stops.
+        unqueue(ids)
+        for id in ids {
+            guard case .downloading = offline.title(id)?.state else { continue }
+            await offline.remove(id)
+        }
+    }
+
+    func removeSaved(_ ids: [String]) async {
+        for id in ids where offline.title(id)?.isReady == true { await offline.remove(id) }
+    }
+
+    /// Stops a download, or removes a saved one, waiting its turn or not.
+    func removeDownload(_ id: String) async {
+        unqueue([id])
+        await offline.remove(id)
+    }
+
+    /// Gives every free place to the next one waiting. Safe to call at any time.
+    func startQueuedEpisodes() {
+        guard phase == .ready, client != nil else { return }
+        for next in queuedEpisodes where startingQueued[next.id] == nil {
+            guard offline.busy.union(startingQueued.keys).count < Self.savesAtOnce else { return }
+            startingQueued[next.id] = (next, Task { await start(next) })
+        }
+    }
+
+    private func start(_ episode: QueuedEpisode) async {
+        let session = signOuts
+        // The app is woken only briefly when a download ends while it's closed.
+        let time = BackgroundTime("Save the next episode")
+        defer { time.end() }
+        let decided = await save(episode, session: session)
+        guard session == signOuts else { return }
+        startingQueued[episode.id] = nil
+        // Otherwise it stays in the queue, for when there's a connection.
+        if decided {
+            unanswered[episode.id] = nil
+            startQueuedEpisodes()
+        }
+    }
+
+    /// Whether it started, can't be saved, or is no longer wanted.
+    private func save(_ episode: QueuedEpisode, session: Int) async -> Bool {
+        await offline.waitForTransfers()
+        guard session == signOuts, let client else { return false }
+        if mustVerify || offlineLaunch {
+            guard await validateRestoredSession(foreground: appIsActive()), session == signOuts else { return false }
+        }
+        if offline.hasTransferOrCopy(episode.id) {
+            unqueue([episode.id])
+            return true
+        }
+        guard isQueued(episode.id) else { return true }
+        // Its turn comes when that ends, and Churn hasn't failed to answer.
+        guard !offline.isOccupied(episode.id) else { return false }
+        var decided = false
+        await offline.download(episode.id, seriesId: episode.seriesId, client: client, protecting: playing?.itemId, queued: true,
+                               stillRequested: {
+                                   let wanted = session == self.signOuts && self.isQueued(episode.id)
+                                   if !wanted { decided = true }
+                                   return wanted
+                               }, didStart: {
+                                   decided = true
+                                   self.unqueue([episode.id])
+                               }, refused: {
+                                   // Its row says what went wrong, and offers to try again.
+                                   decided = true
+                                   self.unqueue([episode.id])
+                               })
+        guard session == signOuts else { return false }
+        // Stopped while it was being asked for, and perhaps wanted again since.
+        if askedAgain.remove(episode.id) != nil || !isQueued(episode.id) { return true }
+        if decided { return true }
+
+        // Churn answering other things, but never for this one, mustn't hold up the rest.
+        unanswered[episode.id, default: 0] += 1
+        guard unanswered[episode.id, default: 0] >= 3 else { return false }
+        let answers = (try? await client.session()) != nil
+        guard session == signOuts else { return false }
+        guard answers else {
+            // It was the connection, not this episode.
+            unanswered[episode.id] = nil
+            return false
+        }
+        unqueue([episode.id])
+        offline.validationFailed(episode.id)
+        return true
+    }
+
+    /// A download ended while the app was closed: start the next before the
+    /// system puts the app away again.
+    func continueSavingInBackground(_ session: String) async {
+        if phase != .ready { await restoreBackgroundSession() }
+        // The system wakes the app before it says which download ended.
+        await offline.waitForEvents(session)
+        startQueuedEpisodes()
+        while let next = startingQueued.values.first { await next.task.value }
+    }
 
 	// Keep queue cursors across launches.
 	func backgroundOrder<Element>(_ entries: [Element], queue: String, background: Bool) -> [Element] {
@@ -1655,6 +1802,10 @@ final class PhoneModel {
 		queueTask = nil
 		recentLookups = [:]
 		episodeSaves = []
+		queuedEpisodes = []
+		startingQueued.removeAll()
+		unanswered = [:]
+		askedAgain = []
 		downloadPhoneCode = nil
 		failedRequests = [:]
 		freshMovieRequests.removeAll()
@@ -1820,9 +1971,9 @@ final class PhoneModel {
         // Until Churn's downloads are known, a title still downloading would
         // look arrived; wait for them.
         let new = downloadsKnown && response?.state == .ok
-            ? arrivals.arrived({ library.item(for: $0) != nil && downloads.download(for: $0) == nil }, at: .now)
+            ? changeArrivals { $0.arrived({ arrival in library.item(for: arrival) != nil && downloads.download(for: arrival) == nil }, at: .now) }
             : []
-        arrivals.prune(at: .now)
+        changeArrivals { $0.prune(at: .now) }
 		// Persist notices before advancing arrivals.
 		for arrival in new { pendingNotices[arrival.key] = PendingNotice(arrival: arrival) }
         saveArrivals()
@@ -2105,8 +2256,8 @@ final class PhoneModel {
 			return current==signOuts && activeCount > 0
 		}
 		do {
-            _ = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
-                                          at: .now, lastCheck: lastLibraryCheck)
+            _ = changeArrivals { $0.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
+                                          at: .now, lastCheck: lastLibraryCheck) }
             downloads = latest
             downloadsKnown = true
         }
@@ -2656,8 +2807,8 @@ final class PhoneModel {
 		guard !Task.isCancelled, generation == signOuts, !offlineLaunch, !mustVerify else { return }
         heardFromChurn(asked: asked)
         let now = Date.now
-        let due = arrivals.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
-											at: now, lastCheck: max(lastLibraryCheck,lastAttempt))
+        let due = changeArrivals { $0.observeDownloads(from: downloadsKnown ? downloads : nil, to: latest,
+											at: now, lastCheck: max(lastLibraryCheck,lastAttempt)) }
         if latest != downloads { downloads = latest }
         downloadsKnown = true
         syncWithChurn()
@@ -2671,10 +2822,23 @@ final class PhoneModel {
         }
     }
 
+    /// Changes the list, telling the screens that show it only if it is different
+    /// afterwards. Telling them each time Churn is asked about downloads draws
+    /// them all again, and an open menu loses a tap while that happens.
+    private func changeArrivals<Result>(_ change: (inout ArrivalList) -> Result) -> Result {
+        var changed = arrivals
+        let result = change(&changed)
+        if changed != arrivals { arrivals = changed }
+        return result
+    }
+
     private func syncWithChurn(refreshedLibrary: Bool = false) {
         guard let requested, downloadsKnown else { return }
-        if arrivals.sync(requested: requested, downloads: downloads.items, at: .now,
-                         refreshedLibrary: refreshedLibrary, inLibrary: { library.item(for: $0) != nil }) {
+        let changed = changeArrivals {
+            $0.sync(requested: requested, downloads: downloads.items, at: .now, refreshedLibrary: refreshedLibrary,
+                    inLibrary: { arrival in library.item(for: arrival) != nil })
+        }
+        if changed {
             saveArrivals()
         }
     }
@@ -2833,6 +2997,17 @@ final class PhoneModel {
     /// Saves a movie or episode on this iPhone.
 	@discardableResult func download(_ itemId: String, seriesId: String?) -> Task<Void,Never>? {
 		guard let client else { return nil }
+		#if os(iOS)
+		if let starting = startingQueued[itemId] {
+			// Being asked for already. Stopped a moment ago, it's wanted again.
+			if !isQueued(itemId) {
+				queuedEpisodes.insert(starting.episode, at: 0)
+				askedAgain.insert(itemId)
+			}
+			return starting.task
+		}
+		unqueue([itemId])
+		#endif
 		return manualTransfer(client,itemId) {
 			await self.offline.download(itemId, seriesId: seriesId, client: client, protecting: self.playing?.itemId)
 		}

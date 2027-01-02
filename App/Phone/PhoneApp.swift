@@ -65,6 +65,7 @@ struct PhoneApp: App {
 			.task(id: [model.phase == .ready && scenePhase == .active, model.downloadWiFi]) {
 				guard !UnitTests.running, model.phase == .ready, scenePhase == .active else { return }
 				while !Task.isCancelled {
+					model.startQueuedEpisodes()
 					await model.checkQueuedDownloads()
 					try? await Task.sleep(for: model.nextQueuePoll)
 				}
@@ -93,12 +94,18 @@ struct PhoneApp: App {
             }
         }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .background { model.offline.wentToBackground() }
             // Closed with something on its way: look now and then for it.
 			if phase == .background, model.phase != .launching { ReadyNotifications.shared.scheduleCheck(waiting: model.hasArrivalWork || wantsPhoneChecks) }
         }
         .backgroundTask(.appRefresh(ReadyNotifications.refreshTask)) {
 			await refreshInBackground()
 		}
+        // A download ended with the app closed.
+        .backgroundTask(.urlSession(matching: { _ in true })) { session in
+            guard !UnitTests.running else { return }
+            await model.continueSavingInBackground(session)
+        }
 	}
 
 	@MainActor
@@ -161,7 +168,7 @@ struct PhoneTabs: View {
                 }
                 .screenLayout()
             }
-			.badge(model.activeCount + model.offline.downloadingCount + model.movieInbox.count + model.episodeSaves.count)
+			.badge(model.activeCount + model.offline.downloadingCount + model.movieInbox.count + model.episodeSaves.count + model.queuedEpisodes.count)
             // Not the old Downloads tab's ID: hiding that one mustn't hide the queue.
             .customizationID("allDownloads")
             Tab(value: .search, role: .search) {
@@ -271,7 +278,7 @@ struct PhoneTabs: View {
     private func choose(_ chosen: PhoneTab) {
         if chosen == .downloads, tab != .downloads {
             downloadSection = downloadSection.opening(queueIsEmpty: model.arrivals.items.isEmpty,
-													  deviceIsEmpty: model.offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty,
+													  deviceIsEmpty: model.offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty && model.queuedEpisodes.isEmpty,
                                                       reachable: model.reachable)
         }
         tab = chosen

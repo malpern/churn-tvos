@@ -1,5 +1,7 @@
 import ChurnAPI
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import Churn
 
@@ -135,6 +137,25 @@ import Testing
         #expect(rig.model.justArrived?.key == "movie:329865")
         #expect(rig.model.status(of: arrival) == .ready)
         #expect(savedArrivals(for: "sam", in: rig.defaults)?.items.first?.readyAt != nil)
+    }
+
+    /// Saying the list changed draws the screens showing it again, under whatever is being pressed.
+    @Test func askingAboutDownloadsAgainLeavesTheScreensAlone() async throws {
+        let rig = TVRig(signedIn: household()) { setup in
+            saveArrivals([try! searchResult(id: Self.dune)], for: "sam", in: setup.defaults)
+        }
+        rig.churn.answer("GET activity", ["items": [JSON.download(tmdbId: Self.dune, progress: 40)]])
+        await rig.model.start()
+        await rig.model.refreshDownloads()
+        let changes = Mutex(0)
+        withObservationTracking {
+            _ = (rig.model.arrivals, rig.model.downloads)
+        } onChange: { changes.withLock { $0 += 1 } }
+        await rig.model.refreshDownloads()
+        #expect(changes.withLock { $0 } == 0)
+        rig.churn.answer("GET activity", ["items": [JSON.download(tmdbId: Self.dune, progress: 60)]])
+        await rig.model.refreshDownloads()
+        #expect(changes.withLock { $0 } == 1)
     }
 
     // At launch On its way used to be checked against the library before

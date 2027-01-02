@@ -158,7 +158,8 @@ import Testing
                     try #require(await eventually(.seconds(10)) { player.currentTime().seconds > from + 1 }, when)
                     #expect((drawn?.text == "Saved caption") == (shows && kept), when)
                     #expect(settings.on == shows, when)
-                    #expect(item.currentMediaSelection.selectedMediaOption(in: listed) == nil, when)
+                    // Undone a moment after the pick, which can be later on a busy Mac.
+                    #expect(await eventually(.seconds(10)) { item.currentMediaSelection.selectedMediaOption(in: listed) == nil }, when)
                 }
                 try await goesOn(on, "as it opened")
                 // A track of only the foreign lines is captions off, as in any stream.

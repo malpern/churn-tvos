@@ -209,6 +209,15 @@ private struct SavedDownloadsView: View {
                     ShelfTitle(LocalizedStringKey(show.name))
                 }
             }
+            // One that failed before has its row above, which says so.
+            let waiting = model.queuedEpisodes.filter { offline.title($0.id) == nil }
+            if !waiting.isEmpty {
+                Section {
+                    ForEach(waiting) { QueuedRow(episode: $0) }
+                } header: {
+                    ShelfTitle("Queued")
+                }
+            }
             if offline.shelf.totalBytes > 0 {
                 Section {} footer: {
                     Text("Using \(offline.shelf.totalBytes.formatted(.byteCount(style: .file))) on this \(ThisDevice.name).")
@@ -221,7 +230,7 @@ private struct SavedDownloadsView: View {
         // On a large screen, rows as wide as you'd read, not the whole screen.
         .frame(maxWidth: layout.readableWidth ?? .infinity)
         .overlay {
-			if offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty {
+			if offline.shelf.titles.isEmpty && model.movieInbox.isEmpty && model.episodeSaves.isEmpty && model.queuedEpisodes.isEmpty {
                 ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
                                        description: Text("Download movies and episodes to watch them without a connection."))
             }
@@ -230,7 +239,33 @@ private struct SavedDownloadsView: View {
 
     private func remove(_ titles: [OfflineTitle], at offsets: IndexSet) {
         let ids = offsets.map { titles[$0].id }
-        Task { for id in ids { await offline.remove(id) } }
+        Task { for id in ids { await model.removeDownload(id) } }
+    }
+}
+
+/// An episode of a season being saved, waiting its turn.
+private struct QueuedRow: View {
+    @Environment(PhoneModel.self) private var model
+    let episode: QueuedEpisode
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: "\(episode.number). \(episode.title)").font(.body.weight(.semibold)).lineLimit(2)
+                Text(verbatim: [episode.show, Format.episode(episode.season, episode.number)].compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(Brand.quiet)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            Button("Stop Download", systemImage: "xmark.circle") { model.unqueue([episode.id]) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text("Stop Download, \(episode.title)"))
+        }
+        .swipeActions(edge: .trailing) {
+            RowAction(full: String(localized: "Stop Download"), short: String(localized: "Stop"), symbol: "stop.circle",
+                      role: .destructive, swiped: true) { model.unqueue([episode.id]) }
+        }
     }
 }
 
@@ -303,6 +338,8 @@ struct SavedRow: View {
             Text(verbatim: [Format.episode(title.seasonNumber, title.episodeNumber),
                             title.bytes.map { $0.formatted(.byteCount(style: .file)) }]
                 .compactMap { $0 }.joined(separator: " · "))
+        case .failed where model.isQueued(title.id):
+            Text("Queued")
         case let .failed(message):
             Text("Didn't download: \(message) Tap to try again.")
         }
@@ -329,7 +366,7 @@ struct RemoveDownload: View {
         RowAction(full: stops ? String(localized: "Stop Download") : String(localized: "Remove Download"),
                   short: stops ? String(localized: "Stop") : String(localized: "Remove"),
                   symbol: stops ? "stop.circle" : "trash", role: role, swiped: swiped) {
-            Task { await model.offline.remove(title.id) }
+            Task { await model.removeDownload(title.id) }
         }
     }
 }
@@ -364,10 +401,13 @@ struct DownloadButton: View {
     var compact = false
     @State private var confirmingRemove = false
 
+    private var queued: Bool { model.isQueued(itemId) }
+
     var body: some View {
         let title = model.offline.title(itemId)
         Button {
             switch title?.state {
+            case nil where queued, .failed where queued: confirmingRemove = true
             case nil, .failed: model.download(itemId, seriesId: seriesId)
             case .downloading, .ready: confirmingRemove = true
             }
@@ -389,25 +429,24 @@ struct DownloadButton: View {
         .modifier(DownloadButtonStyle(compact: compact))
         .disabled(model.client == nil && title == nil)
         .accessibilityLabel(label(title))
+        .accessibilityHint(queued ? Text("Stops the download") : Text(verbatim: ""))
         .confirmationDialog(Text(confirmTitle(title)), isPresented: $confirmingRemove, titleVisibility: .visible) {
-            Button(isDownloading(title) ? "Stop Download" : "Remove Download", role: .destructive) {
-                Task { await model.offline.remove(itemId) }
+            Button(title?.isReady == true ? "Remove Download" : "Stop Download", role: .destructive) {
+                Task { await model.removeDownload(itemId) }
             }
         }
     }
 
-    private func isDownloading(_ title: OfflineTitle?) -> Bool {
-        if case .downloading = title?.state { true } else { false }
-    }
-
     private func confirmTitle(_ title: OfflineTitle?) -> String {
-        isDownloading(title)
+        title?.isReady != true
             ? String(localized: "Stop downloading?")
             : String(localized: "Remove the download from this \(ThisDevice.name)?")
     }
 
     @ViewBuilder private func icon(_ title: OfflineTitle?) -> some View {
         switch title?.state {
+        case nil where queued, .failed where queued:
+            Image(systemName: "clock")
         case nil:
             Image(systemName: model.offline.problems[itemId] == nil ? "arrow.down.circle" : "exclamationmark.arrow.circlepath")
         case let .downloading(progress):
@@ -423,6 +462,7 @@ struct DownloadButton: View {
 
     private func label(_ title: OfflineTitle?) -> Text {
         switch title?.state {
+        case nil where queued, .failed where queued: Text("Queued")
         case nil: model.offline.problems[itemId] == nil ? Text("Download") : Text("Try Downloading Again")
         case .downloading where title.map(model.offline.isWaitingForWiFi) == true: Text("Waiting for Wi-Fi")
         case let .downloading(progress): Text("Downloading \(progress.formatted(.percent.precision(.fractionLength(0))))")
