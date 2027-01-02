@@ -36,6 +36,9 @@ final class OfflineLibrary {
 	@ObservationIgnored var onReconnectWait: (() -> Void)?
     /// A download finished, failed or was stopped: another can have its place.
     @ObservationIgnored var onSettled: (() -> Void)?
+    /// Someone asked to save one that Churn is still getting ready. Without
+    /// this it's saved as it is.
+    @ObservationIgnored var onNotReady: ((PlaybackItem, String?) -> Void)?
 
 	func waitForTransfers() async {
 		guard let reconnecting else { return }
@@ -421,8 +424,10 @@ final class OfflineLibrary {
     ///     says nothing, so it can be tried again, and never asks about space.
     ///   - refused: it can't be saved, and `problem` says why. When neither
     ///     this nor `didStart` is called, nothing was decided.
+    ///   - notReady: Churn is still getting the file ready, so ask again later.
 	func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, automaticWiFi: Bool = false,
-				  queued: Bool = false, allowed: () -> Bool = { true }, stillRequested: () -> Bool = { true }, didStart: () -> Void = {}, refused: () -> Void = {}) async {
+				  queued: Bool = false, allowed: () -> Bool = { true }, stillRequested: () -> Bool = { true }, didStart: () -> Void = {}, refused: () -> Void = {},
+				  notReady: () -> Void = {}) async {
         if shelf.unreadable {
             problems[itemId] = String(localized:"Open Downloads to check your saved videos.")
             refused()
@@ -479,6 +484,12 @@ final class OfflineLibrary {
             }
 			if automaticWiFi { try Task.checkCancellation() }
 			guard stillRequested() else { return }
+            if item.gettingReady == true, item.id == itemId {
+                if queued { notReady(); return }
+                // Asked for again by itself before long.
+                if automaticWiFi { return }
+                if let onNotReady { onNotReady(item, seriesId); return }
+            }
             guard item.id == itemId, let url = client.resolve(item.streamUrl) else { throw ChurnError.invalidAddress }
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)

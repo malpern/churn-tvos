@@ -2,16 +2,27 @@ import ChurnAPI
 import ChurnPlayback
 import Foundation
 
-/// An episode waiting its turn to be saved on this device.
+/// An episode waiting its turn to be saved on this device, or a movie Churn is
+/// still getting ready.
 struct QueuedEpisode: Codable, Hashable, Identifiable {
     /// Jellyfin's id, as for playback.
     let id: String
-    let seriesId: String
-    let show: String
+    let seriesId: String?
+    let show: String?
     let title: String
-    let season: Int
-    let number: Int
+    let season: Int?
+    let number: Int?
     let runtimeMinutes: Int?
+
+    init(_ item: PlaybackItem, seriesId: String?) {
+        id = item.id
+        self.seriesId = seriesId
+        show = item.seriesName
+        title = item.name
+        season = item.seasonNumber
+        number = item.episodeNumber
+        runtimeMinutes = item.runtimeTicks.map { Int((Ticks.seconds($0) / 60).rounded(.up)) }
+    }
 
     init?(_ episode: ShowEpisode, seriesId: String, show: String) {
         guard episode.playable, let id = episode.jellyfinId else { return nil }

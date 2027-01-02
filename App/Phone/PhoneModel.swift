@@ -269,6 +269,7 @@ final class PhoneModel {
         push.answered = { [weak self] device, allow in await self?.answerFromAlert(device, allow: allow) }
         #if os(iOS)
         offline.onSettled = { [weak self] in self?.startQueuedEpisodes() }
+        offline.onNotReady = { [weak self] in self?.saveWhenReady($0, seriesId: $1) }
         #endif
     }
 
@@ -1212,6 +1213,9 @@ final class PhoneModel {
     @ObservationIgnored private var unanswered: [String: Int] = [:]
     /// Stopped and then wanted again while being asked for.
     @ObservationIgnored private var askedAgain: Set<String> = []
+    /// Ones Churn is still getting ready, and when to ask again.
+    @ObservationIgnored private var notReady: [String: Instant] = [:]
+    @ObservationIgnored var notReadyPause: Duration = .seconds(30)
 
     func isQueued(_ id: String) -> Bool { queuedEpisodes.contains { $0.id == id } }
 
@@ -1258,10 +1262,28 @@ final class PhoneModel {
         await offline.remove(id)
     }
 
+    /// Keeps a place for one Churn is still getting ready.
+    private func saveWhenReady(_ item: PlaybackItem, seriesId: String?) {
+        waitUntilReady(item.id)
+        if !isQueued(item.id) { queuedEpisodes.insert(QueuedEpisode(item, seriesId: seriesId), at: 0) }
+    }
+
+    /// The others go ahead of it meanwhile.
+    private func waitUntilReady(_ id: String) {
+        let session = signOuts
+        notReady[id] = .now + notReadyPause
+        Task { [weak self, notReadyPause] in
+            try? await Task.sleep(for: notReadyPause)
+            guard let self, session == signOuts else { return }
+            startQueuedEpisodes()
+        }
+    }
+
     /// Gives every free place to the next one waiting. Safe to call at any time.
     func startQueuedEpisodes() {
         guard phase == .ready, client != nil else { return }
-        for next in queuedEpisodes where startingQueued[next.id] == nil {
+        notReady = notReady.filter { $0.value > .now }
+        for next in queuedEpisodes where startingQueued[next.id] == nil && notReady[next.id] == nil {
             guard offline.busy.union(startingQueued.keys).count < Self.savesAtOnce else { return }
             startingQueued[next.id] = (next, Task { await start(next) })
         }
@@ -1282,7 +1304,8 @@ final class PhoneModel {
         }
     }
 
-    /// Whether it started, can't be saved, or is no longer wanted.
+    /// Whether it started, can't be saved, is no longer wanted, or must wait
+    /// for Churn: the next can have its place.
     private func save(_ episode: QueuedEpisode, session: Int) async -> Bool {
         await offline.waitForTransfers()
         guard session == signOuts, let client else { return false }
@@ -1309,6 +1332,9 @@ final class PhoneModel {
                                    // Its row says what went wrong, and offers to try again.
                                    decided = true
                                    self.unqueue([episode.id])
+                               }, notReady: {
+                                   decided = true
+                                   self.waitUntilReady(episode.id)
                                })
         guard session == signOuts else { return false }
         // Stopped while it was being asked for, and perhaps wanted again since.
@@ -1806,6 +1832,7 @@ final class PhoneModel {
 		startingQueued.removeAll()
 		unanswered = [:]
 		askedAgain = []
+		notReady = [:]
 		downloadPhoneCode = nil
 		failedRequests = [:]
 		freshMovieRequests.removeAll()
