@@ -416,6 +416,11 @@ final class OfflineLibrary {
 		problems[id] = String(localized:"Couldn’t reach Churn. Try again.")
 	}
 
+    func noLongerInLibrary(_ id: String) {
+        guard !hasTransferOrCopy(id) else { return }
+        problems[id] = String(localized: "This is no longer in the library.")
+    }
+
     // MARK: Downloading
 
     /// Asks Churn for the stream at download quality and saves it.

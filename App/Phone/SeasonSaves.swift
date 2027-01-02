@@ -21,7 +21,10 @@ struct QueuedEpisode: Codable, Hashable, Identifiable {
         moved(to: show.episodes.first { $0.playable && $0.seasonNumber == season && $0.episodeNumber == number }?.jellyfinId)
     }
     func found(in library: [LibraryItem]) -> QueuedEpisode? {
-        moved(to: library.first { $0.type == .movie && (tmdbId == nil ? $0.name == title : $0.tmdbId == tmdbId) }?.id)
+        // An episode of a show nobody named.
+        guard season == nil, number == nil else { return nil }
+        let matches = library.filter { $0.type == .movie && (tmdbId == nil ? $0.name == title : $0.tmdbId == tmdbId) }
+        return moved(to: matches.count == 1 ? matches[0].id : nil)
     }
     private func moved(to new: String?) -> QueuedEpisode? {
         guard let new, new != id else { return nil }
@@ -33,7 +36,7 @@ struct QueuedEpisode: Codable, Hashable, Identifiable {
     init(_ item: PlaybackItem, seriesId: String?, tmdbId: Int? = nil) {
         self.tmdbId = tmdbId
         id = item.id
-        self.seriesId = seriesId
+        self.seriesId = seriesId ?? item.seriesId
         show = item.seriesName
         title = item.name
         season = item.seasonNumber

@@ -366,6 +366,32 @@ import Testing
         #expect(await eventually { underWay(rig) == ["m2"] && rig.model.queuedEpisodes.isEmpty })
     }
 
+    /// One with no show named mustn't become a movie of the same name.
+    @Test func anEpisodeIsNeverFoundAmongTheMovies() async throws {
+        let movie = try JSONDecoder().decode([ChurnAPI.LibraryItem].self, from: Data(#"[{"id":"m2","name":"Pilot","type":"Movie"}]"#.utf8))
+        func queued(_ more: String) throws -> QueuedEpisode {
+            try JSONDecoder().decode(QueuedEpisode.self, from: Data(#"{"id":"old","title":"Pilot"\#(more)}"#.utf8))
+        }
+        #expect(try queued(#","season":1,"number":1"#).found(in: movie) == nil)
+        #expect(try queued("").found(in: movie)?.id == "m2")
+        // Two of that name: neither is a safe guess.
+        #expect(try queued("").found(in: movie + movie) == nil)
+    }
+
+    /// iOS gives a look in the background a few seconds, answer or not.
+    @Test func aBackgroundLookDoesntWaitForOneThatNeverAnswers() async throws {
+        let rig = await rig()
+        let first = try await season(rig).missing[0]
+        let never = AsyncStream<Void>.makeStream()
+        var asked = rig.churn.suspend("GET playback/items/e1", until: never.stream).makeAsyncIterator()
+        #expect(rig.model.saveSeason([first]) == nil)
+        _ = await asked.next()
+        await rig.model.phoneRefresh(until: .now + .seconds(1)) { true }
+        #expect(rig.model.isQueued("e1"))
+        never.continuation.finish()
+        #expect(await eventually { underWay(rig) == ["e1"] })
+    }
+
     @Test func oneThatIsReallyGoneIsGivenUpOn() async throws {
         let rig = await rig()
         rig.model.notReadyPause = .milliseconds(5)

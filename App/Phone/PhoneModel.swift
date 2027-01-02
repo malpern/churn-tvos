@@ -1271,37 +1271,40 @@ final class PhoneModel {
             QueuedEpisode(item, seriesId: seriesId, tmdbId: movies.first { $0.id == item.id }?.tmdbId), at: 0) }
     }
 
-    /// Churn repackaged the file, which gave it a new id. Says whether that's
-    /// settled: with no connection it isn't.
-    private func findAgain(_ episode: QueuedEpisode, client: ChurnClient, session: Int) async -> Bool {
+    /// Churn repackaged the file, which gave it a new id.
+    private func findAgain(_ episode: QueuedEpisode, client: ChurnClient, session: Int) async {
         let found: QueuedEpisode?
+        var answered = true
         do {
             if let seriesId = episode.seriesId {
                 found = episode.found(in: try await client.show(jellyfinId: seriesId))
             } else {
-                found = episode.found(in: try await client.library().items)
+                let library = try await client.library()
+                answered = library.state == .ok
+                found = episode.found(in: library.items)
             }
         } catch {
-            guard case ChurnError.http(404, _, _) = error else { return false }
+            if case ChurnError.http(404, _, _) = error {} else { answered = false }
             found = nil
         }
-        guard session == signOuts, let index = queuedEpisodes.firstIndex(where: { $0.id == episode.id }) else { return true }
+        guard session == signOuts, let index = queuedEpisodes.firstIndex(where: { $0.id == episode.id }) else { return }
         if let found {
             timesMissing[episode.id] = nil
             if isQueued(found.id) || offline.hasTransferOrCopy(found.id) { queuedEpisodes.remove(at: index) }
             else { queuedEpisodes[index] = found }
-            return true
+            // A row from a time it failed can't be tried again under the old id.
+            if case .failed = offline.title(episode.id)?.state { await offline.remove(episode.id) }
+            return
         }
         // Jellyfin may still be reading it. After five minutes it's gone.
-        timesMissing[episode.id, default: 0] += 1
+        if answered { timesMissing[episode.id, default: 0] += 1 }
         if timesMissing[episode.id, default: 0] < 10 {
             waitUntilReady(episode.id)
         } else {
             timesMissing[episode.id] = nil
             unqueue([episode.id])
-            offline.validationFailed(episode.id)
+            offline.noLongerInLibrary(episode.id)
         }
-        return true
     }
 
     /// The others go ahead of it meanwhile.
@@ -1374,7 +1377,8 @@ final class PhoneModel {
                                    self.waitUntilReady(episode.id)
                                }, missing: { missing = true })
         if missing, session == signOuts, isQueued(episode.id) {
-            return await findAgain(episode, client: client, session: session)
+            await findAgain(episode, client: client, session: session)
+            return true
         }
         guard session == signOuts else { return false }
         // Stopped while it was being asked for, and perhaps wanted again since.
@@ -1402,12 +1406,17 @@ final class PhoneModel {
         if phase != .ready { await restoreBackgroundSession() }
         // The system wakes the app before it says which download ended.
         await offline.waitForEvents(session)
-        await saveQueuedInBackground()
-    }
-
-    private func saveQueuedInBackground() async {
         startQueuedEpisodes()
         while let next = startingQueued.values.first { await next.task.value }
+    }
+
+    /// As many as there's time for. One still being asked for has its own
+    /// background time, so it isn't waited for past the deadline.
+    private func startQueuedEpisodes(until deadline: Instant) async {
+        startQueuedEpisodes()
+        while !startingQueued.isEmpty, !Task.isCancelled, inTime(deadline) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
 	// Keep queue cursors across launches.
@@ -2270,7 +2279,7 @@ final class PhoneModel {
 		if inTime(deadline) {
 			await prepareNetwork(until: deadline, path: path)
 			if generation == signOuts, inTime(deadline) { await checkQueuedDownloads(verified:generation,until:deadline) }
-			if generation == signOuts, inTime(deadline) { await saveQueuedInBackground() }
+			if generation == signOuts, inTime(deadline) { await startQueuedEpisodes(until: deadline) }
 		}
 		_ = await alerts
 	}
