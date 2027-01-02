@@ -163,19 +163,21 @@ struct Loading<Title: Hashable>: Hashable {
 /// Loads a page, and again by itself when Churn is back if it couldn't. A page
 /// that has what it needs is left alone.
 private struct LoadsPage<Title: Hashable>: ViewModifier {
-    private struct Trouble: Hashable { let page: Loading<Title>, failed: Bool }
+    private struct Attempt: Hashable { let page: Loading<Title>, count: Int }
+    private struct Trouble: Hashable { let attempt: Attempt, failed: Bool }
 
     @Environment(PhoneModel.self) private var model
     let title: Title, failed: Bool
     let load: @MainActor () async -> Void
+    @State private var count = 0
 
     func body(content: Content) -> some View {
-        let page = Loading(title, model)
+        let attempt = Attempt(page: Loading(title, model), count: count)
         content
-            .task(id: page) { await load() }
-            .task(id: Trouble(page: page, failed: failed)) {
-                guard failed else { return }
-                while await model.churnCameBack() { await load() }
+            .task(id: attempt) { await load() }
+            // Only asks for another load: loading can clear `failed`, which ends this.
+            .task(id: Trouble(attempt: attempt, failed: failed)) {
+                if failed, await model.churnCameBack() { count += 1 }
             }
     }
 }

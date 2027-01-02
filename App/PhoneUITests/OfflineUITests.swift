@@ -158,6 +158,19 @@ final class OfflineUITests: XCTestCase {
     /// A page opened while Churn is down fills in when it's back, untouched.
     func testAPageThatFailedFillsInByItself() throws {
         try signIn()
+        // A show's page forgets its trouble as soon as it asks again.
+        let show = app.buttons.matching(NSPredicate(format: "label == 'The Bear' AND value == '2022'")).firstMatch
+        for _ in 0..<4 where !show.isHittable { app.swipeUp() }
+        churn.connection(.down)
+        show.tap()
+        let season = app.buttons["Season"]
+        XCTAssertFalse(season.waitForExistence(timeout: 6))
+        picture("show with churn down")
+        churn.connection(.good)
+        XCTAssertTrue(season.waitForExistence(timeout: 20), app.debugDescription)
+        picture("show with churn back")
+        app.navigationBars.buttons.firstMatch.tap()
+
         openTab("Discover")
         let learn = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Learn Something'")).firstMatch
         XCTAssertTrue(learn.waitForExistence(timeout: 20), app.debugDescription)
