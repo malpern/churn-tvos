@@ -2990,7 +2990,10 @@ final class PhoneModel {
     /// Movies whose getting was cut off when the app was closed or put to sleep.
     private func cutOffGetting() -> [Arrival] {
         let before = arrivals
-        let cut = arrivals.interrupted(at: .now, inLibrary: { library.item(for: $0) != nil }, running: { fetchSteps[$0.key] != nil })
+        let cut = changeArrivals {
+            $0.interrupted(at: .now, inLibrary: { arrival in library.item(for: arrival) != nil },
+                           running: { arrival in fetchSteps[arrival.key] != nil })
+        }
         if arrivals != before { saveArrivals() }
         return cut
     }
