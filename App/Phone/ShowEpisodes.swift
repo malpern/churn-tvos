@@ -14,6 +14,10 @@ struct ShowEpisodes: View {
     var seriesId: String?
     @State private var season: Int?
     @State private var confirmingAll = false
+    /// A season that won't fit here.
+    @State private var tooBig: SeasonTooBig?
+    /// What was saved when it was asked about: a download that ends meanwhile isn't included.
+    @State private var removing: Removal?
 
     private var seasons: [ShowSeason] { getting.shownSeasons }
     private var current: ShowSeason? { seasons.first { $0.seasonNumber == season } }
@@ -59,6 +63,20 @@ struct ShowEpisodes: View {
             let offer = getting.allSeasonsOffer
             Text(verbatim: String(localized: "Churn downloads \(ShowGetting.amount(episodes: offer.episodes, bytes: offer.bytes)) to your library."))
         }
+        .alert("Not Enough Space", isPresented: Binding(get: { tooBig != nil }, set: { if !$0 { tooBig = nil } }), presenting: tooBig) { _ in
+            Button("OK") {}
+        } message: { season in
+            Text("This needs up to \(season.needed.formatted(.byteCount(style: .file))), and \(season.free.formatted(.byteCount(style: .file))) is free for downloads. Free up space, or download fewer episodes.")
+        }
+        .confirmationDialog(Text("Remove \(removing?.name ?? "") from this \(ThisDevice.name)?"),
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { season in
+            Button("Remove ^[\(season.ids.count) Download](inflect: true)", role: .destructive) {
+                Task { await model.removeSaved(season.ids) }
+            }
+        } message: { _ in
+            Text("It stays in your library.")
+        }
     }
 
     @ViewBuilder private var header: some View {
@@ -84,15 +102,51 @@ struct ShowEpisodes: View {
                 ShelfTitle(LocalizedStringKey(only.name))
             }
             Spacer(minLength: 0)
-            if seasons.count > 1, getting.allSeasonsOffer.episodes > 0 {
+            let saves = saves
+            let offersAll = seasons.count > 1 && getting.allSeasonsOffer.episodes > 0
+            if offersAll || !saves.isEmpty {
                 Menu {
-                    Button("Get All Seasons", systemImage: "square.stack.3d.down.right") { confirmingAll = true }
+                    if let current { savingChoices(current.name, saves) }
+                    if offersAll {
+                        Button("Get All Seasons", systemImage: "square.stack.3d.down.right") { confirmingAll = true }
+                    }
                 } label: {
-                    Image(systemName: "ellipsis.circle").font(.title3)
+                    Image(systemName: "ellipsis.circle").font(.title3).frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel(Text("More"))
             }
         }
+    }
+
+    private var saves: SeasonSaves {
+        SeasonSaves(getting.episodes(in: season ?? -1), seriesId: seriesId, getting: getting, model: model)
+    }
+
+    /// Saves the whole season here, stops that, or takes it off again.
+    @ViewBuilder private func savingChoices(_ name: String, _ saves: SeasonSaves) -> some View {
+        if !saves.missing.isEmpty, model.client != nil {
+            Button {
+                tooBig = model.saveSeason(saves.missing)
+            } label: {
+                Label("Download \(name) to \(ThisDevice.name)", systemImage: "arrow.down.circle")
+                Text("^[\(saves.missing.count) episode](inflect: true) · up to \(saves.bytes.formatted(.byteCount(style: .file)))")
+            }
+        }
+        if !saves.moving.isEmpty {
+            Button("Stop Downloading \(name)", systemImage: "stop.circle") {
+                Task { await model.stopSaving(saves.moving) }
+            }
+        }
+        if !saves.saved.isEmpty {
+            Button("Remove \(name) from \(ThisDevice.name)", systemImage: "trash", role: .destructive) {
+                removing = Removal(name: name, ids: saves.saved)
+            }
+        }
+    }
+
+    private struct Removal {
+        let name: String
+        let ids: [String]
     }
 
     private func seasonButton(_ season: ShowSeason, title: String, detail: String) -> some View {
@@ -163,6 +217,10 @@ struct EpisodeRow: View {
 								Button("Cancel iPhone Download") { model.cancelSave(pending.id) }
 							}
 						}
+				} else if queued {
+					Text("Queued for \(ThisDevice.name)")
+						.font(.footnote).foregroundStyle(Brand.quiet)
+						.padding(.leading, layout.episodeStillWidth + 12)
 				}
 			}
 			if pending == nil, let id = playable, let seriesId {
@@ -198,6 +256,8 @@ struct EpisodeRow: View {
         }
     }
 
+    private var queued: Bool { playable.map(model.isQueued) ?? false }
+
     private var saved: OfflineTitle? { playable.flatMap { model.offline.title($0) } }
 
     /// Get it for Churn, or once it's there, save it on this device.
@@ -205,7 +265,7 @@ struct EpisodeRow: View {
         if getting.action(for: episode) == .get {
             RowAction(full: String(localized: "Get Episode"), short: String(localized: "Get"),
 					  symbol: phone ? "plus.circle" : "arrow.down.circle", swiped: swiped) { get() }.disabled(requesting)
-		} else if pending == nil, let id = playable, let seriesId, model.client != nil {
+		} else if pending == nil, !queued, let id = playable, let seriesId, model.client != nil {
             switch saved?.state {
             case nil:
                 RowAction(full: String(localized: "Download to \(ThisDevice.name)"), short: String(localized: "Save"),
@@ -223,6 +283,9 @@ struct EpisodeRow: View {
         if case .downloading = getting.action(for: episode) {
             RowAction(full: String(localized: "Stop Download"), short: String(localized: "Stop"), symbol: "stop.circle",
                       role: swiped ? nil : .destructive, swiped: swiped) { confirmingCancel = true }
+        } else if queued, let id = playable {
+            RowAction(full: String(localized: "Stop Download"), short: String(localized: "Stop"), symbol: "stop.circle",
+                      role: swiped ? nil : .destructive, swiped: swiped) { model.unqueue([id]) }
         } else if let saved {
             // The episode stays, so a swipe mustn't animate its row away.
             RemoveDownload(title: saved, swiped: swiped, role: swiped ? nil : .destructive)

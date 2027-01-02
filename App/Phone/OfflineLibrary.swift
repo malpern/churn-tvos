@@ -34,6 +34,8 @@ final class OfflineLibrary {
 	@ObservationIgnored private var reconnecting: Task<Void, Never>?
 
 	@ObservationIgnored var onReconnectWait: (() -> Void)?
+    /// A download finished, failed or was stopped: another can have its place.
+    @ObservationIgnored var onSettled: (() -> Void)?
 
 	func waitForTransfers() async {
 		guard let reconnecting else { return }
@@ -364,8 +366,10 @@ final class OfflineLibrary {
     // MARK: Downloading
 
     /// Asks Churn for the stream at download quality and saves it.
+    /// - Parameter queued: nobody is waiting for the answer. With no connection
+    ///   it says nothing, so it can be tried again, and never asks about space.
 	func download(_ itemId: String, seriesId: String?, client: ChurnClient, protecting playingID: String? = nil, automaticWiFi: Bool = false,
-				  allowed: () -> Bool = { true }, stillRequested: () -> Bool = { true }, didStart: () -> Void = {}) async {
+				  queued: Bool = false, allowed: () -> Bool = { true }, stillRequested: () -> Bool = { true }, didStart: () -> Void = {}) async {
         if shelf.unreadable {
             problems[itemId] = String(localized:"Open Downloads to check your saved videos.")
             return
@@ -422,8 +426,8 @@ final class OfflineLibrary {
             let request = OfflineStoragePrompt.Request(itemID: item.id, title: item.name, seriesID: seriesId,
                                                        runtimeTicks: item.runtimeTicks)
             if let prompt = storageWarning(for: request, protecting: playingID) {
-				if automaticWiFi {
-					automaticProblems.insert(itemId)
+				if automaticWiFi || queued {
+					if automaticWiFi { automaticProblems.insert(itemId) }
 					problems[itemId] = String(localized: "Free up space, then try again.")
 					return
 				}
@@ -503,7 +507,9 @@ final class OfflineLibrary {
 				} else if requiresWiFi || fileSession != nil || hlsSession != nil {
 					if previous == nil { _ = try shelf.remove(itemId) }
 					throw URLError(.cannotCreateFile)
-                }
+				} else {
+					didStart()
+				}
             }
 			if Task.isCancelled { return }
 			try? await saveCaptions(item, for: title, client: wifiOnly ? client.wifiOnly : client)
@@ -513,6 +519,7 @@ final class OfflineLibrary {
             guard generation == downloadGeneration, preparing[itemId] == attempt else { return }
 			if automaticWiFi && !stillRequested() { return }
 			if automaticWiFi && (Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled) { return }
+			if queued, !stillRequested() || Self.passes(error) { return }
 			if automaticWiFi, let network = error as? URLError,
 			   [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
 				.timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code) {
@@ -523,6 +530,12 @@ final class OfflineLibrary {
 			if shelf.title(itemId)?.isReady == true { problems[itemId] = message }
 			else { recordFailure(itemId, message: message) }
         }
+    }
+
+    /// Worth trying again later: nothing got through, or Churn is down.
+    private static func passes(_ error: any Error) -> Bool {
+        if case ChurnError.http(502...504, _, _) = error { return true }
+        return error is URLError || error is CancellationError || Connection(after: error) == .offline
     }
 
     private func recordFailure(_ id: String, message: String) {
@@ -571,20 +584,28 @@ final class OfflineLibrary {
         await download(request.itemID, seriesId: request.seriesID, client: client, protecting: playingID)
     }
 
+    /// What's free, less what downloads under way still need and some to spare.
+    /// Nil when it can't be told.
+    func roomForMore() -> Int64? {
+        availableBytes?().map { max(0, unclaimed($0) - OfflineStorage.reserve) }
+    }
+
+    /// The volume already accounts for bytes written by other downloads, so
+    /// only the estimated bytes those downloads still need are taken off.
+    private func unclaimed(_ free: Int64, except id: String? = nil) -> Int64 {
+        shelf.titles.reduce(max(0, free)) { space, title in
+            guard title.id != id, case let .downloading(progress) = title.state else { return space }
+            let fraction = 1 - min(max(progress, 0), 1)
+            let remaining = Int64(Double(OfflineStorage.mediaBytes(runtimeTicks: title.runtimeTicks)) * fraction)
+            return max(0, space - remaining)
+        }
+    }
+
     private func storageWarning(for request: OfflineStoragePrompt.Request,
                                 protecting playingID: String? = nil) -> OfflineStoragePrompt? {
         guard let availableBytes else { return nil }
         let required = OfflineStorage.mediaBytes(runtimeTicks: request.runtimeTicks) + OfflineStorage.reserve
-        // The volume already accounts for bytes written by other downloads.
-        // Reserve only the estimated bytes those downloads still need.
-        let available = availableBytes().map { free in
-            shelf.titles.reduce(max(0, free)) { space, title in
-                guard title.id != request.itemID, case let .downloading(progress) = title.state else { return space }
-                let fraction = 1 - min(max(progress, 0), 1)
-                let remaining = Int64(Double(OfflineStorage.mediaBytes(runtimeTicks: title.runtimeTicks)) * fraction)
-                return max(0, space - remaining)
-            }
-        }
+        let available = availableBytes().map { unclaimed($0, except: request.itemID) }
         if let available, available >= required { return nil }
 
         var removals: [OfflineStoragePrompt.Removal] = []
@@ -640,6 +661,7 @@ final class OfflineLibrary {
         let again = restarting.removeValue(forKey: id)
         let signedOut = shelf.title(id)?.signedOut == true
         let seriesId = shelf.title(id)?.seriesId
+        defer { if again == nil { onSettled?() } }
         do {
             try deleteDownload(id)
             if let again, !signedOut {
@@ -1949,6 +1971,7 @@ final class OfflineLibrary {
                     $0.state = .ready
                 }
                 self.orderedHLS[id] = nil
+                self.onSettled?()
             } catch {
                 guard let self, self.orderedHLS[id]?.id == attempt else { return }
                 self.orderedHLS[id] = nil
@@ -1983,12 +2006,14 @@ final class OfflineLibrary {
             $0.state = .ready
             $0.bytes = bytes
         }
+        onSettled?()
     }
 
     // MARK: Files
 
     private func failDownload(_ id: String, message: String) {
         guard let title = shelf.title(id) else { return }
+        defer { onSettled?() }
         do {
             try deleteVideo(title)
             try shelf.update(id) {

@@ -1,0 +1,149 @@
+#if os(iOS)
+import ChurnAPI
+import ChurnPlayback
+import Foundation
+import Testing
+@testable import Churn
+
+/// Saving a whole season on this device from its ⋯ menu.
+@MainActor
+@Suite struct SeasonSavesTests {
+    /// Five episodes: four in the library, the third still to be got.
+    private static var show: [String: Any] {
+        ["sonarrId": 7, "series": ["title": "Severance"], "defaultSeason": 1,
+         "seasons": [["seasonNumber": 1, "name": "Season 1", "episodeCount": 5, "availableCount": 4]],
+         "episodes": (1...5).map { n -> [String: Any] in
+             var episode: [String: Any] = ["key": "k\(n)", "seasonNumber": 1, "episodeNumber": n, "title": "Part \(n)",
+                                           "runtimeMinutes": 50, "availability": n == 3 ? "missing" : "jellyfin"]
+             if n != 3 { episode["jellyfinId"] = "e\(n)" }
+             return episode
+         }]
+    }
+
+    private func answer(_ churn: StubChurn) {
+        churn.answer("GET library/shows/jellyfin/j3", Self.show)
+        for n in [1, 2, 4, 5] {
+            churn.answer("GET playback/items/e\(n)", [
+                "id": "e\(n)", "name": "Part \(n)", "type": "Episode", "streamUrl": "/stream/e\(n).mp4", "playbackMethod": "direct",
+                "quality": "medium", "subtitles": [] as [Any], "seriesName": "Severance", "seasonNumber": 1, "episodeNumber": n,
+                "runtimeTicks": Ticks.ticks(3000),
+            ])
+        }
+    }
+
+    private func rig(free: Int64? = nil, saved: [OfflineTitle] = [], defaults: UserDefaults = freshDefaults()) async -> PhoneRig {
+        let rig = PhoneRig(signedIn: household(), phoneDestination: false, availableBytes: free.map { bytes in { bytes } },
+                           saved: saved, defaults: defaults)
+        answer(rig.churn)
+        rig.model.appIsActive = { true }
+        await rig.model.start()
+        return rig
+    }
+
+    private func season(_ rig: PhoneRig) async throws -> SeasonSaves {
+        let getting = try #require(rig.model.showGetting(.jellyfin("j3")))
+        await getting.load()
+        return SeasonSaves(getting.episodes(in: 1), seriesId: "j3", getting: getting, model: rig.model)
+    }
+
+    private func underWay(_ rig: PhoneRig) -> [String] {
+        rig.model.offline.shelf.titles.filter { if case .downloading = $0.state { true } else { false } }.map(\.id).sorted()
+    }
+
+    private func finish(_ id: String, _ rig: PhoneRig) throws {
+        let file = rig.folder.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: rig.folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: file)
+        rig.model.offline.fileArrived(id, at: file, response: nil)
+        rig.model.offline.finished(id, error: nil)
+    }
+
+    @Test func aSeasonIsSavedTwoAtATimeInOrder() async throws {
+        let rig = await rig()
+        let saves = try await season(rig)
+        // The third isn't in the library.
+        #expect(saves.missing.map(\.id) == ["e1", "e2", "e4", "e5"])
+        #expect(rig.model.saveSeason(saves.missing) == nil)
+        #expect(await eventually { underWay(rig) == ["e1", "e2"] && rig.model.queuedEpisodes.map(\.id) == ["e4", "e5"] })
+
+        try finish("e1", rig)
+        #expect(await eventually { underWay(rig) == ["e2", "e4"] && rig.model.queuedEpisodes.map(\.id) == ["e5"] })
+        let now = try await season(rig)
+        #expect(now.saved == ["e1"] && now.moving == ["e2", "e4", "e5"] && now.missing.isEmpty)
+    }
+
+    /// One that fails gives up its place, and can be tried again from its row or the menu.
+    @Test func aFailureDoesntHoldUpTheRest() async throws {
+        let rig = await rig()
+        rig.churn.answer("GET playback/items/e1", status: 500, ["error": ["code": "broken", "message": "No."]])
+        #expect(rig.model.saveSeason(try await season(rig).missing) == nil)
+        #expect(await eventually { underWay(rig) == ["e2", "e4"] })
+        #expect(rig.model.offline.problems["e1"] != nil)
+        #expect(try await season(rig).missing.map(\.id) == ["e1"])
+    }
+
+    @Test(arguments: [true, false]) func withNoAnswerTheyWait(offline: Bool) async throws {
+        let rig = await rig()
+        let saves = try await season(rig)
+        if offline { rig.churn.offline = true }
+        else { for n in [1, 2, 4, 5] { rig.churn.answer("GET playback/items/e\(n)", status: 502, body: Data()) } }
+        #expect(rig.model.saveSeason(saves.missing) == nil)
+        #expect(await eventually { rig.churn.requested("GET playback/items/e2") || rig.churn.requests.filter { $0 == "GET auth/session" }.count > 2 })
+        #expect(rig.model.queuedEpisodes.count == 4 && rig.model.offline.problems.isEmpty && underWay(rig).isEmpty)
+
+        rig.churn.offline = false
+        answer(rig.churn)
+        #expect(await eventually {
+            rig.model.startQueuedEpisodes()
+            return underWay(rig) == ["e1", "e2"]
+        })
+    }
+
+    @Test func stoppingLeavesWhatWasSavedAndStartsNothingMore() async throws {
+        let rig = await rig()
+        #expect(rig.model.saveSeason(try await season(rig).missing) == nil)
+        #expect(await eventually { underWay(rig) == ["e1", "e2"] })
+        try finish("e1", rig)
+        #expect(await eventually { underWay(rig) == ["e2", "e4"] })
+        await rig.model.stopSaving(try await season(rig).moving)
+        #expect(rig.model.queuedEpisodes.isEmpty && underWay(rig).isEmpty)
+        #expect(try await season(rig).saved == ["e1"])
+        await rig.model.removeSaved(["e1"])
+        #expect(rig.model.offline.shelf.titles.isEmpty)
+        #expect(!rig.churn.requested("GET playback/items/e5"))
+    }
+
+    @Test func aSeasonThatWontFitDoesntStart() async throws {
+        // Four 50-minute episodes need about 8.4 GB, and 500 MB stays free.
+        let rig = await rig(free: 8_000_000_000)
+        let answer = try #require(rig.model.saveSeason(try await season(rig).missing))
+        #expect(answer.needed == 8_400_000_000 && answer.free == 7_500_000_000)
+        #expect(rig.model.queuedEpisodes.isEmpty && !rig.churn.requested("GET playback/items/e1"))
+        let roomy = await self.rig(free: 9_000_000_000)
+        #expect(roomy.model.saveSeason(try await season(roomy).missing) == nil)
+    }
+
+    @Test func theQueueOutlastsTheAppButNotTheAccount() async throws {
+        let defaults = freshDefaults()
+        let first = await rig(defaults: defaults)
+        #expect(first.model.saveSeason(try await season(first).missing) == nil)
+        #expect(await eventually { first.model.queuedEpisodes.map(\.id) == ["e4", "e5"] })
+        let second = await rig(defaults: defaults)
+        #expect(second.model.queuedEpisodes.map(\.id) == ["e4", "e5"])
+        second.model.signOut()
+        #expect(second.model.queuedEpisodes.isEmpty)
+        #expect(!defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("queuedEpisodes.") })
+    }
+
+    /// One file can hold two episodes: it is saved, counted and sized once.
+    @Test func aDoubleEpisodeIsSavedOnce() async throws {
+        let rig = await rig()
+        var show = Self.show
+        var episodes = show["episodes"] as! [[String: Any]]
+        episodes[1]["jellyfinId"] = "e1"
+        show["episodes"] = episodes
+        rig.churn.answer("GET library/shows/jellyfin/j3", show)
+        #expect(try await season(rig).missing.map(\.id) == ["e1", "e4", "e5"])
+    }
+}
+#endif

@@ -96,7 +96,7 @@ final class FakeOwnerCheck {
 
 	init(signedIn: Household? = nil, phoneDestination: Bool = true, builtInServer: String? = nil, savedAddress: String? = nil, demo: Bool = false,
 		 deleteItem: ((URL) throws -> Void)? = nil, reconnecting: Task<Void, Never>? = nil,
-		 artwork: (any HTTPTransport)? = nil, saved: [OfflineTitle] = [], defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
+		 artwork: (any HTTPTransport)? = nil, availableBytes: (() -> Int64?)? = nil, saved: [OfflineTitle] = [], defaults: UserDefaults = freshDefaults(), cloudAddress: String? = nil,
          wait: @escaping @Sendable (Duration) async throws -> Void = { _ in
              try Task.checkCancellation()
              await Task.yield()
@@ -119,7 +119,7 @@ final class FakeOwnerCheck {
 									 startAutomaticTransfer: { [transferStarted] _, wifiOnly in
 										 precondition(wifiOnly)
 										 transferStarted.continuation.yield(())
-									 }, deleteItem: deleteItem, reconnecting: reconnecting)
+									 }, availableBytes: availableBytes, deleteItem: deleteItem, reconnecting: reconnecting)
         model = PhoneModel(services: PhoneServices(
             transport: churn, store: store, defaults: defaults, cloud: cloud, cookies: cookies, notices: notices,
             activity: activity, offline: offline, spotlight: spotlight,
