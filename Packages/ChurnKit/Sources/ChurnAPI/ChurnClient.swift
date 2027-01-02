@@ -29,6 +29,8 @@ public enum ChurnError: Error, Equatable, Sendable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
+        // What stands in front of Churn says this when Churn itself is down.
+        case .http(502...504, nil, nil): String(localized: "Churn isn't answering right now.", bundle: .module)
         case let .http(status, _, message): message ?? String(localized: "The server answered HTTP \(status).", bundle: .module)
         case let .incompatible(reason): reason
         case .invalidAddress: String(localized: "That isn't a web address.", bundle: .module)

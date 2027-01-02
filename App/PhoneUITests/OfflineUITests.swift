@@ -165,6 +165,7 @@ final class OfflineUITests: XCTestCase {
         show.tap()
         let season = app.buttons["Season"]
         XCTAssertFalse(season.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Churn isn't answering right now."].exists, app.debugDescription)
         picture("show with churn down")
         churn.connection(.good)
         XCTAssertTrue(season.waitForExistence(timeout: 20), app.debugDescription)
